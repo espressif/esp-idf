@@ -118,7 +118,7 @@ void write_ota_data(const esp_partition_t *otadata_partition, esp_ota_select_ent
  */
 void corrupt_ota_data(corrupt_ota_data_t err);
 
-#if defined(CONFIG_BOOTLOADER_FACTORY_RESET) || defined(CONFIG_BOOTLOADER_APP_TEST)
+#if defined(CONFIG_BOOTLOADER_FACTORY_RESET_GPIO) || defined(CONFIG_BOOTLOADER_APP_TEST)
 /**
  * @brief Set output pin to low and hold state.
  * @param num_pin Pin number.

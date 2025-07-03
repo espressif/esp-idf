@@ -1,0 +1,4 @@
+# Factory reset requested by the app only: no GPIO trigger and no test app pin, so the pin helpers are not built.
+CONFIG_BOOTLOADER_FACTORY_RESET_GPIO=n
+CONFIG_BOOTLOADER_APP_TEST=n
+CONFIG_BOOTLOADER_FACTORY_RESET_REQUEST_FROM_APP=y
