@@ -83,8 +83,7 @@ esp_err_t rf_testing_configuration_command_enable(void)
     repl_config.max_cmdline_length = 256;
     esp_console_register_set_ble_tx_power_command();
     esp_console_register_get_ble_tx_power_command();
-    esp_console_dev_uart_config_t hw_config = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_console_new_repl_uart(&hw_config, &repl_config, &repl));
+    ESP_ERROR_CHECK(esp_console_new_repl_stdio(&repl_config, &repl));
     ESP_ERROR_CHECK(esp_console_start_repl(repl));
     return ESP_OK;
 }
