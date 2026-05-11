@@ -139,6 +139,20 @@ WebSocket 握手后回调
     httpd_register_uri_handler(server, &ws);
 
 
+WebSocket 消息分片
+^^^^^^^^^^^^^^^^^^
+
+服务器不支持 `RFC 6455 第 5.4 节 <https://tools.ietf.org/html/rfc6455#section-5.4>`_ 所定义的 WebSocket 消息分片。需要接收或发送分片的应用程序必须自行遵循以下规则。
+
+接收时，服务器会将每个帧单独传递给处理程序，不会合并同一消息的各个分片。如果一条 TEXT 消息分为三个片段，处理程序会收到三个独立的帧。可使用 :cpp:type:`httpd_ws_frame_t` 的 ``final`` 和 ``fragmented`` 字段识别分片，并在应用程序中合并有效载荷。
+
+服务器不会验证分片顺序。即使没有待继续的消息，服务器也会接受 CONTINUE 帧；在一条分片消息尚未结束时，也会接受新的 TEXT 或 BINARY 帧。根据 RFC 6455，这两种情况下都应使用状态码 1002 关闭连接。
+
+:ref:`CONFIG_HTTPD_WS_STRICTER_RFC6455` 仅验证完整且未分片的 TEXT 帧是否为有效的 UTF-8，不会验证以分片形式到达的 TEXT 消息。要对此类消息实施 `RFC 6455 第 8.1 节 <https://tools.ietf.org/html/rfc6455#section-8.1>`_ 的要求，请合并各分片，并对结果调用 :cpp:func:`httpd_ws_validate_utf8`。
+
+发送时，服务器不会自动对消息进行分片。要发送分片，请设置 ``fragmented`` 选项，并使用 ``final`` 选项标记最后一个分片。
+
+
 WebSocket 控制帧处理程序
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
