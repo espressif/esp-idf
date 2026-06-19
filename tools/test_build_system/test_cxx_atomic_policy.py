@@ -12,10 +12,11 @@ def test_cxx_atomic_policy_checking(idf_py: IdfPyFunc) -> None:
     """
     Build the atomic_lock_policy test app with -DTEST_INVALID_LOCK_POLICIES=1.
 
-    CONFIG_COMPILER_CXX_ATOMIC_LOCK_POLICY adds -D_GLIBCXX_HAVE_ATOMIC_LOCK_POLICY=1
-    to all C++ files, but TEST_INVALID_LOCK_POLICIES undefines it for one
-    translation unit. The linked executable therefore contains mixed
-    __gnu_cxx::_Lock_policy instantiations, and the cxx post-build hook
+    CONFIG_COMPILER_CXX_ATOMIC_LOCK_POLICY defines _GLIBCXX_HAVE_ATOMIC_LOCK_POLICY.
+    On GCC with picolibc it also passes -specs=atomic_lock_policy.specs, which
+    injects the same macro. TEST_INVALID_LOCK_POLICIES undefines it in one
+    translation unit before <memory>. The linked executable therefore contains
+    mixed __gnu_cxx::_Lock_policy instantiations, and the cxx post-build hook
     (check_cxx_atomic_policy.cmake) must fail the build.
     """
     ret = idf_py('-DIDF_TARGET=esp32c5', '-DTEST_INVALID_LOCK_POLICIES=1', 'build', check=False)
