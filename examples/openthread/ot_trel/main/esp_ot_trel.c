@@ -86,6 +86,7 @@ void app_main(void)
 #endif
 #if CONFIG_OPENTHREAD_NETWORK_AUTO_START
     ESP_ERROR_CHECK(example_connect());
+    ESP_ERROR_CHECK(esp_openthread_set_trel_netif(get_example_netif()));
     ot_network_auto_start();
 #endif
 }
