@@ -40,6 +40,7 @@ from idf_ci_utils import APP_EXTRA_S3_ARTIFACT_TYPE
 from idf_ci_utils import IDF_PATH
 from idf_ci_utils import idf_relpath
 from idf_pytest.constants import DEFAULT_LOGDIR
+from idf_pytest.constants import PERF_METRIC_PROPERTY_PREFIX
 from idf_pytest.plugin import IDF_LOCAL_PLUGIN_KEY
 from idf_pytest.plugin import IdfLocalPlugin
 from idf_pytest.plugin import requires_elf_or_map
@@ -497,28 +498,67 @@ def set_dut_log_url(record_xml_attribute: t.Callable[[str, object], None], _pexp
 ######################
 # Log Util Functions #
 ######################
-@pytest.fixture
-def log_performance(record_property: t.Callable[[str, object], None]) -> t.Callable[[str, str], None]:
+def _join_dut_values(values: list[str]) -> str:
     """
-    log performance item with pre-defined format to the console
+    Multi-dut identity for the metrics database: a single value if all DUTs share it,
+    otherwise one value per DUT in DUT order, e.g. ``esp32|esp32c3|esp32``.
+    Never deduplicated partially, so position N in each field refers to the same DUT.
+    """
+    return values[0] if len(set(values)) == 1 else '|'.join(values)
+
+
+@pytest.fixture
+def log_performance(record_property: t.Callable[[str, object], None], request: FixtureRequest) -> t.Callable[..., None]:
+    """
+    log performance item with pre-defined format to the console,
     and record it under the ``properties`` tag in the junit report if available.
+
+    Metrics are additionally recorded as a ``PERF_METRIC_PROPERTY_PREFIX`` property
+    and published to the esp-metrics database by the ``performance-metrics`` CI job,
+    see tools/ci/metrics/perf_metrics/README.md.
     """
 
-    def real_func(item: str, value: str) -> None:
+    def real_func(item: str, value: float, unit: str, publish: bool = True) -> None:
         """
         :param item: performance item name
         :param value: performance value
+        :param unit: unit of the value, e.g. 'ms', 'bytes', 'Mbps'
+        :param publish: set to False to keep this metric out of the metrics database
         """
-        logging.info('[Performance][%s]: %s', item, value)
-        record_property(item, value)
+        display_value = f'{value} {unit}'
+        logging.info('[Performance][%s]: %s', item, display_value)
+        record_property(item, display_value)
+
+        if not publish:
+            return
+
+        try:
+            apps = request.node.stash[IDF_CI_PYTEST_CASE_KEY].apps
+            record_property(
+                f'{PERF_METRIC_PROPERTY_PREFIX}{item}',
+                json.dumps(
+                    {
+                        'value': float(value),
+                        'unit': unit,
+                        'app': _join_dut_values([idf_relpath(app.path).replace('\\', '/') for app in apps]),
+                        'target': _join_dut_values([app.target for app in apps]),
+                        'config': _join_dut_values([app.config for app in apps]),
+                    }
+                ),
+            )
+        except Exception as e:  # metrics collection must never fail a test
+            logging.warning('Failed to record CI perf metric for [%s]: %s', item, e)
 
     return real_func
 
 
 @pytest.fixture
-def log_minimum_free_heap_size(dut: IdfDut, config: str, idf_path: str) -> t.Callable[..., None]:
+def log_minimum_free_heap_size(
+    dut: IdfDut, config: str, idf_path: str, log_performance: t.Callable[..., None]
+) -> t.Callable[..., None]:
     def real_func() -> None:
         res = dut.expect(r'Minimum free heap size: (\d+) bytes')
+        log_performance('min_free_heap_size', int(res.group(1)), 'bytes')
         logging.info(
             '\n------ heap size info ------\n'
             '[app_path] {}\n'

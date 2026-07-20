@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2022-2025 Espressif Systems (Shanghai) CO LTD
+# SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
 # SPDX-License-Identifier: Unlicense OR CC0-1.0
 """
 Test case for iperf example.
@@ -50,7 +50,7 @@ WIFI_IPERF_THRESHOLDS = {
 @idf_parametrize('target', ['esp32'], indirect=['target'])
 def test_wifi_throughput_basic(
     dut: Dut,
-    log_performance: Callable[[str, str], None],
+    log_performance: Callable[..., None],
 ) -> None:
     """
     steps: |
@@ -90,7 +90,8 @@ def test_wifi_throughput_basic(
         throughput_value = test_result[throughput_type].get_best_throughput()
         log_performance(
             f'{throughput_type}_throughput',
-            f'{throughput_value:.02f} Mbps',
+            round(throughput_value, 2),
+            'Mbps',
         )
 
     # do check after logging, otherwise test will exit immediately if check fail, some performance can't be logged.

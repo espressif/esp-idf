@@ -1,0 +1,33 @@
+{
+  "performance": {
+    "data": [
+      {
+        "app": "examples/system/startup_time",
+        "target": "esp32c3",
+        "config": "defaults",
+        "test_case": "esp32c3.defaults.test_startup_time_example",
+        "metric": "startup_time",
+        "value": 210,
+        "unit": "ms"
+      },
+      {
+        "app": "examples/get-started/hello_world",
+        "target": "esp32",
+        "config": "default",
+        "test_case": "esp32.default.test_hello_world",
+        "metric": "min_free_heap_size",
+        "value": 297620,
+        "unit": "bytes"
+      },
+      {
+        "app": "examples/wifi/iperf",
+        "target": "esp32c6",
+        "config": "default",
+        "test_case": "esp32c6.default.test_wifi_throughput_basic",
+        "metric": "tcp_tx_throughput",
+        "value": 41.52,
+        "unit": "Mbps"
+      }
+    ]
+  }
+}

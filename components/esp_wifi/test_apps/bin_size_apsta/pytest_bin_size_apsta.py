@@ -59,7 +59,7 @@ def _get_diff_th(
 def test_wifi_bin_size_apsta(
     dut: tuple[Dut, Dut],
     config: tuple[str, str],
-    log_performance: Callable[[str, object], None],
+    log_performance: Callable[..., None],
 ) -> None:
     # dut logs are not needed
     dut[0].serial.close()
@@ -75,7 +75,7 @@ def test_wifi_bin_size_apsta(
         # always log disable-xxx performance
         config_name = config_name.replace('enable', 'disable')
         diff = -diff
-    log_performance(f'wifi_{config_name}_save_bin_size', f'{diff} bytes')
+    log_performance(f'wifi_{config_name}_save_bin_size', diff, 'bytes')
 
     diff_threshold = _get_diff_th(config_name, target)
     assert diff >= diff_threshold

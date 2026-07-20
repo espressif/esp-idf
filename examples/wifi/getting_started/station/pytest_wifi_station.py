@@ -26,7 +26,7 @@ DIFF_THRESHOLD = {
 )
 def test_wifi_sdkconfig_disable_softap_save_binary_size(
     dut: tuple[Dut, Dut],
-    log_performance: Callable[[str, object], None],
+    log_performance: Callable[..., None],
 ) -> None:
     # dut logs are not needed
     dut[0].serial.close()
@@ -38,7 +38,7 @@ def test_wifi_sdkconfig_disable_softap_save_binary_size(
     assert app_with_softap.sdkconfig['ESP_WIFI_SOFTAP_SUPPORT'] is True
 
     diff = os.path.getsize(app_with_softap.bin_file) - os.path.getsize(app_without_softap.bin_file)
-    log_performance('wifi_disable_softap_save_bin_size', f'{diff} bytes')
+    log_performance('wifi_disable_softap_save_bin_size', diff, 'bytes')
 
     diff_threshold = DIFF_THRESHOLD.get(dut[0].target) or DIFF_THRESHOLD['default']
     assert diff > diff_threshold

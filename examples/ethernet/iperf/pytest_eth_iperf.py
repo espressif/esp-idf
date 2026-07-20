@@ -79,7 +79,7 @@ ETH_IPERF_THRESHOLDS_SPI_ETH = {
 
 def test_esp_eth_iperf(
     dut: Dut,
-    log_performance: Callable[[str, object], None],
+    log_performance: Callable[..., None],
     tcp_tx_bw_lim: int | None = NO_BANDWIDTH_LIMIT,
     tcp_rx_bw_lim: int | None = NO_BANDWIDTH_LIMIT,
     udp_tx_bw_lim: int | None = NO_BANDWIDTH_LIMIT,
@@ -118,7 +118,8 @@ def test_esp_eth_iperf(
         throughput_value = test_result[throughput_type].get_best_throughput()
         log_performance(
             f'{throughput_type}_throughput',
-            f'{throughput_value:.02f} Mbps',
+            round(throughput_value, 2),
+            'Mbps',
         )
 
     # do check after logging, otherwise test will exit immediately if check fail, some performance can't be logged.
@@ -147,7 +148,7 @@ def test_esp_eth_iperf(
 @idf_parametrize('target', ['esp32'], indirect=['target'])
 def test_esp_eth_iperf_ip101(
     dut: Dut,
-    log_performance: Callable[[str, object], None],
+    log_performance: Callable[..., None],
 ) -> None:
     test_esp_eth_iperf(dut, log_performance, udp_tx_bw_lim=90)
 
@@ -163,7 +164,7 @@ def test_esp_eth_iperf_ip101(
 )
 def test_esp_eth_iperf_ip101_esp32p4(
     dut: Dut,
-    log_performance: Callable[[str, object], None],
+    log_performance: Callable[..., None],
 ) -> None:
     test_esp_eth_iperf(dut, log_performance, udp_tx_bw_lim=96)
 
@@ -179,7 +180,7 @@ def test_esp_eth_iperf_ip101_esp32p4(
 @idf_parametrize('target', ['esp32'], indirect=['target'])
 def test_esp_eth_iperf_lan8720(
     dut: Dut,
-    log_performance: Callable[[str, object], None],
+    log_performance: Callable[..., None],
 ) -> None:
     test_esp_eth_iperf(dut, log_performance, udp_tx_bw_lim=90)
 
@@ -195,7 +196,7 @@ def test_esp_eth_iperf_lan8720(
 @idf_parametrize('target', ['esp32'], indirect=['target'])
 def test_esp_eth_iperf_rtl8201(
     dut: Dut,
-    log_performance: Callable[[str, object], None],
+    log_performance: Callable[..., None],
 ) -> None:
     test_esp_eth_iperf(dut, log_performance, udp_tx_bw_lim=90)
 
@@ -211,7 +212,7 @@ def test_esp_eth_iperf_rtl8201(
 @idf_parametrize('target', ['esp32'], indirect=['target'])
 def test_esp_eth_iperf_dp83848(
     dut: Dut,
-    log_performance: Callable[[str, object], None],
+    log_performance: Callable[..., None],
 ) -> None:
     test_esp_eth_iperf(dut, log_performance, udp_tx_bw_lim=90)
 
@@ -227,7 +228,7 @@ def test_esp_eth_iperf_dp83848(
 @idf_parametrize('target', ['esp32'], indirect=['target'])
 def test_esp_eth_iperf_ksz8041(
     dut: Dut,
-    log_performance: Callable[[str, object], None],
+    log_performance: Callable[..., None],
 ) -> None:
     test_esp_eth_iperf(dut, log_performance, udp_tx_bw_lim=90)
 
@@ -243,7 +244,7 @@ def test_esp_eth_iperf_ksz8041(
 @idf_parametrize('target', ['esp32'], indirect=['target'])
 def test_esp_eth_iperf_dm9051(
     dut: Dut,
-    log_performance: Callable[[str, object], None],
+    log_performance: Callable[..., None],
 ) -> None:
     test_esp_eth_iperf(dut, log_performance, spi_eth=True, udp_rx_bw_lim=10)
 
@@ -259,7 +260,7 @@ def test_esp_eth_iperf_dm9051(
 @idf_parametrize('target', ['esp32'], indirect=['target'])
 def test_esp_eth_iperf_w5500(
     dut: Dut,
-    log_performance: Callable[[str, object], None],
+    log_performance: Callable[..., None],
 ) -> None:
     test_esp_eth_iperf(dut, log_performance, spi_eth=True, udp_rx_bw_lim=10)
 
@@ -275,7 +276,7 @@ def test_esp_eth_iperf_w5500(
 @idf_parametrize('target', ['esp32'], indirect=['target'])
 def test_esp_eth_iperf_ksz8851snl(
     dut: Dut,
-    log_performance: Callable[[str, object], None],
+    log_performance: Callable[..., None],
 ) -> None:
     test_esp_eth_iperf(dut, log_performance, spi_eth=True, udp_rx_bw_lim=10)
 
@@ -291,7 +292,7 @@ def test_esp_eth_iperf_ksz8851snl(
 @idf_parametrize('target', ['esp32s31'], indirect=['target'])
 def test_esp_eth_iperf_yt8531(
     dut: Dut,
-    log_performance: Callable[[str, object], None],
+    log_performance: Callable[..., None],
 ) -> None:
     test_esp_eth_iperf(dut, log_performance, udp_rx_bw_lim=150)
 
@@ -307,6 +308,6 @@ def test_esp_eth_iperf_yt8531(
 @idf_parametrize('target', ['esp32s31'], indirect=['target'])
 def test_esp_eth_iperf_yt8531_psram(
     dut: Dut,
-    log_performance: Callable[[str, object], None],
+    log_performance: Callable[..., None],
 ) -> None:
     test_esp_eth_iperf(dut, log_performance, udp_rx_bw_lim=95)
