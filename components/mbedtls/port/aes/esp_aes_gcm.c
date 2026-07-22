@@ -599,9 +599,9 @@ int esp_aes_gcm_update( esp_gcm_context *ctx,
         esp_gcm_ghash_buffered(ctx, input, input_length);
     }
 
-    /* Output = GCTR(J0, Input): Encrypt/Decrypt the input. The CTR keystream
-     * offset and remainder live in the context so that an update ending
-     * mid-block is continued correctly by the next update. */
+    /* Output = GCTR(J0, Input): Encrypt/Decrypt the input. The keystream offset
+     * and residual block live in the context so a following update() resumes
+     * mid-block instead of restarting the counter. */
     int ret = esp_aes_crypt_ctr(&ctx->aes_ctx, input_length, &ctx->nc_off, nonce_counter, ctx->stream_block, input, output);
     if (ret != 0) {
         return ret;
@@ -613,7 +613,9 @@ int esp_aes_gcm_update( esp_gcm_context *ctx,
     /* Keep updating the length counter for final tag calculation */
     ctx->data_len += input_length;
 
-    /* Perform intermediate GHASH on "encrypted" data during encryption*/
+    /* Perform intermediate GHASH on "encrypted" data during encryption. Buffered
+     * so a sub-block remainder is carried into the next update() instead of being
+     * hashed as a short block. */
     if (ctx->mode == ESP_AES_ENCRYPT) {
         esp_gcm_ghash_buffered(ctx, output, input_length);
     }
