@@ -6,7 +6,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * SPDX-FileContributor: 2016-2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileContributor: 2016-2026 Espressif Systems (Shanghai) CO LTD
  */
 /*
  *  The AES block cipher was designed by Vincent Rijmen and Joan Daemen.
@@ -335,6 +335,46 @@ static void esp_gcm_ghash(esp_gcm_context *ctx, const unsigned char *x, size_t x
     }
 }
 
+/* Feed data into the running GHASH one full 16-byte block at a time, carrying
+ * any sub-block remainder across calls in ctx->ghash_buf.
+ */
+static void esp_gcm_ghash_buffered(esp_gcm_context *ctx, const unsigned char *data, size_t len)
+{
+    size_t buffered = ctx->ghash_buf_len;
+
+    if (len == 0) {
+        return;
+    }
+
+    if (buffered) {
+        size_t fill = AES_BLOCK_BYTES - buffered;
+        if (fill > len) {
+            fill = len;
+        }
+        memcpy(ctx->ghash_buf + buffered, data, fill);
+        buffered += fill;
+        data += fill;
+        len -= fill;
+        if (buffered == AES_BLOCK_BYTES) {
+            esp_gcm_ghash(ctx, ctx->ghash_buf, AES_BLOCK_BYTES, ctx->ghash);
+            buffered = 0;
+        }
+        ctx->ghash_buf_len = buffered;
+    }
+
+    size_t full = len - (len % AES_BLOCK_BYTES);
+    if (full) {
+        esp_gcm_ghash(ctx, data, full, ctx->ghash);
+        data += full;
+        len -= full;
+    }
+
+    if (len) {
+        memcpy(ctx->ghash_buf, data, len);
+        ctx->ghash_buf_len = len;
+    }
+}
+
 
 /* Function to init AES GCM context to zero */
 void esp_aes_gcm_init( esp_gcm_context *ctx)
@@ -403,6 +443,12 @@ int esp_aes_gcm_starts( esp_gcm_context *ctx,
     ctx->data_len = 0;
     ctx->aad = NULL;
     ctx->aad_len = 0;
+
+    /* Reset the streaming state carried across esp_aes_gcm_update() calls */
+    ctx->nc_off = 0;
+    ctx->ghash_buf_len = 0;
+    memset(ctx->stream_block, 0, sizeof(ctx->stream_block));
+    memset(ctx->ghash_buf, 0, sizeof(ctx->ghash_buf));
 
     ctx->iv = iv;
     ctx->iv_len = iv_len;
@@ -473,11 +519,13 @@ int esp_aes_gcm_update_ad( esp_gcm_context *ctx,
         return -1;
     }
 
-    /* Initialise associated data */
-    ctx->aad = aad;
-    ctx->aad_len = aad_len;
+    if ( ( ctx->aad_len + aad_len ) >> 29 != 0 ) {
+        return ( MBEDTLS_ERR_GCM_BAD_INPUT );
+    }
 
-    esp_gcm_ghash(ctx, ctx->aad, ctx->aad_len, ctx->ghash);
+    /* Accumulate the data across (possibly multiple) calls. */
+    ctx->aad_len += aad_len;
+    esp_gcm_ghash_buffered(ctx, aad, aad_len);
 
     return ( 0 );
 }
@@ -499,9 +547,7 @@ int esp_aes_gcm_update( esp_gcm_context *ctx,
     }
 #endif
 
-    size_t nc_off = 0;
     uint8_t nonce_counter[AES_BLOCK_BYTES] = {0};
-    uint8_t stream[AES_BLOCK_BYTES] = {0};
 
     if (!output_length) {
         ESP_LOGE(TAG, "No output length supplied");
@@ -529,6 +575,12 @@ int esp_aes_gcm_update( esp_gcm_context *ctx,
          * operation will auto update it
          */
         increment32_j0(ctx, nonce_counter);
+        /* Zero-pad and flush any buffered partial AAD block so the ciphertext
+         * GHASH starts on a fresh block */
+        if (ctx->ghash_buf_len) {
+            esp_gcm_ghash(ctx, ctx->ghash_buf, ctx->ghash_buf_len, ctx->ghash);
+            ctx->ghash_buf_len = 0;
+        }
         ctx->gcm_state = ESP_AES_GCM_STATE_UPDATE;
     } else if (ctx->gcm_state == ESP_AES_GCM_STATE_UPDATE) {
         memcpy(nonce_counter, ctx->J0, AES_BLOCK_BYTES);
@@ -536,11 +588,13 @@ int esp_aes_gcm_update( esp_gcm_context *ctx,
 
     /* Perform intermediate GHASH on "encrypted" data during decryption */
     if (ctx->mode == ESP_AES_DECRYPT) {
-        esp_gcm_ghash(ctx, input, input_length, ctx->ghash);
+        esp_gcm_ghash_buffered(ctx, input, input_length);
     }
 
-    /* Output = GCTR(J0, Input): Encrypt/Decrypt the input */
-    int ret = esp_aes_crypt_ctr(&ctx->aes_ctx, input_length, &nc_off, nonce_counter, stream, input, output);
+    /* Output = GCTR(J0, Input): Encrypt/Decrypt the input. The CTR keystream
+     * offset and remainder live in the context so that an update ending
+     * mid-block is continued correctly by the next update. */
+    int ret = esp_aes_crypt_ctr(&ctx->aes_ctx, input_length, &ctx->nc_off, nonce_counter, ctx->stream_block, input, output);
     if (ret != 0) {
         return ret;
     }
@@ -553,7 +607,7 @@ int esp_aes_gcm_update( esp_gcm_context *ctx,
 
     /* Perform intermediate GHASH on "encrypted" data during encryption*/
     if (ctx->mode == ESP_AES_ENCRYPT) {
-        esp_gcm_ghash(ctx, output, input_length, ctx->ghash);
+        esp_gcm_ghash_buffered(ctx, output, input_length);
     }
 
     return 0;
@@ -576,6 +630,13 @@ int esp_aes_gcm_finish( esp_gcm_context *ctx,
 
     if ( tag_len > 16 || tag_len < 4 ) {
         return ( MBEDTLS_ERR_GCM_BAD_INPUT );
+    }
+
+    /* Flush the final buffered partial block (zero-padded) into GHASH before
+     * the length block, completing the ciphertext portion of the hash. */
+    if (ctx->ghash_buf_len) {
+        esp_gcm_ghash(ctx, ctx->ghash_buf, ctx->ghash_buf_len, ctx->ghash);
+        ctx->ghash_buf_len = 0;
     }
 
     /* Calculate final GHASH on aad_len, data length */
