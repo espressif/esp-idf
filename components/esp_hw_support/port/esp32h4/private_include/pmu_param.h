@@ -112,7 +112,7 @@ typedef struct {
 
 const pmu_lp_system_analog_param_t* pmu_lp_system_analog_param_default(pmu_lp_mode_t mode);
 
-#if CONFIG_PM_MODEM_STATE_ENABLED
+#if CONFIG_BT_CTRL_CPU_OFFLOADED_ENABLED
 #define ANALOG_WAIT_CTRL_NUM        3 // S2M, M2S, M2A
 /**
  * @brief Update content of selected analog wait ctrl REGDMA links.
@@ -132,18 +132,18 @@ void pmu_sleep_power_analog_wait_config(void *data, const uint16_t analog_wait[A
 void pmu_sleep_power_clock_config(void *data, const uint32_t config);
 #endif // SOC_PM_MODEM_LOCK_CLK_WORKAROUND
 
-#endif // CONFIG_PM_MODEM_STATE_ENABLED
+#endif // CONFIG_BT_CTRL_CPU_OFFLOADED_ENABLED
 
 /* Enabled when this chip needs any pmu_sleep_data_t priv slot; conditions differ per chip. */
-#define PMU_SLEEP_PRIV_ENABLED (CONFIG_PM_MODEM_STATE_ENABLED || SOC_PM_SUPPORT_PMU_RETENTION_CLK_ICG || SOC_PM_MODEM_LOCK_CLK_WORKAROUND)
+#define PMU_SLEEP_PRIV_ENABLED (CONFIG_BT_CTRL_CPU_OFFLOADED_ENABLED || SOC_PM_SUPPORT_PMU_RETENTION_CLK_ICG || SOC_PM_MODEM_LOCK_CLK_WORKAROUND)
 #if PMU_SLEEP_PRIV_ENABLED
 enum {
-#if CONFIG_PM_MODEM_STATE_ENABLED
+#if CONFIG_BT_CTRL_CPU_OFFLOADED_ENABLED
     PMU_SLEEP_PRIV_SKIP_MODEM_TO_ACTIVE_ANALOG_WAIT,
 #if SOC_PM_MODEM_LOCK_CLK_WORKAROUND
     PMU_SLEEP_PRIV_MODEM_LOCK_CLK_POWER,
 #endif // SOC_PM_MODEM_LOCK_CLK_WORKAROUND
-#endif // CONFIG_PM_MODEM_STATE_ENABLED
+#endif // CONFIG_BT_CTRL_CPU_OFFLOADED_ENABLED
 #if SOC_PM_SUPPORT_PMU_RETENTION_CLK_ICG
     PMU_SLEEP_PRIV_HW_RETENTION_ICG_CLK,
 #endif

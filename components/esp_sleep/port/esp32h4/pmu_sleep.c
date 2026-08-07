@@ -256,7 +256,7 @@ static void pmu_sleep_param_init(pmu_context_t *ctx, const pmu_sleep_param_confi
     pmu_ll_set_xtal_stable_wait_cycle(ctx->hal->dev, param->hp_lp.xtal_stable_wait_slow_clk_cycle);
     pmu_ll_set_pll_stable_wait_cycle(ctx->hal->dev, param->hp_sys.pll_stable_wait_cycle);
 
-#if CONFIG_PM_MODEM_STATE_ENABLED
+#if CONFIG_BT_CTRL_CPU_OFFLOADED_ENABLED
     uint16_t ana_wait[ANALOG_WAIT_CTRL_NUM] = {
         0x20,  // about 1.6us
         param->hp_sys.analog_wait_target_cycle,
@@ -276,7 +276,7 @@ static void pmu_sleep_param_init(pmu_context_t *ctx, const pmu_sleep_param_confi
     pmu_sleep_power_clock_config(ctx->priv, imm.val);
 #endif // SOC_PM_MODEM_LOCK_CLK_WORKAROUND
 
-#endif // CONFIG_PM_MODEM_STATE_ENABLED
+#endif // CONFIG_BT_CTRL_CPU_OFFLOADED_ENABLED
 }
 
 bool pmu_sleep_pll_already_enabled(void)
