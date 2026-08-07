@@ -45,7 +45,7 @@ static __attribute__((unused)) esp_err_t sleep_sys_periph_tee_apm_retention_init
 #endif
     return ESP_OK;
 }
-#elif CONFIG_IDF_TARGET_ESP32S31
+#elif CONFIG_IDF_TARGET_ESP32S31 || CONFIG_IDF_TARGET_ESP32H4
 /* Workaround (IDF-14620): full TEE/APM retention is not supported yet on ESP32S31, only disable all
  * APM control filters at the retention backup/restore stages here. */
 static __attribute__((unused)) esp_err_t sleep_sys_periph_tee_apm_retention_init(void *arg)
@@ -156,7 +156,7 @@ static __attribute__((unused)) esp_err_t sleep_sys_periph_retention_init(void *a
     err = sleep_sys_periph_cache_retention_init();
     if(err) goto error;
 #endif
-#if SOC_APM_SUPPORTED || CONFIG_IDF_TARGET_ESP32S31
+#if SOC_APM_SUPPORTED || CONFIG_IDF_TARGET_ESP32S31 || CONFIG_IDF_TARGET_ESP32H4
     err = sleep_sys_periph_tee_apm_retention_init(arg);
     if(err) goto error;
 #endif
