@@ -126,6 +126,10 @@ if SLAVE_IDF_TARGET_ESP32C3
         bool
         default y
 
+    config SLAVE_SOC_WIFI_NAN_SUPPORT # ignore: multiple-definition
+        bool
+        default y
+
     config SLAVE_FREERTOS_UNICORE # ignore: multiple-definition
         bool
         default y
@@ -179,6 +183,10 @@ if SLAVE_IDF_TARGET_ESP32S3
         default y
 
     config SLAVE_SOC_WIFI_PHY_NEEDS_USB_WORKAROUND # ignore: multiple-definition
+        bool
+        default y
+
+    config SLAVE_SOC_WIFI_NAN_SUPPORT # ignore: multiple-definition
         bool
         default y
 
