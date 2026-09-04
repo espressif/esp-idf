@@ -875,7 +875,7 @@ int wpa_drv_send_action(struct wpa_supplicant *wpa_s,
     if (ret != 0) {
         wpa_printf(MSG_ERROR, "action frame sending failed");
     } else {
-        wpa_printf(MSG_INFO, "action frame sent");
+        wpa_printf(MSG_DEBUG, "action frame sent");
     }
 
     os_free(req);
