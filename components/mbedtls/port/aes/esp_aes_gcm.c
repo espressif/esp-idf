@@ -555,11 +555,14 @@ int esp_aes_gcm_update( esp_gcm_context *ctx,
     }
     *output_length = input_length;
 
-    if (!input) {
+    /* A zero-length payload is legal in PSA and in mbedtls, and (NULL, 0) is how a
+     * caller expresses it. GCM with an empty payload is the GMAC case: authenticate
+     * the additional data only. Reject a NULL buffer only when it is dereferenced. */
+    if (input_length > 0 && !input) {
         ESP_LOGE(TAG, "No input supplied");
         return MBEDTLS_ERR_GCM_BAD_INPUT;
     }
-    if (!output) {
+    if (input_length > 0 && !output) {
         ESP_LOGE(TAG, "No output supplied");
         return MBEDTLS_ERR_GCM_BAD_INPUT;
     }
@@ -572,7 +575,9 @@ int esp_aes_gcm_update( esp_gcm_context *ctx,
         return MBEDTLS_ERR_GCM_BAD_INPUT;
     }
 
-    if ( output > input && (size_t) ( output - input ) < input_length ) {
+    /* The length test comes first: an empty payload has no overlap to test, and the
+     * pointer arithmetic below is not defined for the NULL input it now admits. */
+    if ( input_length > 0 && output > input && (size_t) ( output - input ) < input_length ) {
         return ( MBEDTLS_ERR_GCM_BAD_INPUT );
     }
     /* If this is the first time esp_gcm_update is getting called
@@ -599,25 +604,30 @@ int esp_aes_gcm_update( esp_gcm_context *ctx,
         esp_gcm_ghash_buffered(ctx, input, input_length);
     }
 
-    /* Output = GCTR(J0, Input): Encrypt/Decrypt the input. The keystream offset
-     * and residual block live in the context so a following update() resumes
-     * mid-block instead of restarting the counter. */
-    int ret = esp_aes_crypt_ctr(&ctx->aes_ctx, input_length, &ctx->nc_off, nonce_counter, ctx->stream_block, input, output);
-    if (ret != 0) {
-        return ret;
-    }
+    /* Output = GCTR(J0, Input): Encrypt/Decrypt the input. An empty payload skips
+     * the call, because esp_aes_crypt_ctr() rejects a NULL input or output whatever
+     * the length is. The context needs no update either: the incremented J0 of the
+     * branch above is already in place and the data length does not change. The
+     * keystream offset and residual block live in the context so a following
+     * update() resumes mid-block instead of restarting the counter. */
+    if (input_length > 0) {
+        int ret = esp_aes_crypt_ctr(&ctx->aes_ctx, input_length, &ctx->nc_off, nonce_counter, ctx->stream_block, input, output);
+        if (ret != 0) {
+            return ret;
+        }
 
-    /* ICB gets auto incremented after GCTR operation here so update the context */
-    memcpy(ctx->J0, nonce_counter, AES_BLOCK_BYTES);
+        /* ICB gets auto incremented after GCTR operation here so update the context */
+        memcpy(ctx->J0, nonce_counter, AES_BLOCK_BYTES);
 
-    /* Keep updating the length counter for final tag calculation */
-    ctx->data_len += input_length;
+        /* Keep updating the length counter for final tag calculation */
+        ctx->data_len += input_length;
 
-    /* Perform intermediate GHASH on "encrypted" data during encryption. Buffered
-     * so a sub-block remainder is carried into the next update() instead of being
-     * hashed as a short block. */
-    if (ctx->mode == ESP_AES_ENCRYPT) {
-        esp_gcm_ghash_buffered(ctx, output, input_length);
+        /* Perform intermediate GHASH on "encrypted" data during encryption. Buffered
+         * so a sub-block remainder is carried into the next update() instead of being
+         * hashed as a short block. */
+        if (ctx->mode == ESP_AES_ENCRYPT) {
+            esp_gcm_ghash_buffered(ctx, output, input_length);
+        }
     }
 
     return 0;
