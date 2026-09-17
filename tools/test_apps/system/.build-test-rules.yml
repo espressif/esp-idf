@@ -35,14 +35,24 @@ tools/test_apps/system/esp_intr_dump:
 
 tools/test_apps/system/flash_auto_suspend_iram_reduction:
   disable:
-    - if: IDF_TARGET == "esp32" or IDF_TARGET == "esp32s2"
+    - if: SOC_SPI_MEM_SUPPORT_AUTO_SUSPEND != 1
       reason: Targets do not support auto-suspend
     - if: CONFIG_NAME == "esp32s3_low_iram" and IDF_TARGET != "esp32s3"
       reason: Only ESP32-S3 has the ICACHE_1 IRAM region below SOC_DIRAM_IRAM_LOW
   disable_test:
-    - if: IDF_TARGET != "esp32c3" and CONFIG_NAME != "esp32s3_low_iram"
+    - if: IDF_TARGET == "esp32h2"
       temporary: true
-      reason: lack of runners
+      reason: flash clock lose in startup  # TODO: IDF-15212
+    - if: IDF_TARGET == "esp32h21"
+      temporary: true
+      reason: lack of runners  # TODO: IDF-16185
+    - if: IDF_TARGET == "esp32h4"
+      temporary: true
+      reason: lack of runners  # TODO: IDFCI-11111
+  depends_components:
+    - esp_hw_support
+    - esp_system
+    - spi_flash
 
 tools/test_apps/system/g0_components:
   enable:
