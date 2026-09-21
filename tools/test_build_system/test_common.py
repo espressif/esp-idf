@@ -354,6 +354,12 @@ def test_create_component_project(idf_copy: Path) -> None:
         '#include <stdio.h>',
         '\n'.join(['#include <stdio.h>', '#include "temp_test_component.h"']),
     )
+    # Build system v2 does not add all components to main, so declare the dependency.
+    replace_in_file(
+        idf_copy / 'projects' / 'temp_test_project' / 'main' / 'CMakeLists.txt',
+        'INCLUDE_DIRS "."',
+        'INCLUDE_DIRS "." PRIV_REQUIRES temp_test_component',
+    )
     run_idf_py('build', workdir=(idf_copy / 'projects' / 'temp_test_project'))
 
 
@@ -369,6 +375,7 @@ def test_create_project_cpp(idf_copy: Path) -> None:
     assert 'cpp_test_project.cpp' in cmake
     # Avoid `assert 'cpp_test_project.c' not in cmake`: that string is a substring of `cpp_test_project.cpp`.
     assert 'SRCS "cpp_test_project.c"' not in cmake
+    assert 'tools/cmakev2/idf.cmake' in (proj_dir / 'CMakeLists.txt').read_text(encoding='utf-8')
     run_idf_py('build', workdir=str(proj_dir))
 
 
