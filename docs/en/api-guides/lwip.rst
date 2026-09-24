@@ -534,6 +534,28 @@ The original lwIP supports implementing custom compile-time modifications via ``
    target_compile_options(${lwip} PRIVATE "-I${PROJECT_DIR}/main")
    target_compile_definitions(${lwip} PRIVATE "-DESP_IDF_LWIP_HOOK_FILENAME=\"my_hook.h\"")
 
+IPv4/IPv6 Output Hooks
+~~~~~~~~~~~~~~~~~~~~~~
+
+ESP-IDF's lwIP port adds ``LWIP_HOOK_IP4_OUTPUT`` and ``LWIP_HOOK_IP6_OUTPUT``, which are not present in upstream lwIP. The IPv4 hook is invoked from ``ip4_output_if_src()``, and the IPv6 hook from ``ip6_output_if_src()``, after the IP header is in place and before the packet is looped back, fragmented, or passed to the netif driver. Typical uses include outbound firewalling and connection tracking.
+
+Define the hooks in the application hook header specified by ``ESP_IDF_LWIP_HOOK_FILENAME``, for example:
+
+.. code-block:: c
+
+   err_t my_ip4_output_hook(struct pbuf *p, const ip4_addr_t *src, const ip4_addr_t *dest,
+                            u8_t ttl, u8_t tos, u8_t proto, struct netif *netif,
+                            void *ip_options, u16_t optlen);
+   #define LWIP_HOOK_IP4_OUTPUT my_ip4_output_hook
+
+   err_t my_ip6_output_hook(struct pbuf *p, const ip6_addr_t *src, const ip6_addr_t *dest,
+                            u8_t hl, u8_t tc, u8_t nexth, struct netif *netif);
+   #define LWIP_HOOK_IP6_OUTPUT my_ip6_output_hook
+
+Return ``ERR_OK`` to allow the packet, or any other ``err_t`` to drop it. **Do not free the pbuf in the hook** — many lwIP callers always call ``pbuf_free()`` after ``ip*_output_if*()`` regardless of the returned error, so freeing inside the hook can cause a double-free.
+
+See the :example:`protocols/sockets/lwip_filtered_host` example for a complete TCP client that logs (and optionally drops) outbound packets via these hooks.
+
 Customized lwIP Options From ESP-IDF Build System
 ++++++++++++++++++++++++++++++++++++++++++++++++++
 

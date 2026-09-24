@@ -534,6 +534,28 @@ ESP-IDF 提供了其他可覆盖的 lwIP 钩子，例如：
    target_compile_options(${lwip} PRIVATE "-I${PROJECT_DIR}/main")
    target_compile_definitions(${lwip} PRIVATE "-DESP_IDF_LWIP_HOOK_FILENAME=\"my_hook.h\"")
 
+IPv4/IPv6 输出钩子
+~~~~~~~~~~~~~~~~~~
+
+ESP-IDF 的 lwIP 移植版本新增了 ``LWIP_HOOK_IP4_OUTPUT`` 和 ``LWIP_HOOK_IP6_OUTPUT``，这两个钩子在上游 lwIP 中不存在。IPv4 钩子在 ``ip4_output_if_src()`` 中调用，IPv6 钩子在 ``ip6_output_if_src()`` 中调用。调用时，IP 头已就绪，且数据包尚未进行回环处理、分片或传给 netif 驱动。典型用途包括出站防火墙与连接跟踪。
+
+在由 ``ESP_IDF_LWIP_HOOK_FILENAME`` 指定的应用钩子头文件中定义这些钩子，例如：
+
+.. code-block:: c
+
+   err_t my_ip4_output_hook(struct pbuf *p, const ip4_addr_t *src, const ip4_addr_t *dest,
+                            u8_t ttl, u8_t tos, u8_t proto, struct netif *netif,
+                            void *ip_options, u16_t optlen);
+   #define LWIP_HOOK_IP4_OUTPUT my_ip4_output_hook
+
+   err_t my_ip6_output_hook(struct pbuf *p, const ip6_addr_t *src, const ip6_addr_t *dest,
+                            u8_t hl, u8_t tc, u8_t nexth, struct netif *netif);
+   #define LWIP_HOOK_IP6_OUTPUT my_ip6_output_hook
+
+返回 ``ERR_OK`` 表示允许数据包通过，返回任何其他 ``err_t`` 值则会丢弃数据包。**不要在钩子中释放 pbuf** —— 许多 lwIP 调用方在调用 ``ip*_output_if*()`` 后，无论返回的错误码是什么，都会调用 ``pbuf_free()``。所以在钩子内释放 pbuf 可能导致重复释放。
+
+完整示例见 :example:`protocols/sockets/lwip_filtered_host`，该 TCP 客户端通过上述钩子记录（并可选择丢弃）出站数据包。
+
 使用 ESP-IDF 构建系统自定义 lwIP 选项
 ++++++++++++++++++++++++++++++++++++++++++++++++++
 
