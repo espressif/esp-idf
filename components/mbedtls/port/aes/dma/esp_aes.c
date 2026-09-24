@@ -539,6 +539,9 @@ int esp_aes_crypt_ctr(esp_aes_context *ctx,
         ctx->key_in_hardware = aes_hal_setkey(ctx->key, ctx->key_bytes, ESP_AES_DECRYPT);
 
         aes_hal_mode_init(ESP_AES_BLOCK_MODE_CTR);
+        /* GCM counts in the low 32 bits only (INC32); plain CTR increments the
+         * whole block (INC128). The caller selects via ctx->ctr_inc32. */
+        aes_hal_set_inc(ctx->ctr_inc32 ? ESP_AES_INC_32 : ESP_AES_INC_128);
         aes_hal_set_iv(nonce_counter);
 
         int r = esp_aes_process_dma(ctx, input, output, length, stream_block);
