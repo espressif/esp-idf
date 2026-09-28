@@ -723,6 +723,24 @@ static bool rx_record_buffer_done(mbedtls_ssl_context *ssl)
         return false;
     }
 
+    /* A handshake message is being reassembled in this buffer: its earlier
+     * fragments live here and mbedtls appends the next one after them.
+     * in_msglen is 0 between fragments, so without this check the buffer
+     * would be released along with those fragments.
+     *
+     * Keeping the buffer does not grow it. Before the handshake is over,
+     * rx_reassembly_content_len() sizes it for the whole message when the
+     * record starts with that message, or for the maximum when the record is
+     * encrypted. Otherwise, and always after the handshake, it holds one
+     * record plus the per-record overhead room. A later fragment that does
+     * not fit is refused by rx_read_rejected() and the read fails with
+     * MBEDTLS_ERR_SSL_BAD_INPUT_DATA, so a post-handshake message such as a
+     * NewSessionTicket split across records is reassembled only if each
+     * later fragment fits in that room. */
+    if (ssl->MBEDTLS_PRIVATE(in_hsfraglen) != 0) {
+        return false;
+    }
+
     /**
      * The previous processing is just skipped, so "ssl->MBEDTLS_PRIVATE(in_msglen) = 0"
      */
