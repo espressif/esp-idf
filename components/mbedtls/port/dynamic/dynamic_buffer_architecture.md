@@ -42,7 +42,7 @@ Instead of static allocation, our system:
 #### Reception (RX) Buffer Handling
 
 ```
-[No buffer] → [Header buffer] → [Right-sized RX buffer] → [Small cache buffer]
+[No buffer] → [Idle buffer: counter + header] → [Right-sized RX buffer] → [Idle buffer]
 ```
 
 ### Implementation Strategy
@@ -85,7 +85,8 @@ The state tracking is critical for maintaining TLS protocol security while optim
 When replacing large buffers with small cache buffers, we preserve:
 
 - **SSL counter values**: Used for replay protection
-- **Initialization vectors**: Required for encryption/decryption
+- **Initialization vectors** (TX only): Required for encryption. The RX side keeps
+  only the counter, because the bytes at `in_iv` belong to the record just consumed.
 
 These small amounts of cryptographic state must be maintained between operations to keep the TLS connection secure.
 
@@ -135,12 +136,16 @@ During TLS handshaking, memory needs change dramatically between steps. Our syst
 
 The dynamic buffer allocation for SSL read operations follows this design:
 
-1. First, read just the TLS record header:
+1. First, read just the TLS record header into the idle RX buffer. The idle
+   buffer (`RX_IDLE_BUFFER_SIZE`, 17 bytes) holds the 8-byte record counter at
+   `in_ctr`, the record header at `in_hdr`, and the 4-byte handshake header.
+   If there is no RX buffer yet, the idle buffer is allocated first. Because
+   the header lands inside `in_buf`, bytes read before a `WANT_READ` return are
+   kept, and `in_hdr - in_buf` in `mbedtls_ssl_fetch_input()` is valid:
 
 ```c
 // Read just the header to determine full message size
-ssl->in_hdr = msg_head;
-ssl->in_len = msg_head + 3;
+// (in_hdr = in_buf + 8 in the idle buffer)
 mbedtls_ssl_fetch_input(ssl, mbedtls_ssl_in_hdr_len(ssl));
 
 // Parse header to get message length
@@ -148,35 +153,63 @@ esp_mbedtls_parse_record_header(ssl);
 in_msglen = ssl->in_msglen;
 ```
 
-2. Once we know the exact message size, allocate a buffer that's precisely sized:
+2. Once we know the exact message size, allocate a buffer that's precisely sized.
+   It is allocated before the idle buffer is freed, and one copy moves the
+   counter and the header bytes, because both buffers use the same layout:
 
 ```c
 // Allocate buffer of right size
 buffer_len = in_msglen + overhead; // Add necessary TLS overhead
 esp_buf = mbedtls_calloc(1, SSL_BUF_HEAD_OFFSET_SIZE + buffer_len);
 
-// Initialize and set up buffer
+// Move the counter and the header, then switch buffers
 esp_mbedtls_init_ssl_buf(esp_buf, buffer_len);
+memcpy(esp_buf->buf, idle, COUNTER_SIZE + in_left);
+esp_mbedtls_free_buf(idle);
 init_rx_buffer(ssl, esp_buf->buf);
 ```
 
 3. After processing, preserve critical state and free the large buffer:
 
 ```c
-// Save critical state (counters and IVs)
-memcpy(buf, ssl->in_ctr, 8);
-memcpy(buf + 8, ssl->in_iv, 8);
+// Allocate the idle buffer first, so a failure keeps the record buffer
+esp_buf = mbedtls_calloc(1, SSL_BUF_HEAD_OFFSET_SIZE + RX_IDLE_BUFFER_SIZE);
+esp_mbedtls_init_ssl_buf(esp_buf, RX_IDLE_BUFFER_SIZE);
+
+// Keep the record counter. The bytes at in_iv belong to the consumed record.
+memcpy(esp_buf->buf, ssl->in_ctr, COUNTER_SIZE);
 
 // Free large buffer
 esp_mbedtls_free_buf(ssl->in_buf);
-
-// Allocate small cache buffer
-esp_buf = mbedtls_calloc(1, SSL_BUF_HEAD_OFFSET_SIZE + 16);
-esp_mbedtls_init_ssl_buf(esp_buf, 16);
-
-// Restore critical state in small buffer
-memcpy(esp_buf->buf, buf, 16);
 ```
+
+### Limitation: handshake messages split across records
+
+mbedtls reassembles a handshake message that is split across records in place:
+the earlier fragments stay in the RX buffer and each later record is appended
+after them, so the buffer is kept until the message is complete. Keeping the
+buffer does not grow it.
+
+During the handshake, a plaintext record that starts with a handshake message
+gets a buffer sized for the whole message, taken from its handshake header, and
+an encrypted handshake record gets the maximum size. A message that starts
+partway through a record, after other messages, only gets the room left in
+that record's buffer.
+
+After the handshake, every record gets a buffer sized for that record plus the
+per-record overhead. A post-handshake message such as a TLS 1.3
+NewSessionTicket arrives in an encrypted record whose outer type is application
+data, so it cannot be told apart from application data when the record header
+is read. Sizing every such record for the maximum would remove the benefit of
+dynamic buffers.
+
+A later fragment that does not fit in the room left is refused: the log shows
+"RX overflow prevented" and the read (`mbedtls_ssl_handshake()` or
+`mbedtls_ssl_read()`) returns `MBEDTLS_ERR_SSL_BAD_INPUT_DATA`, which callers
+such as esp-tls treat as a connection error. The buffer is not sized for
+post-handshake messages because servers send them apart from application data,
+and they are normally much smaller than one record, so they are rarely
+fragmented.
 
 ## Configuration Options
 
