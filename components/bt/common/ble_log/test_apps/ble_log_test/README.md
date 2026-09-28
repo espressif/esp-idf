@@ -21,6 +21,19 @@ It covers:
 - successful logical-byte counts for public, claim/commit, and LL writes, plus FLUSH reset;
 - enable, disable, parked-writer, and deinit races.
 
+Variant build for the bounded pool-acquire wait
+(`sdkconfig.ci.bounded_wait`, requires `CONFIG_BLE_LOG_PRPH_TEST=y`
+from the base defaults):
+
+```
+idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.ci.bounded_wait" build
+```
+
+It compiles the bounded-wait tests (recycle-within-budget and
+fail-after-budget) on top of the default suite; the default build keeps
+the historical infinite wait (`CONFIG_BLE_LOG_POOL_WAIT_TIMEOUT_MS=-1`)
+and compiles none of them.
+
 ## Lifecycle regression
 
 Run `python3 host/test_log_stop.py` from this app directory for the shared BLE Log
