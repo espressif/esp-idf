@@ -134,6 +134,8 @@ typedef enum {
     USB_DWC_HAL_CHAN_ERROR_PKT_BBL,         /**< Packet babbler error (packet exceeded MPS) */
     USB_DWC_HAL_CHAN_ERROR_STALL,           /**< STALL response received */
     USB_DWC_HAL_CHAN_ERROR_DATA_TGL,        /**< Data toggle mismatch (Buffer DMA). Received PID did not match the expected toggle. Only applicable for periodic transfers */
+    USB_DWC_HAL_CHAN_ERROR_NAK,             /**< NAK response (Buffer DMA periodic only). The endpoint had no data this (micro)frame; not a failure, must be retried at the next scheduled (micro)frame */
+    USB_DWC_HAL_CHAN_ERROR_FRM_OVERRUN,     /**< Frame overrun (Buffer DMA periodic only). The transaction could not be completed within its scheduled (micro)frame; must be retried at the next scheduled (micro)frame */
 } usb_dwc_hal_chan_error_common_t;
 
 // ------------- Transfer Descriptor Related ---------------
@@ -194,7 +196,9 @@ typedef struct {
             uint32_t xact_err_rst_seen: 1;  /**< Reset the XactErr streak status bit (Buffer DMA only) */
             uint32_t is_in: 1;              /**< Direction of the channel's endpoint: 1 = IN, 0 = OUT (cached from the EP characteristics) */
             uint32_t chan_idx: 4;           /**< The index number of the channel */
-            uint32_t reserved24: 24;
+            uint32_t is_periodic: 1;        /**< Channel type periodic/no-periodic */
+            usb_dwc_hal_dma_mode_t dma_mode: 1; /**< DMA mode of the HAL context that allocated the channel */
+            uint32_t reserved22: 22;
         };
         uint32_t val;
     } flags;                                /**< Flags regarding channel's status and information */
@@ -202,6 +206,8 @@ typedef struct {
     usb_dwc_hal_chan_error_t error;         /**< The last error that occurred on the channel */
     usb_dwc_xfer_type_t type;               /**< The transfer type of the channel */
     int mps;                                /**< Maximum Packet Size of the endpoint (cached from the EP characteristics) */
+    uint32_t err_msk;                       /**< HCINT bits checked by the interrupt handler to detect a channel error (Buffer DMA mode only).
+                                                 Bound to the channel's type/direction and cached when allocating/updating channel */
     struct {
         int xfer_len;                       /**< Transfer size programmed in HCTSIZ for the ongoing DMA transfer.
                                                  For IN transfers it is a space the application has reserved for the incoming data
@@ -626,6 +632,56 @@ static inline uint32_t usb_dwc_hal_port_get_cur_frame_num(usb_dwc_hal_context_t 
     return usb_dwc_ll_hfnum_get_frame_num(hal->dev);
 }
 
+/**
+ * @brief Enable the Start Of Frame (SOF) interrupt
+ *
+ * In Buffer DMA mode, periodic (interrupt/isochronous) channels have no hardware frame-list scheduler
+ * (unlike Scatter/Gather DMA's HFLBAddr-based scheduler), so the HCD must arm each periodic channel's
+ * next (micro)frame transaction in software. The SOF interrupt (generated once per (micro)frame) is
+ * used as the scheduling tick for this purpose.
+ *
+ * @note Callers should only keep this enabled while at least one periodic Buffer DMA channel has an
+ *       in-flight transfer, as SOF fires every (micro)frame (e.g., every 125us for a High-Speed port)
+ *
+ * @param hal Context of the HAL layer
+ */
+static inline void usb_dwc_hal_port_sof_intr_enable(usb_dwc_hal_context_t *hal)
+{
+    usb_dwc_ll_gintmsk_en_intrs(hal->dev, USB_DWC_LL_INTR_CORE_SOF);
+}
+
+/**
+ * @brief Disable the Start Of Frame (SOF) interrupt
+ *
+ * @param hal Context of the HAL layer
+ */
+static inline void usb_dwc_hal_port_sof_intr_disable(usb_dwc_hal_context_t *hal)
+{
+    usb_dwc_ll_gintmsk_dis_intrs(hal->dev, USB_DWC_LL_INTR_CORE_SOF);
+}
+
+/**
+ * @brief Check and clear a pending Start Of Frame (SOF) interrupt
+ *
+ * This independently checks and clears only the SOF bit of GINTSTS, leaving all other core interrupt
+ * bits untouched. Callers should call this before usb_dwc_hal_decode_intr() so that a SOF occurring in
+ * the same hardware interrupt as another event (e.g., a channel event) is not lost: usb_dwc_hal_decode_intr()
+ * clears the entire GINTSTS register when it runs, which would otherwise discard SOF without this having
+ * run first.
+ *
+ * @param hal Context of the HAL layer
+ * @return true A SOF was pending (and has now been cleared)
+ * @return false No SOF was pending
+ */
+static inline bool usb_dwc_hal_port_check_sof(usb_dwc_hal_context_t *hal)
+{
+    if (usb_dwc_ll_gintsts_read_pending_intrs(hal->dev) & USB_DWC_LL_INTR_CORE_SOF) {
+        usb_dwc_ll_gintsts_clear_intrs(hal->dev, USB_DWC_LL_INTR_CORE_SOF);
+        return true;
+    }
+    return false;
+}
+
 // --------------- Host Port Status/State ------------------
 
 /**
@@ -820,6 +876,44 @@ static inline void usb_dwc_hal_chan_set_dir(usb_dwc_hal_chan_t *chan_obj, bool i
     HAL_ASSERT(!chan_obj->flags.active);
     usb_dwc_ll_hcchar_set_dir(chan_obj->regs, is_in);
     chan_obj->flags.is_in = is_in;
+}
+
+/**
+ * @brief Set the odd/even (micro)frame on which a periodic channel's next transaction should occur
+ *
+ * This field is only meaningful for periodic (interrupt/isochronous) endpoints. Buffer DMA mode has no
+ * hardware frame-list scheduler (unlike Scatter/Gather DMA), so the HCD must arm each periodic channel's
+ * next (micro)frame transaction manually. The core waits until the (micro)frame counter's parity matches
+ * this field before actually attempting the transaction, giving a built-in tolerance of about one
+ * (micro)frame between when the channel is enabled and when the transaction actually occurs.
+ *
+ * @see USB-DWC databook Section 5.4.37 (HCCHARi, OddFrm field)
+ *
+ * @note This function should only be called when the channel is halted
+ *
+ * @param chan_obj Channel object
+ * @param is_odd Whether the next transaction should occur on an odd (true) or even (false) (micro)frame
+ */
+static inline void usb_dwc_hal_chan_set_odd_frame(usb_dwc_hal_chan_t *chan_obj, bool is_odd)
+{
+    HAL_ASSERT(!chan_obj->flags.active);
+    if (is_odd) {
+        usb_dwc_ll_hcchar_set_odd_frame(chan_obj->regs);
+    } else {
+        usb_dwc_ll_hcchar_set_even_frame(chan_obj->regs);
+    }
+}
+
+/**
+ * @brief Check whether a channel is currently active (i.e., enabled and awaiting a channel event)
+ *
+ * @param chan_obj Channel object
+ * @return true The channel is currently active
+ * @return false The channel is currently halted
+ */
+static inline bool usb_dwc_hal_chan_is_active(usb_dwc_hal_chan_t *chan_obj)
+{
+    return chan_obj->flags.active;
 }
 
 // --------------------- PID control -----------------------

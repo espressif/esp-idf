@@ -591,6 +591,9 @@ static inline void usb_dwc_ll_hfir_set_frame_interval(usb_dwc_dev_t *hw)
 
 // ----------------------------- HFNUM Register --------------------------------
 
+// HFNUM.FrNum is a 14-bit counter that wraps from 0x3FFF to 0.
+#define USB_DWC_LL_HFNUM_FRAME_COUNT    (1U << 14)
+
 static inline uint32_t usb_dwc_ll_hfnum_get_frame_time_rem(usb_dwc_dev_t *hw)
 {
     return HAL_FORCE_READ_U32_REG_FIELD(hw->hfnum_reg, frrem);
