@@ -1395,8 +1395,6 @@ void esp_pm_impl_init(void)
 }
 
 #if CONFIG_PM_ENABLE
-/* The interrupt vectors call esp_pm_impl_isr_hook() when CONFIG_PM_ENABLE is set,
- * which links this file, and with it this registration, into every such app. */
 ESP_SYSTEM_INIT_FN(init_pm, SECONDARY, BIT(0), 201)
 {
     esp_pm_impl_init();
