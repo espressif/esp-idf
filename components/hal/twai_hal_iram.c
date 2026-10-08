@@ -47,10 +47,17 @@ static inline uint32_t twai_hal_decode_interrupt(twai_hal_context_t *hal_ctx)
             if (status & TWAI_LL_STATUS_ES) {       //Just Exceeded EWL
                 TWAI_HAL_SET_BITS(events, TWAI_HAL_EVENT_ABOVE_EWL);
                 TWAI_HAL_SET_BITS(state_flags, TWAI_HAL_STATE_FLAG_ERR_WARN);
-            } else if (hal_ctx->state_flags & TWAI_HAL_STATE_FLAG_RECOVERING) {
+            } else if (state_flags & TWAI_HAL_STATE_FLAG_RECOVERING) {
                 //Previously undergoing bus recovery. Thus means bus recovery complete
                 TWAI_HAL_SET_BITS(events, TWAI_HAL_EVENT_BUS_RECOV_CPLT);
                 TWAI_HAL_CLEAR_BITS(state_flags, TWAI_HAL_STATE_FLAG_RECOVERING | TWAI_HAL_STATE_FLAG_BUS_OFF);
+#if defined(CONFIG_TWAI_ERRATA_FIX_RX_FRAME_INVALID) || defined(CONFIG_TWAI_ERRATA_FIX_TX_FRAME_INVALID)
+                if (state_flags & TWAI_HAL_STATE_FLAG_RESET_PENDING) {
+                    // busoff recover complete, now need to reset the peripheral
+                    TWAI_HAL_CLEAR_BITS(state_flags, TWAI_HAL_STATE_FLAG_RESET_PENDING);
+                    TWAI_HAL_SET_BITS(events, TWAI_HAL_EVENT_NEED_PERIPH_RESET);
+                }
+#endif
             } else {        //Just went below EWL
                 TWAI_HAL_SET_BITS(events, TWAI_HAL_EVENT_BELOW_EWL);
                 TWAI_HAL_CLEAR_BITS(state_flags, TWAI_HAL_STATE_FLAG_ERR_WARN);
@@ -63,7 +70,7 @@ static inline uint32_t twai_hal_decode_interrupt(twai_hal_context_t *hal_ctx)
     }
     //Transmit interrupt set whenever TX buffer becomes free
 #ifdef CONFIG_TWAI_ERRATA_FIX_TX_INTR_LOST
-    if ((interrupts & TWAI_LL_INTR_TI || hal_ctx->state_flags & TWAI_HAL_STATE_FLAG_TX_BUFF_OCCUPIED) && status & TWAI_LL_STATUS_TBS) {
+    if ((interrupts & TWAI_LL_INTR_TI || state_flags & TWAI_HAL_STATE_FLAG_TX_BUFF_OCCUPIED) && status & TWAI_LL_STATUS_TBS) {
 #else
     if (interrupts & TWAI_LL_INTR_TI) {
 #endif
@@ -110,16 +117,20 @@ uint32_t twai_hal_get_events(twai_hal_context_t *hal_ctx)
         twai_ll_enter_reset_mode(hal_ctx->dev);     //Enter reset mode to stop the controller
     }
     if (events & TWAI_HAL_EVENT_BUS_ERR) {
-#ifdef CONFIG_TWAI_ERRATA_FIX_RX_FRAME_INVALID
+#if defined(CONFIG_TWAI_ERRATA_FIX_RX_FRAME_INVALID) || defined(CONFIG_TWAI_ERRATA_FIX_TX_FRAME_INVALID)
         twai_ll_err_type_t type;
         twai_ll_err_dir_t dir;
         twai_ll_err_seg_t seg;
         twai_ll_parse_err_code_cap(hal_ctx->dev, &type, &dir, &seg);    //Decode error interrupt
-        //Check for errata condition (RX message has bus error at particular segments)
-        if (dir == TWAI_LL_ERR_DIR_RX &&
-            ((seg == TWAI_LL_ERR_SEG_DATA || seg == TWAI_LL_ERR_SEG_CRC_SEQ) ||
-             (seg == TWAI_LL_ERR_SEG_ACK_DELIM && type == TWAI_LL_ERR_OTHER))) {
-            TWAI_HAL_SET_BITS(events, TWAI_HAL_EVENT_NEED_PERIPH_RESET);
+        //Check for errata condition (TX/RX message has bus error at particular segments)
+        if ((seg == TWAI_LL_ERR_SEG_DATA || seg == TWAI_LL_ERR_SEG_CRC_SEQ) || (seg == TWAI_LL_ERR_SEG_ACK_DELIM && type == TWAI_LL_ERR_OTHER)) {
+            if ((events & TWAI_HAL_EVENT_BUS_OFF) == 0) {
+                TWAI_HAL_SET_BITS(events, TWAI_HAL_EVENT_NEED_PERIPH_RESET);
+            } else {
+                // If periph reset is required together with bus off, the reset must be done after bus recovery complete
+                // because reset using same recover register, and will breaks the busoff state.
+                TWAI_HAL_SET_BITS(hal_ctx->state_flags, TWAI_HAL_STATE_FLAG_RESET_PENDING);
+            }
         }
 #endif
         twai_ll_clear_err_code_cap(hal_ctx->dev);
