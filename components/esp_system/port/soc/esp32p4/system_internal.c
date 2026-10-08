@@ -24,6 +24,7 @@
 #include "hal/wdt_hal.h"
 #endif
 #include "esp_private/cache_err_int.h"
+#include "soc/cache_reg.h"
 
 #include "esp32p4/rom/cache.h"
 #include "esp32p4/rom/ets_sys.h"
@@ -213,12 +214,31 @@ void esp_system_reset_modules_on_exit(void)
     sec_ll_crypto_clk_src_sel(SOC_MOD_CLK_XTAL);
 }
 
+/* Mask of the mutually-exclusive sync-operation "enable" bits in CACHE_SYNC_CTRL_REG.
+ * Each bit is self-clearing: hardware clears it once the operation finishes, so a
+ * non-zero value means the shared L1/L2 cache sync engine is still busy. */
+#define CACHE_SYNC_BUSY_MASK (CACHE_INVALIDATE_ENA | CACHE_CLEAN_ENA | \
+                              CACHE_WRITEBACK_ENA | CACHE_WRITEBACK_INVALIDATE_ENA)
+
+static inline void IRAM_ATTR esp_restart_wait_cache_sync_idle(void)
+{
+    // The cache sync engine is shared between both cores. If the other core was in the
+    // middle of a writeback/invalidate when it was stalled, that operation is still
+    // running autonomously in hardware. Writing the sync registers (e.g. CACHE_SYNC_ADDR_REG
+    // inside Cache_WriteBack_All()) while the engine is busy triggers a store access fault.
+    // Wait for the in-flight operation to finish first. No timeout: the RTC watchdog armed
+    // in esp_restart_noos() resets the chip if the engine never goes idle.
+    while ((REG_READ(CACHE_SYNC_CTRL_REG) & CACHE_SYNC_BUSY_MASK) != 0) {
+    }
+}
+
 static void IRAM_ATTR __attribute__((noinline, noreturn)) esp_restart_noos_inner(void)
 {
     const uint32_t core_id = esp_cpu_get_core_id();
 
     // Disable cache
 #if CONFIG_SPIRAM
+    esp_restart_wait_cache_sync_idle();
     Cache_WriteBack_All(CACHE_MAP_L1_DCACHE);
 #endif
     Cache_Disable_L2_Cache();
@@ -285,7 +305,11 @@ void esp_restart_noos(void)
 #if !CONFIG_ESP_SYSTEM_SINGLE_CORE_MODE
     const uint32_t core_id = esp_cpu_get_core_id();
     const uint32_t other_core_id = (core_id == 0) ? 1 : 0;
-    esp_cpu_reset(other_core_id);
+    // Only stall (do not reset) the other core here. Resetting it mid-operation can leave
+    // the shared cache sync engine busy, which then faults our first access to the cache
+    // sync registers below. (The reset-before-stall order was carried over from Xtensa,
+    // where it guarded against an in-flight s32c1i atomic; that instruction does not exist
+    // on RISC-V P4.) The actual reset of the other core is done in esp_restart_noos_inner().
     esp_cpu_stall(other_core_id);
 #endif
 
