@@ -228,6 +228,9 @@ void app_main(void)
     HANDLE_TEST(test_name, test_spiram_heap_end_execute_violation);
 #if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE
     HANDLE_TEST(test_name, test_non_cache_spiram_heap_execute_violation);
+#if CONFIG_PM_ESP_SLEEP_POWER_DOWN_CPU
+    HANDLE_TEST(test_name, test_light_sleep_non_cache_spiram_heap_execute_violation);
+#endif
 #endif
 #endif
 
