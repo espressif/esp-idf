@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2023-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2023-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -9,12 +9,15 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "hal/assert.h"
+#include "soc/mipi_dsi_bridge_reg.h"
 #include "soc/mipi_dsi_bridge_struct.h"
 #include "hal/mipi_dsi_types.h"
 #include "hal/lcd_types.h"
 #include "hal/config.h"
 
 #define MIPI_DSI_LL_GET_BRG(bus_id) (bus_id == 0 ? &MIPI_DSI_BRIDGE : NULL)
+
+#define MIPI_DSI_BRG_HTOTAL_MAX DSI_BRG_HTOTAL_V
 
 #define MIPI_DSI_BRG_LL_EVENT_UNDERRUN  (1 << 0)
 #if HAL_CONFIG(CHIP_SUPPORT_MIN_REV) >= 300
