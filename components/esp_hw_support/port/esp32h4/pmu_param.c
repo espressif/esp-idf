@@ -351,7 +351,7 @@ const pmu_hp_system_analog_param_t * pmu_hp_system_analog_param_default(pmu_hp_m
 
 #define PMU_HP_SLEEP_RETENTION_CONFIG_DEFAULT() {   \
     .retention = {                                  \
-        .hp_modem2sleep_backup_modem_clk_code  = 0, \
+        .hp_modem2sleep_backup_modem_clk_code  = 1, \
         .hp_active2sleep_backup_modem_clk_code = 2, \
         .hp_modem2sleep_backup_clk_sel  = PMU_CLK_SRC_VAL(SOC_MOD_CLK_XTAL_X2_F64M), \
         .hp_active2sleep_backup_clk_sel = PMU_CLK_SRC_VAL(SOC_MOD_CLK_XTAL_X2_F64M), \
