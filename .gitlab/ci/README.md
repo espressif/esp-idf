@@ -32,6 +32,12 @@
 3. A `detached` pipeline will be created.
 4. if you push a new commit, a new pipeline will be created automatically.
 
+## Dynamic build and test pipelines
+
+`generate_build_child_pipeline` discovers GCC and Clang apps separately. GCC includes
+the size report and Clang uses `*_apps_clang.txt` and the `clang` artifact namespace.
+Clang discovery is limited to `tools/test_apps/system/clang_build_test`.
+
 ## What if Expected Jobs ARE NOT Created?
 
 1. check the file patterns
