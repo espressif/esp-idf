@@ -116,6 +116,10 @@ void sdmmc_host_transaction_unlock(void)
 esp_err_t sdmmc_host_do_transaction(int slot, sdmmc_command_t* cmdinfo)
 {
     esp_err_t ret;
+    if (!s_request_mutex) {
+        // host not initialized, or already deinitialized
+        return ESP_ERR_INVALID_STATE;
+    }
     xSemaphoreTake(s_request_mutex, portMAX_DELAY);
 #ifdef CONFIG_PM_ENABLE
     esp_pm_lock_acquire(s_pm_lock);

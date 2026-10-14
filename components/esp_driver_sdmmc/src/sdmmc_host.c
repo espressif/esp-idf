@@ -1242,6 +1242,10 @@ esp_err_t sdmmc_host_io_int_wait(int slot, TickType_t timeout_ticks)
      * interrupt.
      */
     assert(slot == 0 || slot == 1);
+    if (!s_host_ctx.io_intr_event) {
+        // host not initialized, or already deinitialized
+        return ESP_ERR_INVALID_STATE;
+    }
 
     /* Disable SDIO interrupt */
     if (slot == 0) {
