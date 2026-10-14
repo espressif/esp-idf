@@ -120,6 +120,7 @@ DRAM_DMA_ALIGNED_ATTR static sdmmc_desc_t s_dma_desc[SDMMC_DMA_DESC_CNT];
 static void sdmmc_isr(void *arg);
 static esp_err_t sdmmc_host_pullup_en_internal(int slot, int width);
 static bool sdmmc_host_slot_initialized(int slot);
+static esp_err_t sdmmc_host_set_bus_width_internal(int slot, size_t width);
 #if SOC_SDMMC_NUM_SLOTS >= 2
 static void sdmmc_host_change_to_slot(int slot);
 #endif
@@ -299,7 +300,7 @@ static void sdmmc_host_set_data_timeout(uint32_t freq_khz)
     sdmmc_ll_set_data_timeout(s_host_ctx.hal.dev, data_timeout_cycles);
 }
 
-esp_err_t sdmmc_host_set_card_clk(int slot, uint32_t freq_khz)
+static esp_err_t sdmmc_host_set_card_clk_internal(int slot, uint32_t freq_khz)
 {
     SLOT_CHECK(slot);
 
@@ -323,6 +324,11 @@ esp_err_t sdmmc_host_set_card_clk(int slot, uint32_t freq_khz)
     // Program card clock settings, send them to the CIU
     sdmmc_ll_set_card_clock_div(s_host_ctx.hal.dev, slot, card_div);
     sdmmc_host_set_clk_div(clk_src, host_div);
+#if SOC_SDMMC_NUM_SLOTS >= 2
+    // The host clock divider is shared by the slots and now holds the setting of this slot.
+    // If anything below fails, the next command on the other slot must restore its own.
+    s_host_ctx.active_slot_num = slot;
+#endif
     err = sdmmc_host_clock_update_command(slot, false);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "setting clk div failed");
@@ -352,6 +358,16 @@ esp_err_t sdmmc_host_set_card_clk(int slot, uint32_t freq_khz)
     return ESP_OK;
 }
 
+esp_err_t sdmmc_host_set_card_clk(int slot, uint32_t freq_khz)
+{
+    SLOT_CHECK(slot);
+
+    ESP_RETURN_ON_ERROR(sdmmc_host_transaction_lock(), TAG, "host not initialized");
+    esp_err_t ret = sdmmc_host_set_card_clk_internal(slot, freq_khz);
+    sdmmc_host_transaction_unlock();
+    return ret;
+}
+
 esp_err_t sdmmc_host_get_real_freq(int slot, int *real_freq_khz)
 {
     SLOT_CHECK(slot);
@@ -367,7 +383,7 @@ esp_err_t sdmmc_host_get_real_freq(int slot, int *real_freq_khz)
     return ESP_OK;
 }
 
-esp_err_t sdmmc_host_set_input_delay(int slot, sdmmc_delay_phase_t delay_phase)
+static esp_err_t sdmmc_host_set_input_delay_internal(int slot, sdmmc_delay_phase_t delay_phase)
 {
 #if CONFIG_IDF_TARGET_ESP32
     //DIG-217
@@ -413,10 +429,25 @@ esp_err_t sdmmc_host_set_input_delay(int slot, sdmmc_delay_phase_t delay_phase)
 #if SOC_SDMMC_NUM_SLOTS >= 2
     // save the current phase delay setting
     s_host_ctx.slot_ctx[slot].slot_ll_delay_phase = phase;
+    // The input delay is shared by the slots and was just changed. Make the next
+    // command re-apply the saved settings of its slot, whichever slot it is for.
+    s_host_ctx.active_slot_num = -1;
 #endif
 #endif
 
     return ESP_OK;
+}
+
+esp_err_t sdmmc_host_set_input_delay(int slot, sdmmc_delay_phase_t delay_phase)
+{
+#if CONFIG_IDF_TARGET_ESP32
+    return sdmmc_host_set_input_delay_internal(slot, delay_phase);
+#else
+    ESP_RETURN_ON_ERROR(sdmmc_host_transaction_lock(), TAG, "host not initialized");
+    esp_err_t ret = sdmmc_host_set_input_delay_internal(slot, delay_phase);
+    sdmmc_host_transaction_unlock();
+    return ret;
+#endif
 }
 
 esp_err_t sdmmc_host_start_command(int slot, sdmmc_hw_cmd_t cmd, uint32_t arg)
@@ -632,7 +663,7 @@ esp_err_t sdmmc_host_is_slot_set_to_uhs1(int slot, bool *is_uhs1)
     return ESP_OK;
 }
 
-esp_err_t sdmmc_host_init_slot(int slot, const sdmmc_slot_config_t *slot_config)
+static esp_err_t sdmmc_host_init_slot_internal(int slot, const sdmmc_slot_config_t *slot_config)
 {
     if (!s_host_ctx.intr_handle) {
         return ESP_ERR_INVALID_STATE;
@@ -821,13 +852,13 @@ esp_err_t sdmmc_host_init_slot(int slot, const sdmmc_slot_config_t *slot_config)
     esp_rom_gpio_connect_in_signal(matrix_in_wp, slot_info->write_protect, (gpio_wp_polarity ? false : true));
 
     // By default, set probing frequency (400kHz) and 1-bit bus
-    esp_err_t ret = sdmmc_host_set_card_clk(slot, 400);
+    esp_err_t ret = sdmmc_host_set_card_clk_internal(slot, 400);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "setting probing freq and 1-bit bus failed");
         ESP_LOGE(TAG, "%s: sdmmc_host_set_card_clk returned 0x%x", __func__, ret);
         return ret;
     }
-    ret = sdmmc_host_set_bus_width(slot, 1);
+    ret = sdmmc_host_set_bus_width_internal(slot, 1);
     if (ret != ESP_OK) {
         return ret;
     }
@@ -842,6 +873,16 @@ esp_err_t sdmmc_host_init_slot(int slot, const sdmmc_slot_config_t *slot_config)
     s_host_ctx.active_slot_num = slot;
 #endif
     return ESP_OK;
+}
+
+esp_err_t sdmmc_host_init_slot(int slot, const sdmmc_slot_config_t *slot_config)
+{
+    // Slot init sends clock update commands and changes clock settings shared with
+    // the other slot, so it must not run while a transaction is active on that slot
+    ESP_RETURN_ON_ERROR(sdmmc_host_transaction_lock(), TAG, "host not initialized");
+    esp_err_t ret = sdmmc_host_init_slot_internal(slot, slot_config);
+    sdmmc_host_transaction_unlock();
+    return ret;
 }
 
 static void sdmmc_host_deinit_internal(void)
@@ -916,13 +957,17 @@ esp_err_t sdmmc_host_deinit_slot(int slot)
     if (!s_host_ctx.intr_handle) {
         return ESP_ERR_INVALID_STATE;
     }
+    // Wait until a transaction on the other slot is finished before touching shared state
+    ESP_RETURN_ON_ERROR(sdmmc_host_transaction_lock(), TAG, "host not initialized");
     int num_of_init_slots = sdmmc_host_decrease_init_slot_num(slot);
     sdmmc_host_deinit_slot_internal(slot);
+    sdmmc_host_transaction_unlock();
     if (num_of_init_slots != 0) {
         ESP_LOGD(TAG, "SDMMC host not deinitialized yet, number of initialized slots: %d",
                  num_of_init_slots);
         return ESP_OK;
     }
+    // No slot is in use any more, so nothing can be waiting for the lock deleted here
     sdmmc_host_deinit_internal();
 
     return ESP_OK;
@@ -933,6 +978,8 @@ esp_err_t sdmmc_host_deinit(void)
     if (!s_host_ctx.intr_handle) {
         return ESP_ERR_INVALID_STATE;
     }
+    // Let a running transaction finish before the host and its lock are deleted
+    ESP_RETURN_ON_ERROR(sdmmc_host_transaction_lock(), TAG, "host not initialized");
     for (int slot = 0; slot < SOC_SDMMC_NUM_SLOTS; slot++) {
         if (sdmmc_host_slot_initialized(slot)) {
             sdmmc_host_deinit_slot_internal(slot);
@@ -942,6 +989,7 @@ esp_err_t sdmmc_host_deinit(void)
     s_host_ctx.num_of_init_slots = 0;
     s_host_ctx.active_slot_num = -1;
 #endif
+    sdmmc_host_transaction_unlock();
     sdmmc_host_deinit_internal();
 
     return ESP_OK;
@@ -990,7 +1038,7 @@ esp_err_t sdmmc_host_wait_for_event(int tick_count, sdmmc_event_t *out_event)
     return ESP_OK;
 }
 
-esp_err_t sdmmc_host_set_bus_width(int slot, size_t width)
+static esp_err_t sdmmc_host_set_bus_width_internal(int slot, size_t width)
 {
     SLOT_CHECK(slot);
 
@@ -1014,6 +1062,16 @@ esp_err_t sdmmc_host_set_bus_width(int slot, size_t width)
     return ESP_OK;
 }
 
+esp_err_t sdmmc_host_set_bus_width(int slot, size_t width)
+{
+    SLOT_CHECK(slot);
+
+    ESP_RETURN_ON_ERROR(sdmmc_host_transaction_lock(), TAG, "host not initialized");
+    esp_err_t ret = sdmmc_host_set_bus_width_internal(slot, width);
+    sdmmc_host_transaction_unlock();
+    return ret;
+}
+
 size_t sdmmc_host_get_slot_width(int slot)
 {
     assert(slot == 0 || slot == 1);
@@ -1030,16 +1088,19 @@ esp_err_t sdmmc_host_set_bus_ddr_mode(int slot, bool ddr_enabled)
         return ESP_ERR_NOT_SUPPORTED;
     }
 
+    ESP_RETURN_ON_ERROR(sdmmc_host_transaction_lock(), TAG, "host not initialized");
     sdmmc_ll_enable_ddr_mode(s_host_ctx.hal.dev, slot, ddr_enabled);
+    sdmmc_host_transaction_unlock();
     ESP_LOGD(TAG, "slot=%d ddr=%d", slot, ddr_enabled ? 1 : 0);
     return ESP_OK;
 }
 
-esp_err_t sdmmc_host_set_cclk_always_on(int slot, bool cclk_always_on)
+// Called with the transaction lock held: from the voltage switch steps of a transaction,
+// or from sdmmc_host_set_cclk_always_on()
+esp_err_t sdmmc_host_set_cclk_always_on_internal(int slot, bool cclk_always_on)
 {
     SLOT_CHECK(slot);
 
-    // During initialization this is not protected by a mutex
     if (cclk_always_on) {
         sdmmc_ll_enable_card_clock_low_power(s_host_ctx.hal.dev, slot, false);
     } else {
@@ -1047,6 +1108,16 @@ esp_err_t sdmmc_host_set_cclk_always_on(int slot, bool cclk_always_on)
     }
     sdmmc_host_clock_update_command(slot, false);
     return ESP_OK;
+}
+
+esp_err_t sdmmc_host_set_cclk_always_on(int slot, bool cclk_always_on)
+{
+    SLOT_CHECK(slot);
+
+    ESP_RETURN_ON_ERROR(sdmmc_host_transaction_lock(), TAG, "host not initialized");
+    esp_err_t ret = sdmmc_host_set_cclk_always_on_internal(slot, cclk_always_on);
+    sdmmc_host_transaction_unlock();
+    return ret;
 }
 
 void sdmmc_host_enable_clk_cmd11(int slot, bool enable)
