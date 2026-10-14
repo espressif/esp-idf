@@ -2352,7 +2352,8 @@ void bta_av_data_path (tBTA_AV_SCB *p_scb, tBTA_AV_DATA *p_data)
     UINT32  data_len;
     UINT32  timestamp;
     BOOLEAN new_buf = FALSE;
-    UINT8   m_pt = 0x60 | p_scb->codec_type;
+    /* dynamic RTP payload type; a vendor codec type (0xFF) must not leak into the marker bit */
+    UINT8   m_pt = (p_scb->codec_type == BTA_AV_CODEC_NON_A2DP) ? 0x60 : (0x60 | p_scb->codec_type);
     tAVDT_DATA_OPT_MASK     opt;
     UNUSED(p_data);
 

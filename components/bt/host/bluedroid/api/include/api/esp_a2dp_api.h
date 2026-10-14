@@ -537,7 +537,8 @@ typedef void (* esp_a2d_sink_audio_data_cb_t)(esp_a2d_conn_hdl_t conn_hdl, esp_a
  * @param[in]       size: buffer size to allocate
  *
  * @return          allocated audio buffer, if Bluedroid is not enabled, no memory, or size is
- *                  zero, will return NULL
+ *                  zero, will return NULL. With CONFIG_BT_A2DP_USE_EXTERNAL_CODEC, an A2DP source
+ *                  also gets NULL while no stream is configured (before ESP_A2D_AUDIO_CFG_EVT).
  *
  */
 esp_a2d_audio_buff_t *esp_a2d_audio_buff_alloc(uint16_t size);
@@ -923,13 +924,17 @@ esp_err_t esp_a2d_source_deinit(void);
  * @note            If use AAC codec, the raw AAC data length shall not be bigger than (mtu - 20).
  *                  20 is the reserved length for encapsulating LATM.
  *
+ * @note            With a vendor codec, the payload carries its own codec header and may be up to
+ *                  (mtu + 1) octets, 1 less while SCMS-T content protection is active.
+ *
  * @param[in]       conn_hdl: connection handle
  *
  * @param[in]       audio_buf: encoded audio data
  *
  * @return
  *                  - ESP_OK: success
- *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not yet enabled
+ *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not yet enabled, or the stream is
+ *                    not started (also when it ends while the buffer is being sent)
  *                  - ESP_ERR_INVALID_ARG: invalid parameter
  *                  - ESP_ERR_INVALID_SIZE: data len bigger than mtu
  *                  - ESP_FAIL: buffer queue is full, try again later

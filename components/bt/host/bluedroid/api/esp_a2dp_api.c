@@ -633,10 +633,11 @@ esp_err_t esp_a2d_source_audio_data_send(esp_a2d_conn_hdl_t conn_hdl, esp_a2d_au
         return ESP_ERR_INVALID_SIZE;
     }
 
-    if (btc_a2d_src_audio_data_send(conn_hdl, audio_buf) != BT_STATUS_SUCCESS) {
-        return ESP_FAIL;
+    bt_status_t stat = btc_a2d_src_audio_data_send(conn_hdl, audio_buf);
+    if (stat == BT_STATUS_NOT_READY) {
+        return ESP_ERR_INVALID_STATE;
     }
-    return ESP_OK;
+    return (stat == BT_STATUS_SUCCESS) ? ESP_OK : ESP_FAIL;
 }
 
 #endif /* BTC_AV_SRC_INCLUDED */

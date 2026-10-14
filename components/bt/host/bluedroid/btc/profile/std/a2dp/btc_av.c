@@ -16,6 +16,7 @@
 #include "common/bt_trace.h"
 #include "common/bt_defs.h"
 #include "osi/allocator.h"
+#include "osi/mutex.h"
 #include "stack/btu.h"
 #include "stack/a2d_m24.h"
 #include "stack/a2d_vendor.h"
@@ -190,6 +191,43 @@ static btc_av_common_t btc_av_common = {
  * and the application can still push events in. Dereferencing it is only safe once
  * both the block itself and its state machine are there. */
 #define btc_av_is_alive()   (btc_av_cb_allocated() && (btc_av_cb_first()->sm_handle != NULL))
+
+#if (BTC_AV_EXT_CODEC == TRUE)
+/* Configuration of the source stream, for the audio data path. Application tasks read it under
+ * its own lock: the stack's global lock may be held while vendor codec callbacks run. */
+static osi_mutex_t btc_av_src_cfg_lock;             /* created once, kept */
+static tBTC_AV_CODEC_INFO btc_av_src_cfg;           /* id BTC_AV_CODEC_NONE: no stream */
+
+/* p_codec NULL: the stream is gone */
+static void btc_av_src_cfg_set(const UINT8 *p_codec)
+{
+    if (btc_av_src_cfg_lock == NULL) {
+        return;
+    }
+    osi_mutex_lock(&btc_av_src_cfg_lock, OSI_MUTEX_MAX_TIMEOUT);
+    if (p_codec != NULL) {
+        btc_av_src_cfg.id = p_codec[BTA_AV_CODEC_TYPE_IDX];
+        memcpy(btc_av_src_cfg.info, p_codec, AVDT_CODEC_SIZE);
+    } else {
+        btc_av_src_cfg.id = BTC_AV_CODEC_NONE;
+    }
+    osi_mutex_unlock(&btc_av_src_cfg_lock);
+}
+
+/* The codec the audio data path uses: the source stream's; id BTC_AV_CODEC_NONE without a stream,
+ * so that a buffer is never sent with another codec's layout */
+static void btc_av_src_cfg_get(tBTC_AV_CODEC_INFO *p_info)
+{
+    if (btc_av_src_cfg_lock == NULL) {
+        /* A2DP source never initialized */
+        p_info->id = BTC_AV_CODEC_NONE;
+        return;
+    }
+    osi_mutex_lock(&btc_av_src_cfg_lock, OSI_MUTEX_MAX_TIMEOUT);
+    *p_info = btc_av_src_cfg;
+    osi_mutex_unlock(&btc_av_src_cfg_lock);
+}
+#endif
 
 /* both interface and media task needs to be ready to alloc incoming request */
 #define CHECK_BTAV_INIT() do \
@@ -919,6 +957,9 @@ static BOOLEAN btc_av_state_idle_handler(btc_sm_event_t event, void *p_data, voi
                 (btc_av_common.active_idx == BTC_AV_IDX_INVALID ||
                  btc_av_common.active_idx == (int)p_cb->idx)) {
             btc_a2dp_on_idle();
+#if (BTC_AV_EXT_CODEC == TRUE)
+            btc_av_src_cfg_set(NULL);
+#endif
         }
         break;
 
@@ -1993,6 +2034,17 @@ static bt_status_t btc_av_init(int service_id)
             }
         }
     }
+    if (btc_av_src_cfg_lock == NULL && osi_mutex_new(&btc_av_src_cfg_lock) != 0) {
+        BTC_TRACE_ERROR("%s: no mutex for the stream config", __func__);
+#if A2D_DYNAMIC_MEMORY == TRUE
+        osi_free(btc_av_common.codec_caps);
+        btc_av_common.codec_caps = NULL;
+        osi_free(btc_av_cb_ptr);
+        btc_av_cb_ptr = NULL;
+#endif
+        return BT_STATUS_NOMEM;
+    }
+    btc_av_src_cfg.id = BTC_AV_CODEC_NONE;
 #endif
 
     if (btc_av_cb_first()->sm_handle == NULL) {
@@ -2213,6 +2265,7 @@ static void clean_up(void)
 #else
     memset(btc_av_common.codec_caps, 0, sizeof(btc_av_common.codec_caps));
 #endif
+    btc_av_src_cfg_set(NULL);
 #endif
 #if BTC_AV_SRC_INCLUDED
     memset(&btc_av_common.pref_mcc, 0, sizeof(btc_av_common.pref_mcc));
@@ -2568,6 +2621,9 @@ static void bte_av_media_source_callback(tBTA_AV_EVT event, tBTA_AV_MEDIA *p_dat
             return;
         }
 
+#if (BTC_AV_EXT_CODEC == TRUE)
+        btc_av_src_cfg_set(p_codec);
+#endif
         msg.sig = BTC_SIG_API_CB;
         msg.pid = BTC_PID_A2DP;
         msg.act = BTC_AV_CONFIG_EVT;
@@ -3780,9 +3836,25 @@ static bt_status_t btc_a2d_src_connect(bt_bdaddr_t *remote_bda)
     return btc_queue_connect(UUID_SERVCLASS_AUDIO_SOURCE, remote_bda, connect_int);
 }
 
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+/* A vendor codec payload already carries any codec-specific header, so it may also use the octet
+ * btc_av_cb.mtu keeps for the SBC header. The SCMS-T octet goes in front of it. */
+static uint16_t btc_av_vendor_payload_max(void)
+{
+    return btc_av_cb.mtu + BTC_AV_AUDIO_MTU_RESERVE - (bta_av_co_cp_is_active() ? 1 : 0);
+}
+#endif
+
 BOOLEAN btc_a2d_src_audio_mtu_check(uint16_t data_len)
 {
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    tBTC_AV_CODEC_INFO cur_codec_info;
 
+    btc_av_src_cfg_get(&cur_codec_info);
+    if (cur_codec_info.id == BTC_AV_CODEC_NON_A2DP) {
+        return (data_len <= btc_av_vendor_payload_max());
+    }
+#endif
     return (data_len <= btc_av_cb.mtu);
 }
 
@@ -3797,7 +3869,11 @@ bt_status_t btc_a2d_src_audio_data_send(esp_a2d_conn_hdl_t conn_hdl, esp_a2d_aud
     uint16_t data_len = 0;
     tBTC_AV_CODEC_INFO cur_codec_info;
 
-    bta_av_co_get_cur_codec_info(&cur_codec_info);
+    btc_av_src_cfg_get(&cur_codec_info);
+    if (cur_codec_info.id == BTC_AV_CODEC_NONE) {
+        /* the stream is gone: drop the buffer rather than send it with another codec's layout */
+        return BT_STATUS_NOT_READY;
+    }
 
     switch (cur_codec_info.id) {
         case BTC_AV_CODEC_SBC:
@@ -3826,6 +3902,12 @@ bt_status_t btc_a2d_src_audio_data_send(esp_a2d_conn_hdl_t conn_hdl, esp_a2d_aud
             data_len += latm_hdr_cap;
             break;
         }
+#endif
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+        case BTC_AV_CODEC_NON_A2DP:
+            /* the payload carries its codec header; btc_a2d_src_audio_mtu_check() checked its size */
+            data_len = audio_buf->data_len;
+            break;
 #endif
 
         default:
@@ -3952,7 +4034,12 @@ void btc_av_audio_buff_alloc(uint16_t size, uint8_t **pp_buff, uint8_t **pp_data
 #if (BTC_AV_EXT_CODEC == TRUE)
     tBTC_AV_CODEC_INFO cur_codec_info;
 
-    bta_av_co_get_cur_codec_info(&cur_codec_info);
+    if (btc_av_common.service_id == BTA_A2DP_SOURCE_SERVICE_ID) {
+        /* the started stream's layout; none (no buffer) without a stream */
+        btc_av_src_cfg_get(&cur_codec_info);
+    } else {
+        bta_av_co_get_cur_codec_info(&cur_codec_info);
+    }
 
     switch (cur_codec_info.id) {
         case BTC_AV_CODEC_SBC:
@@ -3968,6 +4055,10 @@ void btc_av_audio_buff_alloc(uint16_t size, uint8_t **pp_buff, uint8_t **pp_data
             buf_offset += latm_hdr;
             break;
         }
+#endif
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+        case BTC_AV_CODEC_NON_A2DP:
+            break;
 #endif
 
         default:

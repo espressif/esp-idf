@@ -1542,12 +1542,17 @@ void *bta_av_co_audio_src_data_path(tBTA_AV_CODEC codec_type, UINT32 *p_len,
             bta_av_sbc_bld_hdr(p_buf, p_buf->layer_specific);
             break;
 
+#if (BTC_AV_CODEC_AAC_INCLUDED == TRUE) || (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
 #if (BTC_AV_CODEC_AAC_INCLUDED == TRUE)
         case BTA_AV_CODEC_M24:
+#endif
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+        case BTA_AV_CODEC_NON_A2DP:
+#endif
+            /* the application's payload already carries the codec header */
             *p_timestamp = *((UINT32 *)(p_buf + 1));
             break;
 #endif
-
 
         default:
             APPL_TRACE_ERROR("bta_av_co_audio_src_data_path Unsupported codec type (%d)", codec_type);
