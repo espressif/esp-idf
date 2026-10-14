@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2022-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -116,6 +116,11 @@ set sleep_init default param
 #define PVT_DELAY_NUM_HIGH  160
 #define PVT_DELAY_NUM_LOW   153
 #endif
+
+/**
+ * @brief Initialize PVT dig dbias
+ */
+void pvt_dig_dbias_init(void);
 
 /**
  * @brief Initialize PVT related parameters

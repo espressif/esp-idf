@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2022-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -117,6 +117,11 @@ set pvt default param
 #define PVT_PUMP_BITMAP         21
 #define PVT_PUMP_DRV            0
 #define PVT_DELAY_NUM_PUMP      95
+
+/**
+ * @brief Initialize PVT dig dbias
+ */
+void pvt_dig_dbias_init(void);
 
 /**
  * @brief Initialize PVT related parameters
