@@ -492,6 +492,35 @@ esp_err_t esp_a2d_source_register_stream_endpoint(uint8_t seid, const esp_a2d_mc
     return (stat == BT_STATUS_SUCCESS) ? ESP_OK : ESP_FAIL;
 }
 
+esp_err_t esp_a2d_source_register_vendor_codec_ops(const esp_a2d_vendor_codec_ops_t *ops)
+{
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    ESP_BLUEDROID_STATUS_CHECK(ESP_BLUEDROID_STATUS_ENABLED);
+
+    /* no g_a2dp_on_deinit check: it is cleared only once BTC has run the source init this may
+     * follow, and BTC checks the source is initialized when it gets this */
+    if (g_a2dp_source_ongoing_deinit) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    btc_msg_t msg = {0};
+    msg.sig = BTC_SIG_API_CALL;
+    msg.pid = BTC_PID_A2DP;
+    msg.act = BTC_AV_SRC_API_REG_VENDOR_OPS_EVT;
+
+    btc_av_args_t arg = {0};
+    arg.vendor_ops = ops;
+
+    /* Switch to BTC context */
+    bt_status_t stat = btc_transfer_context(&msg, &arg, sizeof(btc_av_args_t), NULL, NULL);
+    return (stat == BT_STATUS_SUCCESS) ? ESP_OK : ESP_FAIL;
+#else
+    (void)ops;
+    LOG_WARN("A2DP vendor codecs are disabled. Enable CONFIG_BT_A2DP_CODEC_VENDOR_ENABLED first");
+    return ESP_ERR_NOT_SUPPORTED;
+#endif
+}
+
 esp_err_t esp_a2d_source_deinit(void)
 {
     ESP_BLUEDROID_STATUS_CHECK(ESP_BLUEDROID_STATUS_ENABLED);

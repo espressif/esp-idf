@@ -130,8 +130,9 @@ config BT_A2DP_CODEC_VENDOR_ENABLED
     help
         Allow stream endpoints with a vendor-specific codec (media codec type 0xFF, identified by
         a vendor ID and a codec ID) in the A2DP source role. The stack matches vendor and codec
-        IDs and treats every value octet as a bit mask; the application builds the complete
-        media payload, including any codec-specific payload header.
+        IDs; the application chooses and checks configurations
+        (esp_a2d_source_register_vendor_codec_ops(), by default every value octet is a bit mask)
+        and builds the complete media payload, including any codec-specific payload header.
 
 config BT_A2DP_CODEC_VENDOR_VALUE_LEN_MAX
     int "Maximum codec-specific value octets of a vendor codec"

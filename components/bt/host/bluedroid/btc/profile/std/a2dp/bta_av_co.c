@@ -1477,11 +1477,21 @@ void bta_av_co_audio_start(tBTA_AV_HNDL hndl, tBTA_AV_CODEC codec_type,
                            UINT8 *p_codec_info, BOOLEAN *p_no_rtp_hdr)
 {
     UNUSED(hndl);
+#if (BTC_AV_CODEC_VENDOR_INCLUDED != TRUE)
     UNUSED(codec_type);
     UNUSED(p_codec_info);
     UNUSED(p_no_rtp_hdr);
+#endif
 
     FUNC_TRACE();
+
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    /* With SCMS-T the RTP header stays, as other stacks do */
+    *p_no_rtp_hdr = (codec_type == BTA_AV_CODEC_NON_A2DP) && !bta_av_co_cp_is_active() &&
+                    btc_av_vendor_no_rtp_hdr(p_codec_info);
+    /* the audio data path reads it from the stream's snapshot */
+    btc_av_src_cfg_set_no_rtp_hdr(*p_no_rtp_hdr);
+#endif
 
     APPL_TRACE_DEBUG("bta_av_co_audio_start");
 

@@ -99,6 +99,9 @@ typedef enum {
     BTC_AV_SRC_API_CONNECT_EVT,
     BTC_AV_SRC_API_DISCONNECT_EVT,
     BTC_AV_SRC_API_REG_DATA_CB_EVT,
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    BTC_AV_SRC_API_REG_VENDOR_OPS_EVT,
+#endif
 #endif  /* BTC_AV_SRC_INCLUDED */
     BTC_AV_API_MEDIA_CTRL_EVT,
 #if BTC_A2DP_AUDIO_STATS
@@ -146,6 +149,10 @@ typedef union {
         esp_a2d_conn_hdl_t conn_hdl;
         esp_a2d_mcc_t pref_mcc;
     } set_pref_mcc;
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    // BTC_AV_SRC_API_REG_VENDOR_OPS_EVT
+    const esp_a2d_vendor_codec_ops_t *vendor_ops;
+#endif
 #endif /* BTC_AV_SRC_INCLUDED */
     // BTC_AV_CONFIG_EVT
     struct {
@@ -214,19 +221,106 @@ void btc_a2dp_sink_reg_audio_data_cb(esp_a2d_sink_audio_data_cb_t callback);
 tBTC_AV_CODEC_INFO *btc_av_codec_cap_get(void);
 
 #if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
-/* Convert between esp_a2d_mcc_t vendor_info and an AVDT codec information element. */
+/* Vendor codec information elements use the AVDT layout; their value octets are the
+ * application's (esp_a2d_vendor_codec_ops_t, by default bit masks). */
+
+/*******************************************************************************
+**
+** Function         btc_av_vendor_mcc_to_info
+**
+** Description      Build a vendor codec information element from the vendor_info
+**                  of an esp_a2d_mcc_t, zero-padded to AVDT_CODEC_SIZE
+**
+** Returns          TRUE if mcc is a vendor codec that fits the element
+**
+*******************************************************************************/
 BOOLEAN btc_av_vendor_mcc_to_info(const esp_a2d_mcc_t *mcc, UINT8 *info);
+
+/*******************************************************************************
+**
+** Function         btc_av_vendor_info_to_mcc
+**
+** Description      Convert a vendor codec information element into an
+**                  esp_a2d_mcc_t; only the type is set if the element is invalid
+**
+** Returns          None
+**
+*******************************************************************************/
 void btc_av_vendor_info_to_mcc(const UINT8 *info, esp_a2d_mcc_t *mcc);
 
-/* Vendor codec information elements (AVDT layout); every value octet is a bit mask. */
-/* a vendor element whose length the stack can hold (CONFIG_BT_A2DP_CODEC_VENDOR_VALUE_LEN_MAX) */
+/*******************************************************************************
+**
+** Function         btc_av_vendor_info_len_ok
+**
+** Description      Check that a vendor element holds the vendor ID and codec ID
+**                  and fits CONFIG_BT_A2DP_CODEC_VENDOR_VALUE_LEN_MAX
+**
+** Returns          TRUE if the stack can use the element
+**
+*******************************************************************************/
 BOOLEAN btc_av_vendor_info_len_ok(const UINT8 *info);
-/* both are vendor elements with the same vendor ID and codec ID */
+
+/*******************************************************************************
+**
+** Function         btc_av_vendor_same_codec
+**
+** Description      Compare two vendor elements by vendor ID and codec ID
+**
+** Returns          TRUE if both are usable vendor elements of the same codec
+**
+*******************************************************************************/
 BOOLEAN btc_av_vendor_same_codec(const UINT8 *a, const UINT8 *b);
-/* p_cfg fits the capability of a local endpoint */
+
+/*******************************************************************************
+**
+** Function         btc_av_vendor_cfg_in_caps
+**
+** Description      Check a configuration against the capability of a local
+**                  endpoint, with the application's cfg_in_caps or the default
+**                  bit-mask rule
+**
+** Returns          TRUE if p_cfg fits p_local_caps
+**
+*******************************************************************************/
 BOOLEAN btc_av_vendor_cfg_in_caps(const UINT8 *p_local_caps, const UINT8 *p_cfg);
-/* p_cfg (in: the stack's choice) becomes the configuration for a peer endpoint; FALSE if there is none */
+
+/*******************************************************************************
+**
+** Function         btc_av_vendor_select_cfg
+**
+** Description      Choose the configuration for a peer endpoint, with the
+**                  application's select_cfg or the default bit-mask rule.
+**                  p_cfg holds the stack's choice on entry and the result on exit
+**
+** Returns          TRUE if the local and peer endpoints share a configuration
+**
+*******************************************************************************/
 BOOLEAN btc_av_vendor_select_cfg(const UINT8 *p_local_caps, const UINT8 *p_peer_caps, UINT8 *p_cfg);
+
+/*******************************************************************************
+**
+** Function         btc_av_vendor_no_rtp_hdr
+**
+** Description      Ask the application whether media packets of a configuration
+**                  go without the RTP media header
+**
+** Returns          TRUE to send the payload without the RTP header
+**
+*******************************************************************************/
+BOOLEAN btc_av_vendor_no_rtp_hdr(const UINT8 *p_cfg);
+
+/*******************************************************************************
+**
+** Function         btc_av_src_cfg_set_no_rtp_hdr
+**
+** Description      Record, with the source stream's configuration, whether its
+**                  started stream sends media without the RTP header. Cleared
+**                  when the configuration changes or the stream ends.
+**
+** Returns          None
+**
+*******************************************************************************/
+void btc_av_src_cfg_set_no_rtp_hdr(BOOLEAN no_rtp_hdr);
 #endif
 
 #endif

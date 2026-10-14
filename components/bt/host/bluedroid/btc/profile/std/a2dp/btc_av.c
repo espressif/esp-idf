@@ -197,6 +197,9 @@ static btc_av_common_t btc_av_common = {
  * its own lock: the stack's global lock may be held while vendor codec callbacks run. */
 static osi_mutex_t btc_av_src_cfg_lock;             /* created once, kept */
 static tBTC_AV_CODEC_INFO btc_av_src_cfg;           /* id BTC_AV_CODEC_NONE: no stream */
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+static BOOLEAN btc_av_src_no_rtp_hdr;               /* the started stream goes without the RTP header */
+#endif
 
 /* p_codec NULL: the stream is gone */
 static void btc_av_src_cfg_set(const UINT8 *p_codec)
@@ -211,8 +214,36 @@ static void btc_av_src_cfg_set(const UINT8 *p_codec)
     } else {
         btc_av_src_cfg.id = BTC_AV_CODEC_NONE;
     }
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    /* set again when this configuration's stream starts */
+    btc_av_src_no_rtp_hdr = FALSE;
+#endif
     osi_mutex_unlock(&btc_av_src_cfg_lock);
 }
+
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+void btc_av_src_cfg_set_no_rtp_hdr(BOOLEAN no_rtp_hdr)
+{
+    if (btc_av_src_cfg_lock == NULL) {
+        return;
+    }
+    osi_mutex_lock(&btc_av_src_cfg_lock, OSI_MUTEX_MAX_TIMEOUT);
+    btc_av_src_no_rtp_hdr = no_rtp_hdr;
+    osi_mutex_unlock(&btc_av_src_cfg_lock);
+}
+
+static BOOLEAN btc_av_src_cfg_no_rtp_hdr(void)
+{
+    BOOLEAN no_rtp_hdr = FALSE;
+
+    if (btc_av_src_cfg_lock != NULL) {
+        osi_mutex_lock(&btc_av_src_cfg_lock, OSI_MUTEX_MAX_TIMEOUT);
+        no_rtp_hdr = btc_av_src_no_rtp_hdr;
+        osi_mutex_unlock(&btc_av_src_cfg_lock);
+    }
+    return no_rtp_hdr;
+}
+#endif
 
 /* The codec the audio data path uses: the source stream's; id BTC_AV_CODEC_NONE without a stream,
  * so that a buffer is never sent with another codec's layout */
@@ -227,6 +258,10 @@ static void btc_av_src_cfg_get(tBTC_AV_CODEC_INFO *p_info)
     *p_info = btc_av_src_cfg;
     osi_mutex_unlock(&btc_av_src_cfg_lock);
 }
+#endif
+
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+static const esp_a2d_vendor_codec_ops_t *btc_av_vendor_ops;
 #endif
 
 /* both interface and media task needs to be ready to alloc incoming request */
@@ -2231,6 +2266,11 @@ static void clean_up(void)
                 btc_av_cb_idx(i)->tle_av_open_on_rc = NULL;
             }
         }
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+        osi_mutex_global_lock();
+        btc_av_vendor_ops = NULL;   /* the application may free them once ESP_A2D_DEINIT_SUCCESS is reported */
+        osi_mutex_global_unlock();
+#endif
 #endif /* BTC_AV_SRC_INCLUDED */
     }
 
@@ -2726,6 +2766,19 @@ static BOOLEAN btc_av_sep_mcc_caps_valid(BOOLEAN is_sink, const esp_a2d_mcc_t *m
 }
 
 #if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+/* In BTC. The ops are read and called under the global lock (btc_av_vendor_*()), so a new pointer
+ * applies from the next call on. */
+static void btc_a2d_src_reg_vendor_codec_ops(const esp_a2d_vendor_codec_ops_t *ops)
+{
+    if (!btc_av_is_alive() || btc_av_common.service_id != BTA_A2DP_SOURCE_SERVICE_ID) {
+        BTC_TRACE_WARNING("%s: A2DP source is not initialized", __func__);
+        return;
+    }
+    osi_mutex_global_lock();
+    btc_av_vendor_ops = ops;
+    osi_mutex_global_unlock();
+}
+
 _Static_assert(ESP_A2D_CIE_VENDOR_VALUE_LEN_MAX == A2D_VENDOR_VALUE_LEN_MAX,
                "ESP_A2D_CIE_VENDOR_VALUE_LEN_MAX must match A2D_VENDOR_VALUE_LEN_MAX");
 
@@ -2795,7 +2848,29 @@ static BOOLEAN btc_av_vendor_bits_in_caps(const UINT8 *p_caps, const UINT8 *p_cf
 
 BOOLEAN btc_av_vendor_cfg_in_caps(const UINT8 *p_local_caps, const UINT8 *p_cfg)
 {
-    return btc_av_vendor_same_codec(p_local_caps, p_cfg) && btc_av_vendor_bits_in_caps(p_local_caps, p_cfg);
+    if (!btc_av_vendor_same_codec(p_local_caps, p_cfg)) {
+        return FALSE;
+    }
+    /* The ops stay valid until ESP_A2D_DEINIT_SUCCESS: copy the callback and its arguments under
+     * the lock, and call it after unlocking */
+    bool (*cfg_in_caps)(const esp_a2d_mcc_t *local_caps, const esp_a2d_mcc_t *cfg) = NULL;
+    esp_a2d_mcc_t local_caps, cfg;
+    BOOLEAN fits = FALSE;
+
+    osi_mutex_global_lock();
+    if (btc_av_vendor_ops != NULL && btc_av_vendor_ops->cfg_in_caps != NULL) {
+        cfg_in_caps = btc_av_vendor_ops->cfg_in_caps;
+        btc_av_vendor_info_to_mcc(p_local_caps, &local_caps);
+        btc_av_vendor_info_to_mcc(p_cfg, &cfg);
+    } else {
+        fits = btc_av_vendor_bits_in_caps(p_local_caps, p_cfg);
+    }
+    osi_mutex_global_unlock();
+
+    if (cfg_in_caps != NULL) {
+        fits = cfg_in_caps(&local_caps, &cfg);
+    }
+    return fits;
 }
 
 BOOLEAN btc_av_vendor_select_cfg(const UINT8 *p_local_caps, const UINT8 *p_peer_caps, UINT8 *p_cfg)
@@ -2803,7 +2878,55 @@ BOOLEAN btc_av_vendor_select_cfg(const UINT8 *p_local_caps, const UINT8 *p_peer_
     if (!btc_av_vendor_same_codec(p_local_caps, p_peer_caps) || !btc_av_vendor_same_codec(p_local_caps, p_cfg)) {
         return FALSE;
     }
-    return btc_av_vendor_bits_in_caps(p_peer_caps, p_cfg);
+    /* as in btc_av_vendor_cfg_in_caps(): the callback runs after unlocking */
+    bool (*select_cfg)(const esp_a2d_mcc_t *local_caps, const esp_a2d_mcc_t *peer_caps, esp_a2d_mcc_t *cfg) = NULL;
+    esp_a2d_mcc_t local_caps, peer_caps, cfg;
+    BOOLEAN selected = FALSE;
+
+    osi_mutex_global_lock();
+    if (btc_av_vendor_ops != NULL && btc_av_vendor_ops->select_cfg != NULL) {
+        select_cfg = btc_av_vendor_ops->select_cfg;
+        btc_av_vendor_info_to_mcc(p_local_caps, &local_caps);
+        btc_av_vendor_info_to_mcc(p_peer_caps, &peer_caps);
+        btc_av_vendor_info_to_mcc(p_cfg, &cfg);
+    } else {
+        selected = btc_av_vendor_bits_in_caps(p_peer_caps, p_cfg);
+    }
+    osi_mutex_global_unlock();
+
+    if (select_cfg != NULL) {
+        UINT8 info[AVDT_CODEC_SIZE];
+
+        selected = select_cfg(&local_caps, &peer_caps, &cfg) && btc_av_vendor_mcc_to_info(&cfg, info) &&
+                   btc_av_vendor_same_codec(p_local_caps, info);
+        if (selected) {
+            memcpy(p_cfg, info, AVDT_CODEC_SIZE);
+        }
+    }
+    return selected;
+}
+
+BOOLEAN btc_av_vendor_no_rtp_hdr(const UINT8 *p_cfg)
+{
+    BOOLEAN no_rtp_hdr = FALSE;
+    if (!btc_av_vendor_info_len_ok(p_cfg)) {
+        return FALSE;
+    }
+    /* as in btc_av_vendor_cfg_in_caps(): the callback runs after unlocking */
+    bool (*no_rtp_hdr_cb)(const esp_a2d_mcc_t *cfg) = NULL;
+    esp_a2d_mcc_t cfg;
+
+    osi_mutex_global_lock();
+    if (btc_av_vendor_ops != NULL && btc_av_vendor_ops->no_rtp_hdr != NULL) {
+        no_rtp_hdr_cb = btc_av_vendor_ops->no_rtp_hdr;
+        btc_av_vendor_info_to_mcc(p_cfg, &cfg);
+    }
+    osi_mutex_global_unlock();
+
+    if (no_rtp_hdr_cb != NULL) {
+        no_rtp_hdr = no_rtp_hdr_cb(&cfg);
+    }
+    return no_rtp_hdr;
 }
 #endif
 
@@ -3350,6 +3473,12 @@ void btc_a2dp_call_handler(btc_msg_t *msg)
         btc_a2d_src_set_pref_mcc(arg->set_pref_mcc.conn_hdl, &arg->set_pref_mcc.pref_mcc);
         break;
     }
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    case BTC_AV_SRC_API_REG_VENDOR_OPS_EVT: {
+        btc_a2d_src_reg_vendor_codec_ops(arg->vendor_ops);
+        break;
+    }
+#endif
 #if (BTC_AV_EXT_CODEC == TRUE)
     case BTC_AV_SRC_API_REG_SEP_EVT: {
         btc_av_reg_sep(AVDT_TSEP_SRC, arg->reg_sep.seid, &arg->reg_sep.mcc);
@@ -3838,10 +3967,12 @@ static bt_status_t btc_a2d_src_connect(bt_bdaddr_t *remote_bda)
 
 #if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
 /* A vendor codec payload already carries any codec-specific header, so it may also use the octet
- * btc_av_cb.mtu keeps for the SBC header. The SCMS-T octet goes in front of it. */
+ * btc_av_cb.mtu keeps for the SBC header, and the RTP header's octets when the stream goes without
+ * it. The SCMS-T octet goes in front of it. */
 static uint16_t btc_av_vendor_payload_max(void)
 {
-    return btc_av_cb.mtu + BTC_AV_AUDIO_MTU_RESERVE - (bta_av_co_cp_is_active() ? 1 : 0);
+    return btc_av_cb.mtu + BTC_AV_AUDIO_MTU_RESERVE + (btc_av_src_cfg_no_rtp_hdr() ? AVDT_MEDIA_HDR_SIZE : 0) -
+           (bta_av_co_cp_is_active() ? 1 : 0);
 }
 #endif
 

@@ -179,7 +179,8 @@ typedef struct {
 /**
  * @brief A2DP vendor-specific (NON-A2DP) media codec information.
  *        Requires CONFIG_BT_A2DP_CODEC_VENDOR_ENABLED. The stack matches vendor_id and
- *        codec_id; every value octet is a bit mask.
+ *        codec_id; esp_a2d_vendor_codec_ops_t interprets the value octets. The IDs are
+ *        octets in the order of the codec information element: least significant first.
  */
 typedef struct {
     uint8_t     vendor_id[4];               /*!< vendor ID assigned by the Bluetooth SIG, LSB first */
@@ -530,6 +531,56 @@ typedef void (* esp_a2d_cb_t)(esp_a2d_cb_event_t event, esp_a2d_cb_param_t *para
  *                  calling esp_a2d_audio_buff_free
  */
 typedef void (* esp_a2d_sink_audio_data_cb_t)(esp_a2d_conn_hdl_t conn_hdl, esp_a2d_audio_buff_t *audio_buf);
+
+/**
+ * @brief           Vendor codec operations for A2DP source stream endpoints of type ESP_A2D_MCT_NON_A2DP
+ *                  (CONFIG_BT_A2DP_CODEC_VENDOR_ENABLED). The stack only knows the vendor ID and codec ID of a
+ *                  vendor codec, so the application interprets the value octets. Every callback is optional and
+ *                  runs in a Bluetooth stack task, which may hold the stack's lock: return quickly, and don't
+ *                  call Bluetooth APIs or wait for a lock from it. The stack may call select_cfg and cfg_in_caps
+ *                  more than once for the same endpoints, also only to test them: give the same answer each
+ *                  time and keep no state.
+ *                  Where a callback is NULL, every value octet is a bit mask, as in most SBC-style codec
+ *                  information elements: a configuration fits a capability if it has as many value octets and
+ *                  sets no bit the capability lacks, and the configuration used is the registered capability
+ *                  (which must then be single-valued) or the one set with esp_a2d_source_set_pref_mcc().
+ */
+typedef struct {
+    /**
+     * @brief Choose the configuration for a peer sink endpoint with the same vendor ID and codec ID as a local
+     *        endpoint.
+     *
+     * @param[in]     local_caps: capability of the local endpoint (as registered)
+     * @param[in]     peer_caps: capability of the peer sink endpoint
+     * @param[in,out] cfg: in: the configuration the stack would use (the preferred configuration or local_caps);
+     *                out: the configuration to use, single-valued and within both capabilities
+     *
+     * @return        true to use this peer endpoint with cfg, false if the two don't share a configuration
+     */
+    bool (*select_cfg)(const esp_a2d_mcc_t *local_caps, const esp_a2d_mcc_t *peer_caps, esp_a2d_mcc_t *cfg);
+
+    /**
+     * @brief Check a configuration against a local capability: one the peer sets on a local endpoint, or one
+     *        passed to esp_a2d_source_set_pref_mcc().
+     *
+     * @param[in]     local_caps: capability of the local endpoint (as registered)
+     * @param[in]     cfg: configuration with the same vendor ID and codec ID
+     *
+     * @return        true if cfg fits local_caps
+     */
+    bool (*cfg_in_caps)(const esp_a2d_mcc_t *local_caps, const esp_a2d_mcc_t *cfg);
+
+    /**
+     * @brief Whether media packets of a configuration go without the RTP media header. When NULL,
+     *        or when it returns false, every packet starts with the 12-octet RTP header. While SCMS-T
+     *        content protection is active, packets keep the RTP header.
+     *
+     * @param[in]     cfg: the configuration of the stream
+     *
+     * @return        true to send the application's payload without an RTP header
+     */
+    bool (*no_rtp_hdr)(const esp_a2d_mcc_t *cfg);
+} esp_a2d_vendor_codec_ops_t;
 
 /**
  * @brief           Allocate an audio buffer to store and send audio data. It can be used by both sink and source.
@@ -884,7 +935,7 @@ esp_err_t esp_a2d_source_set_pref_mcc(esp_a2d_conn_hdl_t conn_hdl, const esp_a2d
  * @param[in]       seid: local SEP identifier, start from 0, less than ESP_A2D_MAX_SEPS
  *
  * @param[in]       mcc: codec capability: SBC, AAC (CONFIG_BT_A2DP_CODEC_AAC_ENABLED) or a vendor codec
- *                  (CONFIG_BT_A2DP_CODEC_VENDOR_ENABLED)
+ *                  (CONFIG_BT_A2DP_CODEC_VENDOR_ENABLED, see esp_a2d_source_register_vendor_codec_ops())
  *
  * @return
  *                  - ESP_OK: success
@@ -894,6 +945,24 @@ esp_err_t esp_a2d_source_set_pref_mcc(esp_a2d_conn_hdl_t conn_hdl, const esp_a2d
  *
  */
 esp_err_t esp_a2d_source_register_stream_endpoint(uint8_t seid, const esp_a2d_mcc_t *mcc);
+
+/**
+ * @brief           Register the operations for vendor codec (ESP_A2D_MCT_NON_A2DP) stream endpoints, after
+ *                  esp_a2d_source_init(). They apply to configurations chosen and streams started afterwards.
+ *                  The stack keeps the pointer: ops, and any operations they replace, must stay valid until
+ *                  ESP_A2D_PROF_STATE_EVT reports ESP_A2D_DEINIT_SUCCESS after esp_a2d_source_deinit(); the
+ *                  stack unregisters them then. Requires CONFIG_BT_A2DP_CODEC_VENDOR_ENABLED.
+ *
+ * @param[in]       ops: vendor codec operations, NULL for the default (every value octet is a bit mask)
+ *
+ * @return
+ *                  - ESP_OK: the request was sent to the Bluetooth stack
+ *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not yet enabled, or A2DP is being de-initialized
+ *                  - ESP_ERR_NOT_SUPPORTED: vendor codecs are not enabled
+ *                  - ESP_FAIL: others
+ *
+ */
+esp_err_t esp_a2d_source_register_vendor_codec_ops(const esp_a2d_vendor_codec_ops_t *ops);
 
 /**
  *
@@ -925,7 +994,9 @@ esp_err_t esp_a2d_source_deinit(void);
  *                  20 is the reserved length for encapsulating LATM.
  *
  * @note            With a vendor codec, the payload carries its own codec header and may be up to
- *                  (mtu + 1) octets, 1 less while SCMS-T content protection is active.
+ *                  (mtu + 1) octets, or (mtu + 13) when the stream goes without the RTP header
+ *                  (esp_a2d_vendor_codec_ops_t::no_rtp_hdr), which applies once ESP_A2D_AUDIO_STATE_EVT
+ *                  reports ESP_A2D_AUDIO_STATE_STARTED; 1 less while SCMS-T content protection is active.
  *
  * @param[in]       conn_hdl: connection handle
  *
