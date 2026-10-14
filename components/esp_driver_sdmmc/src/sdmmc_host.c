@@ -84,6 +84,7 @@ typedef struct slot_ctx_t {
     bool is_uhs1;
 #if SOC_SDMMC_NUM_SLOTS >= 2
     int slot_host_div;
+    bool slot_counted;  // slot is accounted in num_of_init_slots
     uint32_t slot_freq_khz;
     sdmmc_ll_delay_phase_t slot_ll_delay_phase;
 #endif
@@ -834,8 +835,9 @@ esp_err_t sdmmc_host_init_slot(int slot, const sdmmc_slot_config_t *slot_config)
     s_host_ctx.slot_ctx[slot].slot_id = slot;
 
 #if SOC_SDMMC_NUM_SLOTS >= 2
-    if (s_host_ctx.num_of_init_slots < SOC_SDMMC_NUM_SLOTS && s_host_ctx.active_slot_num != slot) {
+    if (!s_host_ctx.slot_ctx[slot].slot_counted && s_host_ctx.num_of_init_slots < SOC_SDMMC_NUM_SLOTS) {
         s_host_ctx.num_of_init_slots += 1;
+        s_host_ctx.slot_ctx[slot].slot_counted = true;
     }
     s_host_ctx.active_slot_num = slot;
 #endif
@@ -859,15 +861,18 @@ static void sdmmc_host_deinit_internal(void)
     ESP_LOGD(TAG, "SDMMC host deinitialized");
 }
 
-static int sdmmc_host_decrease_init_slot_num(void)
+static int sdmmc_host_decrease_init_slot_num(int slot)
 {
 #if SOC_SDMMC_NUM_SLOTS >= 2
     s_host_ctx.active_slot_num = -1; // Reset the active slot number, will be set again before the next transaction
-    if (s_host_ctx.num_of_init_slots > 0) {
+    // Only decrement for a slot that was counted, otherwise a failed init of one slot
+    // would release the count held by the other slot and tear down the whole host
+    if (s_host_ctx.slot_ctx[slot].slot_counted && s_host_ctx.num_of_init_slots > 0) {
         s_host_ctx.num_of_init_slots -= 1;
     }
     return s_host_ctx.num_of_init_slots;
 #else
+    (void)slot;
     return 0;
 #endif
 }
@@ -911,8 +916,8 @@ esp_err_t sdmmc_host_deinit_slot(int slot)
     if (!s_host_ctx.intr_handle) {
         return ESP_ERR_INVALID_STATE;
     }
+    int num_of_init_slots = sdmmc_host_decrease_init_slot_num(slot);
     sdmmc_host_deinit_slot_internal(slot);
-    int num_of_init_slots = sdmmc_host_decrease_init_slot_num();
     if (num_of_init_slots != 0) {
         ESP_LOGD(TAG, "SDMMC host not deinitialized yet, number of initialized slots: %d",
                  num_of_init_slots);
@@ -933,6 +938,10 @@ esp_err_t sdmmc_host_deinit(void)
             sdmmc_host_deinit_slot_internal(slot);
         }
     }
+#if SOC_SDMMC_NUM_SLOTS >= 2
+    s_host_ctx.num_of_init_slots = 0;
+    s_host_ctx.active_slot_num = -1;
+#endif
     sdmmc_host_deinit_internal();
 
     return ESP_OK;
