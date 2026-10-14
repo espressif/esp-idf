@@ -18,6 +18,7 @@
 #include "osi/allocator.h"
 #include "stack/btu.h"
 #include "stack/a2d_m24.h"
+#include "stack/a2d_vendor.h"
 #include "bta/bta_av_api.h"
 #include "btc/btc_dm.h"
 #include "btc/btc_common.h"
@@ -1181,6 +1182,14 @@ static BOOLEAN btc_av_state_opening_handler(btc_sm_event_t event, void *p_data, 
                             param.a2d_report_snk_codec_caps_stat.conn_hdl = p_cb->bta_handle;
                             param.a2d_report_snk_codec_caps_stat.mcc.type = ESP_A2D_MCT_M24;
                             memcpy(&param.a2d_report_snk_codec_caps_stat.mcc.cie, (uint8_t *)codec_caps + BTC_AV_M24_CIE_OFFSET, BTC_AV_M24_CIE_LEN);
+                            btc_a2d_cb_to_app(ESP_A2D_REPORT_SNK_CODEC_CAPS_EVT, &param);
+                            break;
+                        }
+#endif
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+                        case BTA_AV_CODEC_NON_A2DP: {
+                            param.a2d_report_snk_codec_caps_stat.conn_hdl = p_cb->bta_handle;
+                            btc_av_vendor_info_to_mcc(codec_caps, &param.a2d_report_snk_codec_caps_stat.mcc);
                             btc_a2d_cb_to_app(ESP_A2D_REPORT_SNK_CODEC_CAPS_EVT, &param);
                             break;
                         }
@@ -2524,52 +2533,46 @@ static void bte_av_media_source_callback(tBTA_AV_EVT event, tBTA_AV_MEDIA *p_dat
 
     if (event == BTA_AV_MEDIA_CFG_EVT) {
         UINT8 *p_codec = (UINT8 *)p_data;
+        btc_msg_t msg = {0};
+        btc_av_args_t arg = {0};
 
         if (p_codec[BTA_AV_CODEC_TYPE_IDX] == A2D_MEDIA_CT_SBC) {
             tA2D_SBC_CIE sbc_cie;
             a2d_status = A2D_ParsSbcInfo(&sbc_cie, p_codec, FALSE);
-            if (a2d_status == A2D_SUCCESS) {
-                btc_msg_t msg;
-                btc_av_args_t arg;
-
-                msg.sig = BTC_SIG_API_CB;
-                msg.pid = BTC_PID_A2DP;
-                msg.act = BTC_AV_CONFIG_EVT;
-
-                memset(&arg, 0, sizeof(btc_av_args_t));
-                arg.config.hndl = btc_av_cb.bta_handle;
-                arg.config.mcc.type = ESP_A2D_MCT_SBC;
-                memcpy(&arg.config.mcc.cie.sbc_info, p_codec + BTC_AV_SBC_CIE_OFFSET, BTC_AV_SBC_CIE_LEN);
-                btc_transfer_context(&msg, &arg, sizeof(btc_av_args_t), NULL, NULL);
-            } else {
+            if (a2d_status != A2D_SUCCESS) {
                 BTC_TRACE_ERROR("A2D_ParsSbcInfo fail:%d", a2d_status);
+                return;
             }
+            arg.config.mcc.type = ESP_A2D_MCT_SBC;
+            memcpy(&arg.config.mcc.cie.sbc_info, p_codec + BTC_AV_SBC_CIE_OFFSET, BTC_AV_SBC_CIE_LEN);
         }
 #if (BTC_AV_CODEC_AAC_INCLUDED == TRUE)
         else if (p_codec[BTA_AV_CODEC_TYPE_IDX] == A2D_MEDIA_CT_M24) {
             tA2D_M24_CIE m24_cie;
             a2d_status = A2D_ParsM24Info(&m24_cie, p_codec, FALSE);
-            if (a2d_status == A2D_SUCCESS) {
-                btc_msg_t msg;
-                btc_av_args_t arg;
-
-                msg.sig = BTC_SIG_API_CB;
-                msg.pid = BTC_PID_A2DP;
-                msg.act = BTC_AV_CONFIG_EVT;
-
-                memset(&arg, 0, sizeof(btc_av_args_t));
-                arg.config.hndl = btc_av_cb.bta_handle;
-                arg.config.mcc.type = ESP_A2D_MCT_M24;
-                memcpy(&arg.config.mcc.cie.m24_info, p_codec + BTC_AV_M24_CIE_OFFSET, BTC_AV_M24_CIE_LEN);
-                btc_transfer_context(&msg, &arg, sizeof(btc_av_args_t), NULL, NULL);
-            } else {
+            if (a2d_status != A2D_SUCCESS) {
                 BTC_TRACE_ERROR("A2D_ParsM24Info fail:%d", a2d_status);
+                return;
             }
+            arg.config.mcc.type = ESP_A2D_MCT_M24;
+            memcpy(&arg.config.mcc.cie.m24_info, p_codec + BTC_AV_M24_CIE_OFFSET, BTC_AV_M24_CIE_LEN);
+        }
+#endif
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+        else if (p_codec[BTA_AV_CODEC_TYPE_IDX] == A2D_MEDIA_CT_NON_A2DP) {
+            btc_av_vendor_info_to_mcc(p_codec, &arg.config.mcc);
         }
 #endif
         else {
             BTC_TRACE_WARNING("bte_av_media_source_callback: unsup_codec 0x%02x", p_codec[BTA_AV_CODEC_TYPE_IDX]);
+            return;
         }
+
+        msg.sig = BTC_SIG_API_CB;
+        msg.pid = BTC_PID_A2DP;
+        msg.act = BTC_AV_CONFIG_EVT;
+        arg.config.hndl = btc_av_cb.bta_handle;
+        btc_transfer_context(&msg, &arg, sizeof(btc_av_args_t), NULL, NULL);
     }
 }
 #else
@@ -2657,8 +2660,96 @@ static BOOLEAN btc_av_sep_mcc_caps_valid(BOOLEAN is_sink, const esp_a2d_mcc_t *m
                (m24->ch & BTC_AV_M24_CH_1_2);
     }
 #endif
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    if (mcc->type == ESP_A2D_MCT_NON_A2DP) {
+        /* Source only; the application checks its own value octets. */
+        return !is_sink && mcc->cie.vendor_info.value_len <= ESP_A2D_CIE_VENDOR_VALUE_LEN_MAX;
+    }
+#endif
     return FALSE;
 }
+
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+_Static_assert(ESP_A2D_CIE_VENDOR_VALUE_LEN_MAX == A2D_VENDOR_VALUE_LEN_MAX,
+               "ESP_A2D_CIE_VENDOR_VALUE_LEN_MAX must match A2D_VENDOR_VALUE_LEN_MAX");
+
+BOOLEAN btc_av_vendor_mcc_to_info(const esp_a2d_mcc_t *mcc, UINT8 *info)
+{
+    const esp_a2d_cie_vendor_t *v = &mcc->cie.vendor_info;
+    tA2D_VENDOR_CIE cie;
+
+    if (mcc->type != ESP_A2D_MCT_NON_A2DP || v->value_len > ESP_A2D_CIE_VENDOR_VALUE_LEN_MAX) {
+        return FALSE;
+    }
+    const UINT8 *p = v->vendor_id;
+    STREAM_TO_UINT32(cie.vendor_id, p);
+    p = v->codec_id;
+    STREAM_TO_UINT16(cie.codec_id, p);
+    cie.value_len = v->value_len;
+    memcpy(cie.value, v->value, v->value_len);
+    /* zero-padded, so that equal configurations compare equal over AVDT_CODEC_SIZE */
+    memset(info, 0, AVDT_CODEC_SIZE);
+    return A2D_BldVendorInfo(AVDT_MEDIA_AUDIO, &cie, info) == A2D_SUCCESS;
+}
+
+void btc_av_vendor_info_to_mcc(const UINT8 *info, esp_a2d_mcc_t *mcc)
+{
+    esp_a2d_cie_vendor_t *v = &mcc->cie.vendor_info;
+    tA2D_VENDOR_CIE cie;
+
+    memset(mcc, 0, sizeof(*mcc));
+    mcc->type = ESP_A2D_MCT_NON_A2DP;
+    if (A2D_ParsVendorInfo(&cie, info) != A2D_SUCCESS) {
+        return;
+    }
+    UINT8 *p = v->vendor_id;
+    UINT32_TO_STREAM(p, cie.vendor_id);
+    p = v->codec_id;
+    UINT16_TO_STREAM(p, cie.codec_id);
+    v->value_len = cie.value_len;
+    memcpy(v->value, cie.value, cie.value_len);
+}
+
+BOOLEAN btc_av_vendor_info_len_ok(const UINT8 *info)
+{
+    return info[0] >= A2D_VENDOR_VALUE_IDX - 1 && info[0] + 1 <= AVDT_CODEC_SIZE;
+}
+
+BOOLEAN btc_av_vendor_same_codec(const UINT8 *a, const UINT8 *b)
+{
+    return a[BTA_AV_CODEC_TYPE_IDX] == A2D_MEDIA_CT_NON_A2DP && b[BTA_AV_CODEC_TYPE_IDX] == A2D_MEDIA_CT_NON_A2DP &&
+           btc_av_vendor_info_len_ok(a) && btc_av_vendor_info_len_ok(b) &&
+           memcmp(a + A2D_VENDOR_ID_IDX, b + A2D_VENDOR_ID_IDX, A2D_VENDOR_IDS_LEN) == 0;
+}
+
+/* Default check: every value octet is a bit mask. The config has as many value octets as the
+ * capability and sets no bit the capability lacks. */
+static BOOLEAN btc_av_vendor_bits_in_caps(const UINT8 *p_caps, const UINT8 *p_cfg)
+{
+    if (p_cfg[0] != p_caps[0]) {
+        return FALSE;
+    }
+    for (UINT8 i = A2D_VENDOR_VALUE_IDX; i <= p_cfg[0]; i++) {
+        if (p_cfg[i] & ~p_caps[i]) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+BOOLEAN btc_av_vendor_cfg_in_caps(const UINT8 *p_local_caps, const UINT8 *p_cfg)
+{
+    return btc_av_vendor_same_codec(p_local_caps, p_cfg) && btc_av_vendor_bits_in_caps(p_local_caps, p_cfg);
+}
+
+BOOLEAN btc_av_vendor_select_cfg(const UINT8 *p_local_caps, const UINT8 *p_peer_caps, UINT8 *p_cfg)
+{
+    if (!btc_av_vendor_same_codec(p_local_caps, p_peer_caps) || !btc_av_vendor_same_codec(p_local_caps, p_cfg)) {
+        return FALSE;
+    }
+    return btc_av_vendor_bits_in_caps(p_peer_caps, p_cfg);
+}
+#endif
 
 static void btc_av_reg_sep(uint8_t tsep, uint8_t seid, esp_a2d_mcc_t *mcc)
 {
@@ -2733,6 +2824,14 @@ static void btc_av_reg_sep(uint8_t tsep, uint8_t seid, esp_a2d_mcc_t *mcc)
             memcpy(codec_caps[seid].info + A2D_M24_CIE_OFF, &mcc->cie, A2D_M24_CIE_LEN);
             break;
         }
+#endif
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+        case ESP_A2D_MCT_NON_A2DP:
+            /* btc_av_sep_mcc_caps_valid() already checked what this needs */
+            (void)btc_av_vendor_mcc_to_info(mcc, codec_caps[seid].info);
+            codec_type = BTA_AV_CODEC_NON_A2DP;
+            codec_caps[seid].id = BTC_AV_CODEC_NON_A2DP;
+            break;
 #endif
         default: {
             param.a2d_sep_reg_stat.reg_state = ESP_A2D_SEP_REG_UNSUPPORTED;
@@ -3623,6 +3722,19 @@ static void btc_a2d_src_set_pref_mcc(esp_a2d_conn_hdl_t conn_hdl, esp_a2d_mcc_t 
                     BTC_TRACE_DEBUG("btc_a2d_src_set_pref_mcc build M24 info failed");
                     btc_a2d_cb_to_app(ESP_A2D_SRC_SET_PREF_MCC_EVT, &param);
                 }
+                break;
+            }
+#endif
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+            case ESP_A2D_MCT_NON_A2DP: {
+                btc_av_common.pref_mcc.id = BTC_AV_CODEC_NON_A2DP;
+                if (btc_av_vendor_mcc_to_info(pref_mcc, btc_av_common.pref_mcc.info)) {
+                    goto set_pref_mcc;
+                }
+                param.a2d_set_pref_mcc_stat.set_status = ESP_BT_STATUS_FAIL;
+                param.a2d_set_pref_mcc_stat.conn_hdl = btc_av_cb.bta_handle;
+                BTC_TRACE_DEBUG("btc_a2d_src_set_pref_mcc build vendor info failed");
+                btc_a2d_cb_to_app(ESP_A2D_SRC_SET_PREF_MCC_EVT, &param);
                 break;
             }
 #endif

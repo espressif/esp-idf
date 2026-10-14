@@ -363,6 +363,9 @@ typedef struct {
     tBTA_AV_CODEC       codec_type;        /* codec type */
     UINT8               tsep;              /* SEP type of local SEP */
     tBTA_AV_DATA_CBACK  *p_app_data_cback; /* Application callback for media packets */
+#if (BTA_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    UINT8               vendor_ids[A2D_VENDOR_IDS_LEN];   /* vendor ID and codec ID (NON-A2DP codec) */
+#endif
 } tBTA_AV_SEP;
 
 /* TRUE when the local stream endpoint of this SCB acts as an A2DP source. The

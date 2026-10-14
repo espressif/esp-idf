@@ -213,6 +213,22 @@ void btc_a2dp_sink_reg_audio_data_cb(esp_a2d_sink_audio_data_cb_t callback);
 *******************************************************************************/
 tBTC_AV_CODEC_INFO *btc_av_codec_cap_get(void);
 
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+/* Convert between esp_a2d_mcc_t vendor_info and an AVDT codec information element. */
+BOOLEAN btc_av_vendor_mcc_to_info(const esp_a2d_mcc_t *mcc, UINT8 *info);
+void btc_av_vendor_info_to_mcc(const UINT8 *info, esp_a2d_mcc_t *mcc);
+
+/* Vendor codec information elements (AVDT layout); every value octet is a bit mask. */
+/* a vendor element whose length the stack can hold (CONFIG_BT_A2DP_CODEC_VENDOR_VALUE_LEN_MAX) */
+BOOLEAN btc_av_vendor_info_len_ok(const UINT8 *info);
+/* both are vendor elements with the same vendor ID and codec ID */
+BOOLEAN btc_av_vendor_same_codec(const UINT8 *a, const UINT8 *b);
+/* p_cfg fits the capability of a local endpoint */
+BOOLEAN btc_av_vendor_cfg_in_caps(const UINT8 *p_local_caps, const UINT8 *p_cfg);
+/* p_cfg (in: the stack's choice) becomes the configuration for a peer endpoint; FALSE if there is none */
+BOOLEAN btc_av_vendor_select_cfg(const UINT8 *p_local_caps, const UINT8 *p_peer_caps, UINT8 *p_cfg);
+#endif
+
 #endif
 
 void btc_a2dp_src_reg_data_cb(esp_a2d_source_data_cb_t callback);

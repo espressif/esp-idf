@@ -173,6 +173,22 @@ typedef struct {
     uint8_t     rfu3;                       /*!< Reserved */
 } __attribute__((packed)) esp_a2d_cie_atrac_t;
 
+#ifdef CONFIG_BT_A2DP_CODEC_VENDOR_ENABLED
+#define ESP_A2D_CIE_VENDOR_VALUE_LEN_MAX  CONFIG_BT_A2DP_CODEC_VENDOR_VALUE_LEN_MAX /*!< max codec-specific value octets of a vendor codec */
+
+/**
+ * @brief A2DP vendor-specific (NON-A2DP) media codec information.
+ *        Requires CONFIG_BT_A2DP_CODEC_VENDOR_ENABLED. The stack matches vendor_id and
+ *        codec_id; every value octet is a bit mask.
+ */
+typedef struct {
+    uint8_t     vendor_id[4];               /*!< vendor ID assigned by the Bluetooth SIG, LSB first */
+    uint8_t     codec_id[2];                /*!< vendor-defined codec ID, LSB first */
+    uint8_t     value_len;                  /*!< number of valid octets in value */
+    uint8_t     value[ESP_A2D_CIE_VENDOR_VALUE_LEN_MAX]; /*!< codec-specific value octets */
+} __attribute__((packed)) esp_a2d_cie_vendor_t;
+#endif
+
 /**
  * @brief A2DP media codec capabilities union
  */
@@ -182,11 +198,17 @@ typedef struct {
 #define ESP_A2D_CIE_LEN_M12          (4)       /*!< MPEG-1,2 cie length */
 #define ESP_A2D_CIE_LEN_M24          (6)       /*!< MPEG-2,4 AAC cie length */
 #define ESP_A2D_CIE_LEN_ATRAC        (7)       /*!< ATRAC family cie length */
+#ifdef CONFIG_BT_A2DP_CODEC_VENDOR_ENABLED
+#define ESP_A2D_CIE_LEN_VENDOR(n)    (6 + (n)) /*!< vendor cie length with n value octets */
+#endif
     union {
         esp_a2d_cie_sbc_t   sbc_info;          /*!< SBC codec capabilities */
         esp_a2d_cie_m12_t   m12_info;          /*!< MPEG-1,2 audio codec capabilities */
         esp_a2d_cie_m24_t   m24_info;          /*!< MPEG-2, 4 AAC audio codec capabilities */
         esp_a2d_cie_atrac_t atrac_info;        /*!< ATRAC family codec capabilities */
+#ifdef CONFIG_BT_A2DP_CODEC_VENDOR_ENABLED
+        esp_a2d_cie_vendor_t vendor_info;      /*!< vendor-specific codec capabilities */
+#endif
     } cie;                                     /*!< A2DP codec information element */
 } __attribute__((packed)) esp_a2d_mcc_t;
 
@@ -860,7 +882,8 @@ esp_err_t esp_a2d_source_set_pref_mcc(esp_a2d_conn_hdl_t conn_hdl, const esp_a2d
  *
  * @param[in]       seid: local SEP identifier, start from 0, less than ESP_A2D_MAX_SEPS
  *
- * @param[in]       mcc: codec capability, currently, SBC/AAC supported
+ * @param[in]       mcc: codec capability: SBC, AAC (CONFIG_BT_A2DP_CODEC_AAC_ENABLED) or a vendor codec
+ *                  (CONFIG_BT_A2DP_CODEC_VENDOR_ENABLED)
  *
  * @return
  *                  - ESP_OK: success

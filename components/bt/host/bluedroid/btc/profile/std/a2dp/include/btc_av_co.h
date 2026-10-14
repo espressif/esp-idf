@@ -22,8 +22,20 @@ enum {
     BTC_SV_AV_AA_M24_INDEX,
     BTC_SV_AV_AA_M24_SINK_INDEX,
 #endif
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    /* peer vendor SEPs with the codec of a local SEP */
+    BTC_SV_AV_AA_VENDOR_INDEX,
+    BTC_SV_AV_AA_VENDOR_LAST_INDEX = BTC_SV_AV_AA_VENDOR_INDEX + BTA_AV_MAX_SEPS - 1,
+#endif
     BTC_SV_AV_AA_SEP_INDEX  /* Last index */
 };
+
+/* peer source SEPs: vendor codecs are source only, so a peer source never needs their slots */
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+#define BTC_SV_AV_AA_SRC_SEP_NUM    BTC_SV_AV_AA_VENDOR_INDEX
+#else
+#define BTC_SV_AV_AA_SRC_SEP_NUM    BTC_SV_AV_AA_SEP_INDEX
+#endif
 
 /*****************************************************************************
 **  Local data
@@ -40,7 +52,7 @@ typedef struct {
 typedef struct {
     BD_ADDR         addr;               /* address of audio/video peer */
     tBTA_AV_CO_SINK snks[BTC_SV_AV_AA_SEP_INDEX]; /* array of supported sinks */
-    tBTA_AV_CO_SINK srcs[BTC_SV_AV_AA_SEP_INDEX]; /* array of supported srcs */
+    tBTA_AV_CO_SINK srcs[BTC_SV_AV_AA_SRC_SEP_NUM]; /* array of supported srcs */
     UINT8           num_snks;           /* total number of sinks at peer */
     UINT8           num_srcs;           /* total number of srcs at peer */
     UINT8           num_seps;           /* total number of seids at peer */
@@ -62,6 +74,9 @@ typedef struct {
     UINT16          uuid_to_connect;    /* uuid of peer device */
     BOOLEAN         got_disc_res;       /* got the results of initiating discovery */
     BOOLEAN         pref_mcc_reconfig_initiated;    /* TRUE if last bta_av_co_audio_set_pref_mcc() initiated reconfig for this peer */
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    UINT8           setconfig_seid;     /* peer SEP of a vendor config the peer set */
+#endif
 } tBTA_AV_CO_PEER;
 
 typedef struct {

@@ -101,6 +101,13 @@
 #define BTA_AV_CODEC_AAC_INCLUDED   TRUE
 #define A2D_AV_CODEC_AAC_INCLUDED   TRUE
 #endif
+#if (UC_BT_A2DP_CODEC_VENDOR_ENABLED == TRUE)
+#define BTC_AV_CODEC_VENDOR_INCLUDED TRUE
+#define BTA_AV_CODEC_VENDOR_INCLUDED TRUE
+#define A2D_AV_CODEC_VENDOR_INCLUDED TRUE
+/* LOSC + media type + codec type + vendor ID (4) + codec ID (2) + value octets */
+#define AVDT_CODEC_SIZE             (9 + UC_BT_A2DP_CODEC_VENDOR_VALUE_LEN_MAX)
+#endif
 #if UC_BT_AVRCP_CT_COVER_ART_ENABLED
 #define BTA_AV_CA_INCLUDED          TRUE
 #define BTC_AV_CA_INCLUDED          TRUE
