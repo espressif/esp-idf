@@ -92,6 +92,7 @@ RSN_SELECTOR(0x00, 0x0f, 0xac, 13)
  * GroupKey and PeerKey require encryption, otherwise, encryption is optional.
  */
 #define RSN_KEY_DATA_GROUPKEY RSN_SELECTOR(0x00, 0x0f, 0xac, 1)
+#define RSN_KEY_DATA_KEYID RSN_SELECTOR(0x00, 0x0f, 0xac, 10)
 #define RSN_KEY_DATA_MAC_ADDR RSN_SELECTOR(0x00, 0x0f, 0xac, 3)
 #define RSN_KEY_DATA_PMKID RSN_SELECTOR(0x00, 0x0f, 0xac, 4)
 #ifdef CONFIG_IEEE80211W
@@ -129,6 +130,7 @@ RSN_SELECTOR(0x00, 0x0f, 0xac, 13)
 #define WPA_CAPABILITY_PEERKEY_ENABLED BIT(9)
 #define WPA_CAPABILITY_SPP_CAPABLE BIT(10)
 #define WPA_CAPABILITY_SPP_REQUIRED BIT(11)
+#define WPA_CAPABILITY_EXT_KEY_ID_FOR_UNICAST BIT(13)
 
 
 /* IEEE 802.11r */
@@ -476,6 +478,8 @@ struct wpa_eapol_ie_parse {
 	size_t gtk_len;
 	const u8 *mac_addr;
 	size_t mac_addr_len;
+	const u8 *key_id;
+	size_t key_id_len;
 #ifdef CONFIG_IEEE80211W
 	const u8 *igtk;
 	size_t igtk_len;
