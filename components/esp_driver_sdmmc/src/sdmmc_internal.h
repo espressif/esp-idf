@@ -24,6 +24,19 @@ typedef struct {
 
 esp_err_t sdmmc_host_reset(void);
 
+/**
+ * @brief Bring the controller back to a clean state after a failed or aborted transaction
+ *
+ * Stops and resets the internal DMA controller, resets the controller, FIFO and DMA interface,
+ * discards pending interrupts and events, and reloads the clock settings into the CIU.
+ * This doesn't change the state of the card.
+ *
+ * @param slot  slot used by the failed transaction
+ *
+ * @return ESP_OK, or ESP_ERR_TIMEOUT if the controller reset or clock update didn't complete
+ */
+esp_err_t sdmmc_host_reset_after_error(int slot);
+
 esp_err_t sdmmc_host_start_command(int slot, sdmmc_hw_cmd_t cmd, uint32_t arg);
 
 esp_err_t sdmmc_host_wait_for_event(int tick_count, sdmmc_event_t* out_event);

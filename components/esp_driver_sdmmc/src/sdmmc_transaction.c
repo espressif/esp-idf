@@ -169,6 +169,13 @@ esp_err_t sdmmc_host_do_transaction(int slot, sdmmc_command_t* cmdinfo)
     // write command into hardware, this also sends the command to the card
     ret = sdmmc_host_start_command(slot, hw_cmd, cmdinfo->arg);
     if (ret != ESP_OK) {
+        // the command didn't reach the card, but DMA may be armed or the controller may be stuck
+        if (cmdinfo->data || ret == ESP_ERR_TIMEOUT) {
+            esp_err_t reset_ret = sdmmc_host_reset_after_error(slot);
+            if (reset_ret != ESP_OK) {
+                ESP_LOGE(TAG, "controller reset after failed command start failed (0x%x)", reset_ret);
+            }
+        }
         goto out;
     }
     // process events until transfer is complete
@@ -182,6 +189,14 @@ esp_err_t sdmmc_host_do_transaction(int slot, sdmmc_command_t* cmdinfo)
         ret = handle_event(slot, cmdinfo, &state, &unhandled_events);
         if (ret != ESP_OK) {
             break;
+        }
+    }
+    if (ret != ESP_OK || (cmdinfo->data && cmdinfo->error != ESP_OK)) {
+        // the controller can be left in the middle of a data transfer (DMA, FIFO and CIU state machines).
+        // Bringing the card out of the data state is done by the protocol layer.
+        esp_err_t reset_ret = sdmmc_host_reset_after_error(slot);
+        if (reset_ret != ESP_OK) {
+            ESP_LOGE(TAG, "controller reset after failed transaction failed (0x%x)", reset_ret);
         }
     }
     if (ret == ESP_OK && (cmdinfo->flags & SCF_WAIT_BUSY)) {

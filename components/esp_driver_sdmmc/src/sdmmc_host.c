@@ -219,6 +219,21 @@ static esp_err_t sdmmc_host_clock_update_command(int slot, bool is_cmd11)
     return ESP_OK;
 }
 
+esp_err_t sdmmc_host_reset_after_error(int slot)
+{
+    sdmmc_ll_stop_dma(s_host_ctx.hal.dev);
+    ESP_RETURN_ON_ERROR(sdmmc_host_reset(), TAG, "controller reset timed out");
+
+    // SDIO interrupt status is consumed by sdmmc_host_io_int_wait, keep it
+    sdmmc_ll_clear_interrupt(s_host_ctx.hal.dev, ~(uint32_t)(SDMMC_INTMASK_IO_SLOT0 | SDMMC_INTMASK_IO_SLOT1));
+    sdmmc_ll_clear_idsts_interrupt(s_host_ctx.hal.dev, 0xffffffff);
+    xQueueReset(s_host_ctx.event_queue);
+
+    // After a controller reset, the CIU has to reload the clock settings
+    ESP_RETURN_ON_ERROR(sdmmc_host_clock_update_command(slot, false), TAG, "clock update after reset failed");
+    return ESP_OK;
+}
+
 void sdmmc_host_get_clk_dividers(uint32_t freq_khz, int *host_div, int *card_div, soc_periph_sdmmc_clk_src_t *src)
 {
     uint32_t clk_src_freq_hz = 0;
