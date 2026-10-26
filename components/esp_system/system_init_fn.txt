@@ -194,3 +194,6 @@ PRE_APP_MAIN: 120: init_task_wdt in components/esp_system/task_wdt/task_wdt.c on
 
 # Confirm the running OTA image immediately before calling app_main.
 PRE_APP_MAIN: 200: esp_ota_auto_confirm in components/app_update/ota_auto_confirm.c on MAIN_TASK
+
+# Run final heap init cleanup after other PRE_APP_MAIN handlers and before app_main.
+PRE_APP_MAIN: 900: finish_heap_init in components/heap/heap_caps_init.c on MAIN_TASK
