@@ -44,6 +44,7 @@ static pthread_mutex_t s_port_mutex;
 static pthread_t s_scheduler_thread;
 static bool s_scheduler_started = false;
 static int s_ux_critical_nesting = 0;
+static bool s_non_task_yield_needed = false;
 
 /* TLS flag: true only when inside a real FreeRTOS task pthread */
 static __thread bool s_in_freertos_task = false;
@@ -284,12 +285,12 @@ static void *linux_port_scheduler_runner(void *arg)
         while (nanosleep(&tick, &tick) == -1 && errno == EINTR) {
         }
 
-        /* get the task that is currently scheduled */
-        TaskHandle_t current_task_hdl = xTaskGetCurrentTaskHandle();
-
         /* Lock the port mutex. This will block while any task is in a
          * critical section, ensuring ticks don't preempt critical code. */
         pthread_mutex_lock(&s_port_mutex);
+
+        /* get the task that is currently scheduled */
+        TaskHandle_t current_task_hdl = xTaskGetCurrentTaskHandle();
 
         /* increment the freertos tick */
         linux_port_increment_tick();
@@ -408,13 +409,20 @@ void vPortExitCritical(void)
 
     s_ux_critical_nesting--;
 
-    /* Check for deferred yield on final exit from a FreeRTOS task */
-    if (s_ux_critical_nesting == 0 && linux_port_in_freertos_task()) {
-        thread_t *calling_thread = linux_port_get_calling_thread();
-        if (calling_thread && calling_thread->yield_needed) {
-            calling_thread->yield_needed = false;
+    /* Handle deferred yields on final exit from a critical section. */
+    if (s_ux_critical_nesting == 0) {
+        if (linux_port_in_freertos_task()) {
+            thread_t *calling_thread = linux_port_get_calling_thread();
+            if (calling_thread && calling_thread->yield_needed) {
+                calling_thread->yield_needed = false;
+                pthread_mutex_unlock(&s_port_mutex);
+                vPortYield();
+                return;
+            }
+        } else if (s_non_task_yield_needed) {
+            s_non_task_yield_needed = false;
+            linux_port_switch_context(xTaskGetCurrentTaskHandle());
             pthread_mutex_unlock(&s_port_mutex);
-            vPortYield();
             return;
         }
     }
@@ -447,6 +455,17 @@ void vPortYield(void)
 
     thread_t *calling_thread = linux_port_get_calling_thread();
     TaskHandle_t scheduled_task_hdl = xTaskGetCurrentTaskHandle();
+
+    if (calling_thread == NULL &&
+        linux_port_get_thread_from_handle(scheduled_task_hdl) != NULL) {
+        if (s_ux_critical_nesting != 0) {
+            s_non_task_yield_needed = true;
+        } else {
+            linux_port_switch_context(scheduled_task_hdl);
+        }
+        pthread_mutex_unlock(&s_port_mutex);
+        return;
+    }
 
     if (linux_port_handle_deleted_task(scheduled_task_hdl, calling_thread)) {
         return;
