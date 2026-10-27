@@ -265,6 +265,25 @@ static UINT8 bta_av_get_scb_sep_type(tBTA_AV_SCB *p_scb, UINT8 tavdt_handle)
     return 3; /* return invalid sep type */
 }
 
+/***********************************************
+**
+** Function         bta_av_cfg_matches_sep_codec
+**
+** Description      AVDTP doesn't check that a configuration is for the codec
+**                  of the local SEP it addresses.
+**
+** Returns          TRUE if the configuration is for the SEP's codec
+***********************************************/
+static BOOLEAN bta_av_cfg_matches_sep_codec(tBTA_AV_SCB *p_scb, UINT8 tavdt_handle, const UINT8 *p_codec_info)
+{
+    for (UINT8 sep_idx = 0; sep_idx < BTA_AV_MAX_SEPS; sep_idx++) {
+        if (p_scb->seps[sep_idx].av_handle == tavdt_handle) {
+            return p_scb->seps[sep_idx].codec_type == p_codec_info[BTA_AV_CODEC_TYPE_IDX];
+        }
+    }
+    return FALSE;
+}
+
 /*******************************************************************************
 **
 ** Function         bta_av_save_addr
@@ -1192,6 +1211,8 @@ void bta_av_config_ind (tBTA_AV_SCB *p_scb, tBTA_AV_DATA *p_data)
     }
 
     local_sep = bta_av_get_scb_sep_type(p_scb, p_msg->handle);
+    /* the answer, a reject too, goes to the SEP the peer configured */
+    p_scb->avdt_handle = p_msg->handle;
     p_scb->avdt_label = p_data->str_msg.msg.hdr.label;
     memcpy(p_scb->cfg.codec_info, p_evt_cfg->codec_info, AVDT_CODEC_SIZE);
     p_scb->codec_type = p_evt_cfg->codec_info[BTA_AV_CODEC_TYPE_IDX];
@@ -1205,7 +1226,9 @@ void bta_av_config_ind (tBTA_AV_SCB *p_scb, tBTA_AV_DATA *p_data)
     if ((p_evt_cfg->num_codec == 0) ||
             /* or the peer requests for a service we do not support */
             ((psc_mask != p_scb->cfg.psc_mask) &&
-             (psc_mask != (p_scb->cfg.psc_mask & ~AVDT_PSC_DELAY_RPT))) ) {
+             (psc_mask != (p_scb->cfg.psc_mask & ~AVDT_PSC_DELAY_RPT))) ||
+            /* or the configuration is for another codec than the SEP's */
+            !bta_av_cfg_matches_sep_codec(p_scb, p_msg->handle, p_evt_cfg->codec_info)) {
         setconfig.hndl      = p_scb->hndl; /* we may not need this */
         setconfig.err_code  = AVDT_ERR_UNSUP_CFG;
         bta_av_ssm_execute(p_scb, BTA_AV_CI_SETCONFIG_FAIL_EVT, (tBTA_AV_DATA *) &setconfig);
