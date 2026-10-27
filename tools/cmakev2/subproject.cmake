@@ -50,6 +50,8 @@ include(ExternalProject)
     one, for example because its CMakeLists.txt sets ``SDKCONFIG``. A
     ``-DSDKCONFIG`` in the options of ``externalproject_add`` stops with an
     error too, and so does the main project's ``sdkconfig`` given as the path.
+    Such a subproject is listed in the main project's
+    ``project_description.json``, under ``subprojects``.
 
     Subprojects built from one directory use the same ``sdkconfig``, as the
     executables of one application do. They are configured and built one after
@@ -68,6 +70,9 @@ include(ExternalProject)
     ``GENERATE_SDKCONFIG`` set to 0. Its components are built with the main
     project's config option values, and a config option that only the
     subproject declares gets its default value.
+
+    Call it while components are processed, from a component's
+    ``CMakeLists.txt`` or ``project_include.cmake``.
 
     The subproject is passed ``IDF_PATH``, ``IDF_TARGET``, ``PYTHON`` and
     ``IDF_BUILD_V2`` from the project that builds it, in addition to the
@@ -193,6 +198,8 @@ function(idf_subproject_add name)
     # quoted argument is split here. A config option name has no semicolon.
     string(REPLACE "\\;" ";" config_options "${ARG_CONFIG_OPTIONS}")
 
+    idf_build_set_property(__SUBPROJECT_IMPORTED_CONFIG_${name} "${config_options}")
+
     # A list in CMAKE_ARGS would be split into separate arguments.
     list(JOIN config_options "," config_options)
 
@@ -260,8 +267,12 @@ function(idf_subproject_add name)
     endif()
     externalproject_add(${name} "${options}")
 
+    # A subproject that shares the main project's configuration is not listed
+    # in project_description.json, because it has no configuration to open.
     if(NOT ARG_SHARED_CONFIG)
         __subproject_use_sdkconfig(${name} "${sdkconfig}" "${generate_sdkconfig}")
+        __get_subprojects_metadata(OUTPUT subprojects_json)
+        idf_build_set_property(__SUBPROJECTS_JSON "${subprojects_json}")
     endif()
 endfunction()
 
@@ -346,6 +357,67 @@ function(__subproject_check_sdkconfig)
         idf_die("This subproject shares the configuration of the project that builds it, so it "
                 "uses that project's sdkconfig '${expected}', not '${sdkconfig}'.")
     endif()
+endfunction()
+
+#[[
+    __get_subprojects_metadata(OUTPUT <variable>)
+
+    *OUTPUT[out]*
+
+        Output variable to store the JSON text.
+
+    Generate the "subprojects" entry of project_description.json from the
+    subprojects added with ``idf_subproject_add`` that have a configuration of
+    their own. Each subproject has its name,
+    its project and build directories, the path of its sdkconfig and the config
+    options it imports from the main project. All of them
+    are known when the main project is configured, before the subproject is
+    configured or built. idf_subproject_add() stores the result in the
+    __SUBPROJECTS_JSON build property, which project_description.json reads
+    when the build files are generated, so a subproject added after the
+    metadata of an executable is generated is listed too.
+
+    The output is a JSON array, which is empty if no such subproject was added.
+
+    The subproject also generates a project_description.json of its own, in its
+    build directory, so nothing else about it is repeated here.
+#]]
+function(__get_subprojects_metadata)
+    cmake_parse_arguments(ARG "" "OUTPUT" "" ${ARGN})
+
+    idf_build_get_property(subprojects __SUBPROJECTS)
+    if(NOT subprojects)
+        set(${ARG_OUTPUT} "[]" PARENT_SCOPE)
+        return()
+    endif()
+
+    set(entries "")
+    foreach(name IN LISTS subprojects)
+        externalproject_get_property(${name} SOURCE_DIR SOURCE_SUBDIR BINARY_DIR)
+        get_filename_component(source_dir "${SOURCE_DIR}${SOURCE_SUBDIR}" ABSOLUTE)
+        idf_build_get_property(config_file __SUBPROJECT_SDKCONFIG_${name})
+        set(keys name source_dir build_dir config_file)
+        set(values "${name}" "${source_dir}" "${BINARY_DIR}" "${config_file}")
+        set(fields "")
+        foreach(key value IN ZIP_LISTS keys values)
+            string(REPLACE "\\" "\\\\" value "${value}")
+            string(REPLACE "\"" "\\\"" value "${value}")
+            list(APPEND fields "            \"${key}\": \"${value}\"")
+        endforeach()
+        idf_build_get_property(imported_config __SUBPROJECT_IMPORTED_CONFIG_${name})
+        set(imported "")
+        foreach(option IN LISTS imported_config)
+            list(APPEND imported "\"${option}\"")
+        endforeach()
+        list(JOIN imported ", " imported)
+        list(APPEND fields "            \"imported_config\": [${imported}]")
+        list(JOIN fields ",\n" fields)
+        if(NOT "${entries}" STREQUAL "")
+            string(APPEND entries ",\n")
+        endif()
+        string(APPEND entries "        {\n${fields}\n        }")
+    endforeach()
+    set(${ARG_OUTPUT} "[\n${entries}\n    ]" PARENT_SCOPE)
 endfunction()
 
 #[[

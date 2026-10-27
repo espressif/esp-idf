@@ -496,6 +496,8 @@ function(__project_info test_components)
     make_json_list("${build_components};${test_components}" build_components_json)
     make_json_list("${build_component_paths};${test_component_paths}" build_component_paths_json)
     make_json_list("${common_component_reqs}" common_component_reqs_json)
+    # This build system cannot add a subproject with a configuration of its own.
+    set(subprojects_json "[]")
 
     __build_component_info("${build_components};${test_components}" build_component_info_json)
     __all_component_info(all_component_info_json)
