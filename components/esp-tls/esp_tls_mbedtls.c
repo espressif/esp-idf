@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2019-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2019-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -584,7 +584,11 @@ void esp_mbedtls_cleanup(esp_tls_t *tls)
     mbedtls_ctr_drbg_free(&tls->ctr_drbg);
     mbedtls_ssl_free(&tls->ssl);
 #ifdef CONFIG_ESP_TLS_USE_SECURE_ELEMENT
-    atcab_release();
+    /* The ATECC device is a single global object; release it only from the connection that initialized it */
+    if (tls->atecc_initialized) {
+        atcab_release();
+        tls->atecc_initialized = false;
+    }
 #endif
 #ifdef CONFIG_ESP_TLS_USE_DS_PERIPHERAL
     esp_ds_release_ds_lock();
@@ -1332,7 +1336,7 @@ const int *esp_mbedtls_get_ciphersuites_list(void)
 }
 
 #ifdef CONFIG_ESP_TLS_USE_SECURE_ELEMENT
-static esp_err_t esp_init_atecc608a(uint8_t i2c_addr)
+static esp_err_t esp_init_atecc608a(esp_tls_t *tls, uint8_t i2c_addr)
 {
     cfg_ateccx08a_i2c_default.atcai2c.address = i2c_addr;
     int ret = atcab_init(&cfg_ateccx08a_i2c_default);
@@ -1340,6 +1344,7 @@ static esp_err_t esp_init_atecc608a(uint8_t i2c_addr)
         ESP_LOGE(TAG, "Failed to initialize atca device, returned -0x%04X", -ret);
         return ESP_FAIL;
     }
+    tls->atecc_initialized = true;
     return ESP_OK;
 }
 
@@ -1352,13 +1357,13 @@ static esp_err_t esp_set_atecc608a_pki_context(esp_tls_t *tls, const void *pki)
     (void)cert_def;
 #if defined(CONFIG_ATECC608A_TNG) || defined(CONFIG_ATECC608A_TFLEX)
 #ifdef CONFIG_ATECC608A_TNG
-    esp_ret = esp_init_atecc608a(CONFIG_ATCA_I2C_ADDRESS);
-    if (ret != ESP_OK) {
+    esp_ret = esp_init_atecc608a(tls, CONFIG_ATCA_I2C_ADDRESS);
+    if (esp_ret != ESP_OK) {
         return ESP_ERR_ESP_TLS_SE_FAILED;
     }
 #elif CONFIG_ATECC608A_TFLEX /* CONFIG_ATECC608A_TNG */
-    esp_ret = esp_init_atecc608a(CONFIG_ATCA_I2C_ADDRESS);
-    if (ret != ESP_OK) {
+    esp_ret = esp_init_atecc608a(tls, CONFIG_ATCA_I2C_ADDRESS);
+    if (esp_ret != ESP_OK) {
         return ESP_ERR_ESP_TLS_SE_FAILED;
     }
 #endif /* CONFIG_ATECC608A_TFLEX */
@@ -1377,8 +1382,8 @@ static esp_err_t esp_set_atecc608a_pki_context(esp_tls_t *tls, const void *pki)
         return ESP_ERR_ESP_TLS_SE_FAILED;
     }
 #elif CONFIG_ATECC608A_TCUSTOM
-    esp_ret = esp_init_atecc608a(CONFIG_ATCA_I2C_ADDRESS);
-    if (ret != ESP_OK) {
+    esp_ret = esp_init_atecc608a(tls, CONFIG_ATCA_I2C_ADDRESS);
+    if (esp_ret != ESP_OK) {
         return ESP_ERR_ESP_TLS_SE_FAILED;
     }
     mbedtls_x509_crt_init(&tls->clientcert);
