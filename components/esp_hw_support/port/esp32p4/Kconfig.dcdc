@@ -1,6 +1,14 @@
 menu "DCDC Regulator Configurations"
     depends on SOC_DCDC_SUPPORTED
 
+    config ESP_DCDC_STARTUP_DELAY_US
+        int "DCDC startup delay (us)"
+        default 1000
+        range 500 10000
+        help
+            Delay in microseconds after enabling the DCDC regulator during
+            rtc_clk_init, allowing the DCDC output to stabilize before continuing.
+
     config ESP_SLEEP_DCM_VSET_VAL_IN_SLEEP
         int "DCDC voltage parameter during sleep"
         default 14

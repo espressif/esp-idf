@@ -53,7 +53,7 @@
 #define HP(state)   (PMU_MODE_HP_ ## state)
 #define LP(state)   (PMU_MODE_LP_ ## state)
 
-#define DCDC_STARTUP_TIME_US    (950)
+#define DCDC_STARTUP_TIME_US    (CONFIG_ESP_DCDC_STARTUP_DELAY_US)
 
 static bool s_pmu_sleep_regdma_backup_enabled;
 
