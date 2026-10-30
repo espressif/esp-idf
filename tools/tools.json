@@ -1074,6 +1074,69 @@
       ]
     },
     {
+      "description": "Emulator for Espressif chips",
+      "export_paths": [
+        [
+          ""
+        ]
+      ],
+      "export_vars": {},
+      "info_url": "https://github.com/espressif/esp-emulator",
+      "install": "on_request",
+      "license": "Apache-2.0",
+      "name": "esp-emu",
+      "platform_overrides": [
+        {
+          "install": "never",
+          "platforms": [
+            "linux-armel",
+            "linux-armhf",
+            "linux-i686",
+            "macos",
+            "win-arm64",
+            "win32",
+            "win64"
+          ]
+        }
+      ],
+      "strip_container_dirs": 1,
+      "supported_targets": [
+        "esp32c3",
+        "esp32c5",
+        "esp32c6",
+        "esp32h2",
+        "esp32p4",
+        "esp32s3",
+        "esp32s31"
+      ],
+      "version_cmd": [
+        "esp-emu",
+        "--version"
+      ],
+      "version_regex": "esp-emu ([0-9.]+)",
+      "versions": [
+        {
+          "linux-amd64": {
+            "sha256": "560236344fd69dc8d74bc862c79aea01f7a69ac626ae3f54b1b0946bbce078c1",
+            "size": 8126249,
+            "url": "https://github.com/espressif/esp-emulator/releases/download/v1.2.0/esp-emu-1.2.0-x86_64-unknown-linux-gnu.tar.gz"
+          },
+          "linux-arm64": {
+            "sha256": "5481a2840c6b521d57709d1f7cad03fbcfe9dbedafda28d7d2635d2cbbedabd5",
+            "size": 7038155,
+            "url": "https://github.com/espressif/esp-emulator/releases/download/v1.2.0/esp-emu-1.2.0-aarch64-unknown-linux-gnu.tar.gz"
+          },
+          "macos-arm64": {
+            "sha256": "2406dbec04bcb8ee207e512cbb98a8c5478c9dad94ee18f1b3b14c384ab5eb6f",
+            "size": 6667747,
+            "url": "https://github.com/espressif/esp-emulator/releases/download/v1.2.0/esp-emu-1.2.0-aarch64-apple-darwin.tar.gz"
+          },
+          "name": "1.2.0",
+          "status": "recommended"
+        }
+      ]
+    },
+    {
       "description": "Clangd for all Espressif chips",
       "export_paths": [
         [
