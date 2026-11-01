@@ -670,7 +670,7 @@ def init_cli(verbose_output: list | None = None) -> Any:
             stdio_owning_actions = frozenset({'mcp-server'})
             # Commands that dump JSON on stdout when --json is passed.
             # Click dest must be json_option.
-            json_stdout_actions = frozenset({'help'})
+            json_stdout_actions = frozenset({'help', 'probe-boards'})
             if task.name in stdio_owning_actions:
                 return True
             return bool(task.action_args.get('json_option', False) and task.name in json_stdout_actions)
