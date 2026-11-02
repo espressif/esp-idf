@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2021-2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2021-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -82,6 +82,19 @@ static inline uint32_t usb_serial_jtag_ll_get_intsts_mask(void)
 static inline __attribute__((always_inline)) uint32_t usb_serial_jtag_ll_get_intraw_mask(void)
 {
     return USB_SERIAL_JTAG.int_raw.val;
+}
+
+/**
+ * @brief  Get the frame number of the most recently received USB SOF packet
+ *
+ * The 11-bit frame number advances with every SOF received from the host, so unlike the SOF raw
+ * interrupt bit it cannot be lost between reading and clearing.
+ *
+ * @return Frame number (0 to 2047)
+ */
+static inline __attribute__((always_inline)) uint32_t usb_serial_jtag_ll_get_frame_num(void)
+{
+    return USB_SERIAL_JTAG.fram_num.sof_frame_index;
 }
 
 /**
