@@ -272,3 +272,30 @@ def test_version_in_component_cmakelist(idf_py: IdfPyFunc, test_app_copy: Path) 
         '\n'.join(['if (NOT IDF_VERSION_MAJOR)', ' message(FATAL_ERROR "IDF version not set")', 'endif()']),
     )
     idf_py('reconfigure')
+
+
+def test_component_subdirectory_target_export(idf_py: IdfPyFunc, test_app_copy: Path) -> None:
+    logging.info('export() works for a target added with add_subdirectory() in a component')
+    # idf_component_register() calls link_libraries() with the common components, so the
+    # third_party target links to them too. They are not in any export set.
+    third_party_dir = test_app_copy / 'components' / 'my_comp' / 'third_party'
+    third_party_dir.mkdir(parents=True)
+    (third_party_dir / 'third_party.c').write_text('void third_party_func(void) {}')
+    (third_party_dir / 'CMakeLists.txt').write_text(
+        '\n'.join(
+            [
+                'add_library(third_party STATIC third_party.c)',
+                'export(TARGETS third_party FILE third_party-targets.cmake)',
+            ]
+        )
+    )
+    (test_app_copy / 'components' / 'my_comp' / 'CMakeLists.txt').write_text(
+        '\n'.join(['idf_component_register()', 'add_subdirectory(third_party)'])
+    )
+    # Build system v2 includes only the components that main requires.
+    replace_in_file(
+        test_app_copy / 'main' / 'CMakeLists.txt',
+        '# placeholder_inside_idf_component_register',
+        'REQUIRES my_comp',
+    )
+    idf_py('reconfigure')
