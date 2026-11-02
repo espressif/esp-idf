@@ -274,6 +274,7 @@ static int getCursorPosition(void) {
     int cols = 0;
     int rows = 0;
     int i = 0;
+    bool received_response = false;
     const int out_fd = fileno(stdout);
     const int in_fd = fileno(stdin);
     /* The following ANSI escape sequence is used to get from the TTY the
@@ -291,18 +292,29 @@ static int getCursorPosition(void) {
     /* For USB CDC, it is required to flush the output. */
     flushWrite();
 
+    int old_flags = fcntl(in_fd, F_GETFL);
+    if (old_flags == -1 || fcntl(in_fd, F_SETFL, old_flags | O_NONBLOCK) == -1) {
+        return -1;
+    }
+
     /* The other end will send its response which format is ESC [ rows ; cols R
      * We don't know exactly how many bytes we have to read, thus, perform a
      * read for each byte.
      * Stop right before the last character of the buffer, to be able to NULL
      * terminate it. */
-    while (i < sizeof(buf)-1) {
-        /* Keep using unistd's functions. Here, using `read` instead of `fgets`
-         * or `fgets` guarantees us that we we can read a byte regardless on
-         * whether the sender sent end of line character(s) (CR, CRLF, LF). */
-        if (read_func(in_fd, buf + i, 1) != 1 || buf[i] == 'R') {
-            /* If we couldn't read a byte from STDIN or if 'R' was received,
-             * the transmission is finished. */
+    int timeout_ms = 500;
+    const int retry_ms = 10;
+    while (timeout_ms > 0 && i < sizeof(buf)-1) {
+        /* Read directly so this nonblocking attempt cannot wait in read_func's
+         * select() before the timeout loop can retry. */
+        if (read(in_fd, buf + i, 1) != 1) {
+            usleep(retry_ms * 1000);
+            timeout_ms -= retry_ms;
+            continue;
+        }
+        if (buf[i] == 'R') {
+            /* 'R' marks the end of the cursor position response. */
+            received_response = true;
             break;
         }
 
@@ -314,18 +326,21 @@ static int getCursorPosition(void) {
         }
     }
 
+    if (fcntl(in_fd, F_SETFL, old_flags) == -1) {
+        return -1;
+    }
+
     /* NULL-terminate the buffer, this is required by `sscanf`. */
     buf[i] = '\0';
 
     /* Parse the received data to get the position of the cursor. */
-    if (buf[0] != ESC || buf[1] != '[' || sscanf(buf+2,"%d;%d",&rows,&cols) != 2) {
+    if (!received_response || buf[0] != ESC || buf[1] != '[' || sscanf(buf+2,"%d;%d",&rows,&cols) != 2) {
         return -1;
     }
     return cols;
 }
 
-/* Try to get the number of columns in the current terminal, or assume 80
- * if it fails. */
+/* Try to get the number of columns in the current terminal. */
 static int getColumns(void) {
     int start = 0;
     int cols = 0;
@@ -380,7 +395,7 @@ static int getColumns(void) {
     return cols;
 
 failed:
-    return 80;
+    return -1;
 }
 
 /* Clear the screen. Used to handle ctrl+l */
