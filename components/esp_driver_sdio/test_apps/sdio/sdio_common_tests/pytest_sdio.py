@@ -1,14 +1,14 @@
-# SPDX-FileCopyrightText: 2022-2025 Espressif Systems (Shanghai) CO LTD
+# SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
 # SPDX-License-Identifier: CC0-1.0
 import os.path
-from typing import List
-from typing import Tuple
 
 import pytest
 from pytest_embedded_idf import IdfDut
+from pytest_embedded_idf.utils import idf_parametrize
+from pytest_embedded_idf.utils import soc_filtered_targets
 
 
-def parameter_expand(existing_parameters: List[List[str]], value_list: List[str]) -> List[List[str]]:
+def parameter_expand(existing_parameters: list[list[str]], value_list: list[str]) -> list[list[str]]:
     ret = []
     for param in existing_parameters:
         ret.extend([param + [value] for value in value_list])
@@ -52,7 +52,7 @@ c6_param_retention = [pytest.param(*param) for param in parameter_expand(esp32_c
 
 
 # Normal tests
-def test_sdio_flow(dut: Tuple[IdfDut, IdfDut]) -> None:
+def test_sdio_flow(dut: tuple[IdfDut, IdfDut]) -> None:
     dut[1].expect('Press ENTER to see the list of tests')
     dut[1].write('[sdio]')
     dut[1].expect('test_sdio: slave ready')
@@ -73,7 +73,7 @@ def test_sdio_flow(dut: Tuple[IdfDut, IdfDut]) -> None:
     indirect=True,
 )
 @pytest.mark.parametrize('app_path, target, config', c6_param_default, indirect=True)
-def test_sdio_esp32_esp32c6(dut: Tuple[IdfDut, IdfDut]) -> None:
+def test_sdio_esp32_esp32c6(dut: tuple[IdfDut, IdfDut]) -> None:
     test_sdio_flow(dut)
 
 
@@ -86,7 +86,7 @@ def test_sdio_esp32_esp32c6(dut: Tuple[IdfDut, IdfDut]) -> None:
     indirect=True,
 )
 @pytest.mark.parametrize('app_path, target, config', esp32_param_default, indirect=True)
-def test_sdio_esp32_esp32(dut: Tuple[IdfDut, IdfDut]) -> None:
+def test_sdio_esp32_esp32(dut: tuple[IdfDut, IdfDut]) -> None:
     test_sdio_flow(dut)
 
 
@@ -99,7 +99,7 @@ def test_sdio_esp32_esp32(dut: Tuple[IdfDut, IdfDut]) -> None:
     indirect=True,
 )
 @pytest.mark.parametrize('app_path, target, config', c5_param_default, indirect=True)
-def test_sdio_esp32p4_esp32c5(dut: Tuple[IdfDut, IdfDut]) -> None:
+def test_sdio_esp32p4_esp32c5(dut: tuple[IdfDut, IdfDut]) -> None:
     test_sdio_flow(dut)
 
 
@@ -112,12 +112,12 @@ def test_sdio_esp32p4_esp32c5(dut: Tuple[IdfDut, IdfDut]) -> None:
     indirect=True,
 )
 @pytest.mark.parametrize('app_path, target, config', c61_param_default, indirect=True)
-def test_sdio_esp32_esp32c61(dut: Tuple[IdfDut, IdfDut]) -> None:
+def test_sdio_esp32_esp32c61(dut: tuple[IdfDut, IdfDut]) -> None:
     test_sdio_flow(dut)
 
 
 # From host speed tests
-def test_sdio_speed_frhost_flow(dut: Tuple[IdfDut, IdfDut], expected_4b_speed: int, expected_1b_speed: int) -> None:
+def test_sdio_speed_frhost_flow(dut: tuple[IdfDut, IdfDut], expected_4b_speed: int, expected_1b_speed: int) -> None:
     dut[1].expect('Press ENTER to see the list of tests')
     dut[1].write('"SDIO_Slave: test from host (Performance)"')
     dut[1].expect('test_sdio: slave ready')
@@ -145,7 +145,7 @@ def test_sdio_speed_frhost_flow(dut: Tuple[IdfDut, IdfDut], expected_4b_speed: i
     indirect=True,
 )
 @pytest.mark.parametrize('app_path, target, config', c6_param_default, indirect=True)
-def test_sdio_speed_frhost_esp32_esp32c6(dut: Tuple[IdfDut, IdfDut]) -> None:
+def test_sdio_speed_frhost_esp32_esp32c6(dut: tuple[IdfDut, IdfDut]) -> None:
     test_sdio_speed_frhost_flow(dut, 10000, 4000)
 
 
@@ -158,7 +158,7 @@ def test_sdio_speed_frhost_esp32_esp32c6(dut: Tuple[IdfDut, IdfDut]) -> None:
     indirect=True,
 )
 @pytest.mark.parametrize('app_path, target, config', esp32_param_default, indirect=True)
-def test_sdio_speed_frhost_esp32_esp32(dut: Tuple[IdfDut, IdfDut]) -> None:
+def test_sdio_speed_frhost_esp32_esp32(dut: tuple[IdfDut, IdfDut]) -> None:
     test_sdio_speed_frhost_flow(dut, 12200, 4000)
 
 
@@ -171,7 +171,7 @@ def test_sdio_speed_frhost_esp32_esp32(dut: Tuple[IdfDut, IdfDut]) -> None:
     indirect=True,
 )
 @pytest.mark.parametrize('app_path, target, config', c5_param_default, indirect=True)
-def test_sdio_speed_frhost_esp32p4_esp32c5(dut: Tuple[IdfDut, IdfDut]) -> None:
+def test_sdio_speed_frhost_esp32p4_esp32c5(dut: tuple[IdfDut, IdfDut]) -> None:
     test_sdio_speed_frhost_flow(dut, 10000, 4000)
 
 
@@ -184,12 +184,12 @@ def test_sdio_speed_frhost_esp32p4_esp32c5(dut: Tuple[IdfDut, IdfDut]) -> None:
     indirect=True,
 )
 @pytest.mark.parametrize('app_path, target, config', c61_param_default, indirect=True)
-def test_sdio_speed_frhost_esp32_esp32c61(dut: Tuple[IdfDut, IdfDut]) -> None:
+def test_sdio_speed_frhost_esp32_esp32c61(dut: tuple[IdfDut, IdfDut]) -> None:
     test_sdio_speed_frhost_flow(dut, 10000, 4000)
 
 
 # To host speed tests
-def test_sdio_speed_tohost_flow(dut: Tuple[IdfDut, IdfDut], expected_4b_speed: int, expected_1b_speed: int) -> None:
+def test_sdio_speed_tohost_flow(dut: tuple[IdfDut, IdfDut], expected_4b_speed: int, expected_1b_speed: int) -> None:
     dut[1].expect('Press ENTER to see the list of tests')
     dut[1].write('"SDIO_Slave: test to host (Performance)"')
     dut[1].expect('test_sdio: slave ready')
@@ -217,7 +217,7 @@ def test_sdio_speed_tohost_flow(dut: Tuple[IdfDut, IdfDut], expected_4b_speed: i
     indirect=True,
 )
 @pytest.mark.parametrize('app_path, target, config', c6_param_default, indirect=True)
-def test_sdio_speed_tohost_esp32_esp32c6(dut: Tuple[IdfDut, IdfDut]) -> None:
+def test_sdio_speed_tohost_esp32_esp32c6(dut: tuple[IdfDut, IdfDut]) -> None:
     test_sdio_speed_tohost_flow(dut, 9000, 4000)
 
 
@@ -230,7 +230,7 @@ def test_sdio_speed_tohost_esp32_esp32c6(dut: Tuple[IdfDut, IdfDut]) -> None:
     indirect=True,
 )
 @pytest.mark.parametrize('app_path, target, config', esp32_param_default, indirect=True)
-def test_sdio_speed_tohost_esp32_esp32(dut: Tuple[IdfDut, IdfDut]) -> None:
+def test_sdio_speed_tohost_esp32_esp32(dut: tuple[IdfDut, IdfDut]) -> None:
     test_sdio_speed_tohost_flow(dut, 12200, 4000)
 
 
@@ -243,7 +243,7 @@ def test_sdio_speed_tohost_esp32_esp32(dut: Tuple[IdfDut, IdfDut]) -> None:
     indirect=True,
 )
 @pytest.mark.parametrize('app_path, target, config', c5_param_default, indirect=True)
-def test_sdio_speed_tohost_esp32p4_esp32c5(dut: Tuple[IdfDut, IdfDut]) -> None:
+def test_sdio_speed_tohost_esp32p4_esp32c5(dut: tuple[IdfDut, IdfDut]) -> None:
     test_sdio_speed_tohost_flow(dut, 8500, 4000)
 
 
@@ -256,12 +256,21 @@ def test_sdio_speed_tohost_esp32p4_esp32c5(dut: Tuple[IdfDut, IdfDut]) -> None:
     indirect=True,
 )
 @pytest.mark.parametrize('app_path, target, config', c61_param_default, indirect=True)
-def test_sdio_speed_tohost_esp32_esp32c61(dut: Tuple[IdfDut, IdfDut]) -> None:
+def test_sdio_speed_tohost_esp32_esp32c61(dut: tuple[IdfDut, IdfDut]) -> None:
     test_sdio_speed_tohost_flow(dut, 8500, 4000)
 
 
+# Standalone tests, no host required
+@pytest.mark.generic
+@pytest.mark.parametrize('app_path', [os.path.join(os.path.dirname(__file__), 'sdio')], indirect=True)
+@pytest.mark.parametrize('config', ['default', 'opt_perf'], indirect=True)
+@idf_parametrize('target', soc_filtered_targets('SOC_SDIO_SLAVE_SUPPORTED == 1'), indirect=['target'])
+def test_sdio_slave_standalone(dut: IdfDut) -> None:
+    dut.run_all_single_board_cases(group='sdio_standalone')
+
+
 # Retention tests
-def test_sdio_retention(dut: Tuple[IdfDut, IdfDut]) -> None:
+def test_sdio_retention(dut: tuple[IdfDut, IdfDut]) -> None:
     dut[1].expect('Press ENTER to see the list of tests')
     dut[1].write('[sdio_retention]')
     dut[1].expect('test_sdio: slave ready')
@@ -282,5 +291,5 @@ def test_sdio_retention(dut: Tuple[IdfDut, IdfDut]) -> None:
     indirect=True,
 )
 @pytest.mark.parametrize('app_path, target, config', c6_param_retention, indirect=True)
-def test_sdio_retention_esp32_esp32c6(dut: Tuple[IdfDut, IdfDut]) -> None:
+def test_sdio_retention_esp32_esp32c6(dut: tuple[IdfDut, IdfDut]) -> None:
     test_sdio_retention(dut)
