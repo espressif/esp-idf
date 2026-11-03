@@ -17,8 +17,16 @@ static _lock_t s_btbb_access_lock;
 /* Reference count of enabling BT BB */
 static uint8_t s_btbb_access_ref = 0;
 
+#ifdef CONFIG_BT_CTRL_SLEEP_ENABLE
+#define BT_IEEE802154_SLEEP_ENABLE (CONFIG_BT_CTRL_SLEEP_ENABLE || CONFIG_IEEE802154_SLEEP_ENABLE)
+#elif defined(CONFIG_BT_LE_SLEEP_ENABLE)
+#define BT_IEEE802154_SLEEP_ENABLE (CONFIG_BT_LE_SLEEP_ENABLE || CONFIG_IEEE802154_SLEEP_ENABLE)
+#else
+#define BT_IEEE802154_SLEEP_ENABLE (CONFIG_IEEE802154_SLEEP_ENABLE)
+#endif
 
-#if SOC_PM_MODEM_RETENTION_BY_REGDMA && CONFIG_FREERTOS_USE_TICKLESS_IDLE
+
+#if SOC_PM_MODEM_RETENTION_BY_REGDMA && BT_IEEE802154_SLEEP_ENABLE
 #include "esp_private/sleep_retention.h"
 #include "btbb_retention_reg.h"
 #include "esp_private/phy.h"
@@ -59,7 +67,7 @@ static void btbb_sleep_retention_deinit(void)
         ESP_LOGW(TAG, "Modem BT BB retention callback unregister failed");
     }
 }
-#endif // SOC_PM_MODEM_RETENTION_BY_REGDMA && CONFIG_FREERTOS_USE_TICKLESS_IDLE
+#endif // SOC_PM_MODEM_RETENTION_BY_REGDMA && BT_IEEE802154_SLEEP_ENABLE
 
 
 void esp_btbb_enable(void)
@@ -67,7 +75,7 @@ void esp_btbb_enable(void)
     _lock_acquire(&s_btbb_access_lock);
     if (s_btbb_access_ref == 0) {
         bt_bb_v2_init_cmplx(BTBB_ENABLE_VERSION_PRINT);
-#if SOC_PM_MODEM_RETENTION_BY_REGDMA && CONFIG_FREERTOS_USE_TICKLESS_IDLE
+#if SOC_PM_MODEM_RETENTION_BY_REGDMA && BT_IEEE802154_SLEEP_ENABLE
         esp_err_t err = ESP_OK;
 #if (SOC_PM_SUPPORT_PMU_MODEM_STATE && CONFIG_ESP_WIFI_ENHANCED_LIGHT_SLEEP) || CONFIG_ESP_PHY_HW_SWITCH_RF
         err = esp_phy_fe_sleep_data_init();
@@ -95,7 +103,7 @@ void esp_btbb_enable(void)
         } else {
             ESP_LOGW(TAG, "Modem BT BB retention callback register failed");
         }
-#endif // SOC_PM_MODEM_RETENTION_BY_REGDMA && CONFIG_FREERTOS_USE_TICKLESS_IDLE
+#endif // SOC_PM_MODEM_RETENTION_BY_REGDMA && BT_IEEE802154_SLEEP_ENABLE
     }
     s_btbb_access_ref++;
     _lock_release(&s_btbb_access_lock);
@@ -105,12 +113,12 @@ void esp_btbb_disable(void)
 {
     _lock_acquire(&s_btbb_access_lock);
     if (s_btbb_access_ref && (--s_btbb_access_ref == 0)) {
-#if SOC_PM_MODEM_RETENTION_BY_REGDMA && CONFIG_FREERTOS_USE_TICKLESS_IDLE
+#if SOC_PM_MODEM_RETENTION_BY_REGDMA && BT_IEEE802154_SLEEP_ENABLE
         btbb_sleep_retention_deinit();
 #if (SOC_PM_SUPPORT_PMU_MODEM_STATE && CONFIG_ESP_WIFI_ENHANCED_LIGHT_SLEEP) || CONFIG_ESP_PHY_HW_SWITCH_RF
         esp_phy_fe_sleep_data_deinit();
 #endif // (SOC_PM_SUPPORT_PMU_MODEM_STATE && CONFIG_ESP_WIFI_ENHANCED_LIGHT_SLEEP) || CONFIG_ESP_PHY_HW_SWITCH_RF
-#endif // SOC_PM_MODEM_RETENTION_BY_REGDMA && CONFIG_FREERTOS_USE_TICKLESS_IDLE
+#endif // SOC_PM_MODEM_RETENTION_BY_REGDMA && BT_IEEE802154_SLEEP_ENABLE
     }
     _lock_release(&s_btbb_access_lock);
 }
