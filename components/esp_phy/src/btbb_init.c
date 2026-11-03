@@ -16,8 +16,16 @@ static _lock_t s_btbb_access_lock;
 /* Reference count of enabling BT BB */
 static uint8_t s_btbb_access_ref = 0;
 
+#ifdef CONFIG_BT_CTRL_SLEEP_ENABLE
+#define BT_IEEE802154_SLEEP_ENABLE (CONFIG_BT_CTRL_SLEEP_ENABLE || CONFIG_IEEE802154_SLEEP_ENABLE)
+#elif defined(CONFIG_BT_LE_SLEEP_ENABLE)
+#define BT_IEEE802154_SLEEP_ENABLE (CONFIG_BT_LE_SLEEP_ENABLE || CONFIG_IEEE802154_SLEEP_ENABLE)
+#else
+#define BT_IEEE802154_SLEEP_ENABLE (CONFIG_IEEE802154_SLEEP_ENABLE)
+#endif
 
-#if SOC_PM_MODEM_RETENTION_BY_REGDMA && CONFIG_FREERTOS_USE_TICKLESS_IDLE
+
+#if SOC_PM_MODEM_RETENTION_BY_REGDMA && BT_IEEE802154_SLEEP_ENABLE
 #include "esp_private/sleep_retention.h"
 #include "btbb_retention_reg.h"
 static const char* TAG = "btbb_init";
@@ -52,7 +60,7 @@ static void btbb_sleep_retention_deinit(void)
         ESP_LOGW(TAG, "Modem BT BB retention callback unregister failed");
     }
 }
-#endif // SOC_PM_MODEM_RETENTION_BY_REGDMA && CONFIG_FREERTOS_USE_TICKLESS_IDLE
+#endif // SOC_PM_MODEM_RETENTION_BY_REGDMA && BT_IEEE802154_SLEEP_ENABLE
 
 
 void esp_btbb_enable(void)
@@ -60,7 +68,7 @@ void esp_btbb_enable(void)
     _lock_acquire(&s_btbb_access_lock);
     if (s_btbb_access_ref == 0) {
         bt_bb_v2_init_cmplx(BTBB_ENABLE_VERSION_PRINT);
-#if SOC_PM_MODEM_RETENTION_BY_REGDMA && CONFIG_FREERTOS_USE_TICKLESS_IDLE
+#if SOC_PM_MODEM_RETENTION_BY_REGDMA && BT_IEEE802154_SLEEP_ENABLE
         sleep_retention_module_init_param_t init_param = {
             .cbs     = { .create = { .handle = btbb_sleep_retention_init, .arg = NULL } },
             .depends = RETENTION_MODULE_BITMAP_INIT(CLOCK_MODEM)
@@ -74,7 +82,7 @@ void esp_btbb_enable(void)
         } else {
             ESP_LOGW(TAG, "Modem BT BB retention callback register failed");
         }
-#endif // SOC_PM_MODEM_RETENTION_BY_REGDMA && CONFIG_FREERTOS_USE_TICKLESS_IDLE
+#endif // SOC_PM_MODEM_RETENTION_BY_REGDMA && BT_IEEE802154_SLEEP_ENABLE
     }
     s_btbb_access_ref++;
     _lock_release(&s_btbb_access_lock);
@@ -84,9 +92,9 @@ void esp_btbb_disable(void)
 {
     _lock_acquire(&s_btbb_access_lock);
     if (s_btbb_access_ref && (--s_btbb_access_ref == 0)) {
-#if SOC_PM_MODEM_RETENTION_BY_REGDMA && CONFIG_FREERTOS_USE_TICKLESS_IDLE
+#if SOC_PM_MODEM_RETENTION_BY_REGDMA && BT_IEEE802154_SLEEP_ENABLE
         btbb_sleep_retention_deinit();
-#endif // SOC_PM_MODEM_RETENTION_BY_REGDMA && CONFIG_FREERTOS_USE_TICKLESS_IDLE
+#endif // SOC_PM_MODEM_RETENTION_BY_REGDMA && BT_IEEE802154_SLEEP_ENABLE
     }
     _lock_release(&s_btbb_access_lock);
 }
