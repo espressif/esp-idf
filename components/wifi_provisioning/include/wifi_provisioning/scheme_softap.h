@@ -39,7 +39,13 @@ extern const wifi_prov_scheme_t wifi_prov_scheme_softap;
  *
  * @note This API should be called before wifi_prov_mgr_start_provisioning()
  *
- * @param[in] handle Handle to HTTPD server instance
+ * @note The pointer is kept and dereferenced at every provisioning start and
+ *       stop until wifi_prov_mgr_deinit(), so the httpd_handle_t variable
+ *       must stay valid until then. When provisioning stops, the scheme
+ *       removes its URIs from the server, so the server must still be
+ *       running or `*handle` must have been set to NULL after it was stopped.
+ *
+ * @param[in] handle Pointer to the httpd_handle_t of the running server
  */
 void wifi_prov_scheme_softap_set_httpd_handle(void *handle);
 #ifdef __cplusplus
