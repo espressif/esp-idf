@@ -590,6 +590,19 @@ static void prov_stop_and_notify(bool is_async)
     protocomm_delete(prov_ctx->pc);
     prov_ctx->pc = NULL;
 
+    /* Free the proof of possession only now: the security 1 parameters held
+     * by protocomm pointed at the internal copy until the security was unset
+     * above, and a session handshake could have read it until the transport
+     * stopped. prov_state STOPPING keeps a concurrent start from touching
+     * these parameters. */
+    if (prov_ctx->protocomm_sec_params) {
+        if (prov_ctx->security == 1) {
+            uint8_t *pop = (uint8_t *)((protocomm_security1_params_t *) prov_ctx->protocomm_sec_params)->data;
+            free(pop);
+        }
+        prov_ctx->protocomm_sec_params = NULL;
+    }
+
     /* Free provisioning handlers */
     free(prov_ctx->wifi_prov_handlers->ctx);
     free(prov_ctx->wifi_prov_handlers);
@@ -689,17 +702,6 @@ static bool wifi_prov_mgr_stop_service(bool blocking)
 
     ESP_LOGD(TAG, "Stopping provisioning");
     prov_ctx->prov_state = WIFI_PROV_STATE_STOPPING;
-
-    /* Free proof of possession */
-    if (prov_ctx->protocomm_sec_params) {
-        if (prov_ctx->security == 1) {
-            // In case of security 1 we keep an internal copy of "pop".
-            // Hence free it at this point
-            uint8_t *pop = (uint8_t *)((protocomm_security1_params_t *) prov_ctx->protocomm_sec_params)->data;
-            free(pop);
-        }
-        prov_ctx->protocomm_sec_params = NULL;
-    }
 
     /* Delete all scan results */
     for (uint16_t channel = 0; channel < 14; channel++) {
