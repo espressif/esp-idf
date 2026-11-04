@@ -546,6 +546,9 @@ void wifi_prov_mgr_endpoint_unregister(const char *ep_name)
     RELEASE_LOCK(prov_ctx_lock);
 }
 
+/* Tears down the transport and the protocomm instance. Must be called
+ * without prov_ctx_lock held: stopping the transport waits for its task,
+ * whose request handlers take that lock. prov_state must be STOPPING. */
 static void prov_stop_and_notify(bool is_async)
 {
     esp_event_handler_unregister(WIFI_PROV_MGR_PVT_EVENT, WIFI_PROV_MGR_STOP,
@@ -605,9 +608,10 @@ static void prov_stop_and_notify(bool is_async)
     ESP_LOGI(TAG, "Provisioning stopped");
 
     if (is_async) {
-        /* NOTE: While calling this API in an async fashion,
-         * the context lock prov_ctx_lock has already been taken
-         */
+        /* The teardown above ran without prov_ctx_lock; take it for the
+         * state change as the blocking path does. The callbacks run under
+         * it as they did before. */
+        ACQUIRE_LOCK(prov_ctx_lock);
         prov_ctx->prov_state = WIFI_PROV_STATE_IDLE;
 
         ESP_LOGD(TAG, "execute_event_cb : %d", WIFI_PROV_END);
@@ -620,6 +624,7 @@ static void prov_stop_and_notify(bool is_async)
         if (esp_event_post(WIFI_PROV_EVENT, WIFI_PROV_END, NULL, 0, portMAX_DELAY) != ESP_OK) {
             ESP_LOGE(TAG, "Failed to post event WIFI_PROV_END");
         }
+        RELEASE_LOCK(prov_ctx_lock);
     }
 }
 
@@ -1016,7 +1021,13 @@ static void wifi_prov_mgr_event_handler_internal(
             }
         }
     } else if (event_base == WIFI_PROV_MGR_PVT_EVENT && event_id == WIFI_PROV_MGR_STOP) {
+        /* Stopping the transport waits for its task, whose request handlers
+         * take prov_ctx_lock, so run the stop without the lock as the blocking
+         * path does. prov_state is STOPPING, which fences concurrent stop and
+         * deinit calls meanwhile. */
+        RELEASE_LOCK(prov_ctx_lock);
         prov_stop_and_notify(true);
+        return;
     }
 
     RELEASE_LOCK(prov_ctx_lock);
