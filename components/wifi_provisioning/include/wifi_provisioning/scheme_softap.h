@@ -1,16 +1,8 @@
-// Copyright 2019 Espressif Systems (Shanghai) PTE LTD
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+/*
+ * SPDX-FileCopyrightText: 2019-2026 Espressif Systems (Shanghai) CO LTD
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
 
 #pragma once
 
@@ -39,11 +31,12 @@ extern const wifi_prov_scheme_t wifi_prov_scheme_softap;
  *
  * @note This API should be called before wifi_prov_mgr_start_provisioning()
  *
- * @note The pointer is kept and dereferenced at every provisioning start and
- *       stop until wifi_prov_mgr_deinit(), so the httpd_handle_t variable
- *       must stay valid until then. When provisioning stops, the scheme
- *       removes its URIs from the server, so the server must still be
- *       running or `*handle` must have been set to NULL after it was stopped.
+ * @note The pointer is kept until this function is called again and is
+ *       dereferenced at every provisioning start and stop, so the
+ *       httpd_handle_t variable must stay valid as long as it is set here.
+ *       When provisioning stops, the scheme removes its URIs from the server,
+ *       so the server must still be running or `*handle` must have been set
+ *       to NULL after it was stopped.
  *
  * @param[in] handle Pointer to the httpd_handle_t of the running server
  */
