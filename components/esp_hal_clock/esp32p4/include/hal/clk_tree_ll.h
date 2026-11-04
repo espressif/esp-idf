@@ -23,6 +23,7 @@
 #include "soc/regi2c_bias.h"
 #include "hal/assert.h"
 #include "hal/log.h"
+#include "esp_rom_sys.h"
 #include "esp32p4/rom/rtc.h"
 #include "hal/misc.h"
 #include "hal/efuse_hal.h"
@@ -35,6 +36,7 @@
 #define CLK_LL_PLL_80M_FREQ_MHZ    (80)
 #define CLK_LL_PLL_120M_FREQ_MHZ   (120)
 #define CLK_LL_PLL_160M_FREQ_MHZ   (160)
+#define CLK_LL_PLL_200M_FREQ_MHZ   (200)
 #define CLK_LL_PLL_240M_FREQ_MHZ   (240)
 #define CLK_LL_PLL_SDIO_FREQ_MHZ   (200)
 
@@ -43,6 +45,8 @@
 
 #define CLK_LL_PLL_480M_FREQ_MHZ   (480)
 #define CLK_LL_PLL_500M_FREQ_MHZ   (500)
+
+#define CLK_LL_MPLL_CALIBRATION_TIMEOUT_US    (200)
 
 /* APLL configuration parameters */
 #define CLK_LL_APLL_SDM_STOP_VAL_1         0x09
@@ -493,6 +497,26 @@ static inline __attribute__((always_inline)) bool clk_ll_mpll_calibration_is_don
 }
 
 /**
+ * @brief Wait until MPLL calibration is done, or timeout
+ *
+ * Wraps clk_ll_mpll_calibration_is_done(). Used by the v3 flow only.
+ *
+ * @param timeout_us Maximum time to wait, in microseconds
+ * @return True if calibration is done within timeout; otherwise false
+ */
+static inline __attribute__((always_inline)) bool clk_ll_mpll_wait_calibration_done(uint32_t timeout_us)
+{
+    const uint32_t poll_interval_us = 20;
+    for (uint32_t elapsed_us = 0; elapsed_us < timeout_us; elapsed_us += poll_interval_us) {
+        esp_rom_delay_us(poll_interval_us);
+        if (clk_ll_mpll_calibration_is_done()) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/**
  * @brief Set MPLL frequency from XTAL source (Analog part - through regi2c)
  *
  * @param mpll_freq_mhz MPLL frequency, in MHz
@@ -520,33 +544,61 @@ static inline __attribute__((always_inline)) void clk_ll_mpll_set_config_v1(uint
     regi2c_impl_write(I2C_MPLL, I2C_MPLL_HOSTID, I2C_MPLL_DIV_REG_ADDR, val);
     REGI2C_EXIT_CRITICAL();
     /* wait calibration done */
-    while(!clk_ll_mpll_calibration_is_done());
+    while (!clk_ll_mpll_calibration_is_done());
     /* MPLL calibration stop */
     clk_ll_mpll_calibration_stop();
 }
 
 /**
- * @brief MPLL hardware self-calibration (debug flow)
+ * @brief MPLL reset by analog i2c
+ */
+static inline __attribute__((always_inline)) void clk_ll_mpll_rst_ana(void)
+{
+    REGI2C_CLOCK_ENABLE();
+    REGI2C_ENTER_CRITICAL();
+    regi2c_impl_write_mask(I2C_MPLL, I2C_MPLL_HOSTID, I2C_MPLL_IR_CAL_RSTB, I2C_MPLL_IR_CAL_RSTB_MSB, I2C_MPLL_IR_CAL_RSTB_lSB, 0);
+    regi2c_impl_write_mask(I2C_MPLL, I2C_MPLL_HOSTID, I2C_MPLL_IR_CAL_RSTB, I2C_MPLL_IR_CAL_RSTB_MSB, I2C_MPLL_IR_CAL_RSTB_lSB, 1);
+    REGI2C_EXIT_CRITICAL();
+    REGI2C_CLOCK_DISABLE();
+}
+
+/**
+ * @brief Set MPLL frequency from XTAL source (Analog part - through regi2c)
  *
- * Power up MPLL, configure IR cal / div / dhref, run HW calibration and wait until done.
- * Caller must enable the regi2c master clock before calling this function.
+ * @param mpll_freq_mhz MPLL frequency, in MHz
+ * @param xtal_freq_mhz XTAL frequency, in MHz
  */
 static inline __attribute__((always_inline)) void clk_ll_mpll_set_config_v3(uint32_t mpll_freq_mhz, uint32_t xtal_freq_mhz)
 {
     HAL_ASSERT(xtal_freq_mhz == SOC_XTAL_FREQ_40M);
-
+    clk_ll_mpll_calibration_stop();
     REGI2C_WRITE_MASK(I2C_MPLL, I2C_MPLL_IR_CAL_EXT_CAP, 3);
-    REGI2C_WRITE_MASK(I2C_MPLL, I2C_MPLL_IR_CAL_ENX_CAP, 1);
-    REGI2C_WRITE_MASK(I2C_MPLL, I2C_MPLL_DIV_ADDR, 9);
     REGI2C_WRITE_MASK(I2C_MPLL, I2C_MPLL_DHREF, 3);
-
     REGI2C_WRITE_MASK(I2C_MPLL, I2C_MPLL_IR_CAL_ENX_CAP, 0);
+    REGI2C_WRITE_MASK(I2C_MPLL, I2C_MPLL_DIV_ADDR, CLK_LL_PLL_500M_FREQ_MHZ / 20 - 1);
+    clk_ll_mpll_rst_ana();
     clk_ll_mpll_calibration_start();
+    if (clk_ll_mpll_wait_calibration_done(CLK_LL_MPLL_CALIBRATION_TIMEOUT_US)) {
+        if (mpll_freq_mhz == CLK_LL_PLL_500M_FREQ_MHZ) {
+            clk_ll_mpll_calibration_stop();
+            return;
+        }
+    } else {
+        clk_ll_mpll_calibration_stop();
+        REGI2C_WRITE_MASK(I2C_MPLL, I2C_MPLL_IR_CAL_ENX_CAP, 1);
+        REGI2C_WRITE_MASK(I2C_MPLL, I2C_MPLL_DIV_ADDR, CLK_LL_PLL_200M_FREQ_MHZ / 20 - 1);
+        clk_ll_mpll_calibration_start();
+        (void)clk_ll_mpll_wait_calibration_done(CLK_LL_MPLL_CALIBRATION_TIMEOUT_US);
+    }
 
+    clk_ll_mpll_calibration_stop();
+    REGI2C_WRITE_MASK(I2C_MPLL, I2C_MPLL_IR_CAL_ENX_CAP, 0);
     uint8_t div = mpll_freq_mhz / 20 - 1;
     REGI2C_WRITE_MASK(I2C_MPLL, I2C_MPLL_DIV_ADDR, div);
-
-    while (!clk_ll_mpll_calibration_is_done()) {
+    clk_ll_mpll_rst_ana();
+    clk_ll_mpll_calibration_start();
+    if (!clk_ll_mpll_wait_calibration_done(CLK_LL_MPLL_CALIBRATION_TIMEOUT_US)) {
+        abort();
     }
     clk_ll_mpll_calibration_stop();
 }
