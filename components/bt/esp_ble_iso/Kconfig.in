@@ -26,6 +26,8 @@ config BT_ISO_UNICAST
 config BT_ISO_PERIPHERAL
     bool "Bluetooth Isochronous Channel Unicast Peripheral Support"
     select BT_ISO_UNICAST
+    select BT_NIMBLE_ISO_PERIPHERAL if BT_NIMBLE_ENABLED
+    select BT_BLE_FEAT_ISO_PERIPHERAL if BT_BLUEDROID_ENABLED
     help
         This option enables support for Bluetooth Unicast
         Isochronous channels for the peripheral role.
@@ -33,8 +35,10 @@ config BT_ISO_PERIPHERAL
 config BT_ISO_CENTRAL
     bool "Bluetooth Isochronous Channel Unicast Central Support"
     select BT_ISO_UNICAST
+    select BT_NIMBLE_ISO_CENTRAL if BT_NIMBLE_ENABLED
+    select BT_BLE_FEAT_ISO_CENTRAL if BT_BLUEDROID_ENABLED
     help
-        This option enables support for Bluetooth Broadcast
+        This option enables support for Bluetooth Unicast
         Isochronous channels for the central role.
 
 config BT_ISO_BROADCAST
@@ -44,6 +48,8 @@ config BT_ISO_BROADCAST
 config BT_ISO_BROADCASTER
     bool "Bluetooth Isochronous Broadcaster Support"
     select BT_ISO_BROADCAST
+    select BT_NIMBLE_ISO_BROADCASTER if BT_NIMBLE_ENABLED
+    select BT_BLE_FEAT_ISO_BROADCASTER if BT_BLUEDROID_ENABLED
     select BT_ISO_TX
     help
         This option enables support for the Bluetooth Isochronous Broadcaster.
@@ -51,6 +57,8 @@ config BT_ISO_BROADCASTER
 config BT_ISO_SYNC_RECEIVER
     bool "Bluetooth Isochronous Synchronized Receiver Support"
     select BT_ISO_BROADCAST
+    select BT_NIMBLE_ISO_SYNC_RECEIVER if BT_NIMBLE_ENABLED
+    select BT_BLE_FEAT_ISO_SYNC_RECEIVER if BT_BLUEDROID_ENABLED
     select BT_ISO_RX
     help
         This option enables support for the Bluetooth Isochronous
@@ -100,8 +108,8 @@ if BT_ISO
 
     config BT_ISO_TEST_PARAMS
         bool "ISO test parameters support"
-        default y if BT_BLUEDROID_ENABLED
-        default BT_NIMBLE_ISO_TEST if BT_NIMBLE_ENABLED
+        depends on (BT_NIMBLE_ENABLED && BT_NIMBLE_ISO_TEST) || (BT_BLUEDROID_ENABLED && BT_BLE_FEAT_ISO_TEST)
+        default y
         help
             Enabling advanced ISO parameters will allow the use of the ISO test
             parameters for creating a CIG or a BIG. These test parameters were
@@ -112,13 +120,15 @@ if BT_ISO
 
         config BT_ISO_MAX_CIG
             int "Maximum number of Connected Isochronous Groups (CIGs) to support"
-            range 1 2 if BT_BLUEDROID_ENABLED
             range 1 BT_NIMBLE_ISO_CIG if BT_NIMBLE_ENABLED
-            default 1 if BT_BLUEDROID_ENABLED
+            range 1 BT_BLE_ISO_CIG if BT_BLUEDROID_ENABLED
             default BT_NIMBLE_ISO_CIG if BT_NIMBLE_ENABLED
+            default BT_BLE_ISO_CIG if BT_BLUEDROID_ENABLED
             help
                 Maximum number of CIGs that are supported by the host. A CIG can be
                 used for either transmitting or receiving.
+                It defaults to and cannot exceed the Host setting (BT_NIMBLE_ISO_CIG
+                with NimBLE, BT_BLE_ISO_CIG with Bluedroid).
 
     endif # BT_ISO_UNICAST
 
@@ -126,13 +136,15 @@ if BT_ISO
 
         config BT_ISO_MAX_BIG
             int "Maximum number of Broadcast Isochronous Groups (BIGs) to support"
-            range 1 2 if BT_BLUEDROID_ENABLED
             range 1 BT_NIMBLE_ISO_BIG if BT_NIMBLE_ENABLED
-            default 1 if BT_BLUEDROID_ENABLED
+            range 1 BT_BLE_ISO_BIG if BT_BLUEDROID_ENABLED
             default BT_NIMBLE_ISO_BIG if BT_NIMBLE_ENABLED
+            default BT_BLE_ISO_BIG if BT_BLUEDROID_ENABLED
             help
                 Maximum number of BIGs that are supported by the host. A BIG can be
                 used for either transmitting or receiving, but not at the same time.
+                It defaults to and cannot exceed the Host setting (BT_NIMBLE_ISO_BIG
+                with NimBLE, BT_BLE_ISO_BIG with Bluedroid).
 
     endif # BT_ISO_BROADCAST
 

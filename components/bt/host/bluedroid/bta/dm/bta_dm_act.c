@@ -6213,7 +6213,7 @@ void bta_dm_ble_gap_utp_send(tBTA_DM_MSG *p_data)
 #endif // #if (BLE_FEAT_LE_UTP == TRUE)
 
 #if (BLE_FEAT_ISO_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 void bta_dm_ble_big_create(tBTA_DM_MSG *p_data)
 {
     APPL_TRACE_API("%s", __func__);
@@ -6224,6 +6224,7 @@ void bta_dm_ble_big_create(tBTA_DM_MSG *p_data)
                     param.encryption, &param.broadcast_code[0]);
 }
 
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
 void bta_dm_ble_big_create_test(tBTA_DM_MSG *p_data)
 {
     APPL_TRACE_API("%s", __func__);
@@ -6234,6 +6235,7 @@ void bta_dm_ble_big_create_test(tBTA_DM_MSG *p_data)
                         param.packing, param.framing, param.bn, param.irc,
                         param.pto, param.encryption, &param.broadcast_code[0]);
 }
+#endif /* (BLE_FEAT_ISO_TEST_EN == TRUE) */
 
 void bta_dm_ble_big_terminate(tBTA_DM_MSG *p_data)
 {
@@ -6241,9 +6243,9 @@ void bta_dm_ble_big_terminate(tBTA_DM_MSG *p_data)
     tBTA_DM_BLE_BIG_TERMINATE_PARAMS param = p_data->big_terminate.big_terminate_param;
     BTM_BleBigTerminate(param.big_handle, param.reason);
 }
-#endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 void bta_dm_ble_big_sync_create(tBTA_DM_MSG *p_data)
 {
     APPL_TRACE_API("%s", __func__);
@@ -6260,7 +6262,7 @@ void bta_dm_ble_big_sync_terminate(tBTA_DM_MSG *p_data)
     tBTA_DM_BLE_BIG_SYNC_TERMINATE_PARAMS param = p_data->big_sync_terminate.big_sync_terminate_param;
     BTM_BleBigSyncTerminate(param.big_handle);
 }
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 
 void bta_dm_ble_iso_set_data_path(tBTA_DM_MSG *p_data)
 {
@@ -6290,7 +6292,7 @@ void bta_dm_ble_iso_read_link_quality(tBTA_DM_MSG *p_data)
     BTM_BleIsoReadLinkQuality(p_data->iso_read_link_quality.iso_hdl);
 }
 
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 void bta_dm_ble_set_cig_params(tBTA_DM_MSG *p_data)
 {
     APPL_TRACE_API("%s", __func__);
@@ -6298,6 +6300,7 @@ void bta_dm_ble_set_cig_params(tBTA_DM_MSG *p_data)
                         p_data->api_cig_params.framing, p_data->api_cig_params.mtl_c_to_p, p_data->api_cig_params.mtl_p_to_c, p_data->api_cig_params.cis_cnt, (uint8_t *)p_data->api_cig_params.cis_params);
 }
 
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
 void bta_dm_ble_set_cig_params_test(tBTA_DM_MSG *p_data)
 {
     APPL_TRACE_API("%s", __func__);
@@ -6306,6 +6309,7 @@ void bta_dm_ble_set_cig_params_test(tBTA_DM_MSG *p_data)
                             p_data->api_cig_params_test.worse_case_SCA, p_data->api_cig_params_test.packing, p_data->api_cig_params_test.framing,
                             p_data->api_cig_params_test.cis_cnt, (uint8_t *)p_data->api_cig_params_test.cis_params_test);
 }
+#endif /* (BLE_FEAT_ISO_TEST_EN == TRUE) */
 
 void bta_dm_ble_create_cis(tBTA_DM_MSG *p_data)
 {
@@ -6318,9 +6322,9 @@ void bta_dm_ble_remove_cig(tBTA_DM_MSG *p_data)
     APPL_TRACE_API("%s", __func__);
     BTM_BleRemoveCig(p_data->remove_cig.cig_id);
 }
-#endif // #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 void bta_dm_ble_accept_cis_req(tBTA_DM_MSG *p_data)
 {
     APPL_TRACE_API("%s", __func__);
@@ -6332,7 +6336,7 @@ void bta_dm_ble_reject_cis_req(tBTA_DM_MSG *p_data)
     APPL_TRACE_API("%s", __func__);
     BTM_BleRejectCisReq(p_data->reject_cis_req.cis_handle, p_data->reject_cis_req.reason);
 }
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 
 #if (BLE_FEAT_ISO_CIG_EN == TRUE)
 void bta_dm_ble_discon_cis(tBTA_DM_MSG *p_data)

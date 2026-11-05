@@ -3540,7 +3540,7 @@ void BTA_DmBleGapUtpSend(UINT8 data_len, const UINT8 *p_data)
 #endif // #if (BLE_FEAT_LE_UTP == TRUE)
 
 #if (BLE_FEAT_ISO_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 void BTA_DmBleGapIsoBigCreate(tBTA_DM_BLE_BIG_CREATE_PARAMS *p_big_creat_param)
 {
     tBTA_DM_API_BIG_CREATE *p_msg;
@@ -3568,6 +3568,7 @@ void BTA_DmBleGapIsoBigCreate(tBTA_DM_BLE_BIG_CREATE_PARAMS *p_big_creat_param)
 
 }
 
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
 void BTA_DmBleGapIsoBigCreateTest(tBTA_DM_BLE_BIG_CREATE_TEST_PARAMS *p_big_creat_test_param)
 {
     tBTA_DM_API_BIG_CREATE_TEST *p_msg;
@@ -3598,6 +3599,7 @@ void BTA_DmBleGapIsoBigCreateTest(tBTA_DM_BLE_BIG_CREATE_TEST_PARAMS *p_big_crea
         APPL_TRACE_ERROR("%s malloc failed", __func__);
     }
 }
+#endif /* (BLE_FEAT_ISO_TEST_EN == TRUE) */
 
 void BTA_DmBleGapIsoBigTerminate(tBTA_DM_BLE_BIG_TERMINATE_PARAMS *p_big_terminate_param)
 {
@@ -3615,9 +3617,9 @@ void BTA_DmBleGapIsoBigTerminate(tBTA_DM_BLE_BIG_TERMINATE_PARAMS *p_big_termina
         APPL_TRACE_ERROR("%s malloc failed", __func__);
     }
 }
-#endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 void BTA_DmBleGapIsoBigSyncCreate(tBTA_DM_BLE_BIG_SYNC_CREATE_PARAMS *p_big_sync_param)
 {
     tBTA_DM_API_BIG_SYNC_CREATE *p_msg;
@@ -3658,7 +3660,7 @@ void BTA_DmBleGapIsoBigSyncTerminate(tBTA_DM_BLE_BIG_SYNC_TERMINATE_PARAMS *p_bi
         APPL_TRACE_ERROR("%s malloc failed", __func__);
     }
 }
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 void BTA_DmBleGapIsoDataPathSet(tBTA_DM_BLE_ISO_SET_DATA_PATH_PARAMS *p_iso_data_path_param)
 {
     tBTA_DM_API_ISO_DATA_PATH *p_msg;
@@ -3736,7 +3738,7 @@ void BTA_DmBleGapIsoReadLinkQuality(uint16_t iso_handle)
     }
 }
 
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 void BTA_DmBleIsoSetCigParams(uint8_t cig_id, uint32_t sdu_int_c_to_p, uint32_t sdu_int_p_to_c, uint8_t worse_case_SCA, uint8_t packing,
                             uint8_t framing, uint16_t mtl_c_to_p, uint16_t mtl_p_to_c, uint8_t cis_cnt, uint8_t *cis_params)
 {
@@ -3759,6 +3761,7 @@ void BTA_DmBleIsoSetCigParams(uint8_t cig_id, uint32_t sdu_int_c_to_p, uint32_t 
     return;
 }
 
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
 void BTA_DmBleIsoSetCigParamsTest(uint8_t cig_id, uint32_t sdu_int_c_to_p, uint32_t sdu_int_p_to_c, uint8_t ft_c_to_p, uint8_t ft_p_to_c,
                                  uint16_t iso_interval, uint8_t worse_case_SCA, uint8_t packing, uint8_t framing, uint8_t cis_cnt, uint8_t *cis_params_test)
 {
@@ -3781,6 +3784,7 @@ void BTA_DmBleIsoSetCigParamsTest(uint8_t cig_id, uint32_t sdu_int_c_to_p, uint3
     }
     return;
 }
+#endif /* (BLE_FEAT_ISO_TEST_EN == TRUE) */
 
 void BTA_DmBleIsoCreateCis(uint8_t cig_count, uint8_t *cis_hdl_info)
 {
@@ -3813,9 +3817,9 @@ void BTA_DmBleIsoRemoveCig(uint8_t cig_id)
     return;
 }
 
-#endif // #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 void BTA_DmBleIsoAcceptCisReq(uint16_t cis_handle)
 {
     tBTA_DM_API_ACCEPT_CIS_REQ_PARAM *p_buf;
@@ -3838,7 +3842,7 @@ void BTA_DmBleIsoRejectCisReq(uint16_t cis_handle, uint8_t reason)
     }
     return;
 }
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 
 #if (BLE_FEAT_ISO_CIG_EN == TRUE)
 void BTA_DmBleIsoDisconCis(uint16_t cis_handle, uint8_t reason)
