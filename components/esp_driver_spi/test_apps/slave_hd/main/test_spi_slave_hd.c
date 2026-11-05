@@ -625,7 +625,8 @@ static void hd_master_quad(void)
         .mosi_io_num = PIN_NUM_MOSI,
         .sclk_io_num = PIN_NUM_CLK,
         .quadwp_io_num = PIN_NUM_WP,
-        .quadhd_io_num = PIN_NUM_HD
+        .quadhd_io_num = PIN_NUM_HD,
+        .flags = SPICOMMON_BUSFLAG_QUAD,
     };
 
     TEST_ESP_OK(spi_bus_initialize(TEST_SPI_HOST, &bus_cfg, SPI_DMA_CH_AUTO));
@@ -680,7 +681,8 @@ static void hd_slave_quad(void)
         .sclk_io_num = PIN_NUM_CLK,
         .quadwp_io_num = PIN_NUM_WP,
         .quadhd_io_num = PIN_NUM_HD,
-        .max_transfer_sz = 14000 * 30
+        .max_transfer_sz = 14000 * 30,
+        .flags = SPICOMMON_BUSFLAG_QUAD,
     };
 
     spi_slave_hd_slot_config_t slave_hd_cfg = SPI_SLOT_TEST_DEFAULT_CONFIG();
