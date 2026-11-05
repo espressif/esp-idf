@@ -169,13 +169,58 @@ extern "C" {
 #define UC_BLE_CTRL_PAWR_SYNC_SUPPORTED (0)
 #endif // CONFIG_BT_NIMBLE_PERIODIC_ADV_WITH_RESPONSES
 
-#define UC_BT_CTRL_LE_BIS_BCAST_ENABLED (CONFIG_BT_LE_ISO_SUPPORT)
-#define UC_BT_CTRL_LE_BIS_SYNC_ENABLED (CONFIG_BT_LE_ISO_SUPPORT)
-#define UC_BT_CTRL_LE_CIS_CENT_ENABLED (CONFIG_BT_LE_ISO_SUPPORT)
-#define UC_BT_CTRL_LE_CIS_PRPH_ENABLED (CONFIG_BT_LE_ISO_SUPPORT)
-#define UC_BT_CTRL_LE_CIS_ENABLED (CONFIG_BT_LE_ISO_SUPPORT)
+#if defined(CONFIG_BT_LE_ISO_BROADCASTER)
+#define UC_BT_CTRL_LE_BIS_BCAST_ENABLED (CONFIG_BT_LE_ISO_BROADCASTER)
+#else
+#define UC_BT_CTRL_LE_BIS_BCAST_ENABLED (0)
+#endif
+
+#if defined(CONFIG_BT_LE_ISO_SYNC_RECEIVER)
+#define UC_BT_CTRL_LE_BIS_SYNC_ENABLED (CONFIG_BT_LE_ISO_SYNC_RECEIVER)
+#else
+#define UC_BT_CTRL_LE_BIS_SYNC_ENABLED (0)
+#endif
+
+/*
+ * NOTE: The Controller CIS Central and CIS Peripheral roles are not decoupled yet.
+ * Both role macros follow CONFIG_BT_LE_ISO_CENTRAL || CONFIG_BT_LE_ISO_PERIPHERAL,
+ * so enabling only one CIS role still links the Controller code of both roles.
+ * Once the Controller library supports building each CIS role independently,
+ * map UC_BT_CTRL_LE_CIS_CENT_ENABLED to CONFIG_BT_LE_ISO_CENTRAL and
+ * UC_BT_CTRL_LE_CIS_PRPH_ENABLED to CONFIG_BT_LE_ISO_PERIPHERAL.
+ */
+#if defined(CONFIG_BT_LE_ISO_CENTRAL) || defined(CONFIG_BT_LE_ISO_PERIPHERAL)
+#define UC_BT_CTRL_LE_CIS_ENABLED (1)
+#define UC_BT_CTRL_LE_CIS_CENT_ENABLED (1)
+#define UC_BT_CTRL_LE_CIS_PRPH_ENABLED (1)
+#else
+#define UC_BT_CTRL_LE_CIS_ENABLED (0)
+#define UC_BT_CTRL_LE_CIS_CENT_ENABLED (0)
+#define UC_BT_CTRL_LE_CIS_PRPH_ENABLED (0)
+#endif
+
+#if defined(CONFIG_BT_LE_ISO_SUPPORT)
 #define UC_BT_CTRL_LE_ISO_ENABLED (CONFIG_BT_LE_ISO_SUPPORT)
-#define UC_BT_CTRL_LE_ISO_TEST_ENABLED (CONFIG_BT_LE_ISO_SUPPORT)
+#else
+#define UC_BT_CTRL_LE_ISO_ENABLED (0)
+#endif
+
+#if defined(CONFIG_BT_LE_ISO_TEST)
+#define UC_BT_CTRL_LE_ISO_TEST_ENABLED (CONFIG_BT_LE_ISO_TEST)
+#else
+#define UC_BT_CTRL_LE_ISO_TEST_ENABLED (0)
+#endif
+
+/* Controller ISO modules without an own Kconfig option, enabled by the roles that use them:
+ * - bis: the BIS code shared by the BIG Broadcaster and the Synchronized Receiver
+ * - isoatx: the ISO TX path (ISOAL input, TX Data PDU pool), used by the roles that transmit
+ * The ISOAL output (RX) path needs no macro, it is only linked through bisSync and cis.
+ */
+#define UC_BT_CTRL_LE_BIS_ENABLED \
+    (UC_BT_CTRL_LE_BIS_BCAST_ENABLED || UC_BT_CTRL_LE_BIS_SYNC_ENABLED)
+
+#define UC_BT_CTRL_LE_ISOAL_TX_ENABLED \
+    (UC_BT_CTRL_LE_BIS_BCAST_ENABLED || UC_BT_CTRL_LE_CIS_ENABLED)
 
 #if defined(CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT)
 #define UC_BT_CTRL_LE_50_FEATURE_SUPPORT (CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT)

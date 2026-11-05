@@ -1834,11 +1834,149 @@ config BT_BLE_FEAT_CREATE_SYNC_RETRY_MAX
         Set to 0 to disable retry. Default is 3.
 
 menuconfig BT_BLE_FEAT_ISO_EN
-    bool "Enable BLE 5.2 iso feature"
+    bool "Enable BLE ISO feature"
     depends on (BT_BLE_50_FEATURES_SUPPORTED && ((BT_CONTROLLER_ENABLED && SOC_BLE_ISO_SUPPORTED) || BT_CONTROLLER_DISABLED)) # NOERROR
     default n
     help
-        Enable BLE 5.2 iso
+        Enable BLE Isochronous functionality.
+
+config BT_BLE_FEAT_ISO_BROADCASTER
+    bool "Enable BLE ISO BIG Broadcaster"
+    depends on BT_BLE_FEAT_ISO_EN
+    default y
+    help
+        Enable the Broadcast Isochronous Group (BIG) Broadcaster role
+        (LE Create BIG / LE Terminate BIG).
+
+config BT_BLE_FEAT_ISO_SYNC_RECEIVER
+    bool "Enable BLE ISO Synchronized Receiver"
+    depends on BT_BLE_FEAT_ISO_EN
+    default y
+    help
+        Enable the Broadcast Isochronous Group (BIG) Synchronized Receiver role
+        (LE BIG Create Sync / LE BIG Terminate Sync).
+
+config BT_BLE_FEAT_ISO_CENTRAL
+    bool "Enable BLE ISO CIS Central"
+    depends on BT_BLE_FEAT_ISO_EN
+    default y
+    help
+        Enable the Connected Isochronous Stream (CIS) Central role
+        (LE Set CIG Parameters / LE Create CIS / LE Remove CIG).
+
+config BT_BLE_FEAT_ISO_PERIPHERAL
+    bool "Enable BLE ISO CIS Peripheral"
+    depends on BT_BLE_FEAT_ISO_EN
+    default y
+    help
+        Enable the Connected Isochronous Stream (CIS) Peripheral role
+        (LE Accept CIS Request / LE Reject CIS Request).
+
+comment "At least one ISO role must be enabled, otherwise the build fails"
+    depends on BT_BLE_FEAT_ISO_EN && !BT_BLE_FEAT_ISO_BROADCASTER && !BT_BLE_FEAT_ISO_SYNC_RECEIVER && \
+        !BT_BLE_FEAT_ISO_CENTRAL && !BT_BLE_FEAT_ISO_PERIPHERAL
+
+config BT_BLE_ISO_BIG
+    int "Maximum number of BIG"
+    depends on BT_BLE_FEAT_ISO_EN && (BT_BLE_FEAT_ISO_BROADCASTER || BT_BLE_FEAT_ISO_SYNC_RECEIVER)
+    range 1 2
+    default 1
+    help
+        Maximum number of Broadcast Isochronous Groups (BIGs).
+        With the on-chip Controller, the Controller setting (BT_LE_ISO_BIG)
+        follows this option by default.
+
+config BT_BLE_ISO_BIS
+    int "Maximum number of BIS"
+    depends on BT_BLE_FEAT_ISO_EN && (BT_BLE_FEAT_ISO_BROADCASTER || BT_BLE_FEAT_ISO_SYNC_RECEIVER)
+    range 1 31
+    default 2
+    help
+        Maximum number of BISes handled by the Host, across all BIGs.
+        With the on-chip Controller, the Controller setting (BT_LE_ISO_BIS)
+        follows this option by default and is limited to 6, so a larger value
+        here does not raise the Controller limit: BISes beyond the Controller
+        setting are rejected at run time by LE Create BIG and LE BIG Create Sync.
+
+config BT_BLE_ISO_BIS_PER_BIG
+    int "Maximum number of BIS per BIG"
+    depends on BT_BLE_FEAT_ISO_EN && (BT_BLE_FEAT_ISO_BROADCASTER || BT_BLE_FEAT_ISO_SYNC_RECEIVER)
+    range 1 BT_BLE_ISO_BIS
+    default BT_BLE_ISO_BIS
+    help
+        Maximum number of BISes in a single BIG, i.e. the largest Num_BIS
+        accepted by LE Create BIG, LE Create BIG Test and LE BIG Create Sync.
+        With the on-chip Controller, the Controller setting (BT_LE_ISO_BIS_PER_BIG)
+        follows this option by default.
+
+config BT_BLE_ISO_CIG
+    int "Maximum number of CIG"
+    depends on BT_BLE_FEAT_ISO_EN && (BT_BLE_FEAT_ISO_CENTRAL || BT_BLE_FEAT_ISO_PERIPHERAL)
+    range 1 2
+    default 1
+    help
+        Maximum number of Connected Isochronous Groups (CIGs).
+        With the on-chip Controller, the Controller setting (BT_LE_ISO_CIG)
+        follows this option by default.
+
+config BT_BLE_ISO_CIS
+    int "Maximum number of CIS"
+    depends on BT_BLE_FEAT_ISO_EN && (BT_BLE_FEAT_ISO_CENTRAL || BT_BLE_FEAT_ISO_PERIPHERAL)
+    range 1 31
+    default 2
+    help
+        Maximum number of CISes handled by the Host, across all CIGs. It also
+        limits the number of CISes in a single LE Create CIS command.
+        With the on-chip Controller, the Controller setting (BT_LE_ISO_CIS)
+        follows this option by default and is limited to 6, so a larger value
+        here does not raise the Controller limit: CISes beyond the Controller
+        setting are rejected at run time by LE Set CIG Parameters and LE Create CIS.
+
+config BT_BLE_ISO_CIS_PER_CIG
+    int "Maximum number of CIS per CIG"
+    depends on BT_BLE_FEAT_ISO_EN && (BT_BLE_FEAT_ISO_CENTRAL || BT_BLE_FEAT_ISO_PERIPHERAL)
+    range 1 BT_BLE_ISO_CIS
+    default BT_BLE_ISO_CIS
+    help
+        Maximum number of CISes in a single CIG, i.e. the largest CIS_Count
+        accepted by LE Set CIG Parameters and LE Set CIG Parameters Test.
+        With the on-chip Controller, the Controller setting (BT_LE_ISO_CIS_PER_CIG)
+        follows this option by default.
+        Note: the HCI command length limits the number of CISes that can actually
+        be configured in one CIG: at most 26 with LE Set CIG Parameters
+        (15 + 9 * CIS_Count <= 255) and at most 17 with LE Set CIG Parameters Test
+        (15 + 14 * CIS_Count <= 255). Through the BLE ISO component (BT_ISO), which
+        reserves 4 bytes of the 255-byte command buffer, the limit with LE Set CIG
+        Parameters Test is 16. A larger CIS_Count is rejected at run time.
+
+config BT_BLE_FEAT_ISO_TEST
+    bool "Enable BLE ISO test commands"
+    depends on BT_BLE_FEAT_ISO_EN
+    default n
+    help
+        Enable esp_ble_iso_create_big_test (Broadcaster) and
+        esp_ble_iso_set_cig_parameters_test (CIS Central). The Controller ISO Test
+        feature (BT_LE_ISO_TEST) follows this option.
+        Mainly for certification or debugging; disable to save code size.
+
+choice BT_BLE_ISO_FLOW_CONTROL
+    prompt "ISO flow control mode"
+    depends on BT_BLE_FEAT_ISO_EN
+    default BT_BLE_ISO_NON_STD_FLOW_CTRL
+    help
+        ISO flow control mode
+
+    config BT_BLE_ISO_STD_FLOW_CTRL
+        bool "Standard"
+        help
+            ISO standard flow control
+
+    config BT_BLE_ISO_NON_STD_FLOW_CTRL
+        bool "Non-standard"
+        help
+            ISO non-standard flow control
+
+endchoice
 
 config BT_BLE_FEAT_ISO_60_EN
     bool "Enable ISO v6.0 feature"
@@ -1846,69 +1984,6 @@ config BT_BLE_FEAT_ISO_60_EN
     default n
     help
         Enable iso 6.0 feature
-
-config BT_BLE_FEAT_ISO_BIG_BROCASTER
-    bool "Enable BLE iso BIG broadcaster"
-    depends on BT_BLE_FEAT_ISO_EN
-    default y
-    help
-        Enable BLE 5.2 BIG broadcaster
-
-config BT_BLE_FEAT_ISO_BIG_SYNCER
-    bool "Enable BLE iso BIG syncer"
-    depends on BT_BLE_FEAT_ISO_EN
-    default y
-    help
-        Enable BLE 5.2 BIG syncer
-
-config BT_BLE_ISO_BIS_MAX_COUNT
-    int "Maximum bis count"
-    depends on BT_BLE_FEAT_ISO_EN && (BT_BLE_FEAT_ISO_BIG_BROCASTER || BT_BLE_FEAT_ISO_BIG_SYNCER)
-    default 2
-    range 1 31
-    help
-        Enable BLE 5.2 CIG peripheral
-
-config BT_BLE_FEAT_ISO_CIG_CENTRAL
-    bool "Enable BLE iso CIG central"
-    depends on BT_BLE_FEAT_ISO_EN
-    default y
-    help
-        Enable BLE 5.2 CIG central
-
-config BT_BLE_FEAT_ISO_CIG_PERIPHERAL
-    bool "Enable BLE iso CIG peripheral"
-    depends on BT_BLE_FEAT_ISO_EN
-    default y
-    help
-        Enable BLE 5.2 CIG peripheral
-
-config BT_BLE_ISO_CIS_MAX_COUNT
-    int "Maximum cis count"
-    depends on BT_BLE_FEAT_ISO_EN && (BT_BLE_FEAT_ISO_CIG_CENTRAL || BT_BLE_FEAT_ISO_CIG_PERIPHERAL)
-    default 2
-    range 1 31
-    help
-        Enable BLE 5.2 CIG peripheral
-
-choice BT_BLE_ISO_FLOW_CONTROL
-    prompt "Select ISO flow control type"
-    depends on BT_BLE_FEAT_ISO_EN
-    default BT_BLE_ISO_NON_STD_FLOW_CTRL
-    help
-        Select ISO flow control type
-
-    config BT_BLE_ISO_STD_FLOW_CTRL
-        bool "ISO standard flow control"
-        help
-            Enable ISO standard flow control
-
-    config BT_BLE_ISO_NON_STD_FLOW_CTRL
-        bool "ISO non-standard flow control"
-        help
-            Enable ISO non-standard flow control
-
-endchoice
 
 menuconfig BT_BLE_FEAT_CTE_EN
     bool "Enable BLE CTE feature"

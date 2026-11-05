@@ -35,7 +35,7 @@ static void btc_ble_iso_callback(tBTM_BLE_ISO_EVENT event,
     msg.act = ESP_BLE_ISO_EVT_MAX;
 
     switch(event) {
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
         case BTA_BLE_ISO_BIG_CREATE_COMPLETE_EVT:
             msg.act = ESP_BLE_ISO_BIG_CREATE_CMPL_EVT;
             param.create_big_cmpl.status = btc_btm_status_to_esp_status(params->btm_big_cmpl.status);
@@ -61,8 +61,8 @@ static void btc_ble_iso_callback(tBTM_BLE_ISO_EVENT event,
             param.term_big_cmpl.big_handle = params->btm_big_term.big_handle;
             param.term_big_cmpl.reason = params->btm_big_term.reason;
             break;
-#endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
         case BTA_BLE_ISO_BIG_SYNC_ESTABLISHED_EVT:
             msg.act = ESP_BLE_ISO_BIG_SYNC_ESTABLISHED_EVT;
             param.big_sync_estab.status = btc_btm_status_to_esp_status(params->btm_big_sync_estab.status);
@@ -106,7 +106,7 @@ static void btc_ble_iso_callback(tBTM_BLE_ISO_EVENT event,
             param.biginfo_report.framing = params->btm_biginfo_report.framing;
             param.biginfo_report.encryption = params->btm_biginfo_report.encryption;
             break;
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
         case BTA_BLE_ISO_DATA_PATH_UPFATE_EVT:
             msg.act = ESP_BLE_ISO_ISO_DATA_PATH_UPDATE_EVT;
             param.data_path.op_type = params->btm_data_path_update.op_type;
@@ -167,7 +167,7 @@ static void btc_ble_iso_callback(tBTM_BLE_ISO_EVENT event,
             param.cis_disconnected.reason = params->btm_cis_disconnectd_evt.reason;
             break;
 #endif // #if (BLE_FEAT_ISO_CIG_EN == TRUE)
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
         case BTM_BLE_ISO_CIS_REQUEST_EVT:
             msg.act = ESP_BLE_ISO_CIS_REQUEST_EVT;
             param.cis_request.acl_handle = params->btm_cis_request_evt.acl_handle;
@@ -175,8 +175,8 @@ static void btc_ble_iso_callback(tBTM_BLE_ISO_EVENT event,
             param.cis_request.cig_id = params->btm_cis_request_evt.cig_id;
             param.cis_request.cis_id = params->btm_cis_request_evt.cis_id;
             break;
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
         case BTA_BLE_ISO_SET_CIG_PARAMS_EVT:
             msg.act = ESP_BLE_ISO_SET_CIG_PARAMS_CMPL_EVT;
             param.set_cig_params.status = btc_btm_status_to_esp_status(params->btm_set_cig_params.status);
@@ -193,8 +193,8 @@ static void btc_ble_iso_callback(tBTM_BLE_ISO_EVENT event,
             param.remove_cig.status = btc_btm_status_to_esp_status(params->btm_remove_cig.status);
             param.remove_cig.cig_id = params->btm_remove_cig.cig_id;
             break;
-#endif // #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
         case BTA_BLE_ISO_ACCEPT_CIS_REQ_EVT:
             msg.act = ESP_BLE_ISO_ACCEPT_CIS_REQ_CMPL_EVT;
             param.accept_req.status = btc_btm_status_to_esp_status(params->status);
@@ -204,7 +204,7 @@ static void btc_ble_iso_callback(tBTM_BLE_ISO_EVENT event,
             param.reject_req.status = btc_btm_status_to_esp_status(params->btm_reject_cis_req.status);
             param.reject_req.cis_handle = params->btm_reject_cis_req.cis_handle;
             break;
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
         default:
             break;
     }
@@ -307,25 +307,27 @@ void btc_iso_ble_call_handler(btc_msg_t *msg)
     BTC_TRACE_DEBUG("%s act %d", __func__, msg->act);
 
     switch (msg->act) {
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
     case BTC_ISO_ACT_BIG_CREATE:
         BTA_DmBleGapIsoBigCreate((tBTA_DM_BLE_BIG_CREATE_PARAMS *)&arg->iso_big_creat_params);
         break;
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
     case BTC_ISO_ACT_BIG_CREATE_TEST:
         BTA_DmBleGapIsoBigCreateTest((tBTA_DM_BLE_BIG_CREATE_TEST_PARAMS *)&arg->iso_big_creat_test_params);
         break;
+#endif // #if (BLE_FEAT_ISO_TEST_EN == TRUE)
     case BTC_ISO_ACT_BIG_TERMINATE:
         BTA_DmBleGapIsoBigTerminate((tBTA_DM_BLE_BIG_TERMINATE_PARAMS *)&arg->iso_big_terminate_params);
         break;
-#endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
     case BTC_ISO_ACT_BIG_SYNC_CREATE:
         BTA_DmBleGapIsoBigSyncCreate((tBTA_DM_BLE_BIG_SYNC_CREATE_PARAMS *)&arg->iso_big_sync_creat_params);
         break;
     case BTC_ISO_ACT_BIG_SYNC_TERMINATE:
         BTA_DmBleGapIsoBigSyncTerminate((tBTA_DM_BLE_BIG_SYNC_TERMINATE_PARAMS *)&arg->iso_big_sync_terminate_params);
         break;
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
     case BTC_ISO_ACT_SET_DATA_PATH:
         BTA_DmBleGapIsoDataPathSet((tBTA_DM_BLE_ISO_SET_DATA_PATH_PARAMS *)&arg->iso_set_data_path_params);
         break;
@@ -338,7 +340,7 @@ void btc_iso_ble_call_handler(btc_msg_t *msg)
     case BTC_ISO_ACT_READ_ISO_LINK_QUALITY:
          BTA_DmBleGapIsoReadLinkQuality(arg->iso_read_link_quality_params.iso_handle);
         break;
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
     case BTC_ISO_ACT_SET_CIG_PARAMS: {
         struct set_cig_params_arg *set_cig_params = (struct set_cig_params_arg *)arg;
         BTA_DmBleIsoSetCigParams(set_cig_params->cig_id, set_cig_params->sdu_int_c_to_p, set_cig_params->sdu_int_p_to_c,
@@ -347,6 +349,7 @@ void btc_iso_ble_call_handler(btc_msg_t *msg)
                                 (uint8_t *)&set_cig_params->cis_params[0]);
         break;
     }
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
     case BTC_ISO_ACT_SET_CIG_PARAMS_TEST: {
         struct set_cig_params_test_arg *set_cig_params_test = (struct set_cig_params_test_arg *)arg;
         BTA_DmBleIsoSetCigParamsTest(set_cig_params_test->cig_id, set_cig_params_test->sdu_int_c_to_p, set_cig_params_test->sdu_int_p_to_c,
@@ -355,6 +358,7 @@ void btc_iso_ble_call_handler(btc_msg_t *msg)
                                 set_cig_params_test->cis_cnt, (uint8_t *)&set_cig_params_test->cis_params_test[0]);
         break;
     }
+#endif // #if (BLE_FEAT_ISO_TEST_EN == TRUE)
     case BTC_ISO_ACT_CREATE_CIS: {
         struct creat_cis_arg * create_cis = (struct creat_cis_arg *)arg;
         BTA_DmBleIsoCreateCis(create_cis->cis_count, (uint8_t *)&create_cis->cis_hdls[0]);
@@ -363,15 +367,15 @@ void btc_iso_ble_call_handler(btc_msg_t *msg)
     case BTC_ISO_ACT_REMOVE_CIG:
         BTA_DmBleIsoRemoveCig(arg->remove_cig_params.cig_id);
         break;
-#endif // #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
     case BTC_ISO_ACT_ACCEPT_CIS_REQ:
         BTA_DmBleIsoAcceptCisReq(arg->accept_cis_req_params.cis_handle);
         break;
     case BTC_ISO_ACT_REJECT_CIS_REQ:
         BTA_DmBleIsoRejectCisReq(arg->reject_cis_req_params.cis_handle, arg->reject_cis_req_params.reason);
         break;
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 #if (BLE_FEAT_ISO_CIG_EN == TRUE)
     case BTC_ISO_ACT_DISCON_CIS:
         BTA_DmBleIsoDisconCis(arg->discon_cis_params.cis_handle, arg->discon_cis_params.reason);

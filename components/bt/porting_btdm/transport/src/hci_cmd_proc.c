@@ -505,69 +505,68 @@ extern int r_ble_ll_set_sync_transfer_params(const uint8_t *cmdbuf, uint8_t len,
                                              uint8_t *rsplen);
 extern int r_ble_ll_set_default_sync_transfer_params(const uint8_t *cmdbuf, uint8_t len,
                                                      uint8_t *rspbuf, uint8_t *rsplen);
-
+#if UC_BT_CTRL_LE_ISO_ENABLED
+#if UC_BT_CTRL_LE_ISOAL_TX_ENABLED
 extern int api_iso_hci_readIsoTxSync(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
                                      uint8_t *rsplen);
+#endif /* UC_BT_CTRL_LE_ISOAL_TX_ENABLED */
+extern int api_iso_hci_setupIsoDataPath(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
+                                        uint8_t *rsplen);
+extern int api_iso_hci_removeIsoDataPath(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
+                                         uint8_t *rsplen);
+extern int api_iso_hci_readBufSizeV2(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
+                                     uint8_t *rsplen);
+extern int api_iso_hci_readIsoLinkQuality(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
+                                          uint8_t *rsplen);
+#if UC_BT_CTRL_LE_ISO_TEST_ENABLED
+extern int api_isoTest_hci_transmitTest(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
+                                        uint8_t *rsplen);
+extern int api_isoTest_hci_receiveTest(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
+                                       uint8_t *rsplen);
+extern int api_isoTest_hci_readTestCounters(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
+                                           uint8_t *rsplen);
+extern int api_isoTest_hci_testEnd(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
+                                   uint8_t *rsplen);
+#endif /* UC_BT_CTRL_LE_ISO_TEST_ENABLED */
+#endif /* UC_BT_CTRL_LE_ISO_ENABLED */
 
+#if UC_BT_CTRL_LE_CIS_ENABLED
 extern int api_cis_hci_setCigParams(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
                                     uint8_t *rsplen);
-
 extern int api_cis_hci_createCis(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
                                  uint8_t *rsplen);
-
 extern int api_cis_hci_removeCig(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
                                  uint8_t *rsplen);
-
 extern int api_cis_hci_acceptCisReq(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
                                     uint8_t *rsplen);
-
 extern int api_cis_hci_rejectCisReq(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
                                     uint8_t *rsplen);
-
 extern int api_cis_hci_disconnect(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
                                   uint8_t *rsplen);
+#if UC_BT_CTRL_LE_ISO_TEST_ENABLED
+extern int api_cis_hci_setCigParamsTest(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
+                                        uint8_t *rsplen);
+#endif /* UC_BT_CTRL_LE_ISO_TEST_ENABLED */
+#endif /* UC_BT_CTRL_LE_CIS_ENABLED */
 
+#if UC_BT_CTRL_LE_BIS_BCAST_ENABLED
 extern int api_bisBcast_hci_createBig(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
                                       uint8_t *rsplen);
-
 extern int api_bisBcast_hci_terminateBig(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
                                          uint8_t *rsplen);
+#if UC_BT_CTRL_LE_ISO_TEST_ENABLED
+extern int api_bisBcast_hci_createBigTest(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
+                                          uint8_t *rsplen);
+#endif /* UC_BT_CTRL_LE_ISO_TEST_ENABLED */
+#endif /* UC_BT_CTRL_LE_BIS_BCAST_ENABLED */
 
+#if UC_BT_CTRL_LE_BIS_SYNC_ENABLED
 extern int api_bisSync_hci_bigCreateSync(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
                                          uint8_t *rsplen);
 
 extern int api_bisSync_hci_bigTerminateSync(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
                                             uint8_t *rsplen);
-
-extern int api_iso_hci_setupIsoDataPath(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
-                                        uint8_t *rsplen);
-
-extern int api_iso_hci_removeIsoDataPath(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
-                                         uint8_t *rsplen);
-
-extern int api_iso_hci_readBufSizeV2(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
-                                     uint8_t *rsplen);
-
-extern int api_iso_hci_readIsoLinkQuality(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
-                                          uint8_t *rsplen);
-
-extern int api_cis_hci_setCigParamsTest(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
-                                        uint8_t *rsplen);
-
-extern int api_bisBcast_hci_createBigTest(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
-                                          uint8_t *rsplen);
-
-extern int api_iso_hci_transmitTest(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
-                                    uint8_t *rsplen);
-
-extern int api_iso_hci_receiveTest(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
-                                   uint8_t *rsplen);
-
-extern int api_iso_hci_readTestCounter(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
-                                       uint8_t *rsplen);
-
-extern int api_iso_hci_testEnd(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
-                               uint8_t *rsplen);
+#endif /* UC_BT_CTRL_LE_BIS_SYNC_ENABLED */
 
 extern int api_base_hci_setHostSuppFeat(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
                                         uint8_t *rsplen);
@@ -1250,9 +1249,41 @@ hci_cmd_proc_le_cmds(uint16_t ocf, const uint8_t *cmdbuf, uint8_t len, uint8_t *
         rc = r_ble_ll_set_default_sync_transfer_params(cmdbuf, len, rspbuf, rsplen);
         break;
 #if UC_BT_CTRL_LE_ISO_ENABLED
+#if UC_BT_CTRL_LE_ISOAL_TX_ENABLED
+    /* TX only: rejected as an unknown command without a transmitting role */
     case HCI_CMD_OCF_LE_READ_ISO_TX_SYNC:
         rc = api_iso_hci_readIsoTxSync(cmdbuf, len, rspbuf, rsplen);
         break;
+#endif /* UC_BT_CTRL_LE_ISOAL_TX_ENABLED */
+    case HCI_CMD_OCF_LE_SETUP_ISO_DATA_PATH:
+        rc = api_iso_hci_setupIsoDataPath(cmdbuf, len, rspbuf, rsplen);
+        break;
+    case HCI_CMD_OCF_LE_REMOVE_ISO_DATA_PATH:
+        rc = api_iso_hci_removeIsoDataPath(cmdbuf, len, rspbuf, rsplen);
+        break;
+    case HCI_CMD_OCF_LE_RD_BUF_SIZE_V2:
+        rc = api_iso_hci_readBufSizeV2(cmdbuf, len, rspbuf, rsplen);
+        break;
+    case HCI_CMD_OCF_LE_READ_ISO_LINK_QUALITY:
+        rc = api_iso_hci_readIsoLinkQuality(cmdbuf, len, rspbuf, rsplen);
+        break;
+#if UC_BT_CTRL_LE_ISO_TEST_ENABLED
+    case HCI_CMD_OCF_LE_ISO_TRANSMIT_TEST:
+        rc = api_isoTest_hci_transmitTest(cmdbuf, len, rspbuf, rsplen);
+        break;
+    case HCI_CMD_OCF_LE_ISO_RECEIVE_TEST:
+        rc = api_isoTest_hci_receiveTest(cmdbuf, len, rspbuf, rsplen);
+        break;
+    case HCI_CMD_OCF_LE_ISO_READ_TEST_COUNTERS:
+        rc = api_isoTest_hci_readTestCounters(cmdbuf, len, rspbuf, rsplen);
+        break;
+    case HCI_CMD_OCF_LE_ISO_TEST_END:
+        rc = api_isoTest_hci_testEnd(cmdbuf, len, rspbuf, rsplen);
+        break;
+#endif /* UC_BT_CTRL_LE_ISO_TEST_ENABLED */
+#endif /* UC_BT_CTRL_LE_ISO_ENABLED */
+
+#if UC_BT_CTRL_LE_CIS_ENABLED
     case HCI_CMD_OCF_LE_SET_CIG_PARAMS:
         rc = api_cis_hci_setCigParams(cmdbuf, len, rspbuf, rsplen);
         break;
@@ -1268,51 +1299,35 @@ hci_cmd_proc_le_cmds(uint16_t ocf, const uint8_t *cmdbuf, uint8_t len, uint8_t *
     case HCI_CMD_OCF_LE_REJECT_CIS_REQ:
         rc = api_cis_hci_rejectCisReq(cmdbuf, len, rspbuf, rsplen);
         break;
+#if UC_BT_CTRL_LE_ISO_TEST_ENABLED
+    case HCI_CMD_OCF_LE_SET_CIG_PARAMS_TEST:
+        rc = api_cis_hci_setCigParamsTest(cmdbuf, len, rspbuf, rsplen);
+        break;
+#endif /* UC_BT_CTRL_LE_ISO_TEST_ENABLED */
+#endif /* UC_BT_CTRL_LE_CIS_ENABLED */
+
+#if UC_BT_CTRL_LE_BIS_BCAST_ENABLED
     case HCI_CMD_OCF_LE_CREATE_BIG:
         rc = api_bisBcast_hci_createBig(cmdbuf, len, rspbuf, rsplen);
         break;
     case HCI_CMD_OCF_LE_TERMINATE_BIG:
         rc = api_bisBcast_hci_terminateBig(cmdbuf, len, rspbuf, rsplen);
         break;
+#if UC_BT_CTRL_LE_ISO_TEST_ENABLED
+    case HCI_CMD_OCF_LE_CREATE_BIG_TEST:
+        rc = api_bisBcast_hci_createBigTest(cmdbuf, len, rspbuf, rsplen);
+        break;
+#endif /* UC_BT_CTRL_LE_ISO_TEST_ENABLED */
+#endif /* UC_BT_CTRL_LE_BIS_BCAST_ENABLED */
+
+#if UC_BT_CTRL_LE_BIS_SYNC_ENABLED
     case HCI_CMD_OCF_LE_BIG_CREATE_SYNC:
         rc = api_bisSync_hci_bigCreateSync(cmdbuf, len, rspbuf, rsplen);
         break;
     case HCI_CMD_OCF_LE_BIG_TERMINATE_SYNC:
         rc = api_bisSync_hci_bigTerminateSync(cmdbuf, len, rspbuf, rsplen);
         break;
-    case HCI_CMD_OCF_LE_SETUP_ISO_DATA_PATH:
-        rc = api_iso_hci_setupIsoDataPath(cmdbuf, len, rspbuf, rsplen);
-        break;
-    case HCI_CMD_OCF_LE_REMOVE_ISO_DATA_PATH:
-        rc = api_iso_hci_removeIsoDataPath(cmdbuf, len, rspbuf, rsplen);
-        break;
-    case HCI_CMD_OCF_LE_RD_BUF_SIZE_V2:
-        rc = api_iso_hci_readBufSizeV2(cmdbuf, len, rspbuf, rsplen);
-        break;
-    case HCI_CMD_OCF_LE_READ_ISO_LINK_QUALITY:
-        rc = api_iso_hci_readIsoLinkQuality(cmdbuf, len, rspbuf, rsplen);
-        break;
-#if UC_BT_CTRL_LE_ISO_TEST_ENABLED
-    case HCI_CMD_OCF_LE_SET_CIG_PARAMS_TEST:
-        rc = api_cis_hci_setCigParamsTest(cmdbuf, len, rspbuf, rsplen);
-        break;
-    case HCI_CMD_OCF_LE_CREATE_BIG_TEST:
-        rc = api_bisBcast_hci_createBigTest(cmdbuf, len, rspbuf, rsplen);
-        break;
-    case HCI_CMD_OCF_LE_ISO_TRANSMIT_TEST:
-        rc = api_iso_hci_transmitTest(cmdbuf, len, rspbuf, rsplen);
-        break;
-    case HCI_CMD_OCF_LE_ISO_RECEIVE_TEST:
-        rc = api_iso_hci_receiveTest(cmdbuf, len, rspbuf, rsplen);
-        break;
-    case HCI_CMD_OCF_LE_ISO_READ_TEST_COUNTERS:
-        rc = api_iso_hci_readTestCounter(cmdbuf, len, rspbuf, rsplen);
-        break;
-    case HCI_CMD_OCF_LE_ISO_TEST_END:
-        rc = api_iso_hci_testEnd(cmdbuf, len, rspbuf, rsplen);
-        break;
-#endif /* UC_BT_CTRL_LE_ISO_TEST_ENABLED */
-#endif /* UC_BT_CTRL_LE_ISO_ENABLED */
+#endif /* UC_BT_CTRL_LE_BIS_SYNC_ENABLED */
     case HCI_CMD_OCF_LE_SET_HOST_FEATURE:
         rc = api_base_hci_setHostSuppFeat(cmdbuf, len, rspbuf, rsplen);
         break;

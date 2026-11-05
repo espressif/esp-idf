@@ -547,7 +547,7 @@ wr_base_registry_resetModem(uint8_t modem, uint8_t start)
 }
 #endif // CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32H2
 
-#if UC_BT_CTRL_LE_BIS_BCAST_ENABLED || UC_BT_CTRL_LE_BIS_SYNC_ENABLED
+#if UC_BT_CTRL_LE_BIS_ENABLED
 #if CONFIG_BT_NIMBLE_CRYPTO_STACK_MBEDTLS
 #include "mbedtls/aes.h"
 #include "mbedtls/cipher.h"
@@ -622,4 +622,4 @@ exit:
     return 0;
 #endif // CONFIG_BT_NIMBLE_CRYPTO_STACK_MBEDTLS
 }
-#endif // UC_BT_CTRL_LE_BIS_BCAST_ENABLED || UC_BT_CTRL_LE_BIS_SYNC_ENABLED
+#endif // UC_BT_CTRL_LE_BIS_ENABLED
