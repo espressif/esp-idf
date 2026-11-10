@@ -638,11 +638,19 @@ menu "Memory Settings"
         int "Transport Event Buffer size"
         depends on BT_NIMBLE_ENABLED
         default 257 if BT_NIMBLE_EXT_ADV
+        default 257 if BT_NIMBLE_ROOB || BT_NIMBLE_SHORTER_CONN_INTERVALS || BT_NIMBLE_FLUSHABLE_ACL
         default 70
+        range 257 512 if BT_NIMBLE_ROOB || BT_NIMBLE_FLUSHABLE_ACL || BT_NIMBLE_SHORTER_CONN_INTERVALS
         help
             This is the size of each HCI event buffer in bytes. In case of
             extended advertising, packets can be fragmented. 257 bytes is the
-            maximum size of a packet.
+            maximum size of a packet. With Shorter Connection Intervals, the
+            LE Read Minimum Supported Connection Interval response can be up
+            to 254 bytes. With Flushable ACL, the LE Read All Local Supported
+            Features response is 255 bytes. With ROOB, the Read Local
+            Supported Commands [v2] response is 255 bytes. The size must be
+            between 257 and 512 when Shorter Connection Intervals, Flushable
+            ACL or ROOB is enabled.
 
     config BT_NIMBLE_TRANSPORT_EVT_COUNT
         int "Transport Event Buffer count"
@@ -984,7 +992,40 @@ menu "BLE 6.x Features"
             bool "Enable Monitor Advertising"
             default n
             help
-                Enable support for Monitor Advertisers.
+                Enable support for Monitor Advertisers
+
+        config BT_NIMBLE_SHORTER_CONN_INTERVALS
+            bool "Enable Shorter Connection Intervals (Core 6.2)"
+            default n
+            select BT_NIMBLE_SUBRATE
+            help
+                Enable Shorter Connection Intervals (SCI) host support.
+                Adds LE Connection Rate Request/Default Rate Parameters/
+                Read Minimum Supported Connection Interval commands and
+                LE Connection Rate Change event.
+                Automatically enables Connection Subrating (required by SCI).
+
+        config BT_NIMBLE_FRAME_SPACE_UPDATE
+            bool "Enable Frame Space Update (Core 6.0)"
+            default n
+            help
+                Enable LE Frame Space Update host support (HCI 0x009D) and
+                LE Frame Space Update Complete event.
+
+        config BT_NIMBLE_FLUSHABLE_ACL
+            bool "Enable LE Flushable ACL Data (Core 6.2)"
+            default n
+            help
+                Enable LE Flushable ACL Data host support.
+                Allows marking ACL data as flushable and configuring
+                Automatic Flush Timeout.
+
+        config BT_NIMBLE_ROOB
+            bool "Enable Running Out of Bits (Core 6.3)"
+            default n
+            help
+                Enable Read Local Supported Commands [v2] and
+                LE Set Event Mask [v2] on the host.
     endif
 endmenu #BLE6.x
 
