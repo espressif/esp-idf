@@ -9,6 +9,7 @@ extern "C" {
 #include "Mockmock_transport.h"
 #include "Mocknetdb.h"
 #include "Mockesp_timer.h"
+#include "Mockesp_tls.h"
 }
 
 struct HostTestCMockReset {
@@ -17,6 +18,7 @@ struct HostTestCMockReset {
         Mockmock_transport_Init();
         Mocknetdb_Init();
         Mockesp_timer_Init();
+        Mockesp_tls_Init();
         mock_destroy_IgnoreAndReturn(ESP_OK);
     }
 
@@ -25,5 +27,6 @@ struct HostTestCMockReset {
         Mockmock_transport_Destroy();
         Mocknetdb_Destroy();
         Mockesp_timer_Destroy();
+        Mockesp_tls_Destroy();
     }
 };

@@ -14,6 +14,7 @@
 #include <vector>
 #include <netinet/in.h>
 #include <netdb.h>
+#include <unistd.h>
 #include "fmt/core.h"
 #include "fmt/ranges.h"
 #include <catch2/catch_test_macros.hpp>
@@ -24,6 +25,9 @@
 #include "cmock_reset.hpp"
 
 #define WS_BUFFER_SIZE CONFIG_WS_BUFFER_SIZE
+
+// What the lwip_recv stub returns; 0 makes esp_transport_poll_connection_closed() see a clean FIN
+static ssize_t s_lwip_recv_ret = WS_BUFFER_SIZE;
 
 extern "C" {
 #include "Mockmock_transport.h"
@@ -36,7 +40,7 @@ extern "C" {
     }
 
     ssize_t lwip_recv(int s, void *mem, size_t len, int flags) {
-        return WS_BUFFER_SIZE;
+        return s_lwip_recv_ret;
     }
 
     ssize_t lwip_send(int s, const void *data, size_t size, int flags) {
@@ -552,6 +556,7 @@ TEST_CASE_METHOD(HostTestCMockReset, "WebSocket Transport fragmented messages", 
     mock_write_Stub(mock_write_callback);
     mock_read_Stub(mock_stream_read_callback);
     mock_poll_read_Stub(mock_stream_poll_read_callback);
+    mock_poll_write_Stub(mock_poll_write_ready_callback);
     mock_close_Stub(mock_close_count_callback);
     mock_connect_ExpectAndReturn(parent_handle.get(), host, port, timeout, ESP_OK);
     s_close_calls = 0;
@@ -628,6 +633,8 @@ TEST_CASE_METHOD(HostTestCMockReset, "WebSocket Transport fragmented messages", 
         REQUIRE(esp_transport_connect(websocket_transport.get(), host, port, timeout) == 0);
 
         REQUIRE(esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout) < 0);
+        REQUIRE(s_close_calls == 1);
+        REQUIRE(esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout) < 0);
     }
 
     SECTION("Continuation frame after the fragmented message completed is rejected") {
@@ -641,6 +648,8 @@ TEST_CASE_METHOD(HostTestCMockReset, "WebSocket Transport fragmented messages", 
         REQUIRE(esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout) == 1);
         REQUIRE(esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout) == 1);
         REQUIRE(esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout) < 0);
+        REQUIRE(s_close_calls == 1);
+        REQUIRE(esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout) < 0);
     }
 
     SECTION("New data frame before the fragmented message completes is rejected") {
@@ -652,6 +661,73 @@ TEST_CASE_METHOD(HostTestCMockReset, "WebSocket Transport fragmented messages", 
 
         REQUIRE(esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout) == 1);
         REQUIRE(esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout) < 0);
+        REQUIRE(s_close_calls == 1);
+        REQUIRE(esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout) < 0);
+    }
+
+    SECTION("Non-zero RSV bits fail the connection and the payload is never parsed as a frame") {
+        set_server_stream({
+            0xC1, 0x03, 0x81, 0x01, 'A',    // TEXT, FIN=1, RSV1=1; payload looks like TEXT "A"
+        });
+        REQUIRE(esp_transport_connect(websocket_transport.get(), host, port, timeout) == 0);
+
+        REQUIRE(esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout) < 0);
+        REQUIRE(s_close_calls == 1);
+        REQUIRE(esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout) < 0);
+        REQUIRE(esp_transport_poll_read(websocket_transport.get(), timeout) < 0);
+        REQUIRE(esp_transport_write(websocket_transport.get(), "x", 1, timeout) < 0);
+        REQUIRE(s_close_calls == 1);
+    }
+
+    SECTION("Reserved opcode fails the connection") {
+        set_server_stream({
+            0x83, 0x03, 0x81, 0x01, 'A',    // reserved opcode 0x3, FIN=1; payload looks like TEXT "A"
+        });
+        REQUIRE(esp_transport_connect(websocket_transport.get(), host, port, timeout) == 0);
+
+        REQUIRE(esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout) < 0);
+        REQUIRE(s_close_calls == 1);
+        REQUIRE(esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout) < 0);
+    }
+
+    SECTION("Fragmented control frame fails the connection") {
+        set_server_stream({
+            0x09, 0x03, 0x81, 0x01, 'A',    // PING, FIN=0; payload looks like TEXT "A"
+        });
+        REQUIRE(esp_transport_connect(websocket_transport.get(), host, port, timeout) == 0);
+
+        REQUIRE(esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout) < 0);
+        REQUIRE(s_close_calls == 1);
+        REQUIRE(esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout) < 0);
+    }
+
+    SECTION("Control frame longer than 125 bytes fails the connection") {
+        set_server_stream({
+            0x89, 0x7E, 0x00, 0x7E,         // PING, FIN=1, 16-bit length 126
+            0x81, 0x01, 'A',                // must not be delivered
+        });
+        REQUIRE(esp_transport_connect(websocket_transport.get(), host, port, timeout) == 0);
+
+        REQUIRE(esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout) < 0);
+        REQUIRE(s_close_calls == 1);
+        REQUIRE(esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout) < 0);
+    }
+
+    SECTION("Reconnect after a header protocol error clears the failed state") {
+        set_server_stream({
+            0xC1, 0x01, 'x',                // TEXT, FIN=1, RSV1=1
+        });
+        REQUIRE(esp_transport_connect(websocket_transport.get(), host, port, timeout) == 0);
+        REQUIRE(esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout) < 0);
+        REQUIRE(s_close_calls == 1);
+
+        set_server_stream({
+            0x81, 0x02, 'o', 'k',           // TEXT, FIN=1
+        });
+        mock_connect_ExpectAndReturn(parent_handle.get(), host, port, timeout, ESP_OK);
+        REQUIRE(esp_transport_connect(websocket_transport.get(), host, port, timeout) == 0);
+        REQUIRE(esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout) == 2);
+        REQUIRE(std::string(buffer, 2) == "ok");
     }
 
     SECTION("Masked server frame fails the connection") {
@@ -724,6 +800,7 @@ TEST_CASE_METHOD(HostTestCMockReset, "WebSocket Transport UTF-8 validation", "[u
     mock_connect_ExpectAndReturn(parent_handle.get(), host, port, timeout, ESP_OK);
     s_client_bytes_written.clear();
     s_close_calls = 0;
+    s_lwip_recv_ret = WS_BUFFER_SIZE;
 
     char buffer[16];
 
@@ -1048,7 +1125,8 @@ TEST_CASE_METHOD(HostTestCMockReset, "WebSocket Transport UTF-8 validation", "[u
         REQUIRE(esp_transport_connect(websocket_transport.get(), host, port, timeout) == 0);
         esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout);
         REQUIRE(close_frame_written());                     // echoed, not failed
-        REQUIRE(s_close_calls == 0);
+        REQUIRE(s_close_calls == 1);                        // mock parent has no socket: the clean-close poll fails, so TCP is closed
+        s_close_calls = 0;
 
         esp_transport_ws_config_t propagate = ws_config;
         propagate.propagate_control_frames = true;
@@ -1097,7 +1175,7 @@ TEST_CASE_METHOD(HostTestCMockReset, "WebSocket Transport UTF-8 validation", "[u
 
         esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout);
         REQUIRE(close_frame_written());
-        REQUIRE(s_close_calls == 0);
+        REQUIRE(s_close_calls == 1);                        // mock parent has no socket: the clean-close poll fails, so TCP is closed
     }
 
     SECTION("CLOSE frame with the highest private status code is accepted") {
@@ -1108,8 +1186,34 @@ TEST_CASE_METHOD(HostTestCMockReset, "WebSocket Transport UTF-8 validation", "[u
 
         esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout);
         REQUIRE(close_frame_written());
-        REQUIRE(s_close_calls == 0);
+        REQUIRE(s_close_calls == 1);                        // mock parent has no socket: the clean-close poll fails, so TCP is closed
     }
+
+    SECTION("CLOSE frame followed by a clean TCP close does not close the transport") {
+        // The mock parent has no socket, so esp_transport_poll_connection_closed() fails on it.
+        // Give it the context of a TCP transport whose socket reports a clean FIN instead.
+        int fds[2];
+        REQUIRE(pipe(fds) == 0);
+        close(fds[1]);                                      // the read end becomes readable (EOF)
+        unique_transport tcp{esp_transport_tcp_init(), esp_transport_destroy};
+        REQUIRE(tcp);
+        esp_tls_plain_tcp_connect_ExpectAnyArgsAndReturn(ESP_OK);
+        esp_tls_plain_tcp_connect_ReturnThruPtr_sockfd(&fds[0]);
+        REQUIRE(esp_transport_connect(tcp.get(), host, port, timeout) == 0);
+        esp_transport_set_context_data(parent_handle.get(), esp_transport_get_context_data(tcp.get()));
+        s_lwip_recv_ret = 0;                                // recv(MSG_PEEK) sees no data: clean FIN
+
+        set_server_stream({
+            0x88, 0x02, 0x03, 0xE8,                         // CLOSE, code 1000
+        });
+        REQUIRE(esp_transport_connect(websocket_transport.get(), host, port, timeout) == 0);
+
+        REQUIRE(esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout) == 0);
+        REQUIRE(close_frame_written());                     // echoed
+        REQUIRE(s_close_calls == 0);                        // the server closed TCP, nothing to fail
+
+        esp_transport_set_context_data(parent_handle.get(), nullptr);
+    }                                                       // destroying tcp closes fds[0]
 
     SECTION("CLOSE frame with a 1-byte payload fails the connection") {
         set_server_stream({
