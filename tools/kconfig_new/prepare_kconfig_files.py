@@ -3,12 +3,13 @@
 # SPDX-FileCopyrightText: 2019-2021 Espressif Systems (Shanghai) CO LTD
 # SPDX-License-Identifier: Apache-2.0
 
-from __future__ import print_function, unicode_literals
+from __future__ import print_function
+from __future__ import unicode_literals
 
 import argparse
 import json
 import sys
-from io import open
+from io import open  # noqa: A004
 
 
 def _prepare_source_files(env_dict, list_separator):
@@ -62,7 +63,9 @@ def _prepare_source_files(env_dict, list_separator):
 
     try:
         _write_source_file(env_dict['COMPONENT_KCONFIGS'], env_dict['COMPONENT_KCONFIGS_SOURCE_FILE'])
-        _write_source_file(env_dict['COMPONENT_KCONFIGS_PROJBUILD'], env_dict['COMPONENT_KCONFIGS_PROJBUILD_SOURCE_FILE'])
+        _write_source_file(
+            env_dict['COMPONENT_KCONFIGS_PROJBUILD'], env_dict['COMPONENT_KCONFIGS_PROJBUILD_SOURCE_FILE']
+        )
     except KeyError as e:
         print('Error:', e, 'is not defined!')
         sys.exit(1)
@@ -71,16 +74,21 @@ def _prepare_source_files(env_dict, list_separator):
 def main():
     parser = argparse.ArgumentParser(description='Kconfig Source File Generator')
 
-    parser.add_argument('--env', action='append', default=[],
-                        help='Environment value', metavar='NAME=VAL')
+    parser.add_argument('--env', action='append', default=[], help='Environment value', metavar='NAME=VAL')
 
-    parser.add_argument('--env-file', type=argparse.FileType('r'),
-                        help='Optional file to load environment variables from. Contents '
-                             'should be a JSON object where each key/value pair is a variable.')
+    parser.add_argument(
+        '--env-file',
+        type=argparse.FileType('r'),
+        help='Optional file to load environment variables from. Contents '
+        'should be a JSON object where each key/value pair is a variable.',
+    )
 
-    parser.add_argument('--list-separator', choices=['space', 'semicolon'],
-                        default='space',
-                        help='Separator used in environment list variables (COMPONENT_KCONFIGS, COMPONENT_KCONFIGS_PROJBUILD)')
+    parser.add_argument(
+        '--list-separator',
+        choices=['space', 'semicolon'],
+        default='space',
+        help='Separator used in environment list variables (COMPONENT_KCONFIGS, COMPONENT_KCONFIGS_PROJBUILD)',
+    )
 
     args = parser.parse_args()
 
