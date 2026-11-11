@@ -1,0 +1,5 @@
+# App-specific defaults for lp_core_baseline size metrics
+CONFIG_ULP_COPROC_ENABLED=y
+CONFIG_ULP_COPROC_TYPE_LP_CORE=y
+# See minimal_baseline: keep vfs out of build system v2 builds as well.
+CONFIG_VFS_SUPPORT_IO=n

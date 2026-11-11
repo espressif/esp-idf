@@ -10,7 +10,8 @@ esp-metrics database once per CI pipeline.
    `_post_build()`, while the map files still exist. For apps listed in
    `size_metrics_config.yml` it runs `esp-idf-size --archives --format json2`
    on the app map file and adds best-effort bootloader and ESP-TEE size JSON,
-   bootloader `.bin` size and ESP-TEE free IRAM/DRAM for apps that explicitly opt in. The raw
+   bootloader `.bin` size, ESP-TEE free IRAM/DRAM and esp-idf-size JSON of the
+   LP core binaries for apps that explicitly opt in. The raw
    `build*/build_size_metrics.json` artifact is written in `_finalize()`, after
    build-dir cleanup, and collected via `**/build*/build_size_metrics.json` in
    `.dynamic_jobs.yml`.
@@ -36,6 +37,11 @@ apps are ignored.
 | `library_size` | Per-`.a`-archive (= per-component) breakdown | listed apps with a `libs` key |
 | `bootloader_size` | `bootloader.bin` size | listed apps with `bootloader: true` |
 | `tee_size` | ESP-TEE flash/DRAM/IRAM totals and free IRAM/DRAM | listed apps with `tee: true` |
+| `lp_core_size` | Per-LP-core-binary text/rodata/data/bss, plus `CONFIG_ULP_COPROC_RESERVE_MEM` | listed apps with `lp_core: true` |
+
+`lp_core_size` is read from `esp-idf-size --format json2` on the LP core map
+file, not from the `.bin` size, as the LP core `.bin` is always padded up to
+`CONFIG_ULP_COPROC_RESERVE_MEM`.
 
 ## Config (`size_metrics_config.yml`)
 
@@ -44,6 +50,7 @@ tools/test_apps/system/startup:          # bare entry -> app_size only
 examples/get-started/hello_world:
   libs: all                              # every archive (empty `libs:` works too)
   bootloader: true                       # include bootloader.bin size
+  lp_core: true                          # include lp_core_size
   configs:                               # only these build configs (omit -> all)
     - default
 examples/wifi/getting_started/station:
@@ -58,7 +65,7 @@ components/esp_tee/test_apps/size_metrics:
 
 By default every built target/config of a listed app publishes metrics. The
 optional `configs` and `targets` lists restrict publishing to specific build
-configs/targets; `libs`/`bootloader`/`tee` apply to every matching build.
+configs/targets; `libs`/`bootloader`/`tee`/`lp_core` apply to every matching build.
 
 ## Aggregating Fragments
 
@@ -73,5 +80,7 @@ python3 generate_metrics.py  # fragments -> aggregated metrics.json (no upload)
 
 - **No metrics:** Is the app listed in `size_metrics_config.yml`? Do the build
   dirs still contain the app `.map` files (extraction must run before cleanup)?
+- **No `lp_core_size`:** Does the app's entry have `lp_core: true`? Does the
+  build contain an LP core binary?
 - **No `library_size`:** Does the app's entry have a `libs` key? Does the name
   match the archive exactly (e.g. `libesp_timer.a`)? Is PyYAML installed?
