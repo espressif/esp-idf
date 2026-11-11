@@ -71,8 +71,17 @@ include(ExternalProject)
     project's config option values, and a config option that only the
     subproject declares gets its default value.
 
+    For a subproject with a configuration of its own, the main project gets the
+    targets ``<name>-menuconfig``, ``<name>-confserver``,
+    ``<name>-save-defconfig`` and ``<name>-config-report``, which open the
+    subproject's configuration. ``<name>-menuconfig`` is registered with
+    ``idf_register_menuconfig``, so ``idf.py menuconfig`` in a
+    project that calls :cmakev2:ref:`idf_project_default` offers it.
+
     Call it while components are processed, from a component's
-    ``CMakeLists.txt`` or ``project_include.cmake``.
+    ``CMakeLists.txt`` or ``project_include.cmake``. The subproject is then
+    added before :cmakev2:ref:`idf_project_default` creates the ``menuconfig``
+    target, so that ``idf.py menuconfig`` offers it.
 
     The subproject is passed ``IDF_PATH``, ``IDF_TARGET``, ``PYTHON`` and
     ``IDF_BUILD_V2`` from the project that builds it, in addition to the
@@ -268,11 +277,13 @@ function(idf_subproject_add name)
     externalproject_add(${name} "${options}")
 
     # A subproject that shares the main project's configuration is not listed
-    # in project_description.json, because it has no configuration to open.
+    # in project_description.json and gets no configuration targets, because
+    # it has no configuration of its own to open.
     if(NOT ARG_SHARED_CONFIG)
         __subproject_use_sdkconfig(${name} "${sdkconfig}" "${generate_sdkconfig}")
         __get_subprojects_metadata(OUTPUT subprojects_json)
         idf_build_set_property(__SUBPROJECTS_JSON "${subprojects_json}")
+        __subproject_create_config_targets(${name})
     endif()
 endfunction()
 
@@ -357,6 +368,58 @@ function(__subproject_check_sdkconfig)
         idf_die("This subproject shares the configuration of the project that builds it, so it "
                 "uses that project's sdkconfig '${expected}', not '${sdkconfig}'.")
     endif()
+endfunction()
+
+#[[
+    __subproject_create_config_targets(<name>)
+
+    Create the targets <name>-menuconfig, <name>-confserver,
+    <name>-save-defconfig and <name>-config-report in the main project. Each
+    configures the subproject, without compiling it, and builds the target
+    subproject-<tool> in the subproject, which __subproject_publish_config_target()
+    creates for the subproject's target for the same tool, so the configuration
+    can be changed even if the subproject does not compile.
+
+    <name>-menuconfig is also registered with the menuconfig dispatcher, which
+    idf.py menuconfig runs when more than one configuration is registered.
+
+    The subproject creates the targets it runs, with idf_create_menuconfig()
+    and the other functions that create configuration targets, or with
+    idf_project_default(). Those functions cannot create the targets in the
+    main project, because they run the configuration tools on the configuration
+    of the project that calls them.
+#]]
+function(__subproject_create_config_targets name)
+    externalproject_get_property(${name} BINARY_DIR)
+    foreach(config_target IN ITEMS menuconfig confserver save-defconfig config-report)
+        add_custom_target(${name}-${config_target}
+            COMMAND ${CMAKE_COMMAND} --build ${BINARY_DIR} --target subproject-${config_target}
+            USES_TERMINAL
+            VERBATIM)
+        add_dependencies(${name}-${config_target} ${name}-configure)
+    endforeach()
+
+    idf_register_menuconfig(NAME "Subproject ${name}" TARGET ${name}-menuconfig)
+endfunction()
+
+#[[
+    __subproject_publish_config_target(<tool> <target>)
+
+    In a subproject with a configuration of its own, create the target
+    subproject-<tool>, which builds the configuration target <target> for
+    <tool>. The main project's <name>-<tool> target builds it, and an IDE can
+    build it in the subproject's build directory. <tool> is menuconfig, confserver,
+    save-defconfig or config-report. The subproject can name its
+    targets as it likes, for example menuconfig-app. If it creates more than one
+    target for a tool, the first one is used. That target shows the config
+    options of the components that its executable links.
+#]]
+function(__subproject_publish_config_target tool target)
+    if(NOT IDF_SUBPROJECT_OWN_CONFIG OR TARGET subproject-${tool})
+        return()
+    endif()
+    add_custom_target(subproject-${tool})
+    add_dependencies(subproject-${tool} ${target})
 endfunction()
 
 #[[

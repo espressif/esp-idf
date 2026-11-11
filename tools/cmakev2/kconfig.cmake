@@ -1079,6 +1079,8 @@ function(idf_create_menuconfig executable)
             COMMENT "Running menuconfig..."
         )
     endif()
+
+    __subproject_publish_config_target(menuconfig "${ARG_TARGET}")
 endfunction()
 
 #[[
@@ -1230,6 +1232,8 @@ function(idf_create_confserver executable)
         USES_TERMINAL
         COMMENT "Running confserver..."
     )
+
+    __subproject_publish_config_target(confserver "${ARG_TARGET}")
 endfunction()
 
 #[[
@@ -1258,6 +1262,8 @@ function(idf_create_save_defconfig)
         COMMENT "Saving defconfig..."
         VERBATIM
     )
+
+    __subproject_publish_config_target(save-defconfig save-defconfig)
 endfunction()
 
 #[[
@@ -1333,4 +1339,6 @@ function(idf_create_config_report executable)
         VERBATIM
         COMMENT "Generating configuration report..."
     )
+
+    __subproject_publish_config_target(config-report "${ARG_TARGET}")
 endfunction()
