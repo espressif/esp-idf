@@ -5,6 +5,8 @@
 
 Uses APIs from `esp-tls` component to make a very simple HTTPS request over a secure connection, including verifying the server TLS certificate.
 
+The server certificate is verified against the ESP x509 Certificate Bundle. The example takes the root certificate data from the [esp_crt_bundle_data](https://components.espressif.com/components/espressif/esp_crt_bundle_data) managed component, declared in `main/idf_component.yml`, so the bundle can be kept up to date independently of the ESP-IDF release.
+
 (See the README.md file in the upper level 'examples' directory for more information about examples.)
 
 ### Session Tickets
