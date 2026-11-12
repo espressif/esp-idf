@@ -87,7 +87,14 @@ set(linkage_type PUBLIC)
 
 if(CONFIG_MBEDTLS_CERTIFICATE_BUNDLE)
     set(bundle_name "x509_crt_bundle")
-    set(DEFAULT_CRT_DIR ${COMPONENT_DIR}/esp_crt_bundle)
+    # Certificate data directory published by the esp_crt_bundle_data managed component,
+    # if the project depends on it; otherwise the snapshot shipped with ESP-IDF
+    idf_build_get_property(DEFAULT_CRT_DIR ESP_CRT_BUNDLE_DATA_DIR)
+    if(DEFAULT_CRT_DIR)
+        message(STATUS "Certificate bundle data from esp_crt_bundle_data component: ${DEFAULT_CRT_DIR}")
+    else()
+        set(DEFAULT_CRT_DIR ${COMPONENT_DIR}/esp_crt_bundle)
+    endif()
 
     # Generate custom certificate bundle using the generate_cert_bundle utility
     set(GENERATE_CERT_BUNDLEPY ${python} ${COMPONENT_DIR}/esp_crt_bundle/gen_crt_bundle.py)

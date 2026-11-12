@@ -73,7 +73,27 @@ ESP x509 证书包 API 提供了一种简便的方法，帮助你安装自定义
 更新证书包
 ------------
 
-证书包嵌入到应用程序中，通过 OTA 更新与应用程序一起更新。如果想使用比目前 ESP-IDF 中的证书包更新的包，则可按照 :ref:`updating_bundle` 中的说明从 Mozilla 下载证书列表。
+证书包嵌入到应用程序中，通过 OTA 更新与应用程序一起更新。如果想使用比目前 ESP-IDF 中的证书包更新的包，可按照 :ref:`crt_bundle_managed_component` 中的说明使用 ``esp_crt_bundle_data`` 组件，或按照 :ref:`updating_bundle` 中的说明从 Mozilla 下载证书列表。
+
+.. _crt_bundle_managed_component:
+
+通过组件注册表使用最新证书包
+--------------------------------
+
+ESP-IDF 自带的证书数据仅随 ESP-IDF 版本发布更新。若要独立于 ESP-IDF 获取最新的根证书列表，请在项目清单文件 ``main/idf_component.yml`` 中添加 `esp_crt_bundle_data <https://components.espressif.com/components/espressif/esp_crt_bundle_data>`_ 组件，具体做法可参考 :example:`protocols/https_request`：
+
+.. code-block:: yaml
+
+    dependencies:
+      espressif/esp_crt_bundle_data: "^1.0.0"
+
+当该组件参与构建时，证书包将由该组件提供的证书数据生成，而非 ESP-IDF 中的数据，并且配置阶段会打印所使用的证书数据目录。上文介绍的所有证书包选项均保持不变，包括常用证书列表和 :menuitem:`CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEPRECATED_LIST`。
+
+该组件遵循语义化版本规范。新增证书、向常用证书列表添加证书颁发机构或将证书移入弃用列表时，发布新的次要版本。因安全原因（例如证书颁发机构遭到入侵）移除的证书不会移入弃用列表，同样发布新的次要版本。从弃用列表中移除证书或从常用证书列表中移除证书颁发机构时，发布新的主要版本。因此，使用 ``^1.0.0`` 这样的版本范围时，执行 ``idf.py update-dependencies`` 即可获取新增证书和因安全原因移除的证书变更，而不会移除其他任何已信任的证书。如需可复现的构建，请固定具体版本，例如 ``"=1.2.0"``。
+
+该组件由 IDF 组件管理器获取。如果该组件未参与构建，例如组件管理器被禁用时，将使用 ESP-IDF 自带的证书数据。
+
+有关版本策略、更新日志和证书数据来源的更多信息，请参阅 `esp_crt_bundle_data 仓库 <https://github.com/espressif/esp_crt_bundle_data>`_。
 
 
 定期同步

@@ -73,7 +73,27 @@ These authorities were then used to pick the names of the certificates for the f
 Updating the Certificate Bundle
 -------------------------------
 
-The bundle is embedded into the app and can be updated along with the app by an OTA update. If you want to include a more up-to-date bundle than the bundle currently included in ESP-IDF, then the certificate list can be downloaded from Mozilla as described in :ref:`updating_bundle`.
+The bundle is embedded into the app and can be updated along with the app by an OTA update. If you want to include a more up-to-date bundle than the bundle currently included in ESP-IDF, use the ``esp_crt_bundle_data`` component as described in :ref:`crt_bundle_managed_component`, or download the certificate list from Mozilla as described in :ref:`updating_bundle`.
+
+.. _crt_bundle_managed_component:
+
+Using the Latest Certificate Bundle from the Component Registry
+---------------------------------------------------------------
+
+The certificate data shipped with ESP-IDF is only updated with ESP-IDF releases. To obtain the latest root certificate list independently of ESP-IDF, add the `esp_crt_bundle_data <https://components.espressif.com/components/espressif/esp_crt_bundle_data>`_ component to the project manifest, ``main/idf_component.yml``, as done in :example:`protocols/https_request`:
+
+.. code-block:: yaml
+
+    dependencies:
+      espressif/esp_crt_bundle_data: "^1.0.0"
+
+When the component is part of the build, the bundle is generated from its certificate data instead of the data in ESP-IDF, and the configure step prints the directory the data is taken from. All bundle options described above apply unchanged, including the common certificate list and :menuitem:`CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEPRECATED_LIST`.
+
+The component follows semantic versioning. Certificates added to the list, authorities added to the common certificate list, or certificates moved to the deprecated list, result in a new minor version. A certificate removed for security reasons, for example after a compromise of its certificate authority, is removed without being moved to the deprecated list, and also results in a new minor version. Certificates removed from the deprecated list, or authorities removed from the common certificate list, result in a new major version. A caret range such as ``^1.0.0`` therefore picks up new certificates and security removals on ``idf.py update-dependencies`` without dropping any other trusted certificate. Pin an exact version, for example ``"=1.2.0"``, for reproducible builds.
+
+The component is fetched by the IDF Component Manager. If it is not part of the build, for example when the component manager is disabled, the certificate data shipped with ESP-IDF is used.
+
+See the `esp_crt_bundle_data repository <https://github.com/espressif/esp_crt_bundle_data>`_ for the versioning policy, the changelog and the source of the certificate data.
 
 
 Periodic Sync
