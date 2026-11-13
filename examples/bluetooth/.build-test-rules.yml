@@ -27,10 +27,6 @@ examples/bluetooth/bluedroid/ble:
   <<: *bt_default_depends
   disable:
     - if: SOC_BLE_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_components+:
     - console
     - esp_driver_gpio
@@ -60,10 +56,6 @@ examples/bluetooth/bluedroid/ble/ble_throughput:
   <<: *bt_default_depends
   disable:
     - if: SOC_BLE_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_components+:
     - console
     - esp_driver_gpio
@@ -76,10 +68,6 @@ examples/bluetooth/bluedroid/ble/gatt_client:
   <<: *bt_default_depends
   disable:
     - if: SOC_BLE_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET == "esp32h4" # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_components+:
     - console
     - esp_driver_gpio
@@ -92,10 +80,6 @@ examples/bluetooth/bluedroid/ble_50:
   <<: *bt_default_depends
   disable:
     - if: SOC_BLE_50_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_components+:
     - console
     - esp_driver_gpio
@@ -109,10 +93,6 @@ examples/bluetooth/bluedroid/ble_50/ble50_throughput:
   <<: *bt_default_depends
   disable:
     - if: SOC_BLE_50_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/bluedroid/ble_50/ble50_throughput/pytest_ble50_throughput_test.py
 
@@ -120,13 +100,6 @@ examples/bluetooth/bluedroid/ble_50/ble_conn_subrating_central:
   <<: *bt_default_depends
   enable:
     - if: SOC_BLE_SUBRATE_SUPPORTED == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
-    - if: IDF_TARGET == "esp32s31" # TODO: BLEQABR25-2377
-      temporary: true
-      reason: ble bug
   depends_filepatterns:
     - examples/bluetooth/bluedroid/ble_50/pytest_ble50_test.py
 
@@ -134,13 +107,6 @@ examples/bluetooth/bluedroid/ble_50/ble_conn_subrating_peripheral:
   <<: *bt_default_depends
   enable:
     - if: SOC_BLE_SUBRATE_SUPPORTED == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
-    - if: IDF_TARGET == "esp32s31" # TODO: BLEQABR25-2377
-      temporary: true
-      reason: ble bug
   depends_filepatterns:
     - examples/bluetooth/bluedroid/ble_50/pytest_ble50_test.py
 
@@ -148,10 +114,6 @@ examples/bluetooth/bluedroid/ble_50/ble_connection_central_with_cte:
   <<: *bt_default_depends
   enable:
     - if: SOC_BLE_CTE_SUPPORTED == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/bluedroid/ble_50/pytest_ble50_test.py
 
@@ -159,10 +121,6 @@ examples/bluetooth/bluedroid/ble_50/ble_connection_peripheral_with_cte:
   <<: *bt_default_depends
   enable:
     - if: SOC_BLE_CTE_SUPPORTED == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/bluedroid/ble_50/pytest_ble50_test.py
 
@@ -170,10 +128,6 @@ examples/bluetooth/bluedroid/ble_50/ble_pawr_advertiser:
   <<: *bt_default_depends
   enable:
     - if: SOC_BLE_PERIODIC_ADV_WITH_RESPONSE == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/bluedroid/ble_50/pytest_ble50_test.py
 
@@ -192,10 +146,6 @@ examples/bluetooth/bluedroid/ble_50/ble_pawr_synchronizer:
   <<: *bt_default_depends
   enable:
     - if: SOC_BLE_PERIODIC_ADV_WITH_RESPONSE == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/bluedroid/ble_50/pytest_ble50_test.py
 
@@ -203,10 +153,6 @@ examples/bluetooth/bluedroid/ble_50/ble_periodic_adv_with_cte:
   <<: *bt_default_depends
   enable:
     - if: SOC_BLE_CTE_SUPPORTED == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/bluedroid/ble_50/pytest_ble50_test.py
 
@@ -214,10 +160,6 @@ examples/bluetooth/bluedroid/ble_50/ble_periodic_sync_with_cte:
   <<: *bt_default_depends
   enable:
     - if: SOC_BLE_CTE_SUPPORTED == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/bluedroid/ble_50/pytest_ble50_test.py
 
@@ -225,13 +167,6 @@ examples/bluetooth/bluedroid/ble_50/ble_power_control_central:
   <<: *bt_default_depends
   enable:
     - if: SOC_BLE_POWER_CONTROL_SUPPORTED == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
-    - if: IDF_TARGET == "esp32s31" # TODO: BLEQABR25-2374
-      temporary: true
-      reason: ble bug
   depends_filepatterns:
     - examples/bluetooth/bluedroid/ble_50/pytest_ble50_test.py
 
@@ -239,13 +174,6 @@ examples/bluetooth/bluedroid/ble_50/ble_power_control_peripheral:
   <<: *bt_default_depends
   enable:
     - if: SOC_BLE_POWER_CONTROL_SUPPORTED == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
-    - if: IDF_TARGET == "esp32s31" # TODO: BLEQABR25-2374
-      temporary: true
-      reason: ble bug
   depends_filepatterns:
     - examples/bluetooth/bluedroid/ble_50/pytest_ble50_test.py
 
@@ -253,10 +181,6 @@ examples/bluetooth/bluedroid/ble_50/multi-adv:
   <<: *bt_default_depends
   disable:
     - if: SOC_BLE_50_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET == "esp32h4" # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/bluedroid/ble_50/pytest_ble50_test.py
 
@@ -264,10 +188,6 @@ examples/bluetooth/bluedroid/classic_bt:
   <<: *bt_default_depends
   disable:
     - if: SOC_BT_CLASSIC_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      temporary: true
-      reason: temporarily lack of runners
   depends_components+:
     - esp_lcd
     - console
@@ -354,10 +274,6 @@ examples/bluetooth/esp_hid_device:
 
 examples/bluetooth/esp_hid_host:
   <<: *bt_default_depends
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      temporary: true
-      reason: temporarily test esp32
   disable:
     - if: SOC_BT_SUPPORTED != 1
   depends_components+:
@@ -427,10 +343,6 @@ examples/bluetooth/nimble/ble_cte/ble_periodic_adv_with_cte:
   <<: *bt_default_depends
   enable:
     - if: SOC_BLE_CTE_SUPPORTED == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/ble_cte/common_components/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -439,10 +351,6 @@ examples/bluetooth/nimble/ble_cte/ble_periodic_sync_with_cte:
   <<: *bt_default_depends
   enable:
     - if: SOC_BLE_CTE_SUPPORTED == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/ble_cte/common_components/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -451,10 +359,6 @@ examples/bluetooth/nimble/ble_cts/cts_cent:
   <<: *bt_default_depends
   disable:
     - if: SOC_BLE_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -463,10 +367,6 @@ examples/bluetooth/nimble/ble_cts/cts_prph:
   <<: *bt_default_depends
   disable:
     - if: SOC_BLE_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -484,10 +384,6 @@ examples/bluetooth/nimble/ble_htp/htp_cent:
   <<: *bt_default_depends
   disable:
     - if: SOC_BLE_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -496,10 +392,6 @@ examples/bluetooth/nimble/ble_htp/htp_prph:
   <<: *bt_default_depends
   disable:
     - if: SOC_BLE_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -508,10 +400,6 @@ examples/bluetooth/nimble/ble_l2cap_coc/coc_blecent:
   <<: *bt_default_depends
   disable:
     - if: SOC_BLE_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -520,10 +408,6 @@ examples/bluetooth/nimble/ble_l2cap_coc/coc_bleprph:
   <<: *bt_default_depends
   disable:
     - if: SOC_BLE_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -534,10 +418,6 @@ examples/bluetooth/nimble/ble_multi_adv:
     - if: SOC_BLE_SUPPORTED == 1 and IDF_TARGET != "esp32"
       temporary: true
       reason: the other targets are not tested yet
-  disable_test:
-    - if: IDF_TARGET == "esp32h4" # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -555,10 +435,6 @@ examples/bluetooth/nimble/ble_multi_conn/ble_multi_conn_cent:
   <<: *bt_default_depends
   enable:
     - if: SOC_ESP_NIMBLE_CONTROLLER == 1 and IDF_TARGET != "esp32c2"
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -567,10 +443,6 @@ examples/bluetooth/nimble/ble_multi_conn/ble_multi_conn_prph:
   <<: *bt_default_depends
   enable:
     - if: SOC_ESP_NIMBLE_CONTROLLER == 1 and IDF_TARGET != "esp32c2"
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -584,10 +456,6 @@ examples/bluetooth/nimble/ble_pawr_adv/ble_pawr_adv:
   <<: *bt_default_depends
   enable:
     - if: SOC_ESP_NIMBLE_CONTROLLER == 1 and SOC_BLE_PERIODIC_ADV_WITH_RESPONSE == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -596,10 +464,6 @@ examples/bluetooth/nimble/ble_pawr_adv/ble_pawr_sync:
   <<: *bt_default_depends
   enable:
     - if: SOC_ESP_NIMBLE_CONTROLLER == 1 and SOC_BLE_PERIODIC_ADV_WITH_RESPONSE == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -613,10 +477,6 @@ examples/bluetooth/nimble/ble_pawr_adv_conn/ble_pawr_adv_conn:
   <<: *bt_default_depends
   enable:
     - if: SOC_ESP_NIMBLE_CONTROLLER == 1 and SOC_BLE_PERIODIC_ADV_WITH_RESPONSE == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -625,10 +485,6 @@ examples/bluetooth/nimble/ble_pawr_adv_conn/ble_pawr_sync_conn:
   <<: *bt_default_depends
   enable:
     - if: SOC_ESP_NIMBLE_CONTROLLER == 1 and SOC_BLE_PERIODIC_ADV_WITH_RESPONSE == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -637,10 +493,6 @@ examples/bluetooth/nimble/ble_periodic_adv:
   <<: *bt_default_depends
   enable:
     - if: SOC_BLE_SUPPORTED == 1 and SOC_BLE_50_SUPPORTED == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -649,10 +501,6 @@ examples/bluetooth/nimble/ble_periodic_sync:
   <<: *bt_default_depends
   enable:
     - if: SOC_BLE_SUPPORTED == 1 and SOC_BLE_50_SUPPORTED == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -670,10 +518,6 @@ examples/bluetooth/nimble/ble_phy/phy_cent:
   <<: *bt_default_depends
   enable:
     - if: SOC_BLE_SUPPORTED == 1 and IDF_TARGET != "esp32"
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -682,10 +526,6 @@ examples/bluetooth/nimble/ble_phy/phy_prph:
   <<: *bt_default_depends
   enable:
     - if: SOC_BLE_SUPPORTED == 1 and IDF_TARGET != "esp32"
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -700,13 +540,6 @@ examples/bluetooth/nimble/ble_proximity_sensor/proximity_sensor_cent:
       reason: esp32_name_v4 is for ESP32 only
     - if: IDF_TARGET != "esp32c2" and CONFIG_NAME in ["esp32c2_xtal26m", "esp32c2_xtal26m_conn_with_scan", "esp32c2_xtal26m_name_v4", "esp32c2_xtal26m_conn_with_scan_v4"]
       reason: esp32c2_xtal26m* configs are for ESP32-C2 26MHz only
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
-    - if: IDF_TARGET == "esp32s31" # TODO: BLEQABR25-2508
-      temporary: true
-      reason: ble bugs
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -721,13 +554,6 @@ examples/bluetooth/nimble/ble_proximity_sensor/proximity_sensor_prph:
       reason: esp32_name_v4 is for ESP32 only
     - if: IDF_TARGET != "esp32c2" and CONFIG_NAME in ["esp32c2_xtal26m", "esp32c2_xtal26m_conn_with_scan", "esp32c2_xtal26m_name_v4", "esp32c2_xtal26m_conn_with_scan_v4"]
       reason: esp32c2_xtal26m* configs are for ESP32-C2 26MHz only
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
-    - if: IDF_TARGET == "esp32s31" # TODO: BLEQABR25-2508
-      temporary: true
-      reason: ble bugs
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -736,10 +562,6 @@ examples/bluetooth/nimble/ble_spp/spp_client:
   <<: *bt_default_depends
   disable:
     - if: SOC_BLE_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -748,10 +570,6 @@ examples/bluetooth/nimble/ble_spp/spp_server:
   <<: *bt_default_depends
   disable:
     - if: SOC_BLE_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/pytest_nimble_test.py
@@ -760,10 +578,6 @@ examples/bluetooth/nimble/blecent:
   <<: *bt_default_depends
   disable:
     - if: SOC_BLE_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_components+:
     - esp_coex
     - esp_pm
@@ -787,10 +601,6 @@ examples/bluetooth/nimble/bleprph:
   <<: *bt_default_depends
   disable:
     - if: SOC_BLE_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/blecent/**/*
@@ -814,13 +624,6 @@ examples/bluetooth/nimble/power_save:
   <<: *bt_default_depends
   disable:
     - if: SOC_BLE_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
-    - if: IDF_TARGET == "esp32s31"
-      temporary: true
-      reason: light sleep not supported yet
   depends_components+:
     - esp_coex
     - esp_pm
@@ -842,13 +645,6 @@ examples/bluetooth/nimble/throughput_app/gatt/blecent_throughput:
   <<: *bt_default_depends
   disable:
     - if: SOC_BLE_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
-    - if: IDF_TARGET == "esp32s31" # TODO: BLEQABR25-2509
-      temporary: true
-      reason: ble bugs
   depends_components+:
     - esp_driver_gpio
     - esp_driver_uart
@@ -862,13 +658,6 @@ examples/bluetooth/nimble/throughput_app/gatt/bleprph_throughput:
   <<: *bt_default_depends
   disable:
     - if: SOC_BLE_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
-    - if: IDF_TARGET == "esp32s31" # TODO: BLEQABR25-2509
-      temporary: true
-      reason: ble bugs
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/throughput_app/gatt/blecent_throughput/**/*
@@ -878,13 +667,6 @@ examples/bluetooth/nimble/throughput_app/l2cap_coc/l2cap_coc_cent:
   <<: *bt_default_depends
   disable:
     - if: SOC_BLE_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
-    - if: IDF_TARGET == "esp32c2" # TODO: BLEQABR25-2507
-      temporary: true
-      reason: ble bugs
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/throughput_app/l2cap_coc/l2cap_coc_prph/**/*
@@ -894,13 +676,6 @@ examples/bluetooth/nimble/throughput_app/l2cap_coc/l2cap_coc_prph:
   <<: *bt_default_depends
   disable:
     - if: SOC_BLE_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4", "esp32h21"] # TODO: IDFCI-11112
-      temporary: true
-      reason: lack of runner
-    - if: IDF_TARGET == "esp32c2" # TODO: BLEQABR25-2507
-      temporary: true
-      reason: ble bugs
   depends_filepatterns:
     - examples/bluetooth/nimble/common/**/*
     - examples/bluetooth/nimble/throughput_app/l2cap_coc/l2cap_coc_cent/**/*

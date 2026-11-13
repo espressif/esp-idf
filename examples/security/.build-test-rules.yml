@@ -7,22 +7,12 @@ examples/security/flash_encryption:
     - if: IDF_TARGET in ["esp32h4"]
       temporary: true
       reason: not support yet # TODO: [ESP32H4] IDF-12261
-  disable_test:
-    - if: CONFIG_NAME == "key_mgr"
-      temporary: true
-      reason: lack of runners
-    - if: IDF_TARGET in ["esp32s2", "esp32s3", "esp32c6", "esp32h2", "esp32h21", "esp32c2", "esp32c5", "esp32c61", "esp32s31"] # TODO: IDF-16203
-      temporary: true
-      reason: lack of runners
   depends_components:
     - bootloader_support
 
 examples/security/hmac_soft_jtag:
   disable:
     - if: SOC_HMAC_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET not in ["esp32c6"]
-      reason: sufficient to test on one HMAC-capable chip
   depends_components:
     - esp_hw_support
   depends_filepatterns:
@@ -31,9 +21,6 @@ examples/security/hmac_soft_jtag:
 examples/security/key_manager:
   disable:
     - if: SOC_KEY_MANAGER_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET not in ["esp32c5"]
-      reason: sufficient to test on one Key Manager-supported chip
   depends_components:
     - esp_security
     - mbedtls
@@ -41,10 +28,6 @@ examples/security/key_manager:
 examples/security/nvs_encryption_hmac:
   disable:
     - if: SOC_HMAC_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET not in ["esp32c3"]
-      temporary: true
-      reason: lack of runners
   depends_components:
     - nvs_flash
     - nvs_sec_provider
