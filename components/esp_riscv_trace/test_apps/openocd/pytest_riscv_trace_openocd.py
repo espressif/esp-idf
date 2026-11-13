@@ -182,7 +182,7 @@ def start_openocd_session(ocd: 'OpenOCD', dut: IdfDut) -> None:
 
 
 @pytest.mark.usb_serial_jtag
-@pytest.mark.temp_skip_ci(targets=TRACE_TARGETS, reason='needs OpenOCD with esp riscv_trace')
+@pytest.mark.disable_test(targets=TRACE_TARGETS, reason='needs OpenOCD with esp riscv_trace')
 @idf_parametrize('config', ['ocd'], indirect=['config'])
 @idf_parametrize('target', TRACE_TARGETS, indirect=['target'])
 @idf_parametrize('port', [FLASH_PORT], indirect=['port'])
@@ -257,7 +257,7 @@ def test_riscv_trace_openocd_start_stop(openocd_dut: 'OpenOCD', dut: IdfDut) -> 
 
 
 @pytest.mark.usb_serial_jtag
-@pytest.mark.temp_skip_ci(targets=TRACE_TARGETS, reason='needs OpenOCD with esp riscv_trace')
+@pytest.mark.disable_test(targets=TRACE_TARGETS, reason='needs OpenOCD with esp riscv_trace')
 @idf_parametrize('config', ['ocd'], indirect=['config'])
 @idf_parametrize('target', TRACE_TARGETS, indirect=['target'])
 @idf_parametrize('port', [FLASH_PORT], indirect=['port'])
@@ -319,7 +319,7 @@ def test_riscv_trace_openocd_panic(openocd_dut: 'OpenOCD', dut: IdfDut) -> None:
 
 
 @pytest.mark.usb_serial_jtag
-@pytest.mark.temp_skip_ci(targets=TRACE_TARGETS, reason='needs OpenOCD with esp riscv_trace')
+@pytest.mark.disable_test(targets=TRACE_TARGETS, reason='needs OpenOCD with esp riscv_trace')
 @idf_parametrize('config', ['ocd_autostart'], indirect=['config'])
 @idf_parametrize('target', TRACE_TARGETS, indirect=['target'])
 @idf_parametrize('port', [FLASH_PORT], indirect=['port'])

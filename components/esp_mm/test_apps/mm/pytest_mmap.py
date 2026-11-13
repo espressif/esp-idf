@@ -33,7 +33,7 @@ def test_mmap(dut: Dut) -> None:
     ],
     indirect=['config', 'target'],
 )
-@pytest.mark.temp_skip_ci(targets=['esp32p4'], reason='p4 rev3 migration')
+@pytest.mark.disable_test(targets=['esp32p4'], reason='p4 rev3 migration')
 def test_mmap_psram(dut: Dut) -> None:
     dut.run_all_single_board_cases(group='mmu')
 

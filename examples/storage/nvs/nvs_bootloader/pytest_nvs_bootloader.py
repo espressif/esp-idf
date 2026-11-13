@@ -7,7 +7,7 @@ from pytest_embedded_idf.utils import idf_parametrize
 
 @pytest.mark.generic
 @pytest.mark.flaky(reruns=2, reruns_delay=5)
-@pytest.mark.temp_skip_ci(targets=['esp32s31'], reason='s31 bringup on this module is not done')
+@pytest.mark.disable_test(targets=['esp32s31'], reason='s31 bringup on this module is not done')
 @idf_parametrize('target', ['supported_targets'], indirect=['target'])
 def test_nvs_bootloader_example(dut: Dut) -> None:
     # Full bootloader hook logs must be visible before app output. On some targets (e.g. ESP32-H2)

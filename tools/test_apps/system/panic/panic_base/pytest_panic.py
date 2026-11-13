@@ -1087,7 +1087,7 @@ def test_rtc_fast_reg1_execute_violation(dut: PanicTestDut, test_func_name: str)
 
 
 @pytest.mark.generic
-@pytest.mark.temp_skip(
+@pytest.mark.disable_test(
     targets=['esp32c5', 'esp32c6', 'esp32h2', 'esp32p4', 'esp32h21', 'esp32s31'],
     reason='Not a violation condition, no PMS peripheral cases',
 )

@@ -11,7 +11,7 @@ CUR_DIR = Path(__file__).parent.resolve()
 
 
 # Case 1: BLE power save test
-@pytest.mark.temp_skip_ci(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
+@pytest.mark.disable_test(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
 @pytest.mark.two_duts
 @pytest.mark.parametrize(
     'count, app_path',
@@ -185,7 +185,7 @@ def _run_nimble_periodic_adv_sync_with_cte_func(dut: tuple[IdfDut, IdfDut]) -> N
 
 # Case 4: nimble periodic adv/sync with CTE test
 # EXAMPLE_CI_ID=25
-@pytest.mark.temp_skip_ci(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
+@pytest.mark.disable_test(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
 @pytest.mark.two_duts
 @pytest.mark.parametrize(
     'count, app_path, config, erase_nvs',
@@ -286,7 +286,7 @@ def _run_nimble_cts_func(dut: tuple[IdfDut, IdfDut]) -> None:
 
 # Case 5: nimble CTS peripheral/central test
 # EXAMPLE_CI_ID=26
-@pytest.mark.temp_skip_ci(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
+@pytest.mark.disable_test(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
 @pytest.mark.two_duts
 @pytest.mark.parametrize(
     'count, app_path, config, erase_nvs',
@@ -411,7 +411,7 @@ def _run_nimble_htp_func(dut: tuple[IdfDut, IdfDut]) -> None:
 
 # Case 7: nimble HTP peripheral/central test
 # EXAMPLE_CI_ID=27
-@pytest.mark.temp_skip_ci(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
+@pytest.mark.disable_test(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
 @pytest.mark.two_duts
 @pytest.mark.parametrize(
     'count, app_path, config, erase_nvs',
@@ -534,7 +534,7 @@ def _run_nimble_spp_func(dut: tuple[IdfDut, IdfDut]) -> None:
 
 # Case 9: nimble SPP server/client test
 # EXAMPLE_CI_ID=28
-@pytest.mark.temp_skip_ci(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
+@pytest.mark.disable_test(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
 @pytest.mark.two_duts
 @pytest.mark.parametrize(
     'count, app_path, config, erase_nvs',
@@ -661,7 +661,7 @@ def _run_nimble_multi_conn_func(dut: tuple[IdfDut, IdfDut]) -> None:
 
 # Case 11: NimBLE multi-conn peripheral and central
 # EXAMPLE_CI_ID=29
-@pytest.mark.temp_skip_ci(targets=['esp32h21'], reason='lack of runner')  # TODO: IDFCI-11112
+@pytest.mark.disable_test(targets=['esp32h21'], reason='lack of runner')  # TODO: IDFCI-11112
 @pytest.mark.two_duts
 @pytest.mark.parametrize(
     'count, app_path, config, erase_nvs',
@@ -776,7 +776,7 @@ def _run_nimble_phy_prph_cent_func(dut: tuple[IdfDut, IdfDut]) -> None:
 
 # Case 12: NimBLE PHY peripheral/central test
 # EXAMPLE_CI_ID=30
-@pytest.mark.temp_skip_ci(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
+@pytest.mark.disable_test(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
 @pytest.mark.two_duts
 @pytest.mark.parametrize(
     'count, app_path, config, erase_nvs',
@@ -892,7 +892,7 @@ def _run_nimble_pawr_adv_conn_sync_func(dut: tuple[IdfDut, IdfDut]) -> None:
 
 # Case 14: NimBLE PAwR advertiser_conn / synchronizer_conn test
 # EXAMPLE_CI_ID=31
-@pytest.mark.temp_skip_ci(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
+@pytest.mark.disable_test(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
 @pytest.mark.two_duts
 @pytest.mark.parametrize(
     'count, app_path, config, erase_nvs',
@@ -974,7 +974,7 @@ def _run_nimble_pawr_adv_sync_func(dut: tuple[IdfDut, IdfDut]) -> None:
 
 # Case 15: NimBLE PAwR advertiser / synchronizer test
 # EXAMPLE_CI_ID=32
-@pytest.mark.temp_skip_ci(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
+@pytest.mark.disable_test(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
 @pytest.mark.two_duts
 @pytest.mark.parametrize(
     'count, app_path, config, erase_nvs',
@@ -1049,8 +1049,10 @@ def _run_nimble_proximity_sensor_prph_cent(dut: tuple[IdfDut, IdfDut]) -> None:
     assert 'disconnect' not in str(prph_output).lower()
 
 
-@pytest.mark.temp_skip_ci(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
-@pytest.mark.temp_skip_ci(targets=['esp32s31'], reason='ble bugs # TODO: BLEQABR25-2508')
+@pytest.mark.disable_test(
+    targets=['esp32h4', 'esp32h21', 'esp32s31'],
+    reason='esp32h4, esp32h21: lack of runner # TODO: IDFCI-11112; esp32s31: ble bugs # TODO: BLEQABR25-2508',
+)
 @pytest.mark.two_duts
 @pytest.mark.parametrize(
     'count, app_path, config, erase_nvs',
@@ -1070,8 +1072,10 @@ BLE_PROXIMITY_SENSOR_V4_CONFIGS = ['name_v4', 'conn_with_scan_v4']
 
 
 # Case 17: NimBLE proximity sensor peripheral / central for V4
-@pytest.mark.temp_skip_ci(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
-@pytest.mark.temp_skip_ci(targets=['esp32s31'], reason='ble bugs # TODO: BLEQABR25-2508')
+@pytest.mark.disable_test(
+    targets=['esp32h4', 'esp32h21', 'esp32s31'],
+    reason='esp32h4, esp32h21: lack of runner # TODO: IDFCI-11112; esp32s31: ble bugs # TODO: BLEQABR25-2508',
+)
 @pytest.mark.two_duts
 @pytest.mark.parametrize(
     'count, app_path, config, erase_nvs',
@@ -1190,7 +1194,7 @@ def _run_nimble_periodic_adv_sync_func(dut: tuple[IdfDut, IdfDut]) -> None:
 
 # Case 20: NimBLE periodic advertiser / synchronizer test
 # EXAMPLE_CI_ID=38
-@pytest.mark.temp_skip_ci(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
+@pytest.mark.disable_test(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
 @pytest.mark.two_duts
 @pytest.mark.parametrize(
     'count, app_path, config, erase_nvs',
@@ -1349,7 +1353,7 @@ def _run_nimble_blecent_bleprph_func(dut: tuple[IdfDut, IdfDut]) -> None:
 
 # Case 22: NimBLE bleprph / blecent test
 # EXAMPLE_CI_ID=39
-@pytest.mark.temp_skip_ci(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
+@pytest.mark.disable_test(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
 @pytest.mark.two_duts
 @pytest.mark.parametrize(
     'count, app_path, config, erase_nvs',
@@ -1404,7 +1408,7 @@ NIMBLE_MULTI_ADV_TARGETS = [
 
 
 # Case 24: NimBLE multi-adv single-DUT smoke test
-@pytest.mark.temp_skip_ci(targets=['esp32h4'], reason='lack of runner # TODO: IDFCI-11112')
+@pytest.mark.disable_test(targets=['esp32h4'], reason='lack of runner # TODO: IDFCI-11112')
 @pytest.mark.generic
 @pytest.mark.parametrize(
     'count, app_path, config, erase_nvs',
@@ -1581,8 +1585,10 @@ def _run_nimble_gatt_throughput_func(dut: tuple[IdfDut, IdfDut], throughput_mode
 
 
 # Case 26: NimBLE GATT throughput read/write/notify (EXAMPLE_CI_ID=40)
-@pytest.mark.temp_skip_ci(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
-@pytest.mark.temp_skip_ci(targets=['esp32s31'], reason='ble bugs # TODO: BLEQABR25-2509')
+@pytest.mark.disable_test(
+    targets=['esp32h4', 'esp32h21', 'esp32s31'],
+    reason='esp32h4, esp32h21: lack of runner # TODO: IDFCI-11112; esp32s31: ble bugs # TODO: BLEQABR25-2509',
+)
 @pytest.mark.two_duts
 @pytest.mark.parametrize('throughput_mode', ['read', 'write', 'notify'])
 @pytest.mark.parametrize(
@@ -1704,7 +1710,7 @@ def _run_nimble_l2cap_coc_func(dut: tuple[IdfDut, IdfDut]) -> None:
 
 # Case 28: NimBLE L2CAP COC peripheral/central test
 # EXAMPLE_CI_ID=41
-@pytest.mark.temp_skip_ci(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
+@pytest.mark.disable_test(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
 @pytest.mark.two_duts
 @pytest.mark.parametrize(
     'count, app_path, config, erase_nvs',
@@ -1859,7 +1865,7 @@ def _run_nimble_l2cap_coc_throughput_func(dut: tuple[IdfDut, IdfDut]) -> None:
 
 
 # Case 30: NimBLE L2CAP COC throughput (EXAMPLE_CI_ID=42)
-@pytest.mark.temp_skip_ci(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
+@pytest.mark.disable_test(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11112')
 @pytest.mark.two_duts
 @pytest.mark.parametrize(
     'count, app_path, config, erase_nvs',
@@ -1874,7 +1880,7 @@ def test_nimble_l2cap_coc_throughput_func(app_path: str, dut: tuple[IdfDut, IdfD
 # Case 31: NimBLE L2CAP COC throughput for ESP32-C2 26MHz (EXAMPLE_CI_ID=42)
 @pytest.mark.two_duts
 @pytest.mark.xtal_26mhz
-@pytest.mark.temp_skip_ci(targets=['esp32c2'], reason='ble bug # TODO: BLEQABR25-2507')
+@pytest.mark.disable_test(targets=['esp32c2'], reason='ble bug # TODO: BLEQABR25-2507')
 @pytest.mark.parametrize(
     'count, target, baud, app_path, config, erase_nvs',
     [
