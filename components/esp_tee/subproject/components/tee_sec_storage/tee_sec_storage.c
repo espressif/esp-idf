@@ -914,12 +914,12 @@ esp_err_t esp_tee_sec_storage_ecdsa_sign_pbkdf2(const esp_tee_sec_storage_pbkdf2
         return ESP_ERR_NO_MEM;
     }
 
+    psa_key_id_t psa_key_id = 0;
     err = esp_hmac_derive_pbkdf2_key(key_id, ctx->salt, ctx->salt_len, PBKDF2_HMAC_ITER, key_len, derived_key);
     if (err != ESP_OK) {
         goto exit;
     }
 
-    psa_key_id_t psa_key_id = 0;
     psa_status_t status;
 
     // Setup PSA key attributes for ECC private key

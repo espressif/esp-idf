@@ -100,7 +100,7 @@ if(CONFIG_SOC_SHA_SUPPORTED)
             "${COMPONENT_DIR}/port/psa_driver/esp_sha/core/psa_crypto_driver_esp_sha1.c"
         )
     endif()
-    if(CONFIG_SOC_SHA_SUPPORT_SHA512 AND CONFIG_MBEDTLS_SHA512_C)
+    if(CONFIG_SOC_SHA_SUPPORT_SHA512 AND (CONFIG_MBEDTLS_SHA384_C OR CONFIG_MBEDTLS_SHA512_C))
         target_sources(tfpsacrypto PRIVATE
             "${COMPONENT_DIR}/port/psa_driver/esp_sha/core/psa_crypto_driver_esp_sha512.c"
         )
