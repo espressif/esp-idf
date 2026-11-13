@@ -12,6 +12,8 @@ if(NOT esp_tee_build)
     list(APPEND srcs "cxx_guards.cpp" "cxx_init.cpp")
     # Make sure that pthread is in component list
     list(APPEND priv_requires pthread)
+else()
+    list(APPEND srcs "cxx_new_delete_tee.cpp")
 endif()
 
 idf_component_register(SRCS ${srcs}
