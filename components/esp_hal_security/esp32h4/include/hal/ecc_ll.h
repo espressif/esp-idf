@@ -58,6 +58,13 @@ static inline void ecc_ll_power_up(void)
                      REG_GET_BIT(PCR_ECC_MEM_LP_CTRL_REG, PCR_ECC_MEM_FORCE_CTRL) != 0);
 }
 
+static inline bool ecc_ll_mem_force_pd_is_clear(void)
+{
+    /* The ECC memory stays powered only under software control (FORCE_CTRL = 1) with no power-down request (LP_EN = 0) */
+    return REG_GET_BIT(PCR_ECC_MEM_LP_CTRL_REG, PCR_ECC_MEM_LP_EN) == 0 &&
+           REG_GET_BIT(PCR_ECC_MEM_LP_CTRL_REG, PCR_ECC_MEM_FORCE_CTRL) != 0;
+}
+
 static inline void ecc_ll_power_down(void)
 {
     /* Power down the ECC peripheral */

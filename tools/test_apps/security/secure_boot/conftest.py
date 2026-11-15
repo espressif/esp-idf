@@ -205,9 +205,12 @@ class Esp32h21FpgaDut(FpgaDut):
 class Esp32h4FpgaDut(FpgaDut):
     SECURE_BOOT_EN_KEY = 'SECURE_BOOT_EN'
     SECURE_BOOT_EN_VAL = 1
+    # An eFuse reset leaves the chip at v0.0, below the minimum revision (v0.2) ESP-IDF supports
+    WAFER_VERSION = 'WAFER_VERSION_MINOR'
+    WAFER_VERSION_VAL = 2
 
     def burn_wafer_version(self) -> None:
-        pass
+        self.serial.burn_efuse(self.WAFER_VERSION, self.WAFER_VERSION_VAL)
 
     def secure_boot_burn_en_bit(self) -> None:
         self.serial.burn_efuse(self.SECURE_BOOT_EN_KEY, self.SECURE_BOOT_EN_VAL)

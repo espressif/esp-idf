@@ -486,7 +486,8 @@ menu "Security features"
     #     default y if IDF_TARGET_ESP32C5 && ESP32C5_REV_MIN_FULL < <fixed_rev>
     config SECURE_BOOT_V2_ECDSA_INSECURE
         bool
-        default y if IDF_TARGET_ESP32C5 || IDF_TARGET_ESP32C61 || IDF_TARGET_ESP32H2 || IDF_TARGET_ESP32P4
+        default y if IDF_TARGET_ESP32C5 || IDF_TARGET_ESP32C61 || IDF_TARGET_ESP32H2 || IDF_TARGET_ESP32H4 \
+            || IDF_TARGET_ESP32P4
 
     config SECURE_BOOT_V1_SUPPORTED
         bool
@@ -1053,6 +1054,9 @@ menu "Security features"
                 List of eFuses with the same write protection bit:
 
                 ESP32-C5: XTS_DPA_PSEUDO_LEVEL and ECC_FORCE_CONST_TIME
+                ESP32-H4: SEC_DPA_LEVEL, XTS_DPA_PSEUDO_LEVEL, XTS_DPA_CLK_ENABLE and ECC_FORCE_CONST_TIME
+                ESP32-H4 has no register to set the crypto anti-DPA level (SEC_DPA_LEVEL) at runtime, so burn
+                SEC_DPA_LEVEL before enabling Secure Boot if it is needed.
 
         config SECURE_FLASH_UART_BOOTLOADER_ALLOW_ENC
             bool "Leave UART bootloader encryption enabled"
