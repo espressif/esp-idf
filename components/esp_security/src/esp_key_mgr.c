@@ -655,9 +655,6 @@ cleanup:
 esp_err_t esp_key_mgr_deactivate_key(esp_key_mgr_key_type_t key_type)
 {
     key_mgr_crypto_lock_acquire();
-    // Hand the peripheral back to its eFuse key, otherwise it keeps using the
-    // deactivated Key Manager key (e.g. esp_flash_write_encrypted() for XTS-AES).
-    key_mgr_hal_set_key_usage(key_type, ESP_KEY_MGR_USE_EFUSE_KEY);
     esp_key_mgr_release_hardware(false);
     key_mgr_crypto_lock_release();
 

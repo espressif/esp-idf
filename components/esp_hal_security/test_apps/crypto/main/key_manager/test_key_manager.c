@@ -702,31 +702,19 @@ TEST_TEAR_DOWN(key_manager)
 }
 
 #if SOC_KEY_MANAGER_FE_KEY_DEPLOY
-/* Deploying a flash XTS-AES key makes MSPI decrypt with it instead of the key the running
- * image is encrypted with, so the cases that verify the key with flash encryption disabled
- * cannot run once flash encryption is enabled. */
-#define SKIP_IF_FLASH_ENCRYPTION_ENABLED() do { \
-        if (efuse_hal_flash_encryption_enabled()) { \
-            TEST_IGNORE_MESSAGE("Flash encryption is enabled, skipping test"); \
-        } \
-    } while (0)
-
 #if SOC_KEY_MANAGER_FE_KEY_DEPLOY_XTS_AES_128
 TEST(key_manager, xts_aes_128_key_aes_deployment)
 {
-    SKIP_IF_FLASH_ENCRYPTION_ENABLED();
     key_mgr_test_xts_aes_128_aes_mode();
 }
 
 TEST(key_manager, xts_key_128_ecdh0_deployment)
 {
-    SKIP_IF_FLASH_ENCRYPTION_ENABLED();
     key_mgr_test_xts_aes_128_ecdh0_mode();
 }
 
 TEST(key_manager, xts_key_128_ecdh1_deployment)
 {
-    SKIP_IF_FLASH_ENCRYPTION_ENABLED();
     key_mgr_test_xts_aes_128_ecdh1_mode();
 }
 
@@ -745,13 +733,11 @@ TEST(key_manager, xts_key_128_random_deployment)
 #if SOC_KEY_MANAGER_FE_KEY_DEPLOY_XTS_AES_256
 TEST(key_manager, xts_aes_256_key_aes_deployment)
 {
-    SKIP_IF_FLASH_ENCRYPTION_ENABLED();
     key_mgr_test_xts_aes_256_aes_mode();
 }
 
 TEST(key_manager, xts_key_256_ecdh0_deployment)
 {
-    SKIP_IF_FLASH_ENCRYPTION_ENABLED();
     key_mgr_test_xts_aes_256_ecdh0_mode();
 }
 
