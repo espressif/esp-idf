@@ -105,6 +105,7 @@ void IRAM_ATTR modem_clock_hal_enable_modem_private_fe_clock(modem_clock_hal_con
     modem_lpcon_ll_enable_fe_mem_clock(hal->lpcon_dev, enable);
     modem_syscon_ll_enable_fe_sdm_clock(hal->syscon_dev, enable);
     modem_syscon_ll_enable_fe_adc_clock(hal->syscon_dev, enable);
+    modem_syscon_ll_enable_fe_txlogain_clock(hal->syscon_dev, enable);
     modem_syscon_ll_enable_fe_16m_clock(hal->syscon_dev, enable);
 }
 
@@ -113,6 +114,7 @@ bool IRAM_ATTR modem_clock_hal_modem_private_fe_clock_is_enabled(modem_clock_hal
     return modem_lpcon_ll_fe_mem_clock_is_enabled(hal->lpcon_dev) &&
            modem_syscon_ll_fe_sdm_clock_is_enabled(hal->syscon_dev) &&
            modem_syscon_ll_fe_adc_clock_is_enabled(hal->syscon_dev) &&
+           modem_syscon_ll_fe_txlogain_clock_is_enabled(hal->syscon_dev) &&
            modem_syscon_ll_fe_16m_clock_is_enabled(hal->syscon_dev);
 }
 
