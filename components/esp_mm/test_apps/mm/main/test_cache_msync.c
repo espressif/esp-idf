@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2023-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2023-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -191,7 +191,7 @@ static void test_msync_on_psram(void *arg)
     printf("sync_time_us: %"PRId32"\n", sync_time_us);
 
     xSemaphoreGive(test_semphr);
-    vTaskDelete(NULL);
+    vTaskSuspend(NULL);
 }
 
 TEST_CASE("test cache msync work with PSRAM stack", "[cache]")
@@ -203,9 +203,11 @@ TEST_CASE("test cache msync work with PSRAM stack", "[cache]")
     StackType_t *stack_for_task = (StackType_t *) heap_caps_calloc(1, size_stack, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     printf("init_task: current addr_stack = %p, stack_for_task = %p\n", esp_cpu_get_sp(), stack_for_task);
     static StaticTask_t task_buf;
-    xTaskCreateStaticPinnedToCore(test_msync_on_psram, "test_msync_on_psram", size_stack, &test_semphr, 5, stack_for_task, &task_buf, 0);
+    TaskHandle_t task = xTaskCreateStaticPinnedToCore(test_msync_on_psram, "test_msync_on_psram", size_stack, &test_semphr, 5, stack_for_task, &task_buf, 0);
+    TEST_ASSERT_NOT_NULL(task);
 
     xSemaphoreTake(test_semphr, portMAX_DELAY);
+    vTaskDelete(task);
     vSemaphoreDelete(test_semphr);
     free(stack_for_task);
 }
@@ -215,3 +217,90 @@ TEST_CASE("test cache msync unaligned flag not work with M2C direction", "[cache
 {
     TEST_ASSERT(esp_cache_msync((void *)TEST_SYNC_START, 0x8000, ESP_CACHE_MSYNC_FLAG_UNALIGNED | ESP_CACHE_MSYNC_FLAG_DIR_M2C) == ESP_ERR_INVALID_ARG);
 }
+
+#if CONFIG_SPIRAM && !CONFIG_FREERTOS_UNICORE && SOC_HAS(AXI_GDMA)
+#include "esp_async_memcpy.h"
+
+#define TEST_M2C_RACE_SIZE      4096
+#define TEST_M2C_RACE_ROUNDS    20000
+#define TEST_M2C_RACE_STRIDE    32
+
+typedef struct {
+    volatile uint32_t *buf;
+    volatile bool stop;
+    SemaphoreHandle_t stopped;
+} test_m2c_reader_t;
+
+static void test_m2c_reader_task(void *arg)
+{
+    test_m2c_reader_t *reader = (test_m2c_reader_t *)arg;
+
+    while (!reader->stop) {
+        for (size_t i = 0; i < TEST_M2C_RACE_SIZE / sizeof(uint32_t); i += TEST_M2C_RACE_STRIDE / sizeof(uint32_t)) {
+            (void)reader->buf[i];
+        }
+    }
+
+    xSemaphoreGive(reader->stopped);
+    vTaskDelete(NULL);
+}
+
+static uint32_t test_m2c_word(uint32_t round, size_t index)
+{
+    return (round << 16) ^ (uint32_t)index;
+}
+
+TEST_CASE("test cache msync M2C leaves no stale line while the other core reads the buffer", "[cache]")
+{
+    uint32_t *src = heap_caps_calloc(1, TEST_M2C_RACE_SIZE, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_CACHE_ALIGNED);
+    uint32_t *dst = heap_caps_calloc(1, TEST_M2C_RACE_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA | MALLOC_CAP_CACHE_ALIGNED);
+    TEST_ASSERT_NOT_NULL(src);
+    TEST_ASSERT_NOT_NULL(dst);
+
+    async_memcpy_config_t config = ASYNC_MEMCPY_DEFAULT_CONFIG();
+    async_memcpy_handle_t mcp = NULL;
+    TEST_ESP_OK(esp_async_memcpy_install_gdma_axi(&config, &mcp));
+
+    test_m2c_reader_t reader = {
+        .buf = dst,
+        .stop = false,
+        .stopped = xSemaphoreCreateBinary(),
+    };
+    TEST_ASSERT_NOT_NULL(reader.stopped);
+    TEST_ASSERT_EQUAL(pdPASS, xTaskCreatePinnedToCore(test_m2c_reader_task, "m2c_reader", 2048, &reader, uxTaskPriorityGet(NULL),
+                                                      NULL, esp_cpu_get_core_id() == 0 ? 1 : 0));
+
+    const size_t words = TEST_M2C_RACE_SIZE / sizeof(uint32_t);
+    uint32_t stale_round = 0;
+    size_t stale_index = 0;
+    uint32_t stale_value = 0;
+    for (uint32_t round = 1; round <= TEST_M2C_RACE_ROUNDS && stale_round == 0; round++) {
+        for (size_t i = 0; i < words; i++) {
+            src[i] = test_m2c_word(round, i);
+        }
+        TEST_ESP_OK(esp_memcpy_blocking(mcp, dst, src, TEST_M2C_RACE_SIZE, -1));
+        TEST_ESP_OK(esp_cache_msync(dst, TEST_M2C_RACE_SIZE, ESP_CACHE_MSYNC_FLAG_DIR_M2C));
+        for (size_t i = 0; i < words; i++) {
+            if (dst[i] != test_m2c_word(round, i)) {
+                stale_round = round;
+                stale_index = i;
+                stale_value = dst[i];
+                break;
+            }
+        }
+    }
+
+    reader.stop = true;
+    xSemaphoreTake(reader.stopped, portMAX_DELAY);
+    vSemaphoreDelete(reader.stopped);
+    TEST_ESP_OK(esp_async_memcpy_uninstall(mcp));
+
+    if (stale_round != 0) {
+        printf("round %"PRIu32": word %u at %p reads 0x%08"PRIx32", expected 0x%08"PRIx32"\n", stale_round, (unsigned)stale_index,
+               &dst[stale_index], stale_value, test_m2c_word(stale_round, stale_index));
+    }
+    free(src);
+    free(dst);
+    TEST_ASSERT_EQUAL_UINT32(0, stale_round);
+}
+#endif  //#if CONFIG_SPIRAM && !CONFIG_FREERTOS_UNICORE && SOC_HAS(AXI_GDMA)
