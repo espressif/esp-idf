@@ -210,6 +210,50 @@ void avct_lcb_chnl_open(tAVCT_LCB *p_lcb, tAVCT_LCB_EVT *p_data)
 
 /*******************************************************************************
 **
+** Function         avct_lcb_cancel_open
+**
+** Description      The last CCB on a link that is still opening left. Cancel
+**                  the pending L2CAP channel before the LCB is deallocated,
+**                  otherwise the peer can complete a connection we no longer
+**                  want.
+**
+** Returns          Nothing.
+**
+*******************************************************************************/
+void avct_lcb_cancel_open(tAVCT_LCB *p_lcb, tAVCT_LCB_EVT *p_data)
+{
+    UINT16 lcid;
+
+    AVCT_TRACE_DEBUG("%s cid:0x%x ch_state:%d", __func__, p_lcb->ch_lcid,
+                     p_lcb->ch_state);
+
+    /* Channel ids are needed after the CCB callback. The callback can bind a
+     * new session to this link before we decide to drop it. */
+    lcid = p_lcb->ch_lcid;
+    avct_ccb_dealloc(p_data->p_ccb, AVCT_DISCONNECT_CFM_EVT, 0, NULL);
+
+    /* The state table leaves the link in OPENING_ST. That stays correct while
+     * any CCB is still bound. avct_lcb_dealloc() owns the release, including
+     * the live-CCB guard, so a new LCB resource is freed in one place. */
+    if (avct_lcb_has_ccb(p_lcb)) {
+        return;
+    }
+
+    if (p_lcb->conflict_lcid != 0) {
+        /* The conflict channel is the one we did not want. */
+        L2CA_DisconnectReq(p_lcb->conflict_lcid);
+        p_lcb->conflict_lcid = 0;
+    }
+    if (lcid != 0) {
+        /* Abandons a connect that has no remote CID yet without a callback. */
+        L2CA_DisconnectReq(lcid);
+    }
+    /* A late L2CAP callback finds no block and is dropped. */
+    avct_lcb_dealloc(p_lcb, p_data);
+}
+
+/*******************************************************************************
+**
 ** Function         avct_lcb_unbind_disc
 **
 ** Description      Deallocate ccb and call callback with disconnect event.
