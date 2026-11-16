@@ -110,3 +110,8 @@ examples/wifi/wifi_aware:
     - nvs_flash
   depends_filepatterns:
     - examples/system/console/advanced/components/**/*
+
+examples/wifi/wifi_enterprise:
+  <<: *wifi_depends_default
+  disable:
+    - if: SOC_WIFI_SUPPORTED != 1
