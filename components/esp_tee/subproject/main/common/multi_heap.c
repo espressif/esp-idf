@@ -22,7 +22,9 @@ inline static void multi_heap_assert(bool condition, const char *format, int lin
        Also, it's useful to be able to print the memory address where corruption was detected.
     */
     if (!condition) {
+#if CONFIG_SECURE_TEE_DEBUG_MODE
         esp_rom_printf(format, line, address);
+#endif
         abort();
     }
 }
