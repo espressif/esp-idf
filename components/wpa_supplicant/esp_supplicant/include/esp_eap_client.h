@@ -295,6 +295,7 @@ esp_err_t esp_eap_client_get_disable_time_check(bool *disable);
  *
  * @return
  *    - ESP_OK: The EAP phase 2 method was set successfully.
+ *    - ESP_ERR_INVALID_ARG: Invalid argument (type is not a supported phase 2 method).
  */
 esp_err_t esp_eap_client_set_phase2_method(esp_eap_phase2_types type);
 
@@ -302,6 +303,7 @@ esp_err_t esp_eap_client_set_phase2_method(esp_eap_phase2_types type);
  * @brief Set EAP-TTLS phase 2 method.
  *
  * This function sets the phase 2 method to be used during EAP-TTLS authentication.
+ * An out-of-range value is stored as MSCHAPv2 and the call returns ESP_OK.
  *
  * @param[in] type The type of phase 2 method to be used (e.g., EAP, MSCHAPv2, MSCHAP, PAP, CHAP, GTC).
  *

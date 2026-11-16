@@ -1254,8 +1254,7 @@ esp_err_t esp_eap_client_set_phase2_method(esp_eap_phase2_types type)
         g_eap_phase2_type = "auth=GTC autheap=GTC";
         break;
     default:
-        g_eap_phase2_type = "auth=MSCHAPV2";
-        break;
+        return ESP_ERR_INVALID_ARG;
     }
     eloop_register_timeout(0, 0, config_changed_handler, NULL, NULL);
     return ESP_OK;
@@ -1271,6 +1270,12 @@ static_assert((int)ESP_EAP_PHASE2_GTC == (int)ESP_EAP_TTLS_PHASE2_GTC, "phase 2 
 
 esp_err_t esp_eap_client_set_ttls_phase2_method(esp_eap_ttls_phase2_types type)
 {
+    /* Keep the historical fallback for this setter: an out-of-range value is stored as MSCHAPv2. */
+    if ((int)type < (int)ESP_EAP_TTLS_PHASE2_EAP || (int)type > (int)ESP_EAP_TTLS_PHASE2_GTC) {
+        g_eap_phase2_type = "auth=MSCHAPV2";
+        eloop_register_timeout(0, 0, config_changed_handler, NULL, NULL);
+        return ESP_OK;
+    }
     return esp_eap_client_set_phase2_method((esp_eap_phase2_types)type);
 }
 
