@@ -2314,6 +2314,10 @@ static void clean_up(void)
         btc_a2d_drop_queued_connect();
     }
 
+    /* Disable closes every RC channel. If that close is dropped after the
+     * AV callback is detached, rc_connected would stay set. Clear it here. */
+    btc_rc_drop_connection();
+
     /* Also shut down the AV state machines */
     for (UINT8 i = 0; i < BTC_AV_MAX_CONN; i++) {
         if (btc_av_cb_idx(i)->sm_handle != NULL) {
