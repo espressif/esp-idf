@@ -3,6 +3,7 @@
 
 
 from construct import Const
+from construct import Default
 from construct import Int8ul
 from construct import Int16ul
 from construct import Int32ul
@@ -35,8 +36,10 @@ class Entry:
     ATTR_SYSTEM: int = 0x04
     ATTR_VOLUME_ID: int = 0x08
     ATTR_DIRECTORY: int = 0x10  # directory
-    ATTR_ARCHIVE: int = 0x20  # file
+    ATTR_ARCHIVE: int = 0x20  # modified since last backup, does not mark a file
     ATTR_LONG_NAME: int = ATTR_READ_ONLY | ATTR_HIDDEN | ATTR_SYSTEM | ATTR_VOLUME_ID
+    DIR_ATTR_IDX: int = 11
+    DELETED_ENTRY_MARKER: int = 0xE5
 
     # indexes in the entry structure and sizes in bytes, not in characters (encoded using 2 bytes for lfn)
     LDIR_Name1_IDX: int = 1
@@ -66,7 +69,7 @@ class Entry:
         'DIR_Name_ext' / PaddedString(MAX_EXT_SIZE, SHORT_NAMES_ENCODING),
         'DIR_Attr' / Int8ul,
         'DIR_NTRes' / Int8ul,  # this tagged for lfn (0x00 for short entry in lfn, 0x18 for short name)
-        'DIR_CrtTimeTenth' / Const(EMPTY_BYTE),  # ignored by esp-idf fatfs library
+        'DIR_CrtTimeTenth' / Default(Int8ul, 0),  # ignored by esp-idf fatfs library, non-zero from other tools
         'DIR_CrtTime' / Int16ul,  # ignored by esp-idf fatfs library
         'DIR_CrtDate' / Int16ul,  # ignored by esp-idf fatfs library
         'DIR_LstAccDate' / Int16ul,  # must be same as DIR_WrtDate

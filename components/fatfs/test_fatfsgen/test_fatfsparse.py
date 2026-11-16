@@ -29,6 +29,7 @@ class FatFSGen(unittest.TestCase):
         shutil.rmtree('Espressif', ignore_errors=True)
         shutil.rmtree('testf', ignore_errors=True)
         shutil.rmtree('testf_wl', ignore_errors=True)
+        shutil.rmtree('NO NAME', ignore_errors=True)
 
         if os.path.exists('fatfs_image.img'):
             os.remove('fatfs_image.img')
@@ -304,6 +305,38 @@ class FatFSGen(unittest.TestCase):
             ),
             {},
         )
+
+    @staticmethod
+    def test_parse_mkfs_image() -> None:
+        # Image created by fixtures/gen_mkfs_fixture.sh (mkfs.fat + Linux vfat, non-zero DIR_CrtTimeTenth,
+        # read-only hello.txt, hidden + system subdir)
+        image = os.path.join(os.path.dirname(__file__), 'fixtures', 'mkfs_fat12.img')
+
+        # Guard the fixture itself, so a regenerated image cannot silently drop the cases under test
+        with open(image, 'rb') as in_:
+            image_bytes = in_.read()
+        expected_attrs = {
+            b'HELLO   TXT': Entry.ATTR_ARCHIVE | Entry.ATTR_READ_ONLY,
+            b'THIS_I~1TXT': Entry.ATTR_ARCHIVE,
+            b'SUBDIR     ': Entry.ATTR_DIRECTORY | Entry.ATTR_HIDDEN | Entry.ATTR_SYSTEM,
+            b'NESTED  TXT': Entry.ATTR_ARCHIVE,
+        }
+        for short_name, attr in expected_attrs.items():
+            entry_offset = image_bytes.index(short_name)
+            entry = Entry.ENTRY_FORMAT_SHORT_NAME.parse(image_bytes[entry_offset : entry_offset + 32])
+            assert entry['DIR_Attr'] == attr
+            assert entry['DIR_CrtTimeTenth'] != 0
+
+        run([sys.executable, '../fatfsparse.py', image], stderr=STDOUT, check=True)
+
+        assert set(os.listdir('NO NAME')) == {'hello.txt', 'this_is_a_long_name.txt', 'subdir'}
+        with open('NO NAME/hello.txt', 'rb') as in_:
+            assert in_.read() == b'Hello, World!\n'
+        with open('NO NAME/this_is_a_long_name.txt', 'rb') as in_:
+            assert in_.read() == b'long file name content\n'
+        assert set(os.listdir('NO NAME/subdir')) == {'nested.txt'}
+        with open('NO NAME/subdir/nested.txt', 'rb') as in_:
+            assert in_.read() == b'nested file content\n'
 
 
 if __name__ == '__main__':
