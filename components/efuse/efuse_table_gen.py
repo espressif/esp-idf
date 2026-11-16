@@ -4,9 +4,10 @@
 #
 # Converts efuse table to header file efuse_table.h.
 #
-# SPDX-FileCopyrightText: 2017-2024 Espressif Systems (Shanghai) CO LTD
+# SPDX-FileCopyrightText: 2017-2026 Espressif Systems (Shanghai) CO LTD
 #
 # SPDX-License-Identifier: Apache-2.0
+
 import argparse
 import hashlib
 import os
@@ -22,23 +23,23 @@ idf_target = 'esp32'
 
 
 def get_copyright():
-    copyright_str = '''/*
+    copyright_str = """/*
  * SPDX-FileCopyrightText: 2017-%d Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-'''
+"""
     return copyright_str % datetime.today().year
 
 
 def status(msg):
-    """ Print status message to stderr """
+    """Print status message to stderr"""
     if not quiet:
         critical(msg)
 
 
 def critical(msg):
-    """ Print critical message to stderr """
+    """Print critical message to stderr"""
     sys.stderr.write(msg)
     sys.stderr.write('\n')
 
@@ -126,8 +127,10 @@ class FuseTable(list):
                 field_name = p.field_name + p.group
                 if field_name != '' and len(duplicates.intersection([field_name])) != 0:
                     fl_error = True
-                    print('Field at %s, %s, %s, %s have duplicate field_name' %
-                          (p.field_name, p.efuse_block, p.bit_start, p.bit_count))
+                    print(
+                        'Field at %s, %s, %s, %s have duplicate field_name'
+                        % (p.field_name, p.efuse_block, p.bit_start, p.bit_count)
+                    )
             if fl_error is True:
                 raise InputError('Field names must be unique')
 
@@ -162,9 +165,21 @@ class FuseTable(list):
             return 'ok'  # [p] [n]  or  [n] [p]
 
         def print_error(p, n, state):
-            raise InputError('Field at %s, %s, %s, %s  %s  %s, %s, %s, %s' %
-                             (p.field_name, p.efuse_block, p.bit_start, p.bit_count, state,
-                              n.field_name, n.efuse_block, n.bit_start, n.bit_count))
+            raise InputError(
+                'Field at %s, %s, %s, %s  %s  %s, %s, %s, %s'
+                % (
+                    p.field_name,
+                    p.efuse_block,
+                    p.bit_start,
+                    p.bit_count,
+                    state,
+                    n.field_name,
+                    n.efuse_block,
+                    n.bit_start,
+                    n.bit_count,
+                )
+            )
+
         for p in self:
             p.verify(type_table)
 
@@ -199,7 +214,9 @@ class FuseTable(list):
     def calc_md5(self):
         txt_table = ''
         for p in self:
-            txt_table += '%s %s %d %s %s' % (p.field_name, p.efuse_block, p.bit_start, str(p.get_bit_count()), p.comment) + '\n'
+            txt_table += (
+                '%s %s %d %s %s' % (p.field_name, p.efuse_block, p.bit_start, str(p.get_bit_count()), p.comment) + '\n'
+            )
         self.md5_digest_table = hashlib.md5(txt_table.encode('utf-8')).hexdigest()
 
     def show_range_used_bits(self):
@@ -207,14 +224,21 @@ class FuseTable(list):
         rows = ''
         rows += 'Sorted efuse table:\n'
         num = 1
-        rows += '{0} \t{1:<30} \t{2} \t{3} \t{4}'.format('#', 'field_name', 'efuse_block', 'bit_start', 'bit_count') + '\n'
-        for p in sorted(self, key=lambda x:(x.efuse_block, x.bit_start)):
-            rows += '{0} \t{1:<30} \t{2} \t{3:^8} \t{4:^8}'.format(num, p.field_name, p.efuse_block, p.bit_start, p.bit_count) + '\n'
+        rows += (
+            '{0} \t{1:<30} \t{2} \t{3} \t{4}'.format('#', 'field_name', 'efuse_block', 'bit_start', 'bit_count') + '\n'
+        )
+        for p in sorted(self, key=lambda x: (x.efuse_block, x.bit_start)):
+            rows += (
+                '{0} \t{1:<30} \t{2} \t{3:^8} \t{4:^8}'.format(
+                    num, p.field_name, p.efuse_block, p.bit_start, p.bit_count
+                )
+                + '\n'
+            )
             num += 1
 
         rows += '\nUsed bits in efuse table:\n'
         last = None
-        for p in sorted(self, key=lambda x:(x.efuse_block, x.bit_start)):
+        for p in sorted(self, key=lambda x: (x.efuse_block, x.bit_start)):
             if last is None:
                 rows += '%s \n[%d ' % (p.efuse_block, p.bit_start)
             if last is not None:
@@ -242,23 +266,25 @@ class FuseTable(list):
 
     def to_header(self, file_name):
         rows = [get_copyright()]
-        rows += ['#ifdef __cplusplus',
-                 'extern "C" {',
-                 '#endif',
-                 '',
-                 '#include "esp_efuse.h"',
-                 '',
-                 '// md5_digest_table ' + self.md5_digest_table,
-                 '// This file was generated from the file ' + file_name + '.csv. DO NOT CHANGE THIS FILE MANUALLY.',
-                 '// If you want to change some fields, you need to change ' + file_name + '.csv file',
-                 '// then run `efuse_common_table` or `efuse_custom_table` command it will generate this file.',
-                 "// To show efuse_table run the command 'show_efuse_table'.",
-                 '',
-                 '']
+        rows += [
+            '#ifdef __cplusplus',
+            'extern "C" {',
+            '#endif',
+            '',
+            '#include "esp_efuse.h"',
+            '',
+            '// md5_digest_table ' + self.md5_digest_table,
+            '// This file was generated from the file ' + file_name + '.csv. DO NOT CHANGE THIS FILE MANUALLY.',
+            '// If you want to change some fields, you need to change ' + file_name + '.csv file',
+            '// then run `efuse_common_table` or `efuse_custom_table` command it will generate this file.',
+            "// To show efuse_table run the command 'show_efuse_table'.",
+            '',
+            '',
+        ]
 
         last_field_name = ''
         for p in self:
-            if (p.field_name != last_field_name):
+            if p.field_name != last_field_name:
                 name = 'ESP_EFUSE_' + p.field_name.replace('.', '_')
                 rows += ['extern const esp_efuse_desc_t* ' + name + '[];']
                 for alt_name in p.get_alt_names():
@@ -266,25 +292,23 @@ class FuseTable(list):
                     rows += ['#define ' + alt_name + ' ' + name]
                 last_field_name = p.field_name
 
-        rows += ['',
-                 '#ifdef __cplusplus',
-                 '}',
-                 '#endif',
-                 '']
+        rows += ['', '#ifdef __cplusplus', '}', '#endif', '']
         return '\n'.join(rows)
 
     def to_c_file(self, file_name, debug):
         rows = [get_copyright()]
-        rows += ['#include "sdkconfig.h"',
-                 '#include "esp_efuse.h"',
-                 '#include <assert.h>',
-                 '#include "' + file_name + '.h"',
-                 '',
-                 '// md5_digest_table ' + self.md5_digest_table,
-                 '// This file was generated from the file ' + file_name + '.csv. DO NOT CHANGE THIS FILE MANUALLY.',
-                 '// If you want to change some fields, you need to change ' + file_name + '.csv file',
-                 '// then run `efuse_common_table` or `efuse_custom_table` command it will generate this file.',
-                 "// To show efuse_table run the command 'show_efuse_table'."]
+        rows += [
+            '#include "sdkconfig.h"',
+            '#include "esp_efuse.h"',
+            '#include <assert.h>',
+            '#include "' + file_name + '.h"',
+            '',
+            '// md5_digest_table ' + self.md5_digest_table,
+            '// This file was generated from the file ' + file_name + '.csv. DO NOT CHANGE THIS FILE MANUALLY.',
+            '// If you want to change some fields, you need to change ' + file_name + '.csv file',
+            '// then run `efuse_common_table` or `efuse_custom_table` command it will generate this file.',
+            "// To show efuse_table run the command 'show_efuse_table'.",
+        ]
 
         rows += ['']
 
@@ -308,20 +332,32 @@ class FuseTable(list):
             rows += ['']
 
             if last_free_bit_blk1 is not None:
-                rows += ['_Static_assert(LAST_FREE_BIT_BLK1 <= MAX_BLK_LEN, "The eFuse table does not match the coding scheme. '
-                         'Edit the table and restart the efuse_common_table or efuse_custom_table command to regenerate the new files.");']
+                rows += [
+                    '_Static_assert(LAST_FREE_BIT_BLK1 <= MAX_BLK_LEN, '
+                    '"The eFuse table does not match the coding scheme. '
+                    'Edit the table and restart the efuse_common_table or '
+                    'efuse_custom_table command to regenerate the new files.");'
+                ]
             if last_free_bit_blk2 is not None:
-                rows += ['_Static_assert(LAST_FREE_BIT_BLK2 <= MAX_BLK_LEN, "The eFuse table does not match the coding scheme. '
-                         'Edit the table and restart the efuse_common_table or efuse_custom_table command to regenerate the new files.");']
+                rows += [
+                    '_Static_assert(LAST_FREE_BIT_BLK2 <= MAX_BLK_LEN, '
+                    '"The eFuse table does not match the coding scheme. '
+                    'Edit the table and restart the efuse_common_table or '
+                    'efuse_custom_table command to regenerate the new files.");'
+                ]
             if last_free_bit_blk3 is not None:
-                rows += ['_Static_assert(LAST_FREE_BIT_BLK3 <= MAX_BLK_LEN, "The eFuse table does not match the coding scheme. '
-                         'Edit the table and restart the efuse_common_table or efuse_custom_table command to regenerate the new files.");']
+                rows += [
+                    '_Static_assert(LAST_FREE_BIT_BLK3 <= MAX_BLK_LEN, '
+                    '"The eFuse table does not match the coding scheme. '
+                    'Edit the table and restart the efuse_common_table or '
+                    'efuse_custom_table command to regenerate the new files.");'
+                ]
 
             rows += ['']
 
         last_name = ''
         for p in self:
-            if (p.field_name != last_name):
+            if p.field_name != last_name:
                 if last_name != '':
                     rows += ['};\n']
                 rows += ['static const esp_efuse_desc_t ' + p.field_name.replace('.', '_') + '[] = {']
@@ -332,16 +368,14 @@ class FuseTable(list):
 
         last_name = ''
         for p in self:
-            if (p.field_name != last_name):
+            if p.field_name != last_name:
                 if last_name != '':
-                    rows += ['    NULL',
-                             '};\n']
+                    rows += ['    NULL', '};\n']
                 rows += ['const esp_efuse_desc_t* ' + 'ESP_EFUSE_' + p.field_name.replace('.', '_') + '[] = {']
             last_name = p.field_name
             index = str(0) if str(p.group) == '' else str(p.group)
             rows += ['    &' + p.field_name.replace('.', '_') + '[' + index + '],    \t\t// ' + p.comment]
-        rows += ['    NULL',
-                 '};\n']
+        rows += ['    NULL', '};\n']
 
         return '\n'.join(rows)
 
@@ -358,7 +392,7 @@ class FuseDefinition(object):
 
     @classmethod
     def from_csv(cls, line):
-        """ Parse a line from the CSV """
+        """Parse a line from the CSV"""
         line_w_defaults = line + ',,,,'  # lazy way to support default fields
         fields = [f.strip() for f in line_w_defaults.split(',')]
 
@@ -397,17 +431,27 @@ class FuseDefinition(object):
             if strval not in ['EFUSE_BLK0', 'EFUSE_BLK1', 'EFUSE_BLK2', 'EFUSE_BLK3']:
                 raise InputError("Field 'efuse_block' should be one of EFUSE_BLK0..EFUSE_BLK3")
         else:
-            if strval not in ['EFUSE_BLK0', 'EFUSE_BLK1', 'EFUSE_BLK2', 'EFUSE_BLK3', 'EFUSE_BLK4',
-                              'EFUSE_BLK5', 'EFUSE_BLK6', 'EFUSE_BLK7', 'EFUSE_BLK8', 'EFUSE_BLK9',
-                              'EFUSE_BLK10']:
+            if strval not in [
+                'EFUSE_BLK0',
+                'EFUSE_BLK1',
+                'EFUSE_BLK2',
+                'EFUSE_BLK3',
+                'EFUSE_BLK4',
+                'EFUSE_BLK5',
+                'EFUSE_BLK6',
+                'EFUSE_BLK7',
+                'EFUSE_BLK8',
+                'EFUSE_BLK9',
+                'EFUSE_BLK10',
+            ]:
                 raise InputError("Field 'efuse_block' should be one of EFUSE_BLK0..EFUSE_BLK10")
 
         return strval
 
     def get_max_bits_of_block(self):
-        '''common_table: EFUSE_BLK0, EFUSE_BLK1, EFUSE_BLK2, EFUSE_BLK3
-           custom_table: ----------, ----------, ----------, EFUSE_BLK3(some reserved in common_table)
-        '''
+        """common_table: EFUSE_BLK0, EFUSE_BLK1, EFUSE_BLK2, EFUSE_BLK3
+        custom_table: ----------, ----------, ----------, EFUSE_BLK3(some reserved in common_table)
+        """
         if self.efuse_block == 'EFUSE_BLK0':
             return 256
         else:
@@ -420,7 +464,10 @@ class FuseDefinition(object):
             raise ValidationError(self, 'bit_count field is not set')
         max_bits = self.get_max_bits_of_block()
         if self.bit_start + self.bit_count > max_bits:
-            raise ValidationError(self, 'The field is outside the boundaries(max_bits = %d) of the %s block' % (max_bits, self.efuse_block))
+            raise ValidationError(
+                self,
+                'The field is outside the boundaries(max_bits = %d) of the %s block' % (max_bits, self.efuse_block),
+            )
 
     def get_bit_count(self, check_define=True):
         if check_define is True and self.define is not None:
@@ -432,9 +479,9 @@ class FuseDefinition(object):
         start = '    {'
         if debug is True:
             start = '    {' + '"' + self.field_name + '" ,'
-        return ', '.join([start + self.efuse_block,
-                         str(self.bit_start),
-                         str(self.get_bit_count()) + '}, \t // ' + self.comment])
+        return ', '.join(
+            [start + self.efuse_block, str(self.bit_start), str(self.get_bit_count()) + '}, \t // ' + self.comment]
+        )
 
     def get_alt_names(self):
         result = re.search(r'^\[(.*?)\]', self.comment)
@@ -445,7 +492,7 @@ class FuseDefinition(object):
 
 def process_input_file(file, type_table):
     status('Parsing efuse CSV input file ' + file.name + ' ...')
-    input = file.read()
+    input = file.read()  # noqa: A001
     table = FuseTable.from_csv(input)
     status('Verifying efuse table...')
     table.verify(type_table)
@@ -489,6 +536,21 @@ def create_output_files(name, output_table, debug):
         print('Source files do not require updating correspond to csv file.')
 
 
+def _file_type(mode: str):  # type: ignore
+    """Open files for argparse arguments (argparse's own file factory is deprecated in Python 3.15)."""
+
+    def _open(path: str):  # type: ignore
+        if path == '-':
+            stream = sys.stdin if 'r' in mode else sys.stdout
+            return stream.buffer if 'b' in mode else stream
+        try:
+            return open(path, mode, encoding=None if 'b' in mode else 'utf-8')
+        except OSError as e:
+            raise argparse.ArgumentTypeError(f"can't open '{path}': {e}")
+
+    return _open
+
+
 def main():
     global quiet
     global max_blk_len
@@ -500,8 +562,10 @@ def main():
     parser.add_argument('--debug', help='Create header file with debug info', default=False, action='store_false')
     parser.add_argument('--info', help='Print info about range of used bits', default=False, action='store_true')
     parser.add_argument('--max_blk_len', help='Max number of bits in BLOCKs', type=int, default=256)
-    parser.add_argument('common_input', help='Path to common CSV file to parse.', type=argparse.FileType('r'))
-    parser.add_argument('custom_input', help='Path to custom CSV file to parse.', type=argparse.FileType('r'), nargs='?', default=None)
+    parser.add_argument('common_input', help='Path to common CSV file to parse.', type=_file_type('r'))
+    parser.add_argument(
+        'custom_input', help='Path to custom CSV file to parse.', type=_file_type('r'), nargs='?', default=None
+    )
 
     args = parser.parse_args()
 
