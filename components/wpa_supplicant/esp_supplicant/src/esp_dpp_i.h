@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2020-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -40,6 +40,7 @@ struct esp_dpp_context_t {
     bool dpp_init_done;
     bool bootstrap_done;
     bool dpp_listen_ongoing;
+    bool dpp_deinit_pending;
     bool peer_disc_resp_received;
 };
 

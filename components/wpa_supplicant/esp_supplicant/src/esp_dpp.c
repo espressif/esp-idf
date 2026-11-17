@@ -33,6 +33,7 @@ struct action_rx_param {
 
 static void *s_dpp_api_lock = NULL;
 static void *s_dpp_event_group = NULL;
+static bool s_dpp_init_pending;
 
 #define DPP_ROC_EVENT_HANDLED  BIT0
 
@@ -62,11 +63,7 @@ static void esp_dpp_auth_resp_retry(void *eloop_ctx, void *timeout_ctx);
 static esp_err_t dpp_api_lock(void)
 {
     if (!s_dpp_api_lock) {
-        s_dpp_api_lock = os_recursive_mutex_create();
-    }
-    if (!s_dpp_api_lock) {
-        wpa_printf(MSG_ERROR, "DPP: dpp_init: failed to create DPP API lock");
-        return ESP_ERR_NO_MEM;
+        return ESP_ERR_INVALID_STATE;
     }
 
     os_mutex_lock(s_dpp_api_lock);
@@ -83,6 +80,18 @@ static esp_err_t dpp_api_unlock(void)
     return ESP_OK;
 }
 
+/* Queue a DPP event. A bounded wait keeps the supplicant eloop from stalling
+ * when the application queue is full. */
+static esp_err_t dpp_post_int_event(int32_t event_id, void *event_data, size_t event_data_size)
+{
+    esp_err_t ret = esp_event_post(WIFI_EVENT, event_id, event_data,
+                                   event_data_size, os_task_ms_to_tick(200));
+    if (ret != ESP_OK) {
+        wpa_printf(MSG_ERROR, "DPP: Failed to post event %d, error 0x%x",
+                   (int)event_id, ret);
+    }
+    return ret;
+}
 static uint8_t dpp_deinit_auth(void)
 {
     if (s_dpp_ctx.dpp_auth) {
@@ -99,6 +108,10 @@ static int listen_stop_handler(void *data, void *user_ctx)
 {
     wifi_roc_req_t req = {0};
 
+    if (!s_dpp_ctx.dpp_init_done) {
+        return 0;
+    }
+
     wpa_printf(MSG_DEBUG, "DPP: Stoping ROC");
     req.ifx = WIFI_IF_STA;
     req.type = WIFI_ROC_CANCEL;
@@ -114,30 +127,45 @@ static void dpp_stop(void)
 {
     if (s_dpp_ctx.dpp_auth) {
         dpp_deinit_auth();
+    }
+    /* Listen can be running before an auth context exists, and it can still
+     * be running after that context was already freed. */
+    if (s_dpp_ctx.dpp_listen_ongoing || atomic_load(&roc_in_progress)) {
         listen_stop_handler(NULL, NULL);
     }
 }
 
-static void dpp_abort_with_failure(uint32_t failure_reason)
+static void dpp_post_dpp_failed_event(uint32_t failure_reason)
 {
-    /* Stop DPP*/
-    dpp_stop();
+    wifi_event_dpp_failed_t event = {
+        .failure_reason = failure_reason,
+    };
+    dpp_post_int_event(WIFI_EVENT_DPP_FAILED, &event, sizeof(event));
+}
 
-    /* Send event to APP */
-    wifi_event_dpp_failed_t event = {0};
-    event.failure_reason = failure_reason;
-    esp_event_post(WIFI_EVENT, WIFI_EVENT_DPP_FAILED, &event, sizeof(event), OS_BLOCK);
+/* Helper for eloop handlers that already hold dpp_api_lock(). */
+static void dpp_abort_failure_locked(uint32_t failure_reason)
+{
+    dpp_stop();
+    dpp_api_unlock();
+    dpp_post_dpp_failed_event(failure_reason);
 }
 
 static void esp_dpp_auth_conf_wait_timeout(void *eloop_ctx, void *timeout_ctx)
 {
-    if (!s_dpp_ctx.dpp_auth || !s_dpp_ctx.dpp_auth->waiting_auth_conf) {
+    esp_err_t ret = dpp_api_lock();
+
+    if (ret != ESP_OK) {
+        return;
+    }
+    if (s_dpp_ctx.dpp_deinit_pending || !s_dpp_ctx.dpp_auth || !s_dpp_ctx.dpp_auth->waiting_auth_conf) {
+        dpp_api_unlock();
         return;
     }
 
     wpa_printf(MSG_INFO,
                "DPP: Terminate authentication exchange due to Auth Confirm timeout");
-    dpp_abort_with_failure(ESP_ERR_DPP_AUTH_TIMEOUT);
+    dpp_abort_failure_locked(ESP_ERR_DPP_AUTH_TIMEOUT);
 }
 
 esp_err_t esp_dpp_send_action_frame(uint8_t *dest_mac, const uint8_t *buf, uint32_t len,
@@ -166,7 +194,6 @@ esp_err_t esp_dpp_send_action_frame(uint8_t *dest_mac, const uint8_t *buf, uint3
 
     if (ESP_OK != esp_wifi_action_tx_req(req)) {
         wpa_printf(MSG_ERROR, "DPP: Failed to perform offchannel operation");
-        dpp_abort_with_failure(ESP_ERR_DPP_TX_FAILURE);
         os_free(req);
         return ESP_FAIL;
     }
@@ -180,9 +207,16 @@ esp_err_t esp_dpp_send_action_frame(uint8_t *dest_mac, const uint8_t *buf, uint3
 
 static void esp_dpp_auth_resp_retry_timeout(void *eloop_ctx, void *timeout_ctx)
 {
-    struct dpp_authentication *auth = s_dpp_ctx.dpp_auth;
+    struct dpp_authentication *auth;
+    esp_err_t ret = dpp_api_lock();
 
-    if (!auth || !auth->resp_msg) {
+    if (ret != ESP_OK) {
+        return;
+    }
+    auth = s_dpp_ctx.dpp_auth;
+
+    if (s_dpp_ctx.dpp_deinit_pending || !auth || !auth->resp_msg) {
+        dpp_api_unlock();
         return;
     }
 
@@ -193,11 +227,15 @@ static void esp_dpp_auth_resp_retry_timeout(void *eloop_ctx, void *timeout_ctx)
             MAC2STR(auth->peer_mac_addr), auth->curr_chan,
             DPP_PA_AUTHENTICATION_RESP);
 
-    esp_dpp_send_action_frame(s_dpp_ctx.dpp_auth->peer_mac_addr,
-                              wpabuf_head(s_dpp_ctx.dpp_auth->resp_msg),
-                              wpabuf_len(s_dpp_ctx.dpp_auth->resp_msg),
-                              auth->curr_chan, 1000 + OFFCHAN_TX_WAIT_TIME,
-                              DPP_TX_AUTHENTICATION_RESP);
+    if (esp_dpp_send_action_frame(s_dpp_ctx.dpp_auth->peer_mac_addr,
+                                  wpabuf_head(s_dpp_ctx.dpp_auth->resp_msg),
+                                  wpabuf_len(s_dpp_ctx.dpp_auth->resp_msg),
+                                  auth->curr_chan, 1000 + OFFCHAN_TX_WAIT_TIME,
+                                  DPP_TX_AUTHENTICATION_RESP) != ESP_OK) {
+        dpp_abort_failure_locked(ESP_ERR_DPP_TX_FAILURE);
+        return;
+    }
+    dpp_api_unlock();
 }
 
 static esp_err_t esp_dpp_rx_auth_req(struct action_rx_param *rx_param, uint8_t *dpp_data)
@@ -269,11 +307,15 @@ static esp_err_t esp_dpp_rx_auth_req(struct action_rx_param *rx_param, uint8_t *
     wpa_printf(MSG_INFO, "DPP: Sending authentication response chan(%d)",
                s_dpp_ctx.dpp_auth->curr_chan);
     eloop_cancel_timeout(esp_dpp_auth_resp_retry_timeout, NULL, NULL);
-    eloop_register_timeout(0, 200000, esp_dpp_auth_resp_retry_timeout, NULL, NULL);
-    esp_dpp_send_action_frame(rx_param->sa, wpabuf_head(s_dpp_ctx.dpp_auth->resp_msg),
-                              wpabuf_len(s_dpp_ctx.dpp_auth->resp_msg),
-                              s_dpp_ctx.dpp_auth->curr_chan, 1000 + OFFCHAN_TX_WAIT_TIME,
-                              DPP_TX_AUTHENTICATION_RESP);
+    if (eloop_register_timeout(0, 200000, esp_dpp_auth_resp_retry_timeout, NULL, NULL) != 0) {
+        wpa_printf(MSG_WARNING, "DPP: Failed to register Authentication Response retry timeout");
+    }
+    if (esp_dpp_send_action_frame(rx_param->sa, wpabuf_head(s_dpp_ctx.dpp_auth->resp_msg),
+                                  wpabuf_len(s_dpp_ctx.dpp_auth->resp_msg),
+                                  s_dpp_ctx.dpp_auth->curr_chan, 1000 + OFFCHAN_TX_WAIT_TIME,
+                                  DPP_TX_AUTHENTICATION_RESP) != ESP_OK) {
+        return ESP_ERR_DPP_TX_FAILURE;
+    }
 
     return ESP_OK;
 }
@@ -281,9 +323,15 @@ static esp_err_t esp_dpp_rx_auth_req(struct action_rx_param *rx_param, uint8_t *
 static void gas_query_timeout(void *eloop_data, void *user_ctx)
 {
     struct dpp_authentication *auth = user_ctx;
+    esp_err_t ret = dpp_api_lock();
 
-    if (!s_dpp_ctx.dpp_auth || !s_dpp_ctx.dpp_auth->auth_success || (s_dpp_ctx.dpp_auth != auth)) {
+    if (ret != ESP_OK) {
+        return;
+    }
+    if (s_dpp_ctx.dpp_deinit_pending || !s_dpp_ctx.dpp_auth ||
+            !s_dpp_ctx.dpp_auth->auth_success || (s_dpp_ctx.dpp_auth != auth)) {
         wpa_printf(MSG_INFO, "DPP-GAS: Auth %p state not correct", auth);
+        dpp_api_unlock();
         return;
     }
 
@@ -292,7 +340,7 @@ static void gas_query_timeout(void *eloop_data, void *user_ctx)
         wpabuf_free(auth->conf_req);
         auth->conf_req = NULL;
     }
-    dpp_abort_with_failure(ESP_ERR_DPP_CONF_TIMEOUT);
+    dpp_abort_failure_locked(ESP_ERR_DPP_CONF_TIMEOUT);
 }
 
 static int gas_query_req_tx(struct dpp_authentication *auth)
@@ -305,7 +353,6 @@ static int gas_query_req_tx(struct dpp_authentication *auth)
                                     supp_op_classes);
     if (!buf) {
         wpa_printf(MSG_ERROR, "DPP: No configuration request data available");
-        dpp_abort_with_failure(ESP_ERR_DPP_FAILURE);
         return ESP_FAIL;
     }
 
@@ -317,11 +364,16 @@ static int gas_query_req_tx(struct dpp_authentication *auth)
                                     DPP_TX_GAS_CONFIG_REQ);
     if (ret != ESP_OK) {
         wpabuf_free(buf);
-        return ret;
+        return ESP_ERR_DPP_TX_FAILURE;
     }
 
     auth->conf_req = buf;
-    eloop_register_timeout(2, 0, gas_query_timeout, NULL, auth);
+    if (eloop_register_timeout(2, 0, gas_query_timeout, NULL, auth) != 0) {
+        wpa_printf(MSG_ERROR, "DPP: Failed to register GAS query timeout");
+        wpabuf_free(auth->conf_req);
+        auth->conf_req = NULL;
+        return ESP_ERR_NO_MEM;
+    }
 
     return ret;
 }
@@ -352,8 +404,12 @@ static int esp_dpp_handle_config_obj(struct dpp_authentication *auth,
         esp_wifi_sta_notify_dpp_config_set_internal(true);
     } else if (dpp_akm_sae(conf->akm)) {
         wifi_cfg->sta.threshold.authmode = WIFI_AUTH_WPA3_PSK;
+        esp_wifi_sta_notify_dpp_config_set_internal(false);
     } else if (dpp_akm_psk(conf->akm)) {
         wifi_cfg->sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+        esp_wifi_sta_notify_dpp_config_set_internal(false);
+    } else {
+        esp_wifi_sta_notify_dpp_config_set_internal(false);
     }
 
     if (conf->connector) {
@@ -371,7 +427,7 @@ static int esp_dpp_handle_config_obj(struct dpp_authentication *auth,
 
     wifi_event_dpp_config_received_t event = {0};
     event.wifi_cfg = s_dpp_ctx.wifi_cfg;
-    esp_event_post(WIFI_EVENT, WIFI_EVENT_DPP_CFG_RECVD, &event, sizeof(event), OS_BLOCK);
+    dpp_post_int_event(WIFI_EVENT_DPP_CFG_RECVD, &event, sizeof(event));
 
     return 0;
 }
@@ -463,6 +519,16 @@ static esp_err_t esp_dpp_rx_peer_disc_resp(struct action_rx_param *rx_param)
 
     wpa_printf(MSG_DEBUG, "DPP: Peer Discovery from " MACSTR, MAC2STR(rx_param->sa));
 
+    trans_id = dpp_get_attr(&buf[2], len, DPP_ATTR_TRANSACTION_ID, &trans_id_len);
+    if (!trans_id || trans_id_len != 1) {
+        wpa_printf(MSG_ERROR, "DPP: Peer did not include Transaction ID");
+        return ESP_FAIL;
+    }
+    if (trans_id[0] != TRANSACTION_ID) {
+        wpa_printf(MSG_DEBUG, "DPP: Ignore frame with unexpected Transaction ID %u", trans_id[0]);
+        return ESP_OK;
+    }
+
     eloop_cancel_timeout(gas_query_timeout, NULL, s_dpp_ctx.dpp_auth);
     s_dpp_ctx.peer_disc_resp_received = true;
 
@@ -474,16 +540,6 @@ static esp_err_t esp_dpp_rx_peer_disc_resp(struct action_rx_param *rx_param)
                 || dpp_akm_legacy(auth->conf_obj[i].akm)) {
             wpa_printf(MSG_DEBUG, "DPP: Profile not found for network introduction or akm mismatch");
             continue;
-        }
-
-        trans_id = dpp_get_attr(&buf[2], len, DPP_ATTR_TRANSACTION_ID, &trans_id_len);
-        if (!trans_id || trans_id_len != 1) {
-            wpa_printf(MSG_ERROR, "DPP: Peer did not include Transaction ID");
-            return ESP_FAIL;
-        }
-        if (trans_id[0] != TRANSACTION_ID) {
-            wpa_printf(MSG_ERROR, "DPP: Ignore frame with unexpected Transaction ID %u", trans_id[0]);
-            return ESP_FAIL;
         }
 
         status = dpp_get_attr(&buf[2], len, DPP_ATTR_STATUS, &status_len);
@@ -515,6 +571,7 @@ static esp_err_t esp_dpp_rx_peer_disc_resp(struct action_rx_param *rx_param)
                 goto fail;
             }
             os_memcpy(entry->aa, rx_param->sa, ETH_ALEN);
+            os_memcpy(entry->spa, gWpaSm.own_addr, ETH_ALEN);
             os_memcpy(entry->pmkid, intro.pmkid, PMKID_LEN);
             os_memcpy(entry->pmk, intro.pmk, intro.pmk_len);
             entry->pmk_len = intro.pmk_len;
@@ -532,6 +589,7 @@ static esp_err_t esp_dpp_rx_peer_disc_resp(struct action_rx_param *rx_param)
             entry->network_ctx = gWpaSm.network_ctx;
 
             pmksa_cache_add_entry(sm->pmksa, entry);
+            entry = NULL;
 
             wpa_printf(MSG_INFO, "peer=" MACSTR " status=%u", MAC2STR(rx_param->sa), status[0]);
             break;
@@ -630,21 +688,30 @@ static void esp_dpp_rx_action(void *data, void *user_ctx)
 {
     struct action_rx_param *rx_param = data;
     struct ieee80211_public_action *public_action;
+    esp_err_t lock_ret;
     int ret = ESP_OK;
 
     if (!rx_param) {
         return;
     }
 
-    if (atomic_load(&dpp_shutting_down) || !s_dpp_ctx.dpp_init_done) {
+    lock_ret = dpp_api_lock();
+    if (lock_ret != ESP_OK) {
         os_free(rx_param);
         return;
     }
 
+    if (atomic_load(&dpp_shutting_down) || s_dpp_ctx.dpp_deinit_pending || !s_dpp_ctx.dpp_init_done) {
+        goto out;
+    }
+
     /* we don't cater other action frames except public here */
     if (rx_param->action_frm->category != WLAN_ACTION_PUBLIC) {
-        os_free(rx_param);
-        return;
+        goto out;
+    }
+    if (rx_param->frm_len < 2) {
+        wpa_printf(MSG_DEBUG, "DPP: Public action frame too short");
+        goto out;
     }
 
     public_action = &rx_param->action_frm->u.public_action;
@@ -652,13 +719,23 @@ static void esp_dpp_rx_action(void *data, void *user_ctx)
     wpa_printf(MSG_DEBUG, "DPP: Rx Public Action frame: action - %d",
                public_action->action);
 
-    if (public_action->action == WLAN_PA_VENDOR_SPECIFIC &&
-            WPA_GET_BE24(public_action->v.pa_vendor_spec.oui) == OUI_WFA &&
-            public_action->v.pa_vendor_spec.wfa_stype == DPP_OUI_TYPE) {
+    if (public_action->action == WLAN_PA_VENDOR_SPECIFIC) {
+        if (rx_param->frm_len < 6) {
+            wpa_printf(MSG_DEBUG, "DPP: Vendor-specific public action too short");
+            goto out;
+        }
+        if (WPA_GET_BE24(public_action->v.pa_vendor_spec.oui) != OUI_WFA ||
+                public_action->v.pa_vendor_spec.wfa_stype != DPP_OUI_TYPE) {
+            goto out;
+        }
 
         rx_param->vendor_data_len = rx_param->frm_len -
                                     (size_t)(public_action->v.pa_vendor_spec.vendor_data -
                                              (u8 *)rx_param->action_frm);
+        if (rx_param->vendor_data_len < 2) {
+            wpa_printf(MSG_DEBUG, "DPP: Vendor-specific public action missing DPP header");
+            goto out;
+        }
 
         if (atomic_load(&roc_in_progress)) {
             listen_stop_handler(NULL, NULL);
@@ -666,24 +743,34 @@ static void esp_dpp_rx_action(void *data, void *user_ctx)
 
         ret = esp_dpp_rx_frm(rx_param);
     } else if (public_action->action == WLAN_PA_GAS_INITIAL_RESP &&
+               rx_param->frm_len >= 17 &&
                public_action->v.pa_gas_resp.type == WLAN_EID_ADV_PROTO &&
                public_action->v.pa_gas_resp.length == 8 &&
                public_action->v.pa_gas_resp.status_code == 0) {
 
-        rx_param->vendor_data_len = rx_param->frm_len -
-                                    (size_t)(public_action->v.pa_gas_resp.data +
-                                             public_action->v.pa_gas_resp.length -
-                                             (u8 *)rx_param->action_frm);
+        size_t adv_end = (size_t)(public_action->v.pa_gas_resp.data +
+                                  public_action->v.pa_gas_resp.length -
+                                  (u8 *)rx_param->action_frm);
+        if (rx_param->frm_len < adv_end + 2) {
+            wpa_printf(MSG_DEBUG, "DPP: GAS response too short");
+            goto out;
+        }
+        rx_param->vendor_data_len = rx_param->frm_len - adv_end;
 
         wpa_printf(MSG_DEBUG, "DPP: Gas response received");
         ret = gas_query_resp_rx(rx_param);
     }
 
+out:
     os_free(rx_param);
 
     if (ret != ESP_OK) {
-        dpp_abort_with_failure(ESP_ERR_DPP_FAILURE);
+        /* One abort for this frame. A TX failure keeps its own reason. */
+        dpp_abort_failure_locked(ret == ESP_ERR_DPP_TX_FAILURE ?
+                                 ESP_ERR_DPP_TX_FAILURE : ESP_ERR_DPP_FAILURE);
+        return;
     }
+    dpp_api_unlock();
 }
 
 static void dpp_listen_next_channel(void *data, void *user_ctx)
@@ -694,11 +781,18 @@ static void dpp_listen_next_channel(void *data, void *user_ctx)
     esp_err_t ret = 0;
     wifi_roc_req_t req = {0};
 
-    if (atomic_load(&dpp_shutting_down) || !s_dpp_ctx.dpp_listen_ongoing) {
+    ret = dpp_api_lock();
+    if (ret != ESP_OK) {
+        return;
+    }
+
+    if (atomic_load(&dpp_shutting_down) || s_dpp_ctx.dpp_deinit_pending || !s_dpp_ctx.dpp_listen_ongoing) {
+        dpp_api_unlock();
         return;
     }
     if (p->num_chan <= 0) {
         wpa_printf(MSG_ERROR, "Listen channel not set");
+        dpp_api_unlock();
         return;
     }
 
@@ -714,12 +808,14 @@ static void dpp_listen_next_channel(void *data, void *user_ctx)
     ret = esp_wifi_remain_on_channel(&req);
     if (ret != ESP_OK) {
         wpa_printf(MSG_ERROR, "Failed ROC. error : 0x%x", ret);
+        dpp_abort_failure_locked(ESP_ERR_DPP_FAILURE);
         return;
     }
     atomic_store(&roc_in_progress, true);
     if (s_dpp_event_group) {
         os_event_group_clear_bits(s_dpp_event_group, DPP_ROC_EVENT_HANDLED);
     }
+    dpp_api_unlock();
 }
 
 static void esp_dpp_bootstrap_gen(void *data, void *user_ctx)
@@ -729,73 +825,127 @@ static void esp_dpp_bootstrap_gen(void *data, void *user_ctx)
     uint32_t len;
     bool success = false;
     wifi_event_dpp_uri_ready_t *event = NULL;
+    int id;
 
-    dpp_api_lock();
+    if (dpp_api_lock() != ESP_OK) {
+        wifi_event_dpp_failed_t fail_event = {
+            .failure_reason = ESP_ERR_NO_MEM,
+        };
+        dpp_post_int_event(WIFI_EVENT_DPP_FAILED, &fail_event, sizeof(fail_event));
+        os_free(command);
+        return;
+    }
     s_dpp_ctx.bootstrap_done = false;
-    dpp_api_unlock();
 
     if (atomic_load(&dpp_shutting_down) || !command || !s_dpp_ctx.dpp_global) {
+        dpp_api_unlock();
         goto out;
     }
 
-    s_dpp_ctx.id = dpp_bootstrap_gen(s_dpp_ctx.dpp_global, command);
+    if (s_dpp_ctx.id >= 0) {
+        char id_str[16];
+        os_snprintf(id_str, sizeof(id_str), "%u", (unsigned int)s_dpp_ctx.id);
+        dpp_bootstrap_remove(s_dpp_ctx.dpp_global, id_str);
+        s_dpp_ctx.id = -1;
+    }
 
-    if (s_dpp_ctx.id < 0) {
+    s_dpp_ctx.id = dpp_bootstrap_gen(s_dpp_ctx.dpp_global, command);
+    id = s_dpp_ctx.id;
+
+    if (id < 0) {
         struct dpp_bootstrap_params_t *params = &s_dpp_ctx.bootstrap_params;
         if (params->info) {
             os_free(params->info);
             params->info = NULL;
+            params->info_len = 0;
         }
+        dpp_api_unlock();
         goto fail;
     }
-    uri = dpp_bootstrap_get_uri(s_dpp_ctx.dpp_global, s_dpp_ctx.id);
+    uri = dpp_bootstrap_get_uri(s_dpp_ctx.dpp_global, id);
     if (!uri) {
+        dpp_api_unlock();
         goto fail;
     }
 
     len = sizeof(*event) + os_strlen(uri) + 1;
     event = os_malloc(len);
     if (!event) {
+        dpp_api_unlock();
         goto fail;
     }
     event->uri_data_len = os_strlen(uri);
     os_memcpy(event->uri, uri, event->uri_data_len);
     event->uri[event->uri_data_len++] = '\0';
-    esp_event_post(WIFI_EVENT, WIFI_EVENT_DPP_URI_READY, event, len, OS_BLOCK);
-    success = true;
+
+    dpp_api_unlock();
+
+    if (dpp_post_int_event(WIFI_EVENT_DPP_URI_READY, event, len) != ESP_OK) {
+        goto fail;
+    }
+
+    if (dpp_api_lock() != ESP_OK) {
+        goto fail;
+    }
+    if (!atomic_load(&dpp_shutting_down)) {
+        s_dpp_ctx.bootstrap_done = true;
+        success = true;
+    }
+    dpp_api_unlock();
+
+    goto out;
 
 fail:
     if (!success && !atomic_load(&dpp_shutting_down)) {
-        wifi_event_dpp_failed_t fail_event = {
-            .failure_reason = ESP_ERR_DPP_FAILURE,
-        };
+        if (dpp_api_lock() == ESP_OK) {
+            if (s_dpp_ctx.id >= 0 && s_dpp_ctx.dpp_global) {
+                char id_str[16];
+                os_snprintf(id_str, sizeof(id_str), "%u", (unsigned int)s_dpp_ctx.id);
+                dpp_bootstrap_remove(s_dpp_ctx.dpp_global, id_str);
+            }
+            s_dpp_ctx.id = -1;
+            s_dpp_ctx.bootstrap_done = false;
+            dpp_stop();
+            dpp_api_unlock();
+        }
 
-        s_dpp_ctx.id = -1;
-        esp_event_post(WIFI_EVENT, WIFI_EVENT_DPP_FAILED,
-                       &fail_event, sizeof(fail_event), OS_BLOCK);
+        dpp_post_dpp_failed_event(ESP_ERR_DPP_FAILURE);
     }
 
 out:
     os_free(event);
     os_free(command);
-    dpp_api_lock();
-    s_dpp_ctx.bootstrap_done = success;
-    dpp_api_unlock();
 }
 
 static int esp_dpp_deinit(void *data, void *user_ctx)
 {
-    struct dpp_bootstrap_params_t *params = &s_dpp_ctx.bootstrap_params;
+    struct dpp_bootstrap_params_t *params;
+    esp_err_t ret = dpp_api_lock();
+
+    if (ret != ESP_OK) {
+        return ret;
+    }
 
     wpa_printf(MSG_DEBUG, "DPP: Deinitializing DPP");
+    dpp_stop();
     atomic_store(&dpp_shutting_down, true);
+    s_dpp_ctx.dpp_init_done = false;
     esp_dpp_cancel_timeouts();
+
+    /* Avoid holding the DPP lock while unregistering Wi-Fi handlers. */
+    dpp_api_unlock();
 
     esp_event_handler_unregister(WIFI_EVENT, WIFI_EVENT_ACTION_TX_STATUS,
                                  &tx_status_handler);
     esp_event_handler_unregister(WIFI_EVENT, WIFI_EVENT_ROC_DONE,
                                  &roc_status_handler);
 
+    ret = dpp_api_lock();
+    if (ret != ESP_OK) {
+        return ret;
+    }
+
+    params = &s_dpp_ctx.bootstrap_params;
     if (params->info) {
         os_free(params->info);
         params->info = NULL;
@@ -810,13 +960,10 @@ static int esp_dpp_deinit(void *data, void *user_ctx)
         s_dpp_ctx.dpp_auth = NULL;
     }
     atomic_store(&roc_in_progress, false);
-    s_dpp_ctx.dpp_init_done = false;
     s_dpp_ctx.bootstrap_done = false;
-    if (s_dpp_event_group) {
-        os_event_group_delete(s_dpp_event_group);
-        s_dpp_event_group = NULL;
-    }
-
+    s_dpp_ctx.dpp_deinit_pending = false;
+    esp_wifi_sta_notify_dpp_config_set_internal(false);
+    dpp_api_unlock();
     return 0;
 }
 
@@ -826,6 +973,10 @@ static int esp_supp_rx_action(uint8_t *hdr, uint8_t *payload, size_t len, uint8_
     struct action_rx_param *rx_param;
     int ret = ESP_ERR_NOT_SUPPORTED;
     struct ieee80211_action *frm = (struct ieee80211_action *)payload;
+
+    if (!hdr || !payload || len < 1) {
+        return ESP_ERR_INVALID_ARG;
+    }
 
     if (WLAN_FC_GET_STYPE(rx_hdr->frame_control) == WLAN_FC_STYPE_ACTION) {
         if (frm->category != WLAN_ACTION_PUBLIC) {
@@ -854,23 +1005,30 @@ static int esp_supp_rx_action(uint8_t *hdr, uint8_t *payload, size_t len, uint8_
 
 static void esp_dpp_auth_resp_retry(void *eloop_ctx, void *timeout_ctx)
 {
-    struct dpp_authentication *auth = s_dpp_ctx.dpp_auth;
+    struct dpp_authentication *auth;
     unsigned int max_tries = 5;
+    esp_err_t ret = dpp_api_lock();
 
-    if (!auth || !auth->resp_msg) {
+    if (ret != ESP_OK) {
+        return;
+    }
+    auth = s_dpp_ctx.dpp_auth;
+    if (s_dpp_ctx.dpp_deinit_pending || !auth || !auth->resp_msg) {
+        dpp_api_unlock();
         return;
     }
 
     auth->auth_resp_tries++;
     if (auth->auth_resp_tries >= max_tries) {
         wpa_printf(MSG_INFO, "DPP: No confirm received from initiator - stopping exchange");
-        dpp_abort_with_failure(ESP_ERR_DPP_TX_FAILURE);
+        dpp_abort_failure_locked(ESP_ERR_DPP_TX_FAILURE);
         return;
     }
 
     wpa_printf(MSG_INFO,
                "DPP: Retransmiting Authentication Response frame");
     eloop_cancel_timeout(esp_dpp_auth_resp_retry_timeout, NULL, NULL);
+    dpp_api_unlock();
     esp_dpp_auth_resp_retry_timeout(NULL, NULL);
 }
 
@@ -884,15 +1042,25 @@ static void dpp_cancel_auth_gas_timeouts(struct dpp_authentication *auth)
 
 static void tx_status_eloop_handler(void *eloop_ctx, void *event_data)
 {
-    struct dpp_authentication *auth = s_dpp_ctx.dpp_auth;
+    struct dpp_authentication *auth;
     wifi_event_action_tx_status_t *evt = event_data;
-    enum dpp_tx_frame_type type = s_current_tx_type;
+    enum dpp_tx_frame_type type;
+    esp_err_t ret;
 
     if (!evt) {
         return;
     }
-    if (atomic_load(&dpp_shutting_down)) {
+    ret = dpp_api_lock();
+    if (ret != ESP_OK) {
         os_free(evt);
+        return;
+    }
+    auth = s_dpp_ctx.dpp_auth;
+    type = s_current_tx_type;
+
+    if (atomic_load(&dpp_shutting_down) || s_dpp_ctx.dpp_deinit_pending) {
+        os_free(evt);
+        dpp_api_unlock();
         return;
     }
 
@@ -910,31 +1078,56 @@ static void tx_status_eloop_handler(void *eloop_ctx, void *event_data)
             if (evt->status == WIFI_ACTION_TX_FAILED) {
                 /* failed to send auth response frame */
                 eloop_cancel_timeout(esp_dpp_auth_conf_wait_timeout, NULL, NULL);
-                eloop_register_timeout(1, 0, esp_dpp_auth_resp_retry, NULL, NULL);
+                if (eloop_register_timeout(1, 0, esp_dpp_auth_resp_retry, NULL, NULL) != 0) {
+                    wpa_printf(MSG_ERROR, "DPP: Failed to register Authentication Response retry");
+                    os_free(evt);
+                    dpp_abort_failure_locked(ESP_ERR_DPP_FAILURE);
+                    return;
+                }
             } else if (evt->status == WIFI_ACTION_TX_DONE) {
                 eloop_cancel_timeout(esp_dpp_auth_conf_wait_timeout, NULL, NULL);
-                eloop_register_timeout(ESP_DPP_AUTH_TIMEOUT_SECS, 0, esp_dpp_auth_conf_wait_timeout, NULL, NULL);
+                if (eloop_register_timeout(ESP_DPP_AUTH_TIMEOUT_SECS, 0,
+                                           esp_dpp_auth_conf_wait_timeout, NULL, NULL) != 0) {
+                    wpa_printf(MSG_ERROR, "DPP: Failed to register Authentication Confirm timeout");
+                    os_free(evt);
+                    dpp_abort_failure_locked(ESP_ERR_DPP_FAILURE);
+                    return;
+                }
             }
         } else if (type == DPP_TX_GAS_CONFIG_REQ) {
             if (evt->status == WIFI_ACTION_TX_FAILED) {
                 wpa_printf(MSG_WARNING, "DPP: failed to send GAS query frame");
-                dpp_abort_with_failure(ESP_ERR_DPP_TX_FAILURE);
+                os_free(evt);
+                dpp_abort_failure_locked(ESP_ERR_DPP_TX_FAILURE);
+                return;
             } else if (evt->status == WIFI_ACTION_TX_DONE) {
                 eloop_cancel_timeout(gas_query_timeout, NULL, auth);
-                eloop_register_timeout(ESP_GAS_TIMEOUT_SECS, 0, gas_query_timeout, NULL, auth);
+                if (eloop_register_timeout(ESP_GAS_TIMEOUT_SECS, 0, gas_query_timeout, NULL, auth) != 0) {
+                    wpa_printf(MSG_ERROR, "DPP: Failed to register GAS query timeout after TX");
+                    os_free(evt);
+                    dpp_abort_failure_locked(ESP_ERR_DPP_FAILURE);
+                    return;
+                }
             }
         } else if (type == DPP_TX_PEER_DISCOVERY_REQ) {
             if (evt->status == WIFI_ACTION_TX_FAILED) {
                 if (!s_dpp_ctx.peer_disc_resp_received) {
                     wpa_printf(MSG_WARNING, "DPP: failed to send Peer Discovery frame");
-                    dpp_abort_with_failure(ESP_ERR_DPP_TX_FAILURE);
+                    os_free(evt);
+                    dpp_abort_failure_locked(ESP_ERR_DPP_TX_FAILURE);
+                    return;
                 } else {
                     wpa_printf(MSG_MSGDUMP, "Peer Discovery frame failed, but Peer Discovery Response already received. Ignore");
                 }
             } else if (evt->status == WIFI_ACTION_TX_DONE) {
                 eloop_cancel_timeout(gas_query_timeout, NULL, auth);
                 if (!s_dpp_ctx.peer_disc_resp_received) {
-                    eloop_register_timeout(ESP_GAS_TIMEOUT_SECS, 0, gas_query_timeout, NULL, auth);
+                    if (eloop_register_timeout(ESP_GAS_TIMEOUT_SECS, 0, gas_query_timeout, NULL, auth) != 0) {
+                        wpa_printf(MSG_ERROR, "DPP: Failed to register Peer Discovery response timeout");
+                        os_free(evt);
+                        dpp_abort_failure_locked(ESP_ERR_DPP_FAILURE);
+                        return;
+                    }
                 } else {
                     wpa_printf(MSG_DEBUG, "DPP: Peer Discovery Response already received, skip registering timeout");
                 }
@@ -942,6 +1135,7 @@ static void tx_status_eloop_handler(void *eloop_ctx, void *event_data)
         }
     }
     os_free(evt);
+    dpp_api_unlock();
 }
 
 static void tx_status_handler(void *arg, esp_event_base_t event_base,
@@ -965,19 +1159,36 @@ static void tx_status_handler(void *arg, esp_event_base_t event_base,
 static void roc_status_eloop_handler(void *eloop_ctx, void *event_data)
 {
     wifi_event_roc_done_t *evt = (wifi_event_roc_done_t *)event_data;
+    esp_err_t ret = dpp_api_lock();
 
-    if (atomic_load(&dpp_shutting_down)) {
+    if (ret != ESP_OK) {
+        if (evt) {
+            os_free(evt);
+        }
+        return;
+    }
+    if (atomic_load(&dpp_shutting_down) || s_dpp_ctx.dpp_deinit_pending) {
         if (evt) {
             os_free(evt);
         }
         atomic_store(&roc_in_progress, false);
+        dpp_api_unlock();
         return;
     }
 
     if (evt) {
         if (evt->context == (uint32_t)s_action_rx_cb && s_dpp_ctx.dpp_listen_ongoing) {
             eloop_cancel_timeout(dpp_listen_next_channel, NULL, NULL);
-            eloop_register_timeout(0, 0, dpp_listen_next_channel, NULL, NULL);
+            if (eloop_register_timeout(0, 0, dpp_listen_next_channel, NULL, NULL) != 0) {
+                wpa_printf(MSG_ERROR, "DPP: Failed to register listen_next_channel timeout");
+                atomic_store(&roc_in_progress, false);
+                if (s_dpp_event_group) {
+                    os_event_group_set_bits(s_dpp_event_group, DPP_ROC_EVENT_HANDLED);
+                }
+                os_free(evt);
+                dpp_abort_failure_locked(ESP_ERR_NO_MEM);
+                return;
+            }
         }
         os_free(evt);
     }
@@ -986,6 +1197,7 @@ static void roc_status_eloop_handler(void *eloop_ctx, void *event_data)
     if (s_dpp_event_group) {
         os_event_group_set_bits(s_dpp_event_group, DPP_ROC_EVENT_HANDLED);
     }
+    dpp_api_unlock();
 }
 
 static void roc_status_handler(void *arg, esp_event_base_t event_base,
@@ -1109,12 +1321,20 @@ esp_supp_dpp_bootstrap_gen(const char *chan_list, enum dpp_bootstrap_type type,
     if (ret != ESP_OK) {
         return ret;
     }
+    if (!chan_list) {
+        dpp_api_unlock();
+        return ESP_ERR_INVALID_ARG;
+    }
     if (!s_dpp_ctx.dpp_init_done) {
         dpp_api_unlock();
         wpa_printf(MSG_ERROR, "DPP: failed to bootstrap as dpp not initialized.");
         return ESP_FAIL;
     }
-    dpp_api_unlock();
+    if (s_dpp_ctx.dpp_deinit_pending) {
+        dpp_api_unlock();
+        wpa_printf(MSG_ERROR, "DPP: failed to bootstrap as deinit is in progress.");
+        return ESP_ERR_INVALID_STATE;
+    }
 
     struct dpp_bootstrap_params_t *params = &s_dpp_ctx.bootstrap_params;
     char *uri_chan_list = esp_dpp_parse_chan_list(chan_list);
@@ -1122,8 +1342,10 @@ esp_supp_dpp_bootstrap_gen(const char *chan_list, enum dpp_bootstrap_type type,
     wpa_printf(MSG_DEBUG, "DPP: Starting bootstrap genration");
     if (params->num_chan > ESP_DPP_MAX_CHAN_COUNT) {
         os_free(uri_chan_list);
+        uri_chan_list = NULL;
         wpa_printf(MSG_ERROR, "DPP: Invalid channel list");
-        return ESP_ERR_DPP_INVALID_LIST;
+        ret = ESP_ERR_DPP_INVALID_LIST;
+        goto fail;
     }
 
     char *command = os_zalloc(1200);
@@ -1147,10 +1369,16 @@ esp_supp_dpp_bootstrap_gen(const char *chan_list, enum dpp_bootstrap_type type,
     esp_wifi_get_mac(WIFI_IF_STA, params->mac);
 
     if (uri_info) {
+        if (params->info) {
+            os_free(params->info);
+            params->info = NULL;
+            params->info_len = 0;
+        }
         params->info_len = strlen(uri_info);
         if (params->info_len) {
             params->info = os_zalloc(params->info_len + 1);
             if (!params->info) {
+                params->info_len = 0;
                 os_free(command);
                 ret = ESP_ERR_NO_MEM;
                 goto fail;
@@ -1159,26 +1387,48 @@ esp_supp_dpp_bootstrap_gen(const char *chan_list, enum dpp_bootstrap_type type,
         }
     }
 
-    os_snprintf(command, 1200, "type=qrcode mac=" MACSTR "%s%s%s%s%s",
-                MAC2STR(params->mac), uri_chan_list,
-                key ? "key=" : "", key ? key : "",
-                params->info_len ? " info=" : "",
-                params->info_len ? params->info : "");
+    ret = os_snprintf(command, 1200, "type=qrcode mac=" MACSTR "%s%s%s%s%s",
+                      MAC2STR(params->mac), uri_chan_list,
+                      key ? "key=" : "", key ? key : "",
+                      params->info_len ? " info=" : "",
+                      params->info_len ? params->info : "");
+    if (ret < 0 || ret >= 1200) {
+        wpa_printf(MSG_ERROR, "DPP: Bootstrap command too long");
+        os_free(command);
+        ret = ESP_ERR_DPP_FAILURE;
+        goto fail;
+    }
 
-    eloop_register_timeout(0, 0, esp_dpp_bootstrap_gen, command, NULL);
+    if (eloop_register_timeout(0, 0, esp_dpp_bootstrap_gen, command, NULL) != 0) {
+        wpa_printf(MSG_ERROR, "DPP: Failed to register bootstrap_gen timeout");
+        os_free(command);
+        ret = ESP_ERR_NO_MEM;
+        goto fail;
+    }
 
     ret = ESP_OK;
 fail:
     if (uri_chan_list) {
         os_free(uri_chan_list);
     }
+    dpp_api_unlock();
 
     return ret;
 }
 
 static void dpp_listen_start(void *ctx, void *data)
 {
+    esp_err_t ret = dpp_api_lock();
+
+    if (ret != ESP_OK) {
+        return;
+    }
+    if (atomic_load(&dpp_shutting_down) || s_dpp_ctx.dpp_deinit_pending || !s_dpp_ctx.dpp_init_done) {
+        dpp_api_unlock();
+        return;
+    }
     s_dpp_ctx.dpp_listen_ongoing = true;
+    dpp_api_unlock();
     dpp_listen_next_channel(NULL, NULL);
 }
 
@@ -1191,11 +1441,12 @@ static void esp_dpp_cancel_timeouts(void)
 
 esp_err_t esp_supp_dpp_start_listen(void)
 {
+    void *eg;
     int ret = dpp_api_lock();
     if (ret != ESP_OK) {
         return ret;
     }
-    if (!s_dpp_ctx.dpp_init_done || !s_dpp_ctx.bootstrap_done) {
+    if (!s_dpp_ctx.dpp_init_done || s_dpp_ctx.dpp_deinit_pending || !s_dpp_ctx.bootstrap_done) {
         wpa_printf(MSG_ERROR, "DPP: failed to start listen as dpp not initialized or bootstrapped.");
         dpp_api_unlock();
         return ESP_FAIL;
@@ -1210,24 +1461,83 @@ esp_err_t esp_supp_dpp_start_listen(void)
     /* cancel previous ROC if ongoing */
     esp_supp_dpp_stop_listen();
 
-    /* Give ample time to set the bit, timeout is necessary when ROC is not running previously */
-    if (!s_dpp_event_group) {
+    /* stop_listen blocked, so deinit may have deleted the event group. */
+    ret = dpp_api_lock();
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    if (atomic_load(&dpp_shutting_down) || s_dpp_ctx.dpp_deinit_pending || !s_dpp_ctx.dpp_init_done ||
+            !s_dpp_ctx.bootstrap_done) {
+        dpp_api_unlock();
         return ESP_ERR_INVALID_STATE;
     }
-    os_event_group_wait_bits(s_dpp_event_group, DPP_ROC_EVENT_HANDLED, 0, 0,
+    if (!s_dpp_event_group) {
+        dpp_api_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
+    eg = s_dpp_event_group;
+    dpp_api_unlock();
+
+    os_event_group_wait_bits(eg, DPP_ROC_EVENT_HANDLED, 0, 0,
                              os_task_ms_to_tick(100));
+
+    ret = dpp_api_lock();
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    if (atomic_load(&dpp_shutting_down) || s_dpp_ctx.dpp_deinit_pending || !s_dpp_ctx.dpp_init_done ||
+            !s_dpp_ctx.bootstrap_done) {
+        dpp_api_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
     wpa_printf(MSG_DEBUG, "DPP: Starting ROC");
-    eloop_register_timeout(0, 0, dpp_listen_start, NULL, NULL);
-    return 0;
+    if (eloop_register_timeout(0, 0, dpp_listen_start, NULL, NULL) != 0) {
+        wpa_printf(MSG_ERROR, "DPP: Failed to register listen_start timeout");
+        dpp_api_unlock();
+        return ESP_ERR_NO_MEM;
+    }
+    dpp_api_unlock();
+    return ESP_OK;
 }
 
 esp_err_t esp_supp_dpp_stop_listen(void)
 {
+    int lock_ret = dpp_api_lock();
+    if (lock_ret != ESP_OK) {
+        return ESP_OK;
+    }
+    if (!s_dpp_ctx.dpp_init_done || s_dpp_ctx.dpp_deinit_pending || atomic_load(&dpp_shutting_down)) {
+        dpp_api_unlock();
+        return ESP_OK;
+    }
+    dpp_api_unlock();
+
     int ret = eloop_register_timeout_blocking(listen_stop_handler, NULL, NULL);
 
     if (ret) {
         return ESP_FAIL;
     }
+    return ESP_OK;
+}
+
+esp_err_t esp_supp_dpp_common_init(void)
+{
+    if (!s_dpp_api_lock) {
+        s_dpp_api_lock = os_recursive_mutex_create();
+    }
+    if (!s_dpp_api_lock) {
+        wpa_printf(MSG_ERROR, "DPP: failed to create DPP API lock");
+        return ESP_ERR_NO_MEM;
+    }
+
+    if (!s_dpp_event_group) {
+        s_dpp_event_group = os_event_group_create();
+    }
+    if (!s_dpp_event_group) {
+        wpa_printf(MSG_ERROR, "DPP: failed to create DPP event group");
+        return ESP_ERR_NO_MEM;
+    }
+
     return ESP_OK;
 }
 
@@ -1239,13 +1549,13 @@ bool is_dpp_enabled(void)
     if (ret != ESP_OK) {
         return false;
     }
-    ret = s_dpp_ctx.dpp_init_done;
+    ret = s_dpp_ctx.dpp_init_done && !s_dpp_ctx.dpp_deinit_pending;
     dpp_api_unlock();
 
     return ret;
 }
 
-/* Caller supposed to have dpp_api_lock() before calling this in blocking context */
+/* Runs on the eloop thread. The caller drops s_dpp_api_lock before the hand-off. */
 static int esp_dpp_init(void *eloop_data, void *user_ctx)
 {
     struct dpp_global_config cfg = {0};
@@ -1271,7 +1581,9 @@ static int esp_dpp_init(void *eloop_data, void *user_ctx)
     esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_ROC_DONE,
                                &roc_status_handler, NULL);
 
-    s_dpp_event_group = os_event_group_create();
+    if (!s_dpp_event_group) {
+        s_dpp_event_group = os_event_group_create();
+    }
     if (!s_dpp_event_group) {
         ret = ESP_ERR_NO_MEM;
         goto init_fail;
@@ -1317,43 +1629,89 @@ esp_err_t esp_supp_dpp_init(void)
         dpp_api_unlock();
         return ESP_FAIL;
     }
-    ret = eloop_register_timeout_blocking(esp_dpp_init, NULL, NULL);
+    if (s_dpp_ctx.dpp_deinit_pending) {
+        wpa_printf(MSG_ERROR, "DPP: init failed as deinit is in progress");
+        dpp_api_unlock();
+        return ESP_FAIL;
+    }
+    if (s_dpp_init_pending) {
+        wpa_printf(MSG_ERROR, "DPP: init already in progress");
+        dpp_api_unlock();
+        return ESP_FAIL;
+    }
+    /* Drop the lock before the eloop hand-off. esp_dpp_bootstrap_gen() takes
+     * the same lock, so holding it here deadlocks both sides. */
+    s_dpp_init_pending = true;
     dpp_api_unlock();
+
+    ret = eloop_register_timeout_blocking(esp_dpp_init, NULL, NULL);
+
+    if (dpp_api_lock() == ESP_OK) {
+        s_dpp_init_pending = false;
+        dpp_api_unlock();
+    } else {
+        s_dpp_init_pending = false;
+    }
     return ret;
 }
 
 esp_err_t esp_dpp_start_net_intro_protocol(uint8_t *bssid)
 {
-    struct dpp_authentication *auth = s_dpp_ctx.dpp_auth;
+    struct dpp_authentication *auth;
     struct wpabuf *buf = NULL;
-    int ret = ESP_OK;
+    uint8_t curr_chan;
+    esp_err_t ret;
 
-    if (!auth) {
-        wpa_printf(MSG_ERROR, "DPP: net intro failed, no auth context");
+    if (!bssid) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    ret = dpp_api_lock();
+    if (ret != ESP_OK) {
+        return ret;
+    }
+
+    if (atomic_load(&dpp_shutting_down) || s_dpp_ctx.dpp_deinit_pending || !s_dpp_ctx.dpp_init_done) {
+        dpp_api_unlock();
         return ESP_ERR_INVALID_STATE;
+    }
+
+    auth = s_dpp_ctx.dpp_auth;
+    if (!auth) {
+        dpp_api_unlock();
+        wpa_printf(MSG_ERROR, "DPP: No authentication context for network introduction");
+        return ESP_ERR_INVALID_ARG;
     }
 
     dpp_cancel_auth_gas_timeouts(auth);
     s_dpp_ctx.peer_disc_resp_received = false;
+
+    curr_chan = auth->curr_chan;
 
     for (int i = 0; i < auth->num_conf_obj; i++) {
         os_memcpy(auth->peer_mac_addr, bssid, ETH_ALEN);
         buf = dpp_build_peer_disc_req(auth, &auth->conf_obj[i]);
 
         if (!buf) {
+            dpp_api_unlock();
             return ESP_ERR_NO_MEM;
         }
 
         if (esp_dpp_send_action_frame(bssid, wpabuf_head(buf), wpabuf_len(buf),
-                                      auth->curr_chan, OFFCHAN_TX_WAIT_TIME,
+                                      curr_chan, OFFCHAN_TX_WAIT_TIME,
                                       DPP_TX_PEER_DISCOVERY_REQ) != ESP_OK) {
-            ret = ESP_FAIL;
+            wpabuf_free(buf);
+            dpp_stop();
+            dpp_api_unlock();
+            dpp_post_dpp_failed_event(ESP_ERR_DPP_TX_FAILURE);
+            return ESP_FAIL;
         }
 
         wpabuf_free(buf);
     }
 
-    return ret;
+    dpp_api_unlock();
+    return ESP_OK;
 }
 
 esp_err_t esp_supp_dpp_deinit(void)
@@ -1363,12 +1721,33 @@ esp_err_t esp_supp_dpp_deinit(void)
         return ret;
     }
     if (!s_dpp_ctx.dpp_init_done) {
+        if (s_dpp_init_pending) {
+            wpa_printf(MSG_ERROR, "DPP: deinit failed as init is in progress");
+            dpp_api_unlock();
+            return ESP_ERR_INVALID_STATE;
+        }
         wpa_printf(MSG_DEBUG, "DPP: Already disabled");
         dpp_api_unlock();
         return ESP_OK;
     }
+    if (s_dpp_ctx.dpp_deinit_pending) {
+        wpa_printf(MSG_DEBUG, "DPP: deinit already scheduled");
+        dpp_api_unlock();
+        return ESP_OK;
+    }
+    s_dpp_ctx.dpp_deinit_pending = true;
     dpp_api_unlock();
-    return eloop_register_timeout_blocking(esp_dpp_deinit, NULL, NULL) == 0 ?
-           ESP_OK : ESP_FAIL;
+
+    ret = eloop_register_timeout_blocking(esp_dpp_deinit, NULL, NULL);
+    if (ret != 0) {
+        if (dpp_api_lock() == ESP_OK) {
+            s_dpp_ctx.dpp_deinit_pending = false;
+            dpp_api_unlock();
+        } else {
+            s_dpp_ctx.dpp_deinit_pending = false;
+        }
+        return ESP_FAIL;
+    }
+    return ESP_OK;
 }
 #endif

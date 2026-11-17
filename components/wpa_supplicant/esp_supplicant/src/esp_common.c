@@ -323,6 +323,13 @@ int esp_supplicant_common_init(struct wpa_funcs *wpa_cb)
     }
     wpa_cb->wpa_sta_rx_mgmt = ieee80211_handle_rx_frm;
 
+#ifdef CONFIG_DPP
+    if (esp_supp_dpp_common_init() != ESP_OK) {
+        ret = -1;
+        goto err;
+    }
+#endif
+
 #if defined(CONFIG_IEEE80211KV) || defined(CONFIG_IEEE80211R)
 #ifdef CONFIG_MBO
     dl_list_init(&wpa_s->bss_tmp_disallowed);
