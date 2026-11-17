@@ -89,6 +89,7 @@ typedef struct {
     int service_id;
     tBTA_AV_HNDL bta_handle;
     UINT16 mtu;
+    uint16_t connect_uuid;  /* UUID of the active outgoing connect, or 0 */
     bt_bdaddr_t peer_bda;
     btc_sm_handle_t sm_handle;
     BOOLEAN disabling;      /* TRUE once BTA has been asked to disable AV */
@@ -169,6 +170,8 @@ static BOOLEAN btc_av_state_closing_handler(btc_sm_event_t event, void *data);
 static void clean_up(void);
 static BOOLEAN btc_a2d_is_deinit_ongoing(void);
 static void btc_a2d_drop_queued_connect(void);
+static void btc_a2d_advance_queued_connect(void);
+static void btc_a2d_report_rejected_connect(bt_bdaddr_t *bd_addr);
 static void btc_a2d_request_teardown(UINT8 rc_peer_sep);
 
 #if BTC_AV_SRC_INCLUDED
@@ -359,6 +362,7 @@ static BOOLEAN btc_av_state_idle_handler(btc_sm_event_t event, void *p_data)
     case BTC_SM_ENTER_EVT:
         /* clear the peer_bda */
         memset(&btc_av_cb.peer_bda, 0, sizeof(bt_bdaddr_t));
+        btc_av_cb.connect_uuid = 0;
         btc_av_cb.flags = 0;
         btc_av_cb.edr = 0;
         /* Deinit posts BTA_AvClose before BTA_AvDisable, so CLOSE lands here
@@ -404,6 +408,7 @@ static BOOLEAN btc_av_state_idle_handler(btc_sm_event_t event, void *p_data)
         if (event == BTC_AV_CONNECT_REQ_EVT) {
             memcpy(&btc_av_cb.peer_bda, &((btc_av_connect_req_t *)p_data)->target_bda,
                    sizeof(bt_bdaddr_t));
+            btc_av_cb.connect_uuid = ((btc_av_connect_req_t *)p_data)->uuid;
             if (g_av_with_rc) {
                 BTA_AvOpen(btc_av_cb.peer_bda.address, btc_av_cb.bta_handle,
                         TRUE, BTA_SEC_AUTHENTICATE, ((btc_av_connect_req_t *)p_data)->uuid);
@@ -555,6 +560,9 @@ static BOOLEAN btc_av_state_opening_handler(btc_sm_event_t event, void *p_data)
     case BTA_AV_REJECT_EVT:
         BTC_TRACE_WARNING(" Received  BTA_AV_REJECT_EVT \n");
         btc_report_connection_state(ESP_A2D_CONNECTION_STATE_DISCONNECTED, &(btc_av_cb.peer_bda), 0, 0);
+        /* Only the outgoing connect for this peer and profile owns the busy
+         * queue head. An incoming setconfig reject does not match it. */
+        btc_a2d_advance_queued_connect();
         btc_sm_change_state(btc_av_cb.sm_handle, BTC_AV_STATE_IDLE);
         break;
 
@@ -581,6 +589,10 @@ static BOOLEAN btc_av_state_opening_handler(btc_sm_event_t event, void *p_data)
         }
         /* inform the application of the event */
         btc_report_connection_state(conn_stat, &(btc_av_cb.peer_bda), mtu, 0);
+        /* An incoming OPEN is not queued. Only retire the queue head when it
+         * is the active outgoing request for this exact peer and profile.
+         * Do this before changing state: entering idle clears connect_uuid. */
+        btc_a2d_advance_queued_connect();
         /* change state to open/idle based on the status */
         btc_sm_change_state(btc_av_cb.sm_handle, av_state);
 
@@ -594,7 +606,6 @@ static BOOLEAN btc_av_state_opening_handler(btc_sm_event_t event, void *p_data)
                 }
             }
         }
-        btc_queue_advance();
 
     } break;
 
@@ -616,12 +627,12 @@ static BOOLEAN btc_av_state_opening_handler(btc_sm_event_t event, void *p_data)
         if (memcmp (&connect_req->target_bda, &(btc_av_cb.peer_bda),
                     sizeof(btc_av_cb.peer_bda)) == 0) {
             BTC_TRACE_DEBUG("%s: Same device moved to Opening state,ignore Connect Req\n", __func__);
-            btc_queue_advance();
+            btc_queue_advance_busy_connect(connect_req->uuid, &connect_req->target_bda);
             break;
         } else {
             BTC_TRACE_DEBUG("%s: Moved from idle by Incoming Connection request\n", __func__);
             btc_report_connection_state(ESP_A2D_CONNECTION_STATE_DISCONNECTED, &connect_req->target_bda, 0, 0);
-            btc_queue_advance();
+            btc_queue_advance_busy_connect(connect_req->uuid, &connect_req->target_bda);
             break;
         }
     }
@@ -792,6 +803,18 @@ static BOOLEAN btc_av_state_closing_handler(btc_sm_event_t event, void *p_data)
 #endif /* BTC_AV_SINK_INCLUDED */
         break;
 
+    case BTC_AV_CONNECT_REQ_EVT:
+        /* Closing cannot take another open. The close is still in progress,
+         * so the disconnect is reported once by BTA_AV_CLOSE_EVT. Only release
+         * the busy queue head here. */
+        if (btc_a2d_is_deinit_ongoing()) {
+            btc_a2d_drop_queued_connect();
+            break;
+        }
+        btc_queue_advance_busy_connect(((btc_av_connect_req_t *)p_data)->uuid,
+                                       &((btc_av_connect_req_t *)p_data)->target_bda);
+        break;
+
     default:
         BTC_TRACE_WARNING("%s : unhandled event:%s\n", __FUNCTION__, dump_av_sm_event_name(event));
         return FALSE;
@@ -958,7 +981,7 @@ static BOOLEAN btc_av_state_opened_handler(btc_sm_event_t event, void *p_data)
             btc_report_connection_state(ESP_A2D_CONNECTION_STATE_DISCONNECTED,
                                         &connect_req->target_bda, 0, ESP_A2D_DISC_RSN_NORMAL);
         }
-        btc_queue_advance();
+        btc_queue_advance_busy_connect(connect_req->uuid, &connect_req->target_bda);
         break;
     }
 
@@ -1179,6 +1202,17 @@ static BOOLEAN btc_av_state_started_handler(btc_sm_event_t event, void *p_data)
 #endif /* BTC_AV_SINK_INCLUDED */
         break;
 
+    case BTC_AV_CONNECT_REQ_EVT:
+        /* Streaming cannot take another open. The link stays up, so do not
+         * report it disconnected. Only release the busy queue head. */
+        if (btc_a2d_is_deinit_ongoing()) {
+            btc_a2d_drop_queued_connect();
+            break;
+        }
+        btc_queue_advance_busy_connect(((btc_av_connect_req_t *)p_data)->uuid,
+                                       &((btc_av_connect_req_t *)p_data)->target_bda);
+        break;
+
     default:
         BTC_TRACE_WARNING("%s : unhandled event:%s\n", __FUNCTION__,
                  dump_av_sm_event_name(event));
@@ -1374,6 +1408,30 @@ static void btc_a2d_drop_queued_connect(void)
     btc_queue_remove_uuid(UUID_SERVCLASS_AUDIO_SOURCE);
 }
 
+static void btc_a2d_advance_queued_connect(void)
+{
+    if (btc_av_cb.connect_uuid != 0) {
+        btc_queue_advance_busy_connect(btc_av_cb.connect_uuid, &btc_av_cb.peer_bda);
+        btc_av_cb.connect_uuid = 0;
+    }
+}
+
+/* A connect this stack cannot attempt is reported the way the other A2DP
+ * refusal paths do, but stay quiet for a peer that already has a link or an
+ * open attempt: a DISCONNECTED there would look like a dropped link. */
+static void btc_a2d_report_rejected_connect(bt_bdaddr_t *bd_addr)
+{
+    if (btc_a2d_is_deinit_ongoing()) {
+        return;
+    }
+    if (btc_av_cb.sm_handle != NULL &&
+            btc_sm_get_state(btc_av_cb.sm_handle) != BTC_AV_STATE_IDLE &&
+            memcmp(&btc_av_cb.peer_bda, bd_addr, sizeof(bt_bdaddr_t)) == 0) {
+        return;
+    }
+    btc_report_connection_state(ESP_A2D_CONNECTION_STATE_DISCONNECTED, bd_addr, 0, 0);
+}
+
 /* Abort any in-progress AVDT/AVCTP link and ask BTA to disable immediately.
  * Do not wait for IDLE: BTA_AvDisable already closes remaining streams, and
  * waiting for CLOSE_EVT can stall deinit if the peer never answers. Nothing is
@@ -1457,6 +1515,7 @@ static void clean_up(void)
     btc_av_cb.sm_handle = NULL;
     /* the control block is static when A2D_DYNAMIC_MEMORY is disabled, so it has
      * to be left ready for the next init */
+    btc_av_cb.connect_uuid = 0;
     btc_av_cb.disabling = FALSE;
 
     btc_a2dp_audio_stats_deinit();
@@ -2004,6 +2063,10 @@ void btc_a2dp_call_handler(btc_msg_t *msg)
     }
 #endif
     case BTC_AV_CONNECT_REQ_EVT:
+        if (btc_a2d_is_deinit_ongoing()) {
+            btc_a2d_drop_queued_connect();
+            break;
+        }
         CHECK_BTAV_INIT();
         btc_sm_dispatch(btc_av_cb.sm_handle, msg->act, (char *)msg->arg);
         break;
@@ -2098,6 +2161,15 @@ static bt_status_t btc_a2d_sink_connect(bt_bdaddr_t *remote_bda)
     BTC_TRACE_DEBUG("%s\n", __FUNCTION__);
     CHECK_BTAV_INIT_STATUS();
 
+    /* Only the role this stack was initialized for can be opened. A request for
+     * the other UUID would be queued but never retired: the OPENED, REJECT and
+     * CLOSE paths all retire the head by the initialized role's UUID. */
+    if (btc_av_cb.service_id != BTA_A2DP_SINK_SERVICE_ID) {
+        BTC_TRACE_WARNING("%s: A2DP sink is not initialized\n", __FUNCTION__);
+        btc_a2d_report_rejected_connect(remote_bda);
+        return BT_STATUS_FAIL;
+    }
+
     return btc_queue_connect(UUID_SERVCLASS_AUDIO_SINK, remote_bda, connect_int);
 }
 
@@ -2159,6 +2231,13 @@ static bt_status_t btc_a2d_src_connect(bt_bdaddr_t *remote_bda)
 {
     BTC_TRACE_DEBUG("%s\n", __FUNCTION__);
     CHECK_BTAV_INIT_STATUS();
+
+    /* See btc_a2d_sink_connect(). */
+    if (btc_av_cb.service_id != BTA_A2DP_SOURCE_SERVICE_ID) {
+        BTC_TRACE_WARNING("%s: A2DP source is not initialized\n", __FUNCTION__);
+        btc_a2d_report_rejected_connect(remote_bda);
+        return BT_STATUS_FAIL;
+    }
 
     return btc_queue_connect(UUID_SERVCLASS_AUDIO_SOURCE, remote_bda, connect_int);
 }
