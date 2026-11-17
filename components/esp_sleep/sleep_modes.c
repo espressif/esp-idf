@@ -1781,6 +1781,10 @@ esp_err_t esp_light_sleep_start(void)
 #if CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_AFTER_WAKEUP
     /* Store the new period only after the wakeup path above no longer needs a valid one */
     s_config.rtc_clk_cal_period = rtc_clk_cal_period_after_wakeup;
+    /* Keep global slow clock calibration in sync with s_config without adding extra rtc_clk_cal calls. */
+    if (esp_clk_slowclk_cal_get() != s_config.rtc_clk_cal_period) {
+        esp_clk_slowclk_cal_set(s_config.rtc_clk_cal_period);
+    }
 #endif
 
 #if CONFIG_ESP_SLEEP_CACHE_SAFE_ASSERTION && CONFIG_PM_SLP_IRAM_OPT
