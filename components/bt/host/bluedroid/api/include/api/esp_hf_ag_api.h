@@ -369,6 +369,10 @@ esp_err_t esp_hf_ag_deinit(void);
  *                  This function must be called after esp_hf_ag_init_with_cfg()/esp_hf_ag_init()
  *                  and before esp_hf_ag_deinit().
  *
+ * @note            Only one connect request can be outstanding at a time, because the AG supports
+ *                  a single client connection. Submit another connect request only when the
+ *                  previous request has completed.
+ *
  * @param[in]       remote_bda: remote bluetooth HFP client device address
  *
  * @return

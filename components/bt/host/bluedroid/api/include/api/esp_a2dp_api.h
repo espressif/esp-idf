@@ -700,6 +700,10 @@ esp_err_t esp_a2d_sink_deinit(void);
  * @brief           Connect to remote bluetooth A2DP source device. This API must be called after
  *                  esp_a2d_sink_init() and before esp_a2d_sink_deinit().
  *
+ * @note            Multiple connect requests can be outstanding simultaneously, up to the maximum
+ *                  number of connections supported by the sink (CONFIG_BT_A2DP_SINK_MAX_CONN).
+ *                  Submit additional connect requests only when previous requests have completed.
+ *
  * @param[in]       remote_bda: remote bluetooth device address
  *
  * @return
@@ -1017,6 +1021,10 @@ esp_err_t esp_a2d_source_audio_data_send(esp_a2d_conn_hdl_t conn_hdl, esp_a2d_au
  *
  * @brief           Connect to remote A2DP sink device. This API must be called
  *                  after esp_a2d_source_init() and before esp_a2d_source_deinit().
+ *
+ * @note            Only one connect request can be outstanding at a time, because the source
+ *                  supports a single connection. Submit another connect request only when the
+ *                  previous request has completed.
  *
  * @param[in]       remote_bda: remote bluetooth device address
  *
