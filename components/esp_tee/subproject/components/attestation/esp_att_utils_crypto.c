@@ -60,8 +60,8 @@ static esp_err_t gen_ecdsa_keypair_secp256r1(esp_att_ecdsa_keypair_t *keypair)
         return err;
     }
 
-    memcpy(keypair->pub_key_x, pubkey.pub_x, sizeof(pubkey.pub_x));
-    memcpy(keypair->pub_key_y, pubkey.pub_y, sizeof(pubkey.pub_y));
+    memcpy(keypair->pub_key_x, pubkey.pub_x, sizeof(keypair->pub_key_x));
+    memcpy(keypair->pub_key_y, pubkey.pub_y, sizeof(keypair->pub_key_y));
 
     return ESP_OK;
 }

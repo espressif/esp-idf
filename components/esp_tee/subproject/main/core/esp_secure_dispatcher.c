@@ -7,6 +7,7 @@
 #include <stdarg.h>
 #include "esp_log.h"
 #include "esp_tee.h"
+#include "esp_tee_memory_utils.h"
 #include "secure_service_num.h"
 
 #define ESP_TEE_MAX_INPUT_ARG 10
@@ -40,9 +41,13 @@ static const secure_service_entry_t *find_service_by_id(uint32_t id)
  */
 int esp_tee_service_dispatcher(int argc, va_list ap)
 {
-    if (argc > ESP_TEE_MAX_INPUT_ARG) {
-        ESP_LOGE(TAG, "Input arguments overflow! Received %d, Permitted %d",
+    if (argc < 1 || argc > ESP_TEE_MAX_INPUT_ARG) {
+        ESP_LOGE(TAG, "Invalid argument count! Received %d, Permitted 1-%d",
                  argc, ESP_TEE_MAX_INPUT_ARG);
+        return -1;
+    }
+
+    if (!esp_tee_buf_in_ree((const void *)ap, argc * sizeof(uint32_t))) {
         return -1;
     }
 
