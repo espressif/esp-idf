@@ -628,6 +628,9 @@ bt_status_t btc_init(void)
 void btc_deinit(void)
 {
     if (!btc_thread) {
+#if (CLASSIC_BT_INCLUDED == TRUE) && (BTC_PRF_QUEUE_INCLUDED == TRUE)
+        btc_queue_release();
+#endif
         return;
     }
 
@@ -652,6 +655,11 @@ void btc_deinit(void)
 
     osi_thread_free(btc_thread);
     btc_thread = NULL;
+
+#if (CLASSIC_BT_INCLUDED == TRUE) && (BTC_PRF_QUEUE_INCLUDED == TRUE)
+    /* The worker is gone, so nothing else can mutate the connect list. */
+    btc_queue_release();
+#endif
 
     /* Tear down the osi_event subsystem last: btc_gap_ble_deinit() above may
      * still call osi_event_delete(), which needs the global event lock. This
