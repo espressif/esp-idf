@@ -271,7 +271,12 @@ _process_ecall:
     li      t0, MSTATUS_MPP
     csrs    mstatus, t0
 
-    call syscall_enter_tee
+    /* NOTE: keep the service arguments (a0/a1) across the C call in the (saved) s7/s8 */
+    mv      s7, a0
+    mv      s8, a1
+    call    syscall_enter_tee
+    mv      a0, s7
+    mv      a1, s8
 
     mret
 
