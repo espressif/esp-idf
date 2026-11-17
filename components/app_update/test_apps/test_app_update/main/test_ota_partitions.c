@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2024-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -59,6 +59,26 @@ static void download_new_image_from_partition(esp_ota_handle_t update_handle, co
         TEST_ESP_OK(esp_ota_write(update_handle, buffer, sizeof(buffer)));
         offset += sizeof(buffer);
     } while (offset < copy_from_part->size);
+}
+
+TEST_CASE("esp_ota_begin() registers the OTA bootloader offset", "[ota]")
+{
+    const esp_partition_t *ota_bootloader;
+    const uint32_t ota_bootloader_offset = find_unused_space(ESP_BOOTLOADER_SIZE);
+    TEST_ESP_OK(esp_partition_register_external(NULL, ota_bootloader_offset, ESP_BOOTLOADER_SIZE, "OtaBTLDR", ESP_PARTITION_TYPE_BOOTLOADER, ESP_PARTITION_SUBTYPE_BOOTLOADER_OTA, &ota_bootloader));
+
+    // sequential writes mode erases nothing at begin, so no flash is touched
+    esp_ota_handle_t update_handle = 0;
+    TEST_ESP_OK(esp_ota_begin(ota_bootloader, OTA_WITH_SEQUENTIAL_WRITES, &update_handle));
+
+    // esp_ota_begin must point the bootloader offset at the staged bootloader slot
+    TEST_ASSERT_EQUAL_HEX32(ota_bootloader->address, esp_image_bootloader_offset_get());
+
+    // abort must restore the primary bootloader offset
+    TEST_ESP_OK(esp_ota_abort(update_handle));
+    TEST_ASSERT_EQUAL_HEX32(ESP_PRIMARY_BOOTLOADER_OFFSET, esp_image_bootloader_offset_get());
+
+    TEST_ESP_OK(esp_partition_deregister_external(ota_bootloader));
 }
 
 static void start_bootloader_ota_update_via_ota_bootloader_part(void)
