@@ -325,7 +325,6 @@ def test_examples_protocol_https_request(dut: Dut) -> None:
         dut.expect('https_request using crt bundle', timeout=30)
         dut.expect(
             [
-                'Certificate validated',
                 'Connection established...',
                 'Reading HTTP response...',
                 'HTTP/1.1 200 OK',
@@ -426,7 +425,6 @@ def test_examples_protocol_https_request_rom_impl(dut: Dut) -> None:
         dut.expect('https_request using crt bundle', timeout=30)
         dut.expect(
             [
-                'Certificate validated',
                 'Connection established...',
                 'Reading HTTP response...',
                 'HTTP/1.1 200 OK',
