@@ -109,6 +109,8 @@ Bluedroid
 
         - ``esp_a2d_sink_set_active_device()`` checks the stack status before ``conn_hdl``. An invalid handle while the stack is disabled, or while deinitialization is in progress, returns ``ESP_ERR_INVALID_STATE``. It previously returned ``ESP_ERR_INVALID_ARG``.
 
+        - ``esp_a2d_sink_register_stream_endpoint()`` and ``esp_a2d_source_register_stream_endpoint()`` return ``ESP_ERR_NOT_SUPPORTED`` when the internal codec is used (``CONFIG_BT_A2DP_USE_EXTERNAL_CODEC`` is disabled). ``esp_a2d_sink_register_audio_data_callback()`` returns ``ESP_ERR_NOT_SUPPORTED`` in that configuration, because the stack does not deliver encoded frames. ``esp_a2d_sink_register_data_callback()`` and ``esp_a2d_source_register_data_callback()`` return ``ESP_ERR_NOT_SUPPORTED`` when the external codec is enabled, because the stack has no PCM codec. Each call previously returned ``ESP_OK`` and stored nothing. Code that checks the return value now sees ``ESP_ERR_NOT_SUPPORTED``.
+
     - :component_file:`/bt/host/bluedroid/api/include/api/esp_avrc_api.h`
 
         - The ``*_by_handle`` AVRCP Controller send APIs accept transaction labels ``0`` through ``ESP_USER_AVRC_TRANS_LABEL_MAX`` (13). Labels ``14`` and ``15`` are reserved for the stack (A2DP sink active-device Play/Pause). Passing 14 or 15 to those APIs returns ``ESP_ERR_INVALID_ARG``. The deprecated send APIs still accept ``0`` through ``ESP_AVRC_TRANS_LABEL_MAX`` (15).
@@ -232,7 +234,7 @@ Bluedroid
 
         - A connection that is still opening is no longer reported on its own. An open that does not complete is reported only as ``ESP_PAN_OPEN_EVT`` with ``status`` equal to ``ESP_PAN_FAILURE``. ``ESP_PAN_OPEN_EVT`` with ``ESP_PAN_SUCCESS`` is still reported when the connection completes.
 
-    Function signatures are unchanged. An argument that was already valid still returns ``ESP_OK`` when the request is sent. Code that only tests the result against ``ESP_OK`` does not need to change. Code that treats a NULL-pointer failure as ``ESP_FAIL`` must accept ``ESP_ERR_INVALID_ARG``.
+    Function signatures are unchanged. An argument that was already valid still returns ``ESP_OK`` when the request is sent. Code that only tests the result against ``ESP_OK`` does not need to change, except the A2DP registration calls above that now return ``ESP_ERR_NOT_SUPPORTED``. Code that treats a NULL-pointer failure as ``ESP_FAIL`` must accept ``ESP_ERR_INVALID_ARG``.
 
     Suggested replacements:
 
