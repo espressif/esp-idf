@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2022-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -13,6 +13,9 @@
 #include "esp_rom_sys.h"
 #include "unity.h"
 #include "test_utils.h"
+#include "freertos_test_utils.h"
+
+#define TEST_DELETE_TIMEOUT      pdMS_TO_TICKS(2000)
 
 /*
 Scheduler suspension behavior differs significantly in SMP FreeRTOS, thus none of these tests apply to SMP FreeRTOS
@@ -668,6 +671,152 @@ TEST_CASE("Test xTaskResumeAll resumes pended tasks", "[freertos]")
     // Add a short delay to allow the idle task to free any remaining task memory
     vTaskDelay(10);
 }
+
+/* ---------------------------------------------------------------------------------------------------------------------
+Test xTaskResumeAll resumes tasks pended by an ISR on the other core
+
+Purpose:
+    - When the scheduler is suspended on a particular core, test that a task pinned to that core and unblocked by an
+      ISR running on the other core is placed on the pending ready list of the task's core.
+    - When the scheduler is resumed on the task's core, test that the task is scheduled.
+
+Procedure:
+    Test for each core (the task's core suspends its scheduler, the other core runs the ISR)
+        - Create a blocked task pinned to the task's core
+        - Register an interrupt on the other core to unblock the task
+        - Suspend the scheduler on the task's core
+        - Trigger the interrupt and wait for it to unblock the task
+        - Resume the scheduler on the task's core
+        - Cleanup
+
+Expected:
+    - When the scheduler is resumed on the task's core, the unblocked task should be scheduled and run without
+      waiting for the other core to suspend and resume its own scheduler.
+--------------------------------------------------------------------------------------------------------------------- */
+
+#if !CONFIG_FREERTOS_UNICORE
+
+typedef struct {
+    TaskHandle_t orch_task_hdl;
+    volatile bool *has_run;
+} test_xcore_pended_arg_t;
+
+typedef struct {
+    bool blocked_before_isr;
+    bool isr_ran;
+    bool ran_while_suspended;
+    bool resume_yielded;
+    bool ran_after_resume;
+    bool completed;
+    bool tasks_deleted;
+} test_xcore_pended_result_t;
+
+static volatile bool test_xcore_pended_isr_ran;
+static volatile bool test_xcore_pended_susp_ready;
+// Results, recorded by the suspending task and checked by the test case
+static test_xcore_pended_result_t test_xcore_pended_result;
+
+static bool test_xcore_pended_isr(void *arg)
+{
+    BaseType_t task_woken = pdFALSE;
+    vTaskNotifyGiveFromISR((TaskHandle_t)arg, &task_woken);
+    test_xcore_pended_isr_ran = true;
+    return (task_woken == pdTRUE);
+}
+
+static void test_xcore_pended_susp_task(void *arg)
+{
+    test_xcore_pended_arg_t *test_arg = (test_xcore_pended_arg_t *)arg;
+
+    // Suspend the scheduler on the blocked task's core, then let the other core trigger the interrupt
+    vTaskSuspendAll();
+    test_xcore_pended_susp_ready = true;
+    for (int i = 0; i < 1000 && !test_xcore_pended_isr_ran; i++) {
+        esp_rom_delay_us(1000);
+    }
+    test_xcore_pended_result.isr_ran = test_xcore_pended_isr_ran;
+    test_xcore_pended_result.ran_while_suspended = *test_arg->has_run;
+
+    // Resume the scheduler. The unblocked task has a higher priority, so xTaskResumeAll() yields to it before it
+    // returns.
+    test_xcore_pended_result.resume_yielded = (xTaskResumeAll() == pdTRUE);
+    test_xcore_pended_result.ran_after_resume = *test_arg->has_run;
+
+    xTaskNotifyGive(test_arg->orch_task_hdl);
+    vTaskSuspend(NULL);
+}
+
+static void test_xcore_pended_orch_task(void *arg)
+{
+    TaskHandle_t main_task_hdl = (TaskHandle_t)arg;
+    const BaseType_t task_core = !xPortGetCoreID();
+    static volatile bool has_run;
+    static test_xcore_pended_arg_t test_arg;
+    TaskHandle_t blkd_task_hdl;
+    TaskHandle_t susp_task_hdl;
+
+    has_run = false;
+    test_arg.orch_task_hdl = xTaskGetCurrentTaskHandle();
+    test_arg.has_run = &has_run;
+    test_xcore_pended_isr_ran = false;
+    test_xcore_pended_susp_ready = false;
+
+    TEST_ASSERT_EQUAL(pdTRUE, xTaskCreatePinnedToCore(test_pended_blkd_task, "blkd", 4096, (void *)&has_run, UNITY_FREERTOS_PRIORITY + 2, &blkd_task_hdl, task_core));
+    for (int i = 0; i < 1000 && eTaskGetState(blkd_task_hdl) != eBlocked; i++) {
+        vTaskDelay(1);
+    }
+    test_xcore_pended_result.blocked_before_isr = (eTaskGetState(blkd_task_hdl) == eBlocked);
+    TEST_ASSERT_EQUAL(false, has_run);
+
+    register_intr_cb(test_xcore_pended_isr, (void *)blkd_task_hdl);
+
+    // Suspend the scheduler on the blocked task's core
+    TEST_ASSERT_EQUAL(pdTRUE, xTaskCreatePinnedToCore(test_xcore_pended_susp_task, "susp", 4096, (void *)&test_arg, UNITY_FREERTOS_PRIORITY + 1, &susp_task_hdl, task_core));
+    // Busy wait. Only core 0 increments the tick count, so a delay on core 1 does not expire while core 0 has its
+    // scheduler suspended
+    for (int i = 0; i < 200000 && !test_xcore_pended_susp_ready; i++) {
+        esp_rom_delay_us(10);
+    }
+
+    // Trigger the interrupt on the current core to unblock the task while its core's scheduler is suspended
+    trigger_intr_cb();
+
+    // Wait for the suspending task to record its results
+    test_xcore_pended_result.completed = (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(2000)) != 0);
+
+    deregister_intr_cb();
+    vTaskSuspend(susp_task_hdl);
+    test_xcore_pended_result.tasks_deleted = (xTestDeleteSuspendedTask(susp_task_hdl, TEST_DELETE_TIMEOUT) == pdPASS);
+    test_xcore_pended_result.tasks_deleted &= (xTestDeleteSuspendedTask(blkd_task_hdl, TEST_DELETE_TIMEOUT) == pdPASS);
+
+    xTaskNotifyGive(main_task_hdl);
+    vTaskSuspend(NULL);
+}
+
+TEST_CASE("Test xTaskResumeAll resumes tasks pended by an ISR on the other core", "[freertos]")
+{
+    // Run the test with the ISR on each core
+    for (int i = 0; i < CONFIG_FREERTOS_NUMBER_OF_CORES; i++) {
+        TaskHandle_t orch_task_hdl;
+        TEST_ASSERT_EQUAL(pdTRUE, xTaskCreatePinnedToCore(test_xcore_pended_orch_task, "orch", 4096, (void *)xTaskGetCurrentTaskHandle(), UNITY_FREERTOS_PRIORITY + 1, &orch_task_hdl, i));
+        // Wait for the orchestrator task to notify test completion
+        TEST_ASSERT_NOT_EQUAL(0, ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5000)));
+        // Suspend the test task in case it hasn't suspended itself yet
+        vTaskSuspend(orch_task_hdl);
+        TEST_ASSERT_EQUAL(pdPASS, xTestDeleteSuspendedTask(orch_task_hdl, TEST_DELETE_TIMEOUT));
+
+        TEST_ASSERT_TRUE(test_xcore_pended_result.completed);
+        TEST_ASSERT_TRUE(test_xcore_pended_result.blocked_before_isr);
+        TEST_ASSERT_EQUAL(true, test_xcore_pended_result.isr_ran);
+        // The unblocked task cannot run while its core's scheduler is suspended
+        TEST_ASSERT_EQUAL(false, test_xcore_pended_result.ran_while_suspended);
+        TEST_ASSERT_TRUE(test_xcore_pended_result.resume_yielded);
+        TEST_ASSERT_EQUAL(true, test_xcore_pended_result.ran_after_resume);
+        TEST_ASSERT_TRUE(test_xcore_pended_result.tasks_deleted);
+    }
+}
+
+#endif // !CONFIG_FREERTOS_UNICORE
 
 #endif //SOC_GPTIMER_SUPPORTED
 

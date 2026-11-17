@@ -1,13 +1,40 @@
 /*
- * SPDX-FileCopyrightText: 2022-2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <stdbool.h>
 #include "sdkconfig.h"
 #include "FreeRTOS.h"
 #include "semphr.h"
 #include "freertos_test_utils.h"
+
+static bool prvTestTaskIsRunning(TaskHandle_t xTask)
+{
+    for (BaseType_t xCoreID = 0; xCoreID < CONFIG_FREERTOS_NUMBER_OF_CORES; xCoreID++) {
+        if (xTaskGetCurrentTaskHandleForCore(xCoreID) == xTask) {
+            return true;
+        }
+    }
+    return false;
+}
+
+BaseType_t xTestDeleteSuspendedTask(TaskHandle_t xTask, TickType_t xTicksToWait)
+{
+    const TickType_t xStartTick = xTaskGetTickCount();
+
+    vTaskSuspend(xTask);
+    // A suspended task that runs on the other core stops only when that core switches it out
+    while (eTaskGetState(xTask) != eSuspended || prvTestTaskIsRunning(xTask)) {
+        if (xTaskGetTickCount() - xStartTick >= xTicksToWait) {
+            return pdFAIL;
+        }
+        vTaskDelay(1);
+    }
+    vTaskDelete(xTask);
+    return pdPASS;
+}
 
 #if ( CONFIG_FREERTOS_NUMBER_OF_CORES > 1 )
 
