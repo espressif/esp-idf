@@ -157,11 +157,10 @@ else()
     endif()
 
     if(IDF_BUILD_V2 AND CONFIG_PM_ENABLE)
-        # [refactor-todo] IDF-16183: esp_system does not use esp_pm, so it is only
-        # included and not linked. Something has to keep esp_pm in the build so that
-        # its startup registration is linked, and the components that use power
-        # management only include it under their own narrower conditions.
+        # [refactor-todo] IDF-16183: esp_system links esp_pm because the interrupt vectors and FreeRTOS call
+        # esp_pm functions.
         idf_component_include(esp_pm)
+        target_link_libraries(${COMPONENT_LIB} PRIVATE idf::esp_pm)
     endif()
 
     add_subdirectory(port)
