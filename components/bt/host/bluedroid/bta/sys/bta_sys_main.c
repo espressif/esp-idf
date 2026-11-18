@@ -67,6 +67,7 @@ void btu_bta_alarm_ready(fixed_queue_t *queue);
 
 static const tBTA_SYS_REG bta_sys_hw_reg = {
     bta_sys_sm_execute,
+    NULL,
     NULL
 };
 
@@ -492,6 +493,46 @@ void bta_sys_hw_evt_stack_enabled(tBTA_SYS_HW_MSG *p_sys_hw_msg)
 
 /*******************************************************************************
 **
+** Function         bta_sys_free_nested
+**
+** Description      Release the buffers a message owns beyond its BT_HDR, for
+**                  the messages no handler will ever see: the subsystem is
+**                  unregistered, or the post to the BTA task failed. The outer
+**                  BT_HDR is freed by the caller.
+**
+**                  The layout belongs to the subsystem, so it declares the
+**                  release in its tBTA_SYS_REG and the system manager only
+**                  dispatches on the subsystem id in the event. A subsystem
+**                  that starts carrying a pointer in one of its events adds a
+**                  free_nested to its registration.
+**
+**                  With CONFIG_BT_BLE_DYNAMIC_ENV_MEMORY the registration
+**                  table lives in bta_sys_cb_ptr, and bta_sys_free() releases
+**                  it once the BTU thread is gone. A post that fails after
+**                  that must not dereference the freed block; the outer
+**                  BT_HDR is still released by the caller.
+**
+** Returns          void
+**
+*******************************************************************************/
+static void bta_sys_free_nested(BT_HDR *p_msg)
+{
+    UINT8 id = (UINT8)(p_msg->event >> 8);
+
+#if BTA_DYNAMIC_MEMORY == TRUE
+    /* Stack shutdown has already freed the system control block. */
+    if (bta_sys_cb_ptr == NULL) {
+        return;
+    }
+#endif
+
+    if ((id < BTA_ID_MAX) && (bta_sys_cb.free_nested[id] != NULL)) {
+        (*bta_sys_cb.free_nested[id])(p_msg);
+    }
+}
+
+/*******************************************************************************
+**
 ** Function         bta_sys_event
 **
 ** Description      BTA event handler; called from task event handler.
@@ -517,6 +558,8 @@ void bta_sys_event(void * param)
         freebuf = (*bta_sys_cb.reg[id]->evt_hdlr)(p_msg);
     } else {
         APPL_TRACE_WARNING("BTA got unregistered event id %d\n", id);
+        /* The handler is gone and will not free the nested buffers. */
+        bta_sys_free_nested(p_msg);
     }
 
     if (freebuf) {
@@ -539,6 +582,10 @@ void bta_sys_register(UINT8 id, const tBTA_SYS_REG *p_reg)
 {
     bta_sys_cb.reg[id] = (tBTA_SYS_REG *) p_reg;
     bta_sys_cb.is_reg[id] = TRUE;
+    /* Registration carries the release hook, but deregistration deliberately
+     * leaves it in place: a message can reach the BTA task after the subsystem
+     * deregistered, and that is the case it has to be freed for. */
+    bta_sys_cb.free_nested[id] = p_reg->free_nested;
 }
 
 /*******************************************************************************
@@ -579,9 +626,12 @@ BOOLEAN bta_sys_is_register(UINT8 id)
 ** Function         bta_sys_sendmsg
 **
 ** Description      Send a message to BTA.  This function is designed to
-**                  optimize sending of messages to BTA.  It is called by BTA
+**                  optimize sending messages to BTA.  It is called by BTA
 **                  API functions and call-in functions.
 **
+**                  Ownership of p_msg passes to BTA either way: a post this
+**                  function has to refuse is released here, and otherwise
+**                  bta_sys_event() does once the handler is done.
 **
 ** Returns          void
 **
@@ -593,7 +643,13 @@ void bta_sys_sendmsg(void *p_msg)
     // message queue. This causes |btu_bta_msg_queue| to get cleaned up before
     // it gets used here; hence we check for NULL before using it.
     if (btu_task_post(SIG_BTU_BTA_MSG, p_msg, OSI_THREAD_MAX_TIMEOUT) == false) {
-        osi_free(p_msg);
+        /* The handler will not run, so it cannot free the buffers the event
+         * carries. The subsystem's free_nested does that while the control
+         * block is still allocated; after dynamic shutdown it is a no-op. */
+        if (p_msg != NULL) {
+            bta_sys_free_nested((BT_HDR *)p_msg);
+            osi_free(p_msg);
+        }
     }
 }
 
