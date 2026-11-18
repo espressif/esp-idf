@@ -1118,7 +1118,7 @@ static int tls_connection_prf(void *tls_ctx, struct tls_connection *conn,
     }
 
     wpa_hexdump_key(MSG_MSGDUMP, "random", seed, 2 * TLS_RANDOM_LEN);
-    wpa_hexdump_key(MSG_MSGDUMP, "master",  ssl->MBEDTLS_PRIVATE(session)->MBEDTLS_PRIVATE(master), TLS_MASTER_SECRET_LEN);
+    wpa_hexdump_key(MSG_MSGDUMP, "master", conn->master_secret, TLS_MASTER_SECRET_LEN);
 
     ret = mbedtls_ssl_tls_prf(conn->tls_prf_type, conn->master_secret, TLS_MASTER_SECRET_LEN,
                               label, seed, seed_len, out, out_len);
