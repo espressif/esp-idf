@@ -1,11 +1,14 @@
 /*
- * SPDX-FileCopyrightText: 2022-2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #include "sdkconfig.h"
+#include <fenv.h>
+#include <inttypes.h>
 #include <math.h>
+#include <string.h>
 #include "soc/soc_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -249,4 +252,123 @@ TEST_CASE("FPU: Unsolicited context switch between tasks using FPU", "[freertos]
 }
 
 #endif // CONFIG_FREERTOS_NUMBER_OF_CORES > 1
+
+/* ------------------------------------------------------------------------------------------------------------------ */
+
+/*
+Test the FPU rounding mode of a task is kept across taskYIELD()
+
+Purpose:
+    - Test that a task keeps the FPU rounding mode it set when it yields with taskYIELD() while another
+      task on the same core does ordinary floating point work
+Procedure:
+    - Task B, pinned to the same core and at the same priority, sets round to nearest and runs a floating point loop
+    - Task A sets round toward zero, then repeatedly multiplies two floats, checks that the product is
+      rounded toward zero, and calls taskYIELD()
+Expected:
+    - The product is rounded toward zero in every iteration
+*/
+
+#if CONFIG_IDF_TARGET_ARCH_XTENSA
+
+#define TEST_ROUNDING_CORE          (CONFIG_FREERTOS_NUMBER_OF_CORES - 1)
+#define TEST_ROUNDING_ITERATIONS    200
+/* (1 + 2^-23) * 1.5 is halfway between two floats: 0x3FC00002 rounded to nearest, 0x3FC00001 rounded toward zero */
+#define TEST_ROUNDING_A             0x3F800001
+#define TEST_ROUNDING_B             1.5f
+#define TEST_ROUNDING_TOWARD_ZERO   0x3FC00001
+
+typedef struct {
+    TaskHandle_t main;
+    volatile float a;
+    volatile float b;
+    volatile float sink;
+    volatile bool done;
+    int lost_at;
+    uint32_t product;
+} rounding_params_t;
+
+static uint32_t rounding_product(rounding_params_t *p)
+{
+    float product = p->a * p->b;
+    uint32_t bits;
+    memcpy(&bits, &product, sizeof(bits));
+    return bits;
+}
+
+static void rounding_set(int mode)
+{
+#if CONFIG_LIBC_NEWLIB
+    /* newlib's fesetround() for Xtensa does not change the rounding mode, so set the FCR rounding mode bits directly */
+    uint32_t fcr;
+    __asm__ volatile("rur.fcr %0" : "=r"(fcr));
+    __asm__ volatile("wur.fcr %0" :: "r"((fcr & ~3u) | mode));
+#else
+    fesetround(mode);
+#endif
+}
+
+static void rounding_float_task(void *arg)
+{
+    rounding_params_t *p = (rounding_params_t *)arg;
+    /* The first task to use the FPU on a core inherits its rounding mode, so set it explicitly: round toward zero here
+       would hide a lost rounding mode in task A */
+    rounding_set(FE_TONEAREST);
+    float acc = 0;
+    while (!p->done) {
+        for (int i = 0; i < 1000; i++) {
+            acc = acc * 0.999f + p->b;
+        }
+        p->sink = acc;
+    }
+    vTaskSuspend(NULL);
+}
+
+static void rounding_mode_task(void *arg)
+{
+    rounding_params_t *p = (rounding_params_t *)arg;
+    rounding_set(FE_TOWARDZERO);
+    p->lost_at = -1;
+    for (int i = 0; i < TEST_ROUNDING_ITERATIONS; i++) {
+        p->product = rounding_product(p);
+        if (p->product != TEST_ROUNDING_TOWARD_ZERO) {
+            p->lost_at = i;
+            break;
+        }
+        taskYIELD();
+    }
+    rounding_set(FE_TONEAREST); // Leave the default rounding mode in the FPU for later tests
+    p->done = true;
+    xTaskNotifyGive(p->main);
+    vTaskSuspend(NULL);
+}
+
+TEST_CASE("FPU: Rounding mode kept across taskYIELD", "[freertos]")
+{
+    const uint32_t a = TEST_ROUNDING_A;
+    rounding_params_t params = { .main = xTaskGetCurrentTaskHandle(), .b = TEST_ROUNDING_B };
+    memcpy((void *)&params.a, &a, sizeof(a));
+    TaskHandle_t tasks[2];
+
+    TEST_ASSERT_EQUAL(pdTRUE, xTaskCreatePinnedToCore(rounding_float_task, "float", 2048, &params, UNITY_FREERTOS_PRIORITY, &tasks[0], TEST_ROUNDING_CORE));
+    vTaskDelay(pdMS_TO_TICKS(20)); // Task B uses the FPU before task A starts
+    BaseType_t created = xTaskCreatePinnedToCore(rounding_mode_task, "rounding", 2048, &params, UNITY_FREERTOS_PRIORITY, &tasks[1], TEST_ROUNDING_CORE);
+    if (created != pdTRUE) {
+        vTaskDelete(tasks[0]); // Task B uses params, which is on this stack
+    }
+    TEST_ASSERT_EQUAL(pdTRUE, created);
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    vTaskDelay(pdMS_TO_TICKS(20)); // Task B leaves its loop
+
+    vTaskDelete(tasks[0]);
+    vTaskDelete(tasks[1]);
+    vTaskDelay(10); // Short delay to allow task memory to be freed
+
+    if (params.lost_at >= 0) {
+        printf("Rounding mode lost at iteration %d: product = 0x%08"PRIX32"\n", params.lost_at, params.product);
+    }
+    TEST_ASSERT_EQUAL(-1, params.lost_at);
+}
+
+#endif // CONFIG_IDF_TARGET_ARCH_XTENSA
 #endif // SOC_CPU_HAS_FPU
