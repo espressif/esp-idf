@@ -62,6 +62,7 @@ typedef union {
 } tBTA_OPP_SERVER_DATA;
 
 BOOLEAN bta_opp_server_hdl_event(BT_HDR *p_msg);
+void bta_opp_server_free_nested(BT_HDR *p_msg);
 
 UINT32 bta_opp_server_create_sdp_record(const tBTA_OPP_SERVER_CFG *cfg);
 void bta_opp_server_del_sdp_record(void);

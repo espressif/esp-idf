@@ -20,7 +20,8 @@
 
 static const tBTA_SYS_REG bta_pba_client_reg = {
     bta_pba_client_hdl_event,
-    BTA_PbaClientDisable
+    BTA_PbaClientDisable,
+    bta_pba_client_free_nested
 };
 
 void BTA_PbaClientEnable(tBTA_PBA_CLIENT_CBACK *p_cback)

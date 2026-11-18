@@ -40,6 +40,10 @@ typedef BOOLEAN (tBTA_SYS_EVT_HDLR)(BT_HDR *p_msg);
 /* disable function type */
 typedef void (tBTA_SYS_DISABLE)(void);
 
+/* release function type: free nested allocations on a message that the
+ * subsystem will never handle. The outer BT_HDR is freed by BTA SYS. */
+typedef void (tBTA_SYS_FREE_NESTED)(BT_HDR *p_msg);
+
 
 /* HW modules */
 enum {
@@ -151,6 +155,11 @@ typedef void (tBTA_SYS_EIR_CBACK)(tBT_UUID uuid, BOOLEAN adding);
 typedef struct {
     tBTA_SYS_EVT_HDLR   *evt_hdlr;
     tBTA_SYS_DISABLE    *disable;
+    /* Optional. Frees the buffers an event of this subsystem owns, for the
+     * messages no handler will see: the subsystem is already deregistered, or
+     * the post to the BTA task failed. Subsystems whose events only carry the
+     * BT_HDR leave it NULL. */
+    tBTA_SYS_FREE_NESTED *free_nested;
 } tBTA_SYS_REG;
 
 /* data type to send events to BTA SYS HW manager */

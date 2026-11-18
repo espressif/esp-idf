@@ -39,7 +39,8 @@
 
 static const tBTA_SYS_REG bta_gatts_reg = {
     bta_gatts_hdl_event,
-    BTA_GATTS_Disable
+    BTA_GATTS_Disable,
+    NULL
 };
 
 /*******************************************************************************

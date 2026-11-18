@@ -35,7 +35,7 @@
 /*****************************************************************************
  *  Constants
  ****************************************************************************/
-static const tBTA_SYS_REG bta_hd_reg = {bta_hd_hdl_event, BTA_HdDisable};
+static const tBTA_SYS_REG bta_hd_reg = {bta_hd_hdl_event, BTA_HdDisable, NULL};
 /*******************************************************************************
  *
  * Function         BTA_HdEnable

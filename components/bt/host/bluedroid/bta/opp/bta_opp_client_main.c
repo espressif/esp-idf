@@ -856,6 +856,32 @@ static void bta_opp_client_sm_execute(tBTA_OPP_CCB *p_ccb, UINT16 event, tBTA_OP
     }
 }
 
+/*******************************************************************************
+**
+** Function         bta_opp_client_free_nested
+**
+** Description      Free the buffers an OPP client event owns beyond its BT_HDR.
+**                  Called by BTA SYS for the messages no handler will receive:
+**                  the subsystem is already deregistered, or the message was
+**                  dropped before the BTA task got to it.
+**
+**                  bta_opp_client_hdl_event() frees this packet on the two
+**                  paths it handles, so an event that starts carrying a
+**                  pointer of its own has to be released here too.
+**
+** Returns          void
+**
+*******************************************************************************/
+void bta_opp_client_free_nested(BT_HDR *p_msg)
+{
+    tBTA_OPP_CLIENT_DATA *p_data = (tBTA_OPP_CLIENT_DATA *)p_msg;
+
+    if (p_msg->event == BTA_OPP_CLIENT_GOEP_RSP_EVT && p_data->goep.pkt != NULL) {
+        osi_free(p_data->goep.pkt);
+        p_data->goep.pkt = NULL;
+    }
+}
+
 BOOLEAN bta_opp_client_hdl_event(BT_HDR *p_msg)
 {
     tBTA_OPP_CLIENT_DATA *p_data = (tBTA_OPP_CLIENT_DATA *)p_msg;
