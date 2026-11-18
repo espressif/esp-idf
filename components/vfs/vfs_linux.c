@@ -31,9 +31,30 @@
 #include <sys/socket.h>
 #include <sys/param.h>
 #include <poll.h>
+#include <dlfcn.h>
 #include "esp_vfs.h"
 #include "esp_vfs_private.h"
 #include "esp_private/freertos_linux_coop_syscalls.h"
+
+/* Real libc entry points of the FD-creating calls wrapped below, which never block */
+static int (*real_close)(int);
+static int (*real_pipe)(int[2]);
+static int (*real_pipe2)(int[2], int);
+static int (*real_socket)(int, int, int);
+static int (*real_socketpair)(int, int, int, int[2]);
+static int (*real_dup)(int);
+static int (*real_dup2)(int, int);
+
+static void __attribute__((constructor)) vfs_linux_resolve_libc(void)
+{
+    real_close = dlsym(RTLD_NEXT, "close");
+    real_pipe = dlsym(RTLD_NEXT, "pipe");
+    real_pipe2 = dlsym(RTLD_NEXT, "pipe2");     /* NULL on macOS */
+    real_socket = dlsym(RTLD_NEXT, "socket");
+    real_socketpair = dlsym(RTLD_NEXT, "socketpair");
+    real_dup = dlsym(RTLD_NEXT, "dup");
+    real_dup2 = dlsym(RTLD_NEXT, "dup2");
+}
 
 /* Defined in vfs_linux_default_coop.c — set during init_vfs_linux_coop() */
 extern esp_vfs_id_t s_linux_host_vfs_id;
@@ -53,7 +74,7 @@ static int register_kernel_fd(int kernel_fd)
     int vfs_fd;
     esp_err_t err = esp_vfs_register_fd_with_local_fd(s_linux_host_vfs_id, kernel_fd, false, &vfs_fd);
     if (err != ESP_OK) {
-        freertos_linux_coop_close(kernel_fd);
+        real_close(kernel_fd);
         errno = ENFILE;
         return -1;
     }
@@ -251,7 +272,7 @@ int fsync(int fd)
 
 int pipe(int fds[2])
 {
-    int ret = freertos_linux_coop_pipe(fds);
+    int ret = real_pipe(fds);
     if (ret != 0) {
         return ret;
     }
@@ -260,8 +281,8 @@ int pipe(int fds[2])
         esp_err_t e0 = esp_vfs_register_fd_with_local_fd(s_linux_host_vfs_id, fds[0], false, &vfs_fd0);
         esp_err_t e1 = esp_vfs_register_fd_with_local_fd(s_linux_host_vfs_id, fds[1], false, &vfs_fd1);
         if (e0 != ESP_OK || e1 != ESP_OK) {
-            freertos_linux_coop_close(fds[0]);
-            freertos_linux_coop_close(fds[1]);
+            real_close(fds[0]);
+            real_close(fds[1]);
             errno = ENFILE;
             return -1;
         }
@@ -273,7 +294,7 @@ int pipe(int fds[2])
 
 int pipe2(int fds[2], int flags)
 {
-    int ret = freertos_linux_coop_pipe2(fds, flags);
+    int ret = real_pipe2(fds, flags);
     if (ret != 0) {
         return ret;
     }
@@ -282,8 +303,8 @@ int pipe2(int fds[2], int flags)
         esp_err_t e0 = esp_vfs_register_fd_with_local_fd(s_linux_host_vfs_id, fds[0], false, &vfs_fd0);
         esp_err_t e1 = esp_vfs_register_fd_with_local_fd(s_linux_host_vfs_id, fds[1], false, &vfs_fd1);
         if (e0 != ESP_OK || e1 != ESP_OK) {
-            freertos_linux_coop_close(fds[0]);
-            freertos_linux_coop_close(fds[1]);
+            real_close(fds[0]);
+            real_close(fds[1]);
             errno = ENFILE;
             return -1;
         }
@@ -295,13 +316,13 @@ int pipe2(int fds[2], int flags)
 
 int socket(int domain, int type, int protocol)
 {
-    int kernel_fd = freertos_linux_coop_socket(domain, type, protocol);
+    int kernel_fd = real_socket(domain, type, protocol);
     return register_kernel_fd(kernel_fd);
 }
 
 int socketpair(int domain, int type, int protocol, int sv[2])
 {
-    int ret = freertos_linux_coop_socketpair(domain, type, protocol, sv);
+    int ret = real_socketpair(domain, type, protocol, sv);
     if (ret != 0) {
         return ret;
     }
@@ -310,8 +331,8 @@ int socketpair(int domain, int type, int protocol, int sv[2])
         esp_err_t e0 = esp_vfs_register_fd_with_local_fd(s_linux_host_vfs_id, sv[0], false, &vfs_fd0);
         esp_err_t e1 = esp_vfs_register_fd_with_local_fd(s_linux_host_vfs_id, sv[1], false, &vfs_fd1);
         if (e0 != ESP_OK || e1 != ESP_OK) {
-            freertos_linux_coop_close(sv[0]);
-            freertos_linux_coop_close(sv[1]);
+            real_close(sv[0]);
+            real_close(sv[1]);
             errno = ENFILE;
             return -1;
         }
@@ -327,7 +348,7 @@ int dup(int oldfd)
     if (kernel_old < 0) {
         return -1;
     }
-    int kernel_fd = freertos_linux_coop_dup(kernel_old);
+    int kernel_fd = real_dup(kernel_old);
     return register_kernel_fd(kernel_fd);
 }
 
@@ -346,7 +367,7 @@ int dup2(int oldfd, int newfd)
         }
         unregister_fd(newfd);
     }
-    int kernel_fd = freertos_linux_coop_dup2(kernel_old, kernel_new);
+    int kernel_fd = real_dup2(kernel_old, kernel_new);
     return register_kernel_fd(kernel_fd);
 }
 

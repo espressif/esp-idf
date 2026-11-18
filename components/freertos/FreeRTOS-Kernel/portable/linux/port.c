@@ -14,7 +14,6 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "utils/wait_for_event.h"
-#include "esp_private/freertos_linux_coop_syscalls.h"
 #include "utils/linux_port_utils.h"
 
 #define FREERTOS_SIM_TICK_PERIOD_US (1000000 / CONFIG_FREERTOS_HZ)
@@ -338,10 +337,6 @@ BaseType_t xPortStartScheduler(void)
 
     /* enable interrupt that were disabled in vTaskStartScheduler */
     vPortEnableInterrupts();
-
-    /* init the cooperative syscall layer (sets stdio non-blocking).
-     * Provided by VFS component; weak no-op when VFS is not linked. */
-    freertos_linux_coop_syscalls_init();
 
     /* Start scheduler thread */
     int ret = pthread_create(&s_scheduler_thread, NULL, linux_port_scheduler_runner, NULL);
