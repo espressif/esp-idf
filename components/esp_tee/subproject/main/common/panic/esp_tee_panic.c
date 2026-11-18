@@ -28,6 +28,7 @@
 
 #include "esp_tee.h"
 #include "esp_tee_apm_intr.h"
+#include "esp_tee_rom_guard.h"
 #include "esp_tee_rv_utils.h"
 
 #include "panic_helper.h"
@@ -39,6 +40,9 @@ static void tee_panic_end(void)
 {
     // Disable interrupts
     rv_utils_tee_intr_global_disable();
+
+    // Restore the TEE-owned ROM dispatch pointers before any ROM call below
+    esp_tee_rom_guard_install();
 
     // Disable the cache
     cache_hal_disable(CACHE_LL_LEVEL_EXT_MEM, CACHE_TYPE_ALL);

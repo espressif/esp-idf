@@ -72,6 +72,9 @@ list(APPEND srcs "common/esp_app_desc_tee.c")
 # Newlib syscalls stub implementation
 list(APPEND srcs "common/syscall_stubs.c")
 
+# Keep the ROM function-pointer globals shared with the REE under TEE control
+list(APPEND srcs "common/esp_tee_rom_guard.c")
+
 # cmakev2 links only the declared dependencies. cmakev1 appends every component
 # of the build to a main component that declares none (tools/cmake/project.cmake,
 # "Special treatment for 'main' component"). Keep that behaviour in cmakev1 so

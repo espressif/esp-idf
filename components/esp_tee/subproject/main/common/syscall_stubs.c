@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2025-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -20,6 +20,7 @@
 #include "esp_attr.h"
 #include "esp_cpu.h"
 #include "esp_random.h"
+#include "esp_tee_rom_guard.h"
 
 #include "sdkconfig.h"
 
@@ -96,10 +97,12 @@ void IRAM_ATTR syscall_enter_tee(void)
         syscall_table_ptr_ree = syscall_table_ptr;
         syscall_table_ptr = &s_stub_table_tee;
     }
+    esp_tee_rom_guard_install();
 }
 
 void IRAM_ATTR syscall_exit_tee(void)
 {
+    esp_tee_rom_guard_restore();
     if (syscall_table_ptr_ree) {
         syscall_table_ptr = syscall_table_ptr_ree;
         syscall_table_ptr_ree = NULL;
@@ -194,10 +197,12 @@ void IRAM_ATTR syscall_enter_tee(void)
     int core_id = esp_cpu_get_core_id();
     s_tp_ree[core_id] = esp_cpu_get_threadptr();
     esp_cpu_set_threadptr(&_tee_tdata_start);
+    esp_tee_rom_guard_install();
 }
 
 void IRAM_ATTR syscall_exit_tee(void)
 {
+    esp_tee_rom_guard_restore();
     int core_id = esp_cpu_get_core_id();
     esp_cpu_set_threadptr(s_tp_ree[core_id]);
 }
