@@ -40,7 +40,8 @@
 
 static const tBTA_SYS_REG bta_av_reg = {
     bta_av_hdl_event,
-    BTA_AvDisable
+    BTA_AvDisable,
+    bta_av_free_nested
 };
 
 /*******************************************************************************
