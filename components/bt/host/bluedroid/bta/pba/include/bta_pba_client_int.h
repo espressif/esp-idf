@@ -176,5 +176,6 @@ extern void bta_pba_client_free_db(tBTA_PBA_CLIENT_CCB *p_ccb);
 
 extern void bta_pba_client_sm_execute(tBTA_PBA_CLIENT_CCB *p_ccb, UINT16 event, tBTA_PBA_CLIENT_DATA *p_data);
 extern BOOLEAN bta_pba_client_hdl_event(BT_HDR *p_msg);
+extern void bta_pba_client_free_nested(BT_HDR *p_msg);
 
 #endif
