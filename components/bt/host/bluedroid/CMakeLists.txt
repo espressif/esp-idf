@@ -5,10 +5,10 @@ function(set_bluedroid_host_compile_flags)
     endif()
 
     set_source_files_properties(
-        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/bta/gatt/bta_gattc_act.c"
-        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/bta/gatt/bta_gattc_cache.c"
-        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/btc/profile/std/gatt/btc_gatt_util.c"
-        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/btc/profile/std/gatt/btc_gatts.c"
+        "${COMPONENT_DIR}/host/bluedroid/bta/gatt/bta_gattc_act.c"
+        "${COMPONENT_DIR}/host/bluedroid/bta/gatt/bta_gattc_cache.c"
+        "${COMPONENT_DIR}/host/bluedroid/btc/profile/std/gatt/btc_gatt_util.c"
+        "${COMPONENT_DIR}/host/bluedroid/btc/profile/std/gatt/btc_gatts.c"
         PROPERTIES COMPILE_FLAGS -Wno-address-of-packed-member
     )
 
@@ -17,13 +17,13 @@ function(set_bluedroid_host_compile_flags)
         if(NOT (CMAKE_C_COMPILER_ID MATCHES "Clang") )
             set(jump_table_opts "${jump_table_opts} -ftree-switch-conversion")
         endif()
-        set_source_files_properties("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/bta/hf_ag/bta_ag_cmd.c"
-                                    "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/btc/profile/std/gap/btc_gap_ble.c"
+        set_source_files_properties("${COMPONENT_DIR}/host/bluedroid/bta/hf_ag/bta_ag_cmd.c"
+                                    "${COMPONENT_DIR}/host/bluedroid/btc/profile/std/gap/btc_gap_ble.c"
                                     PROPERTIES COMPILE_FLAGS "${jump_table_opts}")
     endif()
 
     if(CMAKE_C_COMPILER_ID MATCHES "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_GREATER 15.0)
-        set_source_files_properties("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/device/controller.c"
+        set_source_files_properties("${COMPONENT_DIR}/host/bluedroid/device/controller.c"
                                     PROPERTIES COMPILE_FLAGS "-Wno-unterminated-string-initialization")
     endif()
 endfunction()

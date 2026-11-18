@@ -2,7 +2,7 @@
 function(register_bt_ctrl_libs)
     # TODO: The coex will use controller library even if CONFIG_BT_CONTROLLER_ENABLED=n which is not correct.
     if(CONFIG_IDF_TARGET_ESP32)
-        target_link_directories(${COMPONENT_LIB} INTERFACE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/lib_esp32/esp32")
+        target_link_directories(${COMPONENT_LIB} INTERFACE "${COMPONENT_DIR}/controller/lib_esp32/esp32")
         target_link_libraries(${COMPONENT_LIB} PUBLIC btdm_app)
 
         target_link_libraries(${COMPONENT_LIB} INTERFACE "-u ld_include_hli_vectors_bt")
@@ -19,7 +19,7 @@ function(register_bt_ctrl_libs)
             set(lib_name "btdm_app")
         endif()
         add_prebuilt_library(bt_btdm_app
-                                "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/lib_esp32c3_family/esp32c3/lib${lib_name}.a")
+                                "${COMPONENT_DIR}/controller/lib_esp32c3_family/esp32c3/lib${lib_name}.a")
         target_link_libraries(${COMPONENT_LIB} PRIVATE bt_btdm_app)
     elseif(CONFIG_IDF_TARGET_ESP32S3)
         if(CONFIG_BT_CTRL_RUN_IN_FLASH_ONLY)
@@ -28,10 +28,10 @@ function(register_bt_ctrl_libs)
             set(lib_name "btdm_app")
         endif()
         add_prebuilt_library(bt_btdm_app
-                                "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/lib_esp32c3_family/esp32s3/lib${lib_name}.a")
+                                "${COMPONENT_DIR}/controller/lib_esp32c3_family/esp32s3/lib${lib_name}.a")
         target_link_libraries(${COMPONENT_LIB} PRIVATE bt_btdm_app)
     elseif(NOT CONFIG_IDF_TARGET_ESP32)
-        set(lib_path "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/lib_${TARGET_SRC_NAME}/${TARGET_SRC_NAME}-bt-lib")
+        set(lib_path "${COMPONENT_DIR}/controller/lib_${TARGET_SRC_NAME}/${TARGET_SRC_NAME}-bt-lib")
         # BLE controller library
         if(NOT CONFIG_BT_DUAL_MODE_ARCH OR CONFIG_BT_CTRL_BLE_ENABLE)
             if(NOT EXISTS "${lib_path}/${idf_target}")
