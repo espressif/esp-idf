@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2023-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2023-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -22,6 +22,37 @@ extern "C" {
 
 #define IEEE802154_OQPSK_2P4G_CHANNEL_MIN 11
 #define IEEE802154_OQPSK_2P4G_CHANNEL_MAX 26
+
+#if CONFIG_IEEE802154_HOST_TEST
+void ieee802154_handle_set_rx_addr(uint8_t *addr);
+void ieee802154_handle_set_tx_addr(uint8_t *addr);
+void ieee802154_handle_clear_events(uint16_t previous_events, uint16_t events);
+
+#define IEEE802154_SET_RX_ADDR(addr) do { \
+            uint8_t *rx_addr_ = (addr); \
+            ieee802154_ll_set_rx_addr(rx_addr_); \
+            ieee802154_handle_set_rx_addr(rx_addr_); \
+        } while (0)
+
+#define IEEE802154_SET_TX_ADDR(addr) do { \
+            uint8_t *tx_addr_ = (addr); \
+            ieee802154_ll_set_tx_addr(tx_addr_); \
+            ieee802154_handle_set_tx_addr(tx_addr_); \
+        } while (0)
+
+/* Ordinary memory cannot emulate the event register's hardware clear behavior.
+ * Save the original bits before the LL write so the host can preserve other events. */
+#define IEEE802154_CLEAR_EVENTS(events) do { \
+            uint16_t clear_events_ = (events); \
+            uint16_t previous_events_ = ieee802154_ll_get_events(); \
+            ieee802154_ll_clear_events(clear_events_); \
+            ieee802154_handle_clear_events(previous_events_, clear_events_); \
+        } while (0)
+#else
+#define IEEE802154_SET_RX_ADDR(addr) ieee802154_ll_set_rx_addr(addr)
+#define IEEE802154_SET_TX_ADDR(addr) ieee802154_ll_set_tx_addr(addr)
+#define IEEE802154_CLEAR_EVENTS(events) ieee802154_ll_clear_events(events)
+#endif
 
 #define IEEE802154_RETURN_ON_FALSE_SILENTLY(a, ret) do {    \
                 if (unlikely(!(a))) {                       \
