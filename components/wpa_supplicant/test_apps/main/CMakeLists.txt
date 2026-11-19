@@ -34,3 +34,14 @@ add_definitions(-DCONFIG_DPP)
 if(CONFIG_ESP_WIFI_TESTING_OPTIONS)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE CONFIG_TESTING_OPTIONS)
 endif()
+
+if(CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE
+        CONFIG_OWE_STA
+        IEEE8021X_EAPOL
+        CONFIG_IEEE80211W
+    )
+    if(CONFIG_ESP_WIFI_11R_SUPPORT)
+        target_compile_definitions(${COMPONENT_LIB} PRIVATE CONFIG_IEEE80211R)
+    endif()
+endif()
