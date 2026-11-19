@@ -29,6 +29,9 @@
 
 #include "esp32s3/rom/cache.h"
 #include "esp32s3/rom/rtc.h"
+#include "soc/system_reg.h"
+#include "soc/sdmmc_struct.h"
+#include "esp_rom_sys.h"
 
 extern int _bss_end;
 
@@ -52,8 +55,51 @@ void esp_system_reset_modules_on_exit(void)
     SET_PERI_REG_MASK(SYSTEM_PERIP_RST_EN0_REG, SYSTEM_USB_RST);
     REG_WRITE(SYSTEM_PERIP_RST_EN0_REG, 0);
 
-    // Stop the DMA masters before the SPI0/1 (flash and PSRAM) controller is reset below: a DMA
-    // can still be moving data from/to PSRAM.
+    // Stop the SDMMC DMA before resetting the SDMMC module.
+    if ((REG_READ(SYSTEM_PERIP_CLK_EN1_REG) & SYSTEM_SDIO_HOST_CLK_EN) != 0) {
+        int i;
+        typeof(SDMMC.ctrl) ctrl;
+        ctrl.val = SDMMC.ctrl.val;
+        ctrl.use_internal_dma = 0;
+        ctrl.dma_enable = 0;
+        SDMMC.ctrl.val = ctrl.val;
+        SDMMC.bmod.enable = 0;
+        SDMMC.bmod.fb = 0;
+        for (i = 0; i < 5000 && SDMMC.idsts.fsm != 0 && SDMMC.idsts.fsm != 1; i++) {
+            esp_rom_delay_us(1);
+        }
+        for (i = 0; i < 500 && SDMMC.status.dma_req != 0; i++) {
+            esp_rom_delay_us(10);
+        }
+        SDMMC.bmod.sw_reset = 1;
+        for (i = 0; i < 1000 && SDMMC.bmod.sw_reset != 0; i++) {
+            esp_rom_delay_us(1);
+        }
+        ctrl.val = SDMMC.ctrl.val;
+        ctrl.dma_reset = 1;
+        SDMMC.ctrl.val = ctrl.val;
+        for (i = 0; i < 1000 && SDMMC.ctrl.dma_reset != 0; i++) {
+            esp_rom_delay_us(1);
+        }
+        ctrl.val = SDMMC.ctrl.val;
+        ctrl.fifo_reset = 1;
+        SDMMC.ctrl.val = ctrl.val;
+        for (i = 0; i < 1000 && SDMMC.ctrl.fifo_reset != 0; i++) {
+            esp_rom_delay_us(1);
+        }
+        ctrl.val = SDMMC.ctrl.val;
+        ctrl.controller_reset = 1;
+        ctrl.fifo_reset = 1;
+        ctrl.dma_reset = 1;
+        SDMMC.ctrl.val = ctrl.val;
+        for (i = 0; i < 1000 && (SDMMC.ctrl.controller_reset != 0 || SDMMC.ctrl.fifo_reset != 0 || SDMMC.ctrl.dma_reset != 0); i++) {
+            esp_rom_delay_us(1);
+        }
+        /* RINTSTS at 0x44. Writing 1 clears the bit. */
+        SDMMC.rintsts.val = 0xFFFFFFFF;
+        SDMMC.idsts.val = 0x1FF;
+    }
+
     SET_PERI_REG_MASK(SYSTEM_PERIP_RST_EN1_REG, SYSTEM_DMA_RST | SYSTEM_SDIO_HOST_RST);
     REG_WRITE(SYSTEM_PERIP_RST_EN1_REG, 0);
 

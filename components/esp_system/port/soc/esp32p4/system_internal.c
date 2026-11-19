@@ -39,6 +39,7 @@
 #include "hal/efuse_hal.h"
 #include "hal/riscv_trace_hal.h"
 #include "esp_memory_utils.h"
+#include "soc/sdmmc_struct.h"
 #if CONFIG_ESP_SYSTEM_HW_STACK_GUARD && CONFIG_COMPILER_ENABLE_RISCV_ZCMP
 #include "esp_private/hw_stack_guard.h"
 #endif
@@ -56,6 +57,91 @@ void esp_system_reset_modules_on_exit(void)
             esp_rom_output_tx_wait_idle(i);
         }
     }
+
+    // Stop the SDMMC DMA before resetting the SDMMC module.
+    if ((REG_READ(HP_SYS_CLKRST_SOC_CLK_CTRL1_REG) & HP_SYS_CLKRST_REG_SDMMC_SYS_CLK_EN) != 0) {
+        int i;
+        typeof(SDMMC.ctrl) ctrl;
+        ctrl.val = SDMMC.ctrl.val;
+        ctrl.use_internal_dma = 0;
+        ctrl.dma_enable = 0;
+        SDMMC.ctrl.val = ctrl.val;
+        SDMMC.bmod.enable = 0;
+        SDMMC.bmod.fb = 0;
+        for (i = 0; i < 5000 && SDMMC.idsts.idsts_fsm != 0 && SDMMC.idsts.idsts_fsm != 1; i++) {
+            esp_rom_delay_us(1);
+        }
+        for (i = 0; i < 500 && SDMMC.status.dma_req != 0; i++) {
+            esp_rom_delay_us(10);
+        }
+        SDMMC.bmod.sw_reset = 1;
+        for (i = 0; i < 1000 && SDMMC.bmod.sw_reset != 0; i++) {
+            esp_rom_delay_us(1);
+        }
+        ctrl.val = SDMMC.ctrl.val;
+        ctrl.dma_reset = 1;
+        SDMMC.ctrl.val = ctrl.val;
+        for (i = 0; i < 1000 && SDMMC.ctrl.dma_reset != 0; i++) {
+            esp_rom_delay_us(1);
+        }
+        ctrl.val = SDMMC.ctrl.val;
+        ctrl.fifo_reset = 1;
+        SDMMC.ctrl.val = ctrl.val;
+        for (i = 0; i < 1000 && SDMMC.ctrl.fifo_reset != 0; i++) {
+            esp_rom_delay_us(1);
+        }
+        ctrl.val = SDMMC.ctrl.val;
+        ctrl.controller_reset = 1;
+        ctrl.fifo_reset = 1;
+        ctrl.dma_reset = 1;
+        SDMMC.ctrl.val = ctrl.val;
+        for (i = 0; i < 1000 && (SDMMC.ctrl.controller_reset != 0 || SDMMC.ctrl.fifo_reset != 0 || SDMMC.ctrl.dma_reset != 0); i++) {
+            esp_rom_delay_us(1);
+        }
+        /* RINTSTS at 0x44. Writing 1 clears the bit. */
+        SDMMC.rintsts.val = 0xFFFFFFFF;
+        SDMMC.idsts.val = 0x1FF;
+    }
+
+    // SDMMC Host: otherwise the IDMAC can stay in DESC_RD after the CPU reset, and the first
+    // DMA transfer of the next boot hangs.
+    SET_PERI_REG_MASK(LP_CLKRST_HP_SDMMC_EMAC_RST_CTRL_REG, LP_CLKRST_RST_EN_SDMMC);
+    CLEAR_PERI_REG_MASK(LP_CLKRST_HP_SDMMC_EMAC_RST_CTRL_REG, LP_CLKRST_RST_EN_SDMMC);
+
+    // EMAC: its descriptor ring and receive buffers live in the heap, so a receive left running
+    // would write into memory the next boot hands out.
+    SET_PERI_REG_MASK(LP_CLKRST_HP_SDMMC_EMAC_RST_CTRL_REG, LP_CLKRST_RST_EN_EMAC);
+    CLEAR_PERI_REG_MASK(LP_CLKRST_HP_SDMMC_EMAC_RST_CTRL_REG, LP_CLKRST_RST_EN_EMAC);
+
+    // H264 has its own H264_DMA engine, which none of the aborts above cover.
+    SET_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN2_REG, HP_SYS_CLKRST_REG_RST_EN_H264);
+    CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN2_REG, HP_SYS_CLKRST_REG_RST_EN_H264);
+
+    // USB OTG 2.0 and 1.1: both have a dedicated DWC DMA, which can also move PSRAM data.
+    SET_PERI_REG_MASK(LP_CLKRST_HP_USB_CLKRST_CTRL1_REG,
+                      LP_CLKRST_RST_EN_USB_OTG20 | LP_CLKRST_RST_EN_USB_OTG11);
+    CLEAR_PERI_REG_MASK(LP_CLKRST_HP_USB_CLKRST_CTRL1_REG,
+                        LP_CLKRST_RST_EN_USB_OTG20 | LP_CLKRST_RST_EN_USB_OTG11);
+
+    // Set Peripheral clk rst
+    SET_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_TIMERGRP1);
+    SET_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_STIMER);
+    SET_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_UART0_CORE);
+    SET_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_UART1_CORE);
+    SET_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_UART2_CORE);
+    SET_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_UART3_CORE);
+    SET_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_UART4_CORE);
+    SET_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN2_REG, HP_SYS_CLKRST_REG_RST_EN_ADC);
+
+    // Clear Peripheral clk rst
+    CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_TIMERGRP1);
+    CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_STIMER);
+    CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_UART0_CORE);
+    CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_UART1_CORE);
+    CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_UART2_CORE);
+    CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_UART3_CORE);
+    CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_UART4_CORE);
+    CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN2_REG, HP_SYS_CLKRST_REG_RST_EN_ADC);
 
     // Note: AXI bus doesn't allow an undergoing transaction to be interrupted in the middle
     // If you want to reset a AXI master, you should make sure that the master is in IDLE first
@@ -83,53 +169,15 @@ void esp_system_reset_modules_on_exit(void)
         }
     }
 
-    // SDMMC Host: otherwise the IDMAC can stay in DESC_RD after the CPU reset, and the first
-    // DMA transfer of the next boot hangs.
-    SET_PERI_REG_MASK(LP_CLKRST_HP_SDMMC_EMAC_RST_CTRL_REG, LP_CLKRST_RST_EN_SDMMC);
-    CLEAR_PERI_REG_MASK(LP_CLKRST_HP_SDMMC_EMAC_RST_CTRL_REG, LP_CLKRST_RST_EN_SDMMC);
-
-    // EMAC: its descriptor ring and receive buffers live in the heap, so a receive left running
-    // would write into memory the next boot hands out.
-    SET_PERI_REG_MASK(LP_CLKRST_HP_SDMMC_EMAC_RST_CTRL_REG, LP_CLKRST_RST_EN_EMAC);
-    CLEAR_PERI_REG_MASK(LP_CLKRST_HP_SDMMC_EMAC_RST_CTRL_REG, LP_CLKRST_RST_EN_EMAC);
-
     // AHB DMA can still be moving data from/to PSRAM, stop it as well.
     SET_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_AHB_PDMA);
     CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_AHB_PDMA);
 
-    // H264 has its own H264_DMA engine, which none of the aborts above cover.
-    SET_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN2_REG, HP_SYS_CLKRST_REG_RST_EN_H264);
-    CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN2_REG, HP_SYS_CLKRST_REG_RST_EN_H264);
-
-    // USB OTG 2.0 and 1.1: both have a dedicated DWC DMA, which can also move PSRAM data.
-    SET_PERI_REG_MASK(LP_CLKRST_HP_USB_CLKRST_CTRL1_REG,
-                      LP_CLKRST_RST_EN_USB_OTG20 | LP_CLKRST_RST_EN_USB_OTG11);
-    CLEAR_PERI_REG_MASK(LP_CLKRST_HP_USB_CLKRST_CTRL1_REG,
-                        LP_CLKRST_RST_EN_USB_OTG20 | LP_CLKRST_RST_EN_USB_OTG11);
-
-    // Set Peripheral clk rst
+    // Reset MSPI AXI bus after all DMA masters have been stopped.
     SET_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN0_REG, HP_SYS_CLKRST_REG_RST_EN_MSPI_AXI);
     SET_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN0_REG, HP_SYS_CLKRST_REG_RST_EN_DUAL_MSPI_AXI);
-    SET_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_TIMERGRP1);
-    SET_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_STIMER);
-    SET_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_UART0_CORE);
-    SET_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_UART1_CORE);
-    SET_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_UART2_CORE);
-    SET_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_UART3_CORE);
-    SET_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_UART4_CORE);
-    SET_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN2_REG, HP_SYS_CLKRST_REG_RST_EN_ADC);
-
-    // Clear Peripheral clk rst
     CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN0_REG, HP_SYS_CLKRST_REG_RST_EN_MSPI_AXI);
     CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN0_REG, HP_SYS_CLKRST_REG_RST_EN_DUAL_MSPI_AXI);
-    CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_TIMERGRP1);
-    CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_STIMER);
-    CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_UART0_CORE);
-    CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_UART1_CORE);
-    CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_UART2_CORE);
-    CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_UART3_CORE);
-    CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN1_REG, HP_SYS_CLKRST_REG_RST_EN_UART4_CORE);
-    CLEAR_PERI_REG_MASK(HP_SYS_CLKRST_HP_RST_EN2_REG, HP_SYS_CLKRST_REG_RST_EN_ADC);
 
     // Reset crypto peripherals. This ensures a clean state for the crypto peripherals after a CPU restart
     // and hence avoiding any possibility with crypto failure in ROM security workflows.

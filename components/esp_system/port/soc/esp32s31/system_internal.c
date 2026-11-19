@@ -42,6 +42,7 @@ extern int _bss_end;
 #include "soc/lp_clkrst_reg.h"
 #include "soc/hp_system_reg.h"
 #include "soc/cnnt_sys_struct.h"
+#include "soc/sdmmc_struct.h"
 
 void esp_system_reset_modules_on_exit(void)
 {
@@ -60,7 +61,51 @@ void esp_system_reset_modules_on_exit(void)
     CNNT_SYS_REG.sys_usb_otg20_ctrl.sys_usb_otg20_ahb_rst_en = 1;
     CNNT_SYS_REG.sys_usb_otg20_ctrl.sys_usb_otg20_apb_rst_en = 1;
 
-    // Stop the SDMMC and EMAC: each has a dedicated DMA that can move PSRAM data.
+    // Stop the SDMMC DMA before resetting the SDMMC module.
+    if ((REG_READ(HP_SYS_CLKRST_SDIO_HOST_CTRL0_REG) & HP_SYS_CLKRST_REG_SDMMC_SYS_CLK_EN) != 0) {
+        int i;
+        typeof(SDMMC.ctrl) ctrl;
+        ctrl.val = SDMMC.ctrl.val;
+        ctrl.use_internal_dma = 0;
+        ctrl.dma_enable = 0;
+        SDMMC.ctrl.val = ctrl.val;
+        SDMMC.bmod.bmod_de = 0;
+        SDMMC.bmod.bmod_fb = 0;
+        for (i = 0; i < 5000 && SDMMC.idsts.idsts_fsm != 0 && SDMMC.idsts.idsts_fsm != 1; i++) {
+            esp_rom_delay_us(1);
+        }
+        for (i = 0; i < 500 && SDMMC.status.dma_req != 0; i++) {
+            esp_rom_delay_us(10);
+        }
+        SDMMC.bmod.bmod_swr = 1;
+        for (i = 0; i < 1000 && SDMMC.bmod.bmod_swr != 0; i++) {
+            esp_rom_delay_us(1);
+        }
+        ctrl.val = SDMMC.ctrl.val;
+        ctrl.dma_reset = 1;
+        SDMMC.ctrl.val = ctrl.val;
+        for (i = 0; i < 1000 && SDMMC.ctrl.dma_reset != 0; i++) {
+            esp_rom_delay_us(1);
+        }
+        ctrl.val = SDMMC.ctrl.val;
+        ctrl.fifo_reset = 1;
+        SDMMC.ctrl.val = ctrl.val;
+        for (i = 0; i < 1000 && SDMMC.ctrl.fifo_reset != 0; i++) {
+            esp_rom_delay_us(1);
+        }
+        ctrl.val = SDMMC.ctrl.val;
+        ctrl.controller_reset = 1;
+        ctrl.fifo_reset = 1;
+        ctrl.dma_reset = 1;
+        SDMMC.ctrl.val = ctrl.val;
+        for (i = 0; i < 1000 && (SDMMC.ctrl.controller_reset != 0 || SDMMC.ctrl.fifo_reset != 0 || SDMMC.ctrl.dma_reset != 0); i++) {
+            esp_rom_delay_us(1);
+        }
+        /* RINTSTS at 0x44. Writing 1 clears the bit. */
+        SDMMC.rintsts.val = 0xFFFFFFFF;
+        SDMMC.idsts.val = 0x1FF;
+    }
+
     CNNT_SYS_REG.sys_hp_sdmmc_ctrl.sys_sdmmc_rst_en = 1;
     CNNT_SYS_REG.sys_hp_sdmmc_ctrl.sys_sdmmc_rst_en = 0;
     CNNT_SYS_REG.sys_hp_emac_ctrl.sys_emac_rst_en = 1;

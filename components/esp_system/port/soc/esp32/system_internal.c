@@ -29,6 +29,9 @@
 
 #include "esp32/rom/cache.h"
 #include "esp32/rom/rtc.h"
+#include "soc/dport_access.h"
+#include "soc/sdmmc_struct.h"
+#include "esp_rom_sys.h"
 
 void esp_system_reset_modules_on_exit(void)
 {
@@ -37,6 +40,51 @@ void esp_system_reset_modules_on_exit(void)
         if (uart_ll_is_enabled(i)) {
             esp_rom_output_tx_wait_idle(i);
         }
+    }
+
+    // Stop the SDMMC DMA before resetting the SDMMC module.
+    if ((DPORT_REG_READ(DPORT_WIFI_CLK_EN_REG) & DPORT_WIFI_CLK_SDIO_HOST_EN) != 0) {
+        int i;
+        typeof(SDMMC.ctrl) ctrl;
+        ctrl.val = SDMMC.ctrl.val;
+        ctrl.use_internal_dma = 0;
+        ctrl.dma_enable = 0;
+        SDMMC.ctrl.val = ctrl.val;
+        SDMMC.bmod.enable = 0;
+        SDMMC.bmod.fb = 0;
+        for (i = 0; i < 5000 && SDMMC.idsts.fsm != 0 && SDMMC.idsts.fsm != 1; i++) {
+            esp_rom_delay_us(1);
+        }
+        for (i = 0; i < 500 && SDMMC.status.dma_req != 0; i++) {
+            esp_rom_delay_us(10);
+        }
+        SDMMC.bmod.sw_reset = 1;
+        for (i = 0; i < 1000 && SDMMC.bmod.sw_reset != 0; i++) {
+            esp_rom_delay_us(1);
+        }
+        ctrl.val = SDMMC.ctrl.val;
+        ctrl.dma_reset = 1;
+        SDMMC.ctrl.val = ctrl.val;
+        for (i = 0; i < 1000 && SDMMC.ctrl.dma_reset != 0; i++) {
+            esp_rom_delay_us(1);
+        }
+        ctrl.val = SDMMC.ctrl.val;
+        ctrl.fifo_reset = 1;
+        SDMMC.ctrl.val = ctrl.val;
+        for (i = 0; i < 1000 && SDMMC.ctrl.fifo_reset != 0; i++) {
+            esp_rom_delay_us(1);
+        }
+        ctrl.val = SDMMC.ctrl.val;
+        ctrl.controller_reset = 1;
+        ctrl.fifo_reset = 1;
+        ctrl.dma_reset = 1;
+        SDMMC.ctrl.val = ctrl.val;
+        for (i = 0; i < 1000 && (SDMMC.ctrl.controller_reset != 0 || SDMMC.ctrl.fifo_reset != 0 || SDMMC.ctrl.dma_reset != 0); i++) {
+            esp_rom_delay_us(1);
+        }
+        /* RINTSTS at 0x44. Writing 1 clears the bit. */
+        SDMMC.rintsts.val = 0xFFFFFFFF;
+        SDMMC.idsts.val = 0x1FF;
     }
 
     // Reset wifi/bluetooth/ethernet/sdio (bb/mac)
