@@ -382,8 +382,8 @@ little below 2048 and nothing above it.
 
 ## USB Serial/JTAG transport
 
-On a chip with only USB Serial/JTAG (C3, C5, C6, C61, H2, H21), or when you
-want the USJ jack instead of the USB OTG jack (H4, S3), BLE Log can copy each
+On a chip with only USB Serial/JTAG (C3, C5, C6, C61, H2), or when you
+want the USJ jack instead of the USB OTG jack (S3), BLE Log can copy each
 sealed transport into the USB-Serial-JTAG driver TX ring. The hardware FIFO
 is 64 bytes and is not configurable. The device stays the ROM USB
 Serial/JTAG identity (VID 0x303A PID 0x1001). The host opens that CDC-ACM
@@ -413,7 +413,7 @@ targets the transport writes as soon as the SOF-based
 from before the gate.
 
 On C6 the BLE Log peripheral default stays UART DMA (`SOC_UHCI_SUPPORTED`).
-USJ is opt-in. On H4, OTG TinyUSB and USJ are two choice members because
+USJ is opt-in. On S3, OTG TinyUSB and USJ are two choice members because
 they are two ports with two host identities.
 
 ### Console and other FIFO owners
@@ -425,7 +425,7 @@ A default sdkconfig on a USJ chip turns on
 `CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG_ENABLED`. That secondary console already
 owns the FIFO. Hidden `CONFIG_BLE_LOG_USJ_BUS_BUSY` is then y, and the BLE
 Log USJ choice is not in the menu. The same hide applies when
-`CONFIG_ESP_TRACE_TRANSPORT_USB_SERIAL_JTAG` or
+`CONFIG_APPTRACE_DEST_USB_CDC` or
 `CONFIG_OPENTHREAD_RCP_USB_SERIAL_JTAG` is on, or when
 `CONFIG_USJ_ENABLE_USB_SERIAL_JTAG` is off.
 
@@ -437,7 +437,7 @@ operator has to release the port:
    secondary `ESP_CONSOLE_SECONDARY_NONE`. Keep UART as the console if you
    still want `ESP_LOG` / REPL; `idf.py monitor` then uses the UART-bridge
    COM port, not the USJ ACM node.
-2. esp_trace: transport not "USB Serial JTAG".
+2. app_trace: destination not "USB_CDC" (ESP32-C3/S3 only).
 3. OpenThread RCP: transport not "USB RCP".
 4. Leave `CONFIG_USJ_ENABLE_USB_SERIAL_JTAG` on.
 5. `Component config -> Bluetooth -> Common Options -> Enable BT Log Async
@@ -548,7 +548,7 @@ ring does not increase the link rate.
 | Hardware FIFO | 64 bytes TX and RX | `usb_serial_jtag.c` `USB_SER_JTAG_ENDP_SIZE`. |
 | FS bulk ceiling | 19 x 64 B/ms = 1.216 MB/s | USB spec inference. |
 | Driver drop rate | 750 KiB/s device, 726 KiB/s host | ESP32-C5 @ 240 MHz, n=5, 3 s, host-paced ACM reader. Same write contract as BLE Log (`write_bytes` timeout 0, whole 640-byte frame or none, TX ring 2048). The measurement called the driver directly, not `ble_log_write_hex`. CPU occupancy 6.3% (FreeRTOS IDLE delta). No DMA. C6 is unmeasured. |
-| Software ring default | 2048 bytes | Same knee as the TinyUSB CDC TX FIFO, and esp_trace's USJ minimum. |
+| Software ring default | 2048 bytes | Same knee as the TinyUSB CDC TX FIFO. |
 
 ## Validation apps
 
