@@ -43,7 +43,9 @@ artifact namespace, so they cannot overwrite GCC firmware. Clang target tests
 are generated separately with `test_child_pipeline_clang.yml`. Only the normal
 GCC pipeline includes `tools/ci/dynamic_pipelines/templates/additional_jobs.yml`;
 Clang uses the two shared YAML includes from `.idf_ci.toml` and discovers
-only `tools/test_apps/system/clang_build_test`.
+only `tools/test_apps/system/clang_build_test`. The additional jobs generate
+`presigned.json` after all GCC build shards finish, including on failure.
+A no-app child pipeline still runs only `fake_pass`.
 
 Manifest `supported_toolchains` controls which toolchains build an app:
 
