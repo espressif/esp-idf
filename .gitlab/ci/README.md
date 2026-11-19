@@ -35,7 +35,8 @@
 ## Dynamic build and test pipelines
 
 `generate_build_child_pipeline` discovers GCC and Clang apps separately. GCC includes
-the size report and Clang uses `*_apps_clang.txt` and the `clang` artifact namespace.
+the size report and presigned URL generation after its build jobs finish. Clang
+uses `*_apps_clang.txt` and the `clang` artifact namespace.
 Clang discovery is limited to `tools/test_apps/system/clang_build_test`.
 
 ## What if Expected Jobs ARE NOT Created?
