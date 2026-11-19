@@ -1451,6 +1451,9 @@ void bta_av_setconfig_rsp (tBTA_AV_SCB *p_scb, tBTA_AV_DATA *p_data)
             if (local_sep == AVDT_TSEP_SRC) {
                 p_scb->p_cos->cfg_res(p_scb->hndl, num, num, 0, p_scb->peer_addr,
                                       UUID_SERVCLASS_AUDIO_SOURCE);
+                /* the sink SEPs are known without a discovery: a reconfigure that falls back
+                 * to close/open then reopens them with its config instead of discovering again */
+                p_scb->num_disc_snks = num;
             }
         } else {
             /* we do not know the peer device and it is using non-SBC/AAC codec
