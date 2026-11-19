@@ -803,6 +803,54 @@ static inline bool sdmmc_ll_is_card_data_busy(sdmmc_dev_t *hw)
     return hw->status.data_busy == 1;
 }
 
+/**
+ * @brief Check if the data transmit/receive state machine is busy
+ *
+ * @param hw    hardware instance address
+ *
+ * @return true: busy; false: idle
+ */
+static inline bool sdmmc_ll_is_data_fsm_busy(sdmmc_dev_t *hw)
+{
+    return hw->status.data_state_mc_busy == 1;
+}
+
+/**
+ * @brief Get the number of filled 32-bit words in the FIFO
+ *
+ * @param hw    hardware instance address
+ *
+ * @return filled FIFO word count
+ */
+static inline uint32_t sdmmc_ll_get_fifo_count(sdmmc_dev_t *hw)
+{
+    return hw->status.fifo_count;
+}
+
+/**
+ * @brief Get the number of bytes transferred between the CIU and card
+ *
+ * @param hw    hardware instance address
+ *
+ * @return transferred card byte count
+ */
+static inline uint32_t sdmmc_ll_get_card_byte_count(sdmmc_dev_t *hw)
+{
+    return hw->tcbcnt.val;
+}
+
+/**
+ * @brief Get the internal DMAC state machine value
+ *
+ * @param hw    hardware instance address
+ *
+ * @return IDMAC FSM state (0: idle)
+ */
+static inline uint32_t sdmmc_ll_get_idmac_fsm(sdmmc_dev_t *hw)
+{
+    return hw->idsts.idsts_fsm;
+}
+
 /*---------------------------------------------------------------
                       DMA
 ---------------------------------------------------------------*/
