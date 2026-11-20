@@ -162,6 +162,7 @@ static void httpd_ctrl_close_sent(struct httpd_data *hd, struct sock_db *session
 {
     if (err == ESP_OK) {
         session->close_queued = true;
+        session->close_sent_at = hd->ctrl_consumed;
     } else if (err == ESP_FAIL) {
         ESP_LOGW(TAG, LOG_FMT("failed to queue close for fd %d"), session->fd);
     }
@@ -213,6 +214,26 @@ static void httpd_ctrl_queue_close_before_select(struct httpd_data *hd)
         if (!session->close_queued) {
             return;
         }
+    }
+}
+
+/* Server task only. Close each session whose queued close lwIP dropped. Datagrams are
+ * read in order and each holds a slot until read, so once more than RECVMBOX_SIZE were
+ * read since the close was sent, it is taken for lost and the work queued before it has run.
+ * On an idle server the count does not move, so the close waits for other control messages
+ * (IDF-16858). */
+static void httpd_close_dropped(struct httpd_data *hd)
+{
+    for (int i = 0; i < hd->config.max_open_sockets; i++) {
+        struct sock_db *session = &hd->hd_sd[i];
+        uint32_t read_since = hd->ctrl_consumed - session->close_sent_at;
+        if (session->fd == -1 || !session->close_queued || read_since <= CONFIG_LWIP_UDP_RECVMBOX_SIZE) {
+            continue;
+        }
+        ESP_LOGW(TAG, LOG_FMT("close of fd %d (id %" PRIu32 ") not consumed after %" PRIu32
+                              " control messages; closing it now"), session->fd, session->sess_id, read_since);
+        /* Run the close as its message would have */
+        httpd_sess_close_by_id(hd, session, session->sess_id, session->fd);
     }
 }
 
@@ -278,12 +299,22 @@ static void httpd_process_ctrl_msg(struct httpd_data *hd)
 {
     struct httpd_ctrl_data msg;
     int ret = recv(hd->ctrl_fd, &msg, sizeof(msg), 0);
+    /* Count every datagram read, whatever it holds (httpd_close_dropped()) */
+    if (ret >= 0) {
+        hd->ctrl_consumed++;
+    }
     if (ret <= 0) {
-        ESP_LOGW(TAG, LOG_FMT("error in recv (%d)"), errno);
-        /* No packet was actually consumed from the mbox here, so this give
-         * is unbalanced. It's tolerated because the counting semaphore is
-         * capped at its max — excess gives become no-ops. Spurious recv
-         * errors after select() are rare in practice. */
+        if (ret < 0) {
+            ESP_LOGW(TAG, LOG_FMT("error in recv (%d)"), errno);
+            /* No packet was actually consumed from the mbox here, so this give
+             * is unbalanced. It's tolerated because the counting semaphore is
+             * capped at its max — excess gives become no-ops. Spurious recv
+             * errors after select() are rare in practice. */
+        } else {
+            /* No httpd sender sends an empty datagram, so it took no slot. Give one
+             * back anyway: a message of ours may have been dropped while it filled the mailbox. */
+            ESP_LOGW(TAG, LOG_FMT("empty datagram read"));
+        }
         xSemaphoreGive(hd->ctrl_sock_semaphore);
         return;
     }
@@ -361,6 +392,7 @@ static int httpd_process_session(struct sock_db *session, void *context)
 /* Manage in-coming connection or data requests */
 static esp_err_t httpd_server(struct httpd_data *hd)
 {
+    httpd_close_dropped(hd);
     httpd_ctrl_queue_close_before_select(hd);
 
     fd_set read_set;
