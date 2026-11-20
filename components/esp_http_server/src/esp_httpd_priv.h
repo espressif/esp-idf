@@ -364,6 +364,8 @@ bool httpd_sess_pending(struct httpd_data *hd, struct sock_db *session);
  * This may be useful if new clients are requesting for connection but
  * max number of connections is reached, in which case the client which
  * is inactive for the longest will be removed from the session.
+ * Server task only; never waits. While another session's slot is about to be
+ * freed, nothing is purged and that session's queued close, if any, is sent again.
  *
  * @param[in] hd  Server instance data
  *
@@ -709,16 +711,6 @@ void httpd_sess_request_close(struct sock_db *session);
  *          queued yet, or NULL.
  */
 struct sock_db *httpd_sess_get_close_requested(struct httpd_data *hd);
-
-/**
- * @brief   Directly closes the least recently used session
- *
- * @param[in] hd  Server instance data
- *
- * @return
- *  - ESP_OK    : if session closed successfully
- */
-esp_err_t httpd_sess_close_lru_direct(struct httpd_data *hd);
 
 /** End of WebSocket related functions
  * @}

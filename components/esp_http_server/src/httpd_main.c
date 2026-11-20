@@ -57,19 +57,9 @@ static esp_err_t httpd_accept_conn(struct httpd_data *hd)
     /* If no space is available for new session, close the least recently used one */
     if (hd->config.lru_purge_enable == true) {
         if (!httpd_is_sess_available(hd)) {
-            /* Queue asynchronous closure of the least recently used session */
-#if CONFIG_HTTPD_QUEUE_WORK_BLOCKING
-            /* In case of blocking mode, close the least recently used session directly */
-            return httpd_sess_close_lru_direct(hd);
-#else
+            /* The close runs later, so the connection waits in the listen
+             * backlog and this accept is retried each pass until a slot frees */
             return httpd_sess_close_lru(hd);
-#endif /* CONFIG_HTTPD_QUEUE_WORK_BLOCKING */
-            /* Returning from this allows the main server thread to process
-             * the queued asynchronous control message for closing LRU session.
-             * Since connection request hasn't been addressed yet using accept()
-             * therefore httpd_accept_conn() will be called again, but this time
-             * with space available for one session
-             */
         }
     }
 
