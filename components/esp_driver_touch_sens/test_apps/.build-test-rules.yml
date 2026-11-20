@@ -4,3 +4,5 @@ components/esp_driver_touch_sens/test_apps/touch_sens:
   depends_components:
     - *common_components
     - esp_driver_touch_sens
+    - esp_hal_touch_sens
+    - ulp
