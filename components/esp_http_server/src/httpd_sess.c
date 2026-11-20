@@ -25,7 +25,8 @@ typedef enum {
     HTTPD_TASK_SET_DESCRIPTOR,  // Set descriptor
     HTTPD_TASK_DELETE_INVALID,  // Delete invalid session
     HTTPD_TASK_FIND_LOWEST_LRU, // Find session with lowest lru
-    HTTPD_TASK_CLOSE            // Close session
+    HTTPD_TASK_CLOSE,           // Close session
+    HTTPD_TASK_GET_CLOSE_REQUESTED, // Get session whose requested close has no message yet
 } task_t;
 
 typedef struct {
@@ -87,9 +88,8 @@ static int enum_function(struct sock_db *session, void *context)
     case HTTPD_TASK_FIND_FD:
         found = (session->fd == ctx->fd);
         break;
-    // Set descriptor
     case HTTPD_TASK_SET_DESCRIPTOR:
-        if (session->fd != -1 && !session->for_async_req) {
+        if (session->fd != -1 && !session->for_async_req && !session->close_requested) {
             FD_SET(session->fd, ctx->fdset);
             if (session->fd > ctx->max_fd) {
                 ctx->max_fd = session->fd;
@@ -123,6 +123,9 @@ static int enum_function(struct sock_db *session, void *context)
             ESP_LOGD(TAG, LOG_FMT("cleaning up socket %d"), session->fd);
             httpd_sess_delete(ctx->hd, session);
         }
+        break;
+    case HTTPD_TASK_GET_CLOSE_REQUESTED:
+        found = (session->fd != -1 && session->close_requested && !session->close_queued);
         break;
     default:
         return 0;
@@ -223,6 +226,8 @@ void httpd_sess_close_by_id(struct httpd_data *hd, struct sock_db *session, uint
             ESP_LOGW(TAG, LOG_FMT("shutdown of fd %d failed (%d)"), session->fd, errno);
         }
     }
+    session->close_queued = false;
+    session->close_requested = false;
     httpd_sess_close_or_defer(hd, session);
 }
 
@@ -450,6 +455,8 @@ void httpd_sess_delete(struct httpd_data *hd, struct sock_db *session)
 
     // mark session slot as available
     session->fd = -1;
+    session->close_requested = false;
+    session->close_queued = false;
 
     // decrement number of sessions
     hd->hd_sd_active_count--;
@@ -550,19 +557,36 @@ esp_err_t httpd_sess_trigger_close_(httpd_handle_t handle, struct sock_db *sessi
     if (!session) {
         return ESP_ERR_NOT_FOUND;
     }
+    /* The server task must not wait for a slot that only it can free */
+    if (httpd_is_server_task(handle)) {
+        httpd_sess_request_close(session);
+        return ESP_OK;
+    }
     /* From another task, the slot can be reused during this call by a connection
      * on another fd: the server's fd check stops the close from reaching it. */
-    struct httpd_ctrl_data msg = {
-        .hc_msg = HTTPD_CTRL_CLOSE_SESSION,
-        .hc_work_arg = session,
-        .hc_sess_id = session->sess_id,
-        .hc_fd = sockfd,
-    };
+    struct httpd_ctrl_data msg = httpd_sess_close_msg(session, sockfd);
     if (httpd_ctrl_send(handle, &msg, HTTPD_CTRL_QUEUE_WAIT) != ESP_OK) {
         ESP_LOGW(TAG, LOG_FMT("failed to queue close for fd %d"), sockfd);
         return ESP_FAIL;
     }
     return ESP_OK;
+}
+
+void httpd_sess_request_close(struct sock_db *session)
+{
+    if (session && session->fd != -1) {
+        ESP_LOGD(TAG, LOG_FMT("close requested for fd %d"), session->fd);
+        session->close_requested = true;
+    }
+}
+
+struct sock_db *httpd_sess_get_close_requested(struct httpd_data *hd)
+{
+    enum_context_t context = {
+        .task = HTTPD_TASK_GET_CLOSE_REQUESTED
+    };
+    httpd_sess_enum(hd, enum_function, &context);
+    return context.session;
 }
 
 esp_err_t httpd_sess_trigger_close(httpd_handle_t handle, int sockfd)

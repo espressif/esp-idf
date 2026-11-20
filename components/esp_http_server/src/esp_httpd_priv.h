@@ -87,6 +87,8 @@ struct sock_db {
     int fd;                                 /*!< The file descriptor for this socket */
     uint32_t sess_id;                       /*!< Unique per connection, never 0 */
     bool close_deferred;                    /*!< Server task only: close once the async request ends */
+    bool close_requested;                   /*!< Server task only: close asked; not served until it runs */
+    bool close_queued;                      /*!< Server task only: own close message in flight */
     void *ctx;                              /*!< A custom context for this socket */
     bool ignore_sess_ctx_changes;           /*!< Flag indicating if session context changes should be ignored */
     void *transport_ctx;                    /*!< A custom 'transport' context for this socket, to be used by send/recv/pending */
@@ -235,6 +237,20 @@ struct sock_db *httpd_sess_get_free(struct httpd_data *hd);
 struct sock_db *httpd_sess_get(struct httpd_data *hd, int sockfd);
 
 struct sock_db *httpd_sess_get_by_id(struct httpd_data *hd, int sockfd, uint32_t sess_id);
+
+/**
+ * @brief The control message that closes @p session if it still has its
+ *        current sess_id and the fd @p sockfd.
+ */
+static inline struct httpd_ctrl_data httpd_sess_close_msg(struct sock_db *session, int sockfd)
+{
+    return (struct httpd_ctrl_data) {
+        .hc_msg = HTTPD_CTRL_CLOSE_SESSION,
+        .hc_work_arg = session,
+        .hc_sess_id = session->sess_id,
+        .hc_fd = sockfd,
+    };
+}
 
 /* Server task only. Close @p session if it still has @p sess_id and @p sockfd. */
 void httpd_sess_close_by_id(struct httpd_data *hd, struct sock_db *session, uint32_t sess_id, int sockfd);
@@ -680,6 +696,19 @@ esp_err_t httpd_ws_handle_control_frame(httpd_req_t *req);
  *  - ESP_ERR_INVALID_ARG : Null arguments
  */
 esp_err_t httpd_sess_trigger_close_(httpd_handle_t handle, struct sock_db *session, int sockfd);
+
+/**
+ * @brief   Server task only. Request the close of @p session, after the work already
+ *          queued; it is no longer served. Never waits: the server task queues the
+ *          close message itself.
+ */
+void httpd_sess_request_close(struct sock_db *session);
+
+/**
+ * @brief   Server task only. A session whose requested close has no message
+ *          queued yet, or NULL.
+ */
+struct sock_db *httpd_sess_get_close_requested(struct httpd_data *hd);
 
 /**
  * @brief   Directly closes the least recently used session

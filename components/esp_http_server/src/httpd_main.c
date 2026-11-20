@@ -5,6 +5,7 @@
  */
 
 #include <string.h>
+#include <inttypes.h>
 #include <sys/socket.h>
 #include <sys/param.h>
 #include <errno.h>
@@ -145,6 +146,16 @@ exit:
     return ESP_FAIL;
 }
 
+/* Send @p msg with a slot the caller holds; the slot is given back if the send fails */
+static esp_err_t httpd_ctrl_send_held(struct httpd_data *hd, struct httpd_ctrl_data *msg)
+{
+    if (cs_send_to_ctrl_sock(hd->msg_fd, hd->config.ctrl_port, msg, sizeof(*msg)) < 0) {
+        xSemaphoreGive(hd->ctrl_sock_semaphore);
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
 esp_err_t httpd_ctrl_send(struct httpd_data *hd, struct httpd_ctrl_data *msg, TickType_t wait)
 {
     /* The server task drains the control queue, so it must never wait for a slot */
@@ -154,11 +165,65 @@ esp_err_t httpd_ctrl_send(struct httpd_data *hd, struct httpd_ctrl_data *msg, Ti
     if (xSemaphoreTake(hd->ctrl_sock_semaphore, wait) != pdTRUE) {
         return ESP_ERR_TIMEOUT;
     }
-    if (cs_send_to_ctrl_sock(hd->msg_fd, hd->config.ctrl_port, msg, sizeof(*msg)) < 0) {
-        xSemaphoreGive(hd->ctrl_sock_semaphore);
-        return ESP_FAIL;
+    return httpd_ctrl_send_held(hd, msg);
+}
+
+static void httpd_ctrl_close_sent(struct httpd_data *hd, struct sock_db *session, esp_err_t err)
+{
+    if (err == ESP_OK) {
+        session->close_queued = true;
+    } else if (err == ESP_FAIL) {
+        ESP_LOGW(TAG, LOG_FMT("failed to queue close for fd %d"), session->fd);
     }
-    return ESP_OK;
+}
+
+/* Server task only. Hand the slot of a consumed message to a requested close that has no
+ * message yet, else give it back. Giving it back and taking it again would let a waiting
+ * higher-priority producer take it. Not while stopping: all sessions are closed then. */
+static void httpd_ctrl_slot_release(struct httpd_data *hd)
+{
+    struct sock_db *session = NULL;
+    if (hd->hd_td.status != THREAD_STOPPING) {
+        session = httpd_sess_get_close_requested(hd);
+    }
+    if (!session) {
+        xSemaphoreGive(hd->ctrl_sock_semaphore);
+        return;
+    }
+    struct httpd_ctrl_data msg = httpd_sess_close_msg(session, session->fd);
+    httpd_ctrl_close_sent(hd, session, httpd_ctrl_send_held(hd, &msg));
+}
+
+/* Server task only, called when every slot reads free: a session still marked close_queued
+ * then most likely lost its close (an unbalanced give after a failed recv() lets lwIP drop
+ * one). Unmark it so that its close is sent again; a duplicate is harmless. */
+static void httpd_ctrl_repair_lost_closes(struct httpd_data *hd)
+{
+    for (int i = 0; i < hd->config.max_open_sockets; i++) {
+        struct sock_db *session = &hd->hd_sd[i];
+        if (session->fd != -1 && session->close_queued) {
+            ESP_LOGW(TAG, LOG_FMT("queued close (id %" PRIu32 ") was lost, queueing it again"), session->sess_id);
+            session->close_queued = false;
+        }
+    }
+}
+
+/* Server task only. Before select(), queue the requested closes that have no message yet,
+ * while slots are free, so that the task does not sleep on a close nobody will send. With
+ * no slot free, each held slot's message wakes the loop and hands its slot to a close. */
+static void httpd_ctrl_queue_close_before_select(struct httpd_data *hd)
+{
+    if (uxSemaphoreGetCount(hd->ctrl_sock_semaphore) == CONFIG_LWIP_UDP_RECVMBOX_SIZE) {
+        httpd_ctrl_repair_lost_closes(hd);
+    }
+    struct sock_db *session;
+    while ((session = httpd_sess_get_close_requested(hd)) != NULL) {
+        struct httpd_ctrl_data msg = httpd_sess_close_msg(session, session->fd);
+        httpd_ctrl_close_sent(hd, session, httpd_ctrl_send(hd, &msg, 0));
+        if (!session->close_queued) {
+            return;
+        }
+    }
 }
 
 esp_err_t httpd_queue_work(httpd_handle_t handle, httpd_work_fn_t work, void *arg)
@@ -256,7 +321,7 @@ static void httpd_process_ctrl_msg(struct httpd_data *hd)
     default:
         break;
     }
-    xSemaphoreGive(hd->ctrl_sock_semaphore);
+    httpd_ctrl_slot_release(hd);
 }
 
 // Called for each session from httpd_server
@@ -283,6 +348,12 @@ static int httpd_process_session(struct sock_db *session, void *context)
         return 1;
     }
 
+    /* Not served while its requested close is pending. Checked after close_deferred, so a
+     * deferred session whose request completed is deleted above instead of waiting for its close. */
+    if (session->close_requested) {
+        return 1;
+    }
+
     int fd = session->fd;
 
     if (FD_ISSET(fd, ctx->fdset) || httpd_sess_pending(ctx->hd, session)) {
@@ -300,6 +371,8 @@ static int httpd_process_session(struct sock_db *session, void *context)
 /* Manage in-coming connection or data requests */
 static esp_err_t httpd_server(struct httpd_data *hd)
 {
+    httpd_ctrl_queue_close_before_select(hd);
+
     fd_set read_set;
     FD_ZERO(&read_set);
     if (hd->config.lru_purge_enable || httpd_is_sess_available(hd)) {
