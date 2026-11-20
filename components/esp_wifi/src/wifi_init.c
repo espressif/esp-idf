@@ -769,20 +769,22 @@ esp_err_t nan_dp_post_tx(void *p1, void *p2)
     return ESP_OK;
 }
 
-void nan_dp_delete_peer(void *p)
-{
-    /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
-}
-
 void *nan_dp_search_node(const uint8_t *p)
 {
     /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
     return NULL;
 }
 
-void nan_ndp_setup_timeout_process(void *p)
+void *nan_dp_get_ndl_by_bss(void *bss)
 {
     /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+    return NULL;
+}
+
+uint8_t *nan_dp_get_own_ndi(void)
+{
+    /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+    return NULL;
 }
 #endif /* CONFIG_ESP_WIFI_NAN_SYNC_ENABLE */
 
