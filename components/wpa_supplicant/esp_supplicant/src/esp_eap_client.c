@@ -718,7 +718,7 @@ static int wpa2_start_eapol_internal(void)
      * is still set when this timer fires is ft_reassoc_completed.
      */
     if (wpa_key_mgmt_ft(gWpaSm.key_mgmt) && gWpaSm.ft_reassoc_completed) {
-        wpa_printf("MSG_INFO", "FT: reassociation completed - do not send EAPOL-Start");
+        wpa_printf(MSG_INFO, "FT: reassociation completed - do not send EAPOL-Start");
         return ESP_OK;
     }
 #endif /* CONFIG_IEEE80211R */

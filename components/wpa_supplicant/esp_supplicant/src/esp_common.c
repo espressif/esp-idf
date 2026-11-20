@@ -874,6 +874,11 @@ int wpa_drv_send_action(struct wpa_supplicant *wpa_s,
 
     if (ret != 0) {
         wpa_printf(MSG_ERROR, "action frame sending failed");
+    } else if (data_len >= 2 && data[0] == WLAN_ACTION_WNM &&
+               (data[1] == WNM_BSS_TRANS_MGMT_RESP ||
+                data[1] == WNM_BSS_TRANS_MGMT_QUERY)) {
+        /* Only BTM Query/Response are demoted. */
+        wpa_printf(MSG_MSGDUMP, "action frame sent");
     } else {
         wpa_printf(MSG_DEBUG, "action frame sent");
     }
