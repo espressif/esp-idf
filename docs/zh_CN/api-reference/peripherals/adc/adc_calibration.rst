@@ -45,6 +45,10 @@ ADC 校准驱动程序会提供 ADC 校准方案。对于驱动程序来说，�
     - :cpp:member:`adc_cali_line_fitting_config_t::atten`，表示 ADC 原始结果的衰减程度。
     - :cpp:member:`adc_cali_line_fitting_config_t::bitwidth`，表示 ADC 原始结果的位宽。
 
+    .. only:: esp32s2
+
+        ESP32-S2 的 oneshot 转换产生 13 位原始结果，而连续转换产生 12 位原始结果。请将 :cpp:member:`adc_cali_line_fitting_config_t::bitwidth` 设置为与原始结果来源匹配的位宽。驱动会在应用校准系数前，内部归一化 12 位连续转换结果。
+
     .. only:: esp32
 
         :cpp:member:`adc_cali_line_fitting_config_t::default_vref` 通常默认设置为 0，此值不影响线性拟合方案的校准过程。然而，如果线性拟合方案所需使用的 eFuse 位没有烧录到板上，则驱动程序将根据 :cpp:member:`adc_cali_line_fitting_config_t::default_vref` 进行校准。
