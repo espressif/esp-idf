@@ -671,7 +671,7 @@ void wnm_bss_tm_connect(struct wpa_supplicant *wpa_s,
 	}
 
 	if (bss == wpa_s->current_bss) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_MSGDUMP,
 			   "WNM: Already associated with the preferred candidate");
 		wnm_deallocate_memory(wpa_s);
 		return;
@@ -1066,7 +1066,7 @@ int wnm_send_bss_transition_mgmt_query(struct wpa_supplicant *wpa_s,
 	struct wpabuf *buf;
 	int ret;
 
-	wpa_printf(MSG_DEBUG, "WNM: Send BSS Transition Management Query to "
+	wpa_printf(MSG_MSGDUMP, "WNM: Send BSS Transition Management Query to "
 		   MACSTR " query_reason=%u%s",
 		   MAC2STR(wpa_s->current_bss->bssid), query_reason,
 		   cand_list ? " candidate list" : "");
