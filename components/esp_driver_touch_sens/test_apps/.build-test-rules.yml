@@ -6,3 +6,5 @@ components/esp_driver_touch_sens/test_apps/touch_sens:
       reason: currently driver ng does not support version 1
   depends_components:
     - esp_driver_touch_sens
+    - hal
+    - ulp
