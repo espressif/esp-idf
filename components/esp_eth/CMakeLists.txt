@@ -10,7 +10,7 @@ set(include)
 set(priv_include_dirs)
 set(ld_fragments linker.lf)
 # Requirements are expanded before Kconfig is loaded, so declare them unconditionally.
-set(priv_requires log esp_timer esp_driver_spi esp_driver_gpio esp_hal_clock)
+set(priv_requires log esp_timer esp_driver_spi esp_driver_gpio esp_hal_clock mbedtls)
 
 # If Ethernet disabled in Kconfig, this is a config-only component
 if(CONFIG_ETH_ENABLED)
@@ -56,6 +56,15 @@ if(CONFIG_ETH_ENABLED)
     if(CONFIG_ETH_USE_OPENETH)
         list(APPEND srcs "src/openeth/esp_eth_mac_openeth.c"
                          "src/phy/esp_eth_phy_generic.c")
+    endif()
+
+    if(CONFIG_ETH_MACSEC_ENABLE)
+        list(APPEND srcs "src/macsec/esp_eth_macsec.c")
+        if(CONFIG_ETH_MACSEC_CRYPTO_PSA)
+            list(APPEND srcs "src/macsec/esp_eth_macsec_crypto_psa.c")
+        else()
+            list(APPEND srcs "src/macsec/esp_eth_macsec_crypto_mbedtls.c")
+        endif()
     endif()
 endif()
 

@@ -304,4 +304,64 @@ menu "Ethernet"
 
     endif # ETH_SUBLAYER_SUPPORT
 
+    menu "MACsec (IEEE 802.1AE)"
+        depends on ETH_ENABLED
+
+        config ETH_MACSEC_ENABLE
+            bool
+            select MBEDTLS_AES_C
+            select MBEDTLS_GCM_C
+            help
+                Software IEEE 802.1AE SecY backend. It has no public data path
+                of its own, so it is not user-selectable: the features that use
+                it select it. The mutable Secure Association and packet-number
+                control interface is private to ESP-IDF integration code.
+
+        config ETH_MACSEC_TEST_ENABLE
+            bool "Enable internal MACsec regression helpers"
+            select ETH_MACSEC_ENABLE
+            default n
+            help
+                Build the MACsec backend with the private synthetic-context and
+                packet-number helpers used only by ESP-IDF MACsec regression
+                tests. Not intended for applications.
+
+        config ETH_MACSEC_CRYPTO_PSA
+            bool
+            depends on ETH_MACSEC_ENABLE
+            default y if MBEDTLS_VER_4_X_SUPPORT
+            default n
+            help
+                Internal backend selector. mbedTLS 4 exposes GCM through PSA
+                Crypto, so PSA is mandatory there. Older mbedTLS versions use
+                the legacy mbedTLS GCM API. This hidden symbol deliberately
+                prevents unsupported backend/version combinations.
+
+        config ETH_MACSEC_VERBOSE_LOGS
+            bool "Enable verbose MACsec logs"
+            depends on ETH_MACSEC_ENABLE
+            default n
+            help
+                Promote MACsec diagnostic metadata to INFO level. Packet
+                payloads and key material are never dumped.
+
+        config ETH_MACSEC_REPLAY_PROTECT
+            bool "Enable replay protection"
+            depends on ETH_MACSEC_ENABLE
+            default y
+
+        config ETH_MACSEC_REPLAY_WINDOW
+            int "Replay protection window"
+            depends on ETH_MACSEC_REPLAY_PROTECT
+            range 0 63
+            default 0
+            help
+                Replay-window size in packet-number positions. Zero requires
+                strict monotonic receive ordering. For a non-zero window N,
+                a previously unseen authenticated packet may be accepted at
+                most N - 1 positions behind the current high-water mark.
+                Duplicate packet numbers are always rejected.
+
+    endmenu
+
 endmenu
