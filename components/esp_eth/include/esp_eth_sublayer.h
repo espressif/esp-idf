@@ -159,6 +159,14 @@ typedef struct
      * 0 uses the built-in default. Ignored when CONFIG_ETH_SUBLAYER_TRANSMIT_MUTEX is disabled.
      */
     uint32_t transmit_mutex_timeout_ms;
+
+    /**
+     * Maximum number of bytes to reserve for frame encapsulation or other
+     * transformations. The MTU of each child network interface is capped
+     * to leave room for these bytes within the Ethernet frame size limit.
+     * Set to 0 to leave the MTU unchanged.
+     */
+    uint16_t netif_mtu_overhead;
 } esp_eth_sublayer_config_t;
 
 #if CONFIG_ETH_SUBLAYER_SWITCH_SUPPORT
@@ -254,6 +262,7 @@ typedef struct
         .rx_hook = NULL,                                \
         .hook_ctx = NULL,                               \
         .transmit_mutex_timeout_ms = 0,                 \
+        .netif_mtu_overhead = 0,                        \
     }
 
 /**
