@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2015-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2015-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -99,9 +99,27 @@ void sdmmc_host_transaction_handler_deinit(void)
     s_request_mutex = NULL;
 }
 
+esp_err_t sdmmc_host_transaction_lock(void)
+{
+    if (!s_request_mutex) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    xSemaphoreTake(s_request_mutex, portMAX_DELAY);
+    return ESP_OK;
+}
+
+void sdmmc_host_transaction_unlock(void)
+{
+    xSemaphoreGive(s_request_mutex);
+}
+
 esp_err_t sdmmc_host_do_transaction(int slot, sdmmc_command_t* cmdinfo)
 {
     esp_err_t ret;
+    if (!s_request_mutex) {
+        // host not initialized, or already deinitialized
+        return ESP_ERR_INVALID_STATE;
+    }
     xSemaphoreTake(s_request_mutex, portMAX_DELAY);
 #ifdef CONFIG_PM_ENABLE
     esp_pm_lock_acquire(s_pm_lock);
@@ -151,6 +169,13 @@ esp_err_t sdmmc_host_do_transaction(int slot, sdmmc_command_t* cmdinfo)
     // write command into hardware, this also sends the command to the card
     ret = sdmmc_host_start_command(slot, hw_cmd, cmdinfo->arg);
     if (ret != ESP_OK) {
+        // the command didn't reach the card, but DMA may be armed or the controller may be stuck
+        if (cmdinfo->data || ret == ESP_ERR_TIMEOUT) {
+            esp_err_t reset_ret = sdmmc_host_reset_after_error(slot);
+            if (reset_ret != ESP_OK) {
+                ESP_LOGE(TAG, "controller reset after failed command start failed (0x%x)", reset_ret);
+            }
+        }
         goto out;
     }
     // process events until transfer is complete
@@ -166,6 +191,14 @@ esp_err_t sdmmc_host_do_transaction(int slot, sdmmc_command_t* cmdinfo)
             break;
         }
     }
+    if (ret != ESP_OK || (cmdinfo->data && cmdinfo->error != ESP_OK)) {
+        // the controller can be left in the middle of a data transfer (DMA, FIFO and CIU state machines).
+        // Bringing the card out of the data state is done by the protocol layer.
+        esp_err_t reset_ret = sdmmc_host_reset_after_error(slot);
+        if (reset_ret != ESP_OK) {
+            ESP_LOGE(TAG, "controller reset after failed transaction failed (0x%x)", reset_ret);
+        }
+    }
     if (ret == ESP_OK && (cmdinfo->flags & SCF_WAIT_BUSY)) {
         if (!wait_for_busy_cleared(cmdinfo->timeout_ms)) {
             ret = ESP_ERR_TIMEOUT;
@@ -175,7 +208,12 @@ esp_err_t sdmmc_host_do_transaction(int slot, sdmmc_command_t* cmdinfo)
 
 #if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE
     if (cmdinfo->data) {
-        ret = esp_cache_msync((void *)cmdinfo->data, cache_sync_len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+        esp_err_t sync_ret = esp_cache_msync((void *)cmdinfo->data, cache_sync_len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+        if (ret == ESP_OK) {
+            ret = sync_ret;
+        } else if (sync_ret != ESP_OK) {
+            ESP_LOGE(TAG, "cache sync failed: 0x%x", sync_ret);
+        }
         if (ret != ESP_OK) {
             goto out;
         }
@@ -470,7 +508,7 @@ static bool wait_for_busy_cleared(uint32_t timeout_ms)
 static void handle_voltage_switch_stage1(int slot, sdmmc_command_t* cmd)
 {
     ESP_LOGV(TAG, "%s: enabling clock", __func__);
-    sdmmc_host_set_cclk_always_on(slot, true);
+    sdmmc_host_set_cclk_always_on_internal(slot, true);
 }
 
 static void handle_voltage_switch_stage2(int slot, sdmmc_command_t* cmd)
@@ -493,5 +531,5 @@ static void handle_voltage_switch_stage2(int slot, sdmmc_command_t* cmd)
 static void handle_voltage_switch_stage3(int slot, sdmmc_command_t* cmd)
 {
     ESP_LOGV(TAG, "%s: voltage switch complete, clock back to low-power mode", __func__);
-    sdmmc_host_set_cclk_always_on(slot, false);
+    sdmmc_host_set_cclk_always_on_internal(slot, false);
 }
