@@ -78,9 +78,11 @@ Added the following macros that abstract away single-core and SMP differences:
 
 - `taskYIELD_CORE()` triggers a particular core to yield
 - `taskIS_YIELD_REQUIRED()`/`taskIS_YIELD_REQUIRED_USING_PRIORITY()` check if current core requires a yield after a task is unblocked
+  - In SMP, if no core with a running scheduler can take the task, pends the yield on each compatible core that has a suspended scheduler and that the task can preempt.
 - `taskIS_AFFINITY_COMPATIBLE()` check if a task has compatible affinity
 - `taskIS_CURRENTLY_RUNNING()`/`taskIS_CURRENTLY_RUNNING_ON_CORE()` checks if a task is running on either core
 - `taskCAN_BE_SCHEDULED()` checks if an unblocked task can be scheduled on any core
+- `taskPENDING_READY_CORE()` selects the core whose pending ready list holds a task that cannot be scheduled
 - `taskIS_SCHEDULER_SUSPENDED()` checks if the scheduler on the current core is suspended
 - `taskSELECT_HIGHEST_PRIORITY_TASK()` selects the highest priority task to execute for the current core
 - `prvGetTCBFromHandle()` updated in SMP to call `xTaskGetCurrentTaskHandle()` when the handle is `NULL`. Done so for thread safety (in case the current task switches cores at the same time).
@@ -101,6 +103,8 @@ The following functions were modified to accommodate SMP behavior:
   - Checks if the task is currently running on the other core, and yields the other core if so.
 - `prvTaskIsTaskSuspended()`
   - Checks the `xPendingReadyList` of both cores to see if a task is suspended
+- `xTaskResumeFromISR()`, `xTaskGenericNotifyFromISR()` and `vTaskGenericNotifyGiveFromISR()`
+  - Adds a task that cannot be scheduled to the pending list of its pinned core, or of the current core if the task is unpinned.
 - `xTaskResumeAll()`
   - Limit catching up of tick counts to core 0 (given only core 0 calls `xTaskIncrementTick()`)
 - `xTaskIncrementTick()`
