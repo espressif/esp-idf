@@ -291,6 +291,26 @@ static u8 * eap_tls_getKey(struct eap_sm *sm, void *priv, size_t *len)
 	return key;
 }
 
+#if CONFIG_ETH_802_1X_ENABLE
+static u8 * eap_tls_get_session_id(struct eap_sm *sm, void *priv, size_t *len)
+{
+	struct eap_tls_data *data = priv;
+	u8 *id;
+
+	if (data->session_id == NULL)
+		return NULL;
+
+	id = os_malloc(data->id_len);
+	if (id == NULL)
+		return NULL;
+
+	*len = data->id_len;
+	os_memcpy(id, data->session_id, data->id_len);
+
+	return id;
+}
+#endif /* CONFIG_ETH_802_1X_ENABLE */
+
 int eap_peer_tls_register(void)
 {
 	struct eap_method *eap;
@@ -307,6 +327,9 @@ int eap_peer_tls_register(void)
 	eap->process = eap_tls_process;
 	eap->isKeyAvailable = eap_tls_isKeyAvailable;
 	eap->getKey = eap_tls_getKey;
+#if CONFIG_ETH_802_1X_ENABLE
+	eap->getSessionId = eap_tls_get_session_id;
+#endif
 
 	ret = eap_peer_method_register(eap);
 	if (ret)

@@ -15,6 +15,8 @@
 #ifndef L2_PACKET_H
 #define L2_PACKET_H
 
+#include "utils/common.h"
+
 /**
  * struct l2_packet_data - Internal l2_packet data structure
  *

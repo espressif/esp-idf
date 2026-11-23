@@ -7,20 +7,26 @@
  */
 
 #include <time.h>
-#include "includes.h"
-#include "common.h"
-#include "list.h"
-#include "eloop.h"
-#include "wpabuf.h"
-#include "state_machine.h"
+#include "utils/includes.h"
+#if CONFIG_ETH_MACSEC_TEST_ENABLE
+#include <stdatomic.h>
+static atomic_bool s_test_fail_next_kek;
+static atomic_bool s_test_constructor_zeroized;
+static atomic_bool s_test_data_key_zeroized;
+#endif
+#include "utils/common.h"
+#include "utils/list.h"
+#include "utils/eloop.h"
+#include "utils/wpabuf.h"
+#include "utils/state_machine.h"
 #include "l2_packet/l2_packet.h"
 #include "common/eapol_common.h"
 #include "crypto/aes_wrap.h"
-#include "ieee802_1x_cp.h"
-#include "ieee802_1x_key.h"
-#include "ieee802_1x_kay.h"
-#include "ieee802_1x_kay_i.h"
-#include "ieee802_1x_secy_ops.h"
+#include "pae/ieee802_1x_cp.h"
+#include "pae/ieee802_1x_key.h"
+#include "pae/ieee802_1x_kay.h"
+#include "pae/ieee802_1x_kay_i.h"
+#include "pae/ieee802_1x_secy_ops.h"
 
 
 #define DEFAULT_SA_KEY_LEN	16
@@ -104,7 +110,7 @@ static u8 get_mka_param_body_type(const void *body)
 }
 
 
-static const char * mi_txt(const u8 *mi)
+static __maybe_unused const char * mi_txt(const u8 *mi)
 {
 	static char txt[MI_LEN * 2 + 1];
 
@@ -113,7 +119,7 @@ static const char * mi_txt(const u8 *mi)
 }
 
 
-static const char * sci_txt(const struct ieee802_1x_mka_sci *sci)
+static __maybe_unused const char * sci_txt(const struct ieee802_1x_mka_sci *sci)
 {
 	static char txt[ETH_ALEN * 3 + 1 + 5 + 1];
 
@@ -123,7 +129,7 @@ static const char * sci_txt(const struct ieee802_1x_mka_sci *sci)
 }
 
 
-static const char * algo_agility_txt(const u8 *algo_agility)
+static __maybe_unused const char * algo_agility_txt(const u8 *algo_agility)
 {
 	static char txt[4 * 2 + 1];
 
@@ -138,7 +144,7 @@ static const char * algo_agility_txt(const u8 *algo_agility)
 static void
 ieee802_1x_mka_dump_basic_body(struct ieee802_1x_mka_basic_body *body)
 {
-	size_t body_len;
+	size_t body_len __maybe_unused;
 
 	if (!body)
 		return;
@@ -234,7 +240,7 @@ ieee802_1x_mka_dump_dist_sak_body(struct ieee802_1x_mka_dist_sak_body *body)
 }
 
 
-static const char * yes_no(int val)
+static __maybe_unused const char * yes_no(int val)
 {
 	return val ? "Yes" : "No";
 }
@@ -426,11 +432,13 @@ ieee802_1x_kay_get_cipher_suite(struct ieee802_1x_mka_participant *participant,
 u64 mka_sci_u64(struct ieee802_1x_mka_sci *sci)
 {
 	struct ieee802_1x_mka_sci tmp;
+	u64 val;
 
 	os_memcpy(tmp.addr, sci->addr, ETH_ALEN);
 	tmp.port = sci->port;
+	os_memcpy(&val, &tmp, sizeof(val));
 
-	return *((u64 *) &tmp);
+	return val;
 }
 
 
@@ -467,6 +475,8 @@ ieee802_1x_kay_get_peer_sci(struct ieee802_1x_mka_participant *participant,
 
 
 static void ieee802_1x_kay_use_data_key(struct data_key *pkey);
+static void ieee802_1x_kay_fail_closed(struct ieee802_1x_kay *kay,
+				      const char *reason);
 
 /**
  * ieee802_1x_kay_init_receive_sa -
@@ -552,32 +562,49 @@ ieee802_1x_kay_init_receive_sc(const struct ieee802_1x_mka_sci *psci)
 }
 
 
-static void ieee802_1x_delete_receive_sa(struct ieee802_1x_kay *kay,
-					 struct receive_sa *sa)
+static int ieee802_1x_delete_receive_sa(struct ieee802_1x_kay *kay,
+					struct receive_sa *sa)
 {
-	secy_disable_receive_sa(kay, sa);
-	secy_delete_receive_sa(kay, sa);
+	if (sa->enable_receive && secy_disable_receive_sa(kay, sa) != 0)
+		return -1;
+	if (secy_delete_receive_sa(kay, sa) != 0)
+		return -1;
 	ieee802_1x_kay_deinit_receive_sa(sa);
+	return 0;
 }
 
 
 /**
  * ieee802_1x_kay_deinit_receive_sc -
  **/
-static void
+static bool
 ieee802_1x_kay_deinit_receive_sc(
 	struct ieee802_1x_mka_participant *participant, struct receive_sc *psc)
 {
 	struct receive_sa *psa, *pre_sa;
+	struct ieee802_1x_kay *kay = participant->kay;
 
 	wpa_printf(MSG_DEBUG, "KaY: Delete receive SC");
 	dl_list_for_each_safe(psa, pre_sa, &psc->sa_list, struct receive_sa,
-			      list)
-		ieee802_1x_delete_receive_sa(participant->kay, psa);
-
+			      list) {
+		if (ieee802_1x_delete_receive_sa(kay, psa) != 0) {
+			wpa_printf(MSG_ERROR, "KaY: SecY RX-SA delete failed");
+			ieee802_1x_kay_fail_closed(kay, "RX-SA retirement failed");
+			if (!kay->terminating)
+				return false;
+			/* Terminal teardown has already closed the port and will
+			 * destroy the entire backend context before reuse. */
+			ieee802_1x_kay_deinit_receive_sa(psa);
+		}
+	}
+	if (secy_delete_receive_sc(kay, psc) != 0) {
+		ieee802_1x_kay_fail_closed(kay, "RX-SC retirement failed");
+		if (!kay->terminating)
+			return false;
+	}
 	dl_list_del(&psc->list);
-	secy_delete_receive_sc(participant->kay, psc);
 	os_free(psc);
+	return true;
 }
 
 
@@ -1244,6 +1271,23 @@ ieee802_1x_mka_get_sak_use_length(
 /**
  * ieee802_1x_mka_get_lpn
  */
+static void ieee802_1x_kay_fail_closed(struct ieee802_1x_kay *kay,
+                                      const char *reason)
+{
+	wpa_printf(MSG_ERROR, "KaY: fail-closed: %s", reason);
+	kay->backend_faulted = true;
+	kay->authenticated = false;
+	kay->secured = false;
+	kay->failed = true;
+	/* Withdraw the data port synchronously; a queued CP transition alone
+	 * cannot protect traffic racing a failed SA-retirement operation. */
+	(void) secy_cp_control_enable_port(kay, false);
+	if (!kay->terminating && kay->cp) {
+		ieee802_1x_cp_connect_pending(kay->cp);
+		ieee802_1x_cp_sm_step(kay->cp);
+	}
+}
+
 static u32
 ieee802_1x_mka_get_lpn(struct ieee802_1x_mka_participant *principal,
 		       struct ieee802_1x_mka_ki *ki)
@@ -1272,7 +1316,11 @@ ieee802_1x_mka_get_lpn(struct ieee802_1x_mka_participant *principal,
 
 			/* Now read the current transmit next PN for use next
 			 * time through. */
-			secy_get_transmit_next_pn(principal->kay, txsa);
+			if (secy_get_transmit_next_pn(principal->kay, txsa) != 0) {
+				ieee802_1x_kay_fail_closed(principal->kay,
+					"cannot read SecY TX next-PN");
+				return 0;
+			}
 			break;
 		}
 	}
@@ -1317,8 +1365,12 @@ ieee802_1x_mka_encode_sak_use_body(
 	body->delay_protect = kay->mka_hello_time <= MKA_BOUNDED_HELLO_TIME;
 	/* lowest accept packet numbers */
 	olpn = ieee802_1x_mka_get_lpn(participant, &participant->oki);
-	body->olpn = host_to_be32(olpn);
+	if (kay->backend_faulted)
+		return -1;
 	llpn = ieee802_1x_mka_get_lpn(participant, &participant->lki);
+	if (kay->backend_faulted)
+		return -1;
+	body->olpn = host_to_be32(olpn);
 	body->llpn = host_to_be32(llpn);
 	if (participant->is_key_server) {
 		/* The CP will spend most of it's time in RETIRE where only
@@ -1551,11 +1603,19 @@ ieee802_1x_mka_decode_sak_use_body(
 				break;
 		}
 		if (found) {
-			secy_get_receive_lowest_pn(participant->kay, rxsa);
+			if (secy_get_receive_lowest_pn(participant->kay, rxsa) != 0) {
+				ieee802_1x_kay_fail_closed(kay,
+					"cannot read SecY RX lowest-PN");
+				return -1;
+			}
 			if (lpn > rxsa->lowest_pn) {
 				rxsa->lowest_pn = lpn;
-				secy_set_receive_lowest_pn(participant->kay,
-							   rxsa);
+				if (secy_set_receive_lowest_pn(participant->kay,
+							      rxsa) != 0) {
+					ieee802_1x_kay_fail_closed(kay,
+						"cannot program SecY RX lowest-PN");
+					return -1;
+				}
 				wpa_printf(MSG_DEBUG,
 					   "KaY: update dist LPN=0x%x", lpn);
 			}
@@ -1695,9 +1755,12 @@ ieee802_1x_mka_decode_dist_sak_body(
 	size_t body_len;
 	struct data_key *sa_key = NULL;
 	int sak_len;
+	unsigned int cs_index;
+	size_t expected_body_len;
 	u8 *wrap_sak;
 	u8 *unwrap_sak;
 	struct ieee802_1x_kay *kay = participant->kay;
+	bool retry_failed_generation = kay->failed && !kay->backend_faulted;
 
 	hdr = (struct ieee802_1x_mka_hdr *) mka_msg;
 	body_len = get_mka_param_body_len(hdr);
@@ -1738,6 +1801,15 @@ ieee802_1x_mka_decode_dist_sak_body(
 	}
 
 	if (body_len == 0) {
+		/* An authenticated request to downgrade an established or desired
+		 * secure port must never enable cleartext data forwarding. */
+		if (kay->secured || kay->macsec_desired) {
+			participant->advised_desired = false;
+			participant->to_use_sak = false;
+			ieee802_1x_kay_fail_closed(kay,
+					"authenticated zero-body SAK downgrade");
+			return -1;
+		}
 		kay->authenticated = true;
 		kay->secured = false;
 		kay->failed = false;
@@ -1749,36 +1821,17 @@ ieee802_1x_mka_decode_dist_sak_body(
 		return 0;
 	}
 
-	participant->advised_desired = true;
-	kay->authenticated = false;
-	kay->secured = true;
-	kay->failed = false;
-	ieee802_1x_cp_connect_secure(kay->cp);
-	ieee802_1x_cp_sm_step(kay->cp);
-
 	body = (struct ieee802_1x_mka_dist_sak_body *)mka_msg;
 	ieee802_1x_mka_dump_dist_sak_body(body);
-	dl_list_for_each(sa_key, &participant->sak_list, struct data_key, list)
-	{
-		if (os_memcmp(sa_key->key_identifier.mi,
-			      participant->current_peer_id.mi, MI_LEN) == 0 &&
-		    sa_key->key_identifier.kn == be_to_host32(body->kn)) {
-			wpa_printf(MSG_DEBUG,
-				   "KaY: SAK has already been installed - do not set it again");
-			return 0;
-		}
-	}
 
 	if (body_len == 28) {
 		sak_len = DEFAULT_SA_KEY_LEN;
-		wrap_sak =  body->sak;
-		kay->macsec_csindex = DEFAULT_CS_INDEX;
-		cs = &cipher_suite_tbl[kay->macsec_csindex];
+		wrap_sak = body->sak;
+		cs_index = DEFAULT_CS_INDEX;
+		cs = &cipher_suite_tbl[cs_index];
 	} else {
-		unsigned int idx;
-
 		cs = ieee802_1x_kay_get_cipher_suite(participant, body->sak,
-						     &idx);
+						     &cs_index);
 		if (!cs) {
 			wpa_printf(MSG_ERROR,
 				   "KaY: I can't support the Cipher Suite advised by key server");
@@ -1786,7 +1839,49 @@ ieee802_1x_mka_decode_dist_sak_body(
 		}
 		sak_len = cs->sak_len;
 		wrap_sak = body->sak + CS_ID_LEN;
-		kay->macsec_csindex = idx;
+	}
+
+	expected_body_len = sizeof(body->kn) + sak_len + 8;
+	if (cs_index != DEFAULT_CS_INDEX)
+		expected_body_len += CS_ID_LEN;
+	if (body_len != expected_body_len) {
+		wpa_printf(MSG_ERROR,
+			   "KaY: Distributed SAK body length %zu does not match cipher suite requirement %zu",
+			   body_len, expected_body_len);
+		return -1;
+	}
+
+	dl_list_for_each(sa_key, &participant->sak_list, struct data_key, list)
+	{
+		if (os_memcmp(sa_key->key_identifier.mi,
+			      participant->current_peer_id.mi, MI_LEN) == 0 &&
+		    sa_key->key_identifier.kn == be_to_host32(body->kn)) {
+			if (sa_key->key_len != sak_len) {
+				wpa_printf(MSG_ERROR,
+					   "KaY: Existing SAK length does not match distributed cipher suite");
+				return -1;
+			}
+			kay->macsec_csindex = cs_index;
+			participant->advised_desired = true;
+			kay->authenticated = false;
+			kay->secured = true;
+			kay->failed = false;
+			ieee802_1x_cp_connect_secure(kay->cp);
+			ieee802_1x_cp_sm_step(kay->cp);
+			wpa_printf(MSG_DEBUG,
+				   "KaY: SAK has already been installed - do not set it again");
+			if (retry_failed_generation) {
+				/* A transient ESP SecY provisioning failure leaves the
+				 * authenticated SAK in sak_list. A retransmission of that
+				 * Distributed-SAK is the non-key-server's retry trigger. */
+				ieee802_1x_cp_set_distributedki(
+					kay->cp, &sa_key->key_identifier);
+				ieee802_1x_cp_set_distributedan(kay->cp, sa_key->an);
+				ieee802_1x_cp_signal_newsak(kay->cp);
+				ieee802_1x_cp_sm_step(kay->cp);
+			}
+			return 0;
+		}
 	}
 
 	unwrap_sak = os_zalloc(sak_len);
@@ -1797,15 +1892,15 @@ ieee802_1x_mka_decode_dist_sak_body(
 	if (aes_unwrap(participant->kek.key, participant->kek.len,
 		       sak_len >> 3, wrap_sak, unwrap_sak)) {
 		wpa_printf(MSG_ERROR, "KaY: AES unwrap failed");
-		os_free(unwrap_sak);
+		bin_clear_free(unwrap_sak, sak_len);
 		return -1;
 	}
-	wpa_hexdump_key(MSG_DEBUG, "\tAES Key Unwrap of SAK.:",
+	wpa_hexdump_key(MSG_DEBUG, "	AES Key Unwrap of SAK.:",
 			unwrap_sak, sak_len);
 
 	sa_key = os_zalloc(sizeof(*sa_key));
 	if (!sa_key) {
-		os_free(unwrap_sak);
+		bin_clear_free(unwrap_sak, sak_len);
 		return -1;
 	}
 
@@ -1823,6 +1918,14 @@ ieee802_1x_mka_decode_dist_sak_body(
 	ieee802_1x_kay_use_data_key(sa_key);
 	dl_list_add(&participant->sak_list, &sa_key->list);
 
+	kay->macsec_csindex = cs_index;
+	participant->advised_desired = true;
+	kay->authenticated = false;
+	kay->secured = true;
+	kay->failed = false;
+	ieee802_1x_cp_connect_secure(kay->cp);
+	ieee802_1x_cp_sm_step(kay->cp);
+
 	ieee802_1x_cp_set_ciphersuite(kay->cp, cs->id);
 	ieee802_1x_cp_sm_step(kay->cp);
 	ieee802_1x_cp_set_offset(kay->cp, body->confid_offset);
@@ -1835,21 +1938,11 @@ ieee802_1x_mka_decode_dist_sak_body(
 	kay->rcvd_keys++;
 	participant->to_use_sak = true;
 
-	/*
-	 * The key server may not include dist sak and use sak in one packet.
-	 * Meanwhile, after dist sak, the current participant (non-key server)
-	 * will install SC or SA(s) after decoding the dist sak which may take
-	 * few seconds in real physical platforms. Meanwhile, the peer expire
-	 * time is always initialized at adding the key server to peer list.
-	 * The gap between adding the key server to peer list and processing
-	 * next use sak packet may exceed the threshold of MKA_LIFE_TIME (6 s).
-	 * It will cause an unexpected cleanup (delete SC and SA(s)), so,
-	 * update the expire timeout at dist sak also. */
+	/* Refresh the peer watchdog after successful Distributed-SAK processing. */
 	peer->expire = time(NULL) + MKA_LIFE_TIME / 1000;
 
 	return 0;
 }
-
 
 /**
  * ieee802_1x_mka_icv_body_present
@@ -2119,12 +2212,21 @@ static void ieee802_1x_kay_deinit_data_key(struct data_key *pkey)
 	if (!pkey)
 		return;
 
+	/* The sak_list holds one owner reference. Do not free the key when
+	 * the last SA releases its reference; the list will release it later. */
+	if (!pkey->user)
+		return;
 	pkey->user--;
-	if (pkey->user > 1)
+	if (pkey->user != 0)
 		return;
 
-	os_free(pkey->key);
-	os_free(pkey);
+	bin_clear_free(pkey->key, pkey->key_len);
+	pkey->key = NULL;
+	/* Clear the metadata, including nonce/association identifiers. */
+	bin_clear_free(pkey, sizeof(*pkey));
+#if CONFIG_ETH_MACSEC_TEST_ENABLE
+	atomic_store(&s_test_data_key_zeroized, true);
+#endif
 }
 
 
@@ -2261,7 +2363,7 @@ ieee802_1x_kay_generate_new_sak(struct ieee802_1x_mka_participant *participant)
 	return 0;
 
 fail:
-	os_free(key);
+	bin_clear_free(key, key_len);
 	os_free(context);
 	return -1;
 }
@@ -2433,9 +2535,9 @@ ieee802_1x_kay_decide_macsec_use(
 		participant->advised_desired = false;
 		participant->advised_capability = MACSEC_CAP_NOT_IMPLEMENTED;
 		participant->to_use_sak = false;
-		kay->authenticated = true;
+		kay->authenticated = false;
 		kay->secured = false;
-		kay->failed = false;
+		kay->failed = true;
 		kay->ltx_kn = 0;
 		kay->ltx_an = 0;
 		kay->lrx_kn = 0;
@@ -2444,8 +2546,9 @@ ieee802_1x_kay_decide_macsec_use(
 		kay->otx_an = 0;
 		kay->orx_kn = 0;
 		kay->orx_an = 0;
-		ieee802_1x_cp_connect_authenticated(kay->cp);
+		ieee802_1x_cp_connect_pending(kay->cp);
 		ieee802_1x_cp_sm_step(kay->cp);
+		wpa_printf(MSG_ERROR, "KaY: no MACsec-capable/desiring live peer; controlled port remains closed");
 	}
 
 	return 0;
@@ -2478,7 +2581,11 @@ ieee802_1x_kay_encode_mkpdu(struct ieee802_1x_mka_participant *participant,
 		   be_to_host16(ether_hdr->ethertype));
 
 	eapol_hdr = wpabuf_put(pbuf, sizeof(*eapol_hdr));
+#ifdef ESP_SUPPLICANT
+	eapol_hdr->version = 3; /* ESP MKA uses IEEE 802.1X-2010 EAPOL version 3 */
+#else
 	eapol_hdr->version = EAPOL_VERSION;
+#endif
 	eapol_hdr->type = IEEE802_1X_TYPE_EAPOL_MKA;
 	eapol_hdr->length = host_to_be16(wpabuf_tailroom(pbuf));
 	wpa_printf(MSG_DEBUG,
@@ -2527,6 +2634,7 @@ ieee802_1x_participant_send_mkpdu(
 
 	if (ieee802_1x_kay_encode_mkpdu(participant, buf)) {
 		wpa_printf(MSG_ERROR, "KaY: encode MKPDU fail");
+		wpabuf_free(buf);
 		return -1;
 	}
 
@@ -2543,12 +2651,15 @@ ieee802_1x_participant_send_mkpdu(
 
 static void ieee802_1x_kay_deinit_transmit_sa(struct transmit_sa *psa);
 
-static void ieee802_1x_delete_transmit_sa(struct ieee802_1x_kay *kay,
-					  struct transmit_sa *sa)
+static int ieee802_1x_delete_transmit_sa(struct ieee802_1x_kay *kay,
+					 struct transmit_sa *sa)
 {
-	secy_disable_transmit_sa(kay, sa);
-	secy_delete_transmit_sa(kay, sa);
+	if (sa->enable_transmit && secy_disable_transmit_sa(kay, sa) != 0)
+		return -1;
+	if (secy_delete_transmit_sa(kay, sa) != 0)
+		return -1;
 	ieee802_1x_kay_deinit_transmit_sa(sa);
+	return 0;
 }
 
 
@@ -2568,8 +2679,14 @@ static void ieee802_1x_participant_timer(void *eloop_ctx, void *timeout_ctx)
 
 	participant = (struct ieee802_1x_mka_participant *)eloop_ctx;
 	kay = participant->kay;
+#if CONFIG_ETH_MACSEC_TEST_ENABLE
+	/* The coexistence qualification needs an externally observable proof that
+	 * Ethernet timers continue dispatching while Wi-Fi owns the shared eloop. */
+	wpa_printf(MSG_INFO, "KaY: Participant timer (ifname=%s)", kay->if_name);
+#else
 	wpa_printf(MSG_DEBUG, "KaY: Participant timer (ifname=%s)",
 		   kay->if_name);
+#endif
 	if (participant->cak_life) {
 		if (now > participant->cak_life)
 			goto delete_mka;
@@ -2593,14 +2710,18 @@ static void ieee802_1x_participant_timer(void *eloop_ctx, void *timeout_ctx)
 		if (now > peer->expire) {
 			wpa_printf(MSG_DEBUG, "KaY: Live peer removed");
 			ieee802_1x_kay_dump_peer(peer);
+			bool cleanup_failed = false;
 			dl_list_for_each_safe(rxsc, pre_rxsc,
 					      &participant->rxsc_list,
 					      struct receive_sc, list) {
-				if (sci_equal(&rxsc->sci, &peer->sci)) {
-					ieee802_1x_kay_deinit_receive_sc(
-						participant, rxsc);
+				if (sci_equal(&rxsc->sci, &peer->sci) &&
+				    !ieee802_1x_kay_deinit_receive_sc(participant, rxsc)) {
+					cleanup_failed = true;
+					break;
 				}
 			}
+			if (cleanup_failed)
+				continue;
 			key_server_removed |= peer->is_key_server;
 			dl_list_del(&peer->list);
 			os_free(peer);
@@ -2653,7 +2774,11 @@ static void ieee802_1x_participant_timer(void *eloop_ctx, void *timeout_ctx)
 			dl_list_for_each_safe(txsa, pre_txsa,
 					      &participant->txsc->sa_list,
 					      struct transmit_sa, list) {
-				ieee802_1x_delete_transmit_sa(kay, txsa);
+				if (ieee802_1x_delete_transmit_sa(kay, txsa) != 0) {
+					ieee802_1x_kay_fail_closed(
+						kay, "TX-SA removal after peer expiry failed");
+					break;
+				}
 			}
 
 			ieee802_1x_cp_connect_pending(kay->cp);
@@ -2687,13 +2812,18 @@ static void ieee802_1x_participant_timer(void *eloop_ctx, void *timeout_ctx)
 		participant->retry_count++;
 	}
 
-	eloop_register_timeout(kay->mka_hello_time / 1000, 0,
-			       ieee802_1x_participant_timer,
-			       participant, NULL);
+	if (eloop_register_timeout(kay->mka_hello_time / 1000, 0,
+				   ieee802_1x_participant_timer,
+				   participant, NULL) != 0) {
+		wpa_printf(MSG_ERROR, "KaY: failed to reschedule participant timer");
+		goto delete_mka;
+	}
 
 	return;
 
 delete_mka:
+	ieee802_1x_cp_connect_pending(kay->cp);
+	ieee802_1x_cp_sm_step(kay->cp);
 	kay->authenticated = false;
 	kay->secured = false;
 	kay->failed = true;
@@ -2789,18 +2919,30 @@ ieee802_1x_kay_init_transmit_sc(const struct ieee802_1x_mka_sci *sci)
 /**
  * ieee802_1x_kay_deinit_transmit_sc -
  */
-static void
+static bool
 ieee802_1x_kay_deinit_transmit_sc(
 	struct ieee802_1x_mka_participant *participant, struct transmit_sc *psc)
 {
 	struct transmit_sa *psa, *tmp;
+	struct ieee802_1x_kay *kay = participant->kay;
 
 	wpa_printf(MSG_DEBUG, "KaY: Delete transmit SC");
-	dl_list_for_each_safe(psa, tmp, &psc->sa_list, struct transmit_sa, list)
-		ieee802_1x_delete_transmit_sa(participant->kay, psa);
-
-	secy_delete_transmit_sc(participant->kay, psc);
+	dl_list_for_each_safe(psa, tmp, &psc->sa_list, struct transmit_sa, list) {
+		if (ieee802_1x_delete_transmit_sa(kay, psa) != 0) {
+			wpa_printf(MSG_ERROR, "KaY: SecY TX-SA delete failed");
+			ieee802_1x_kay_fail_closed(kay, "TX-SA retirement failed");
+			if (!kay->terminating)
+				return false;
+			ieee802_1x_kay_deinit_transmit_sa(psa);
+		}
+	}
+	if (secy_delete_transmit_sc(kay, psc) != 0) {
+		ieee802_1x_kay_fail_closed(kay, "TX-SC retirement failed");
+		if (!kay->terminating)
+			return false;
+	}
 	os_free(psc);
+	return true;
 }
 
 
@@ -2936,20 +3078,27 @@ int ieee802_1x_kay_create_sas(struct ieee802_1x_kay *kay,
 	}
 
 	dl_list_for_each(rxsc, &principal->rxsc_list, struct receive_sc, list) {
-		while ((rxsa = lookup_rxsa_by_an(rxsc, latest_sak->an)) != NULL)
-			ieee802_1x_delete_receive_sa(kay, rxsa);
+		while ((rxsa = lookup_rxsa_by_an(rxsc, latest_sak->an)) != NULL) {
+			if (ieee802_1x_delete_receive_sa(kay, rxsa) != 0)
+				return -1;
+		}
 
 		rxsa = ieee802_1x_kay_init_receive_sa(rxsc, latest_sak->an, 1,
 						      latest_sak);
 		if (!rxsa)
 			return -1;
 
-		secy_create_receive_sa(kay, rxsa);
+		if (secy_create_receive_sa(kay, rxsa) != 0) {
+			ieee802_1x_kay_deinit_receive_sa(rxsa);
+			return -1;
+		}
 	}
 
 	while ((txsa = lookup_txsa_by_an(principal->txsc, latest_sak->an)) !=
-	       NULL)
-		ieee802_1x_delete_transmit_sa(kay, txsa);
+	       NULL) {
+		if (ieee802_1x_delete_transmit_sa(kay, txsa) != 0)
+			return -1;
+	}
 
 	txsa = ieee802_1x_kay_init_transmit_sa(principal->txsc, latest_sak->an,
 					       latest_sak->next_pn ?
@@ -2958,9 +3107,10 @@ int ieee802_1x_kay_create_sas(struct ieee802_1x_kay *kay,
 	if (!txsa)
 		return -1;
 
-	secy_create_transmit_sa(kay, txsa);
-
-
+	if (secy_create_transmit_sa(kay, txsa) != 0) {
+		ieee802_1x_kay_deinit_transmit_sa(txsa);
+		return -1;
+	}
 
 	return 0;
 }
@@ -2986,16 +3136,18 @@ int ieee802_1x_kay_delete_sas(struct ieee802_1x_kay *kay,
 	/* remove the transmit sa */
 	dl_list_for_each_safe(txsa, pre_txsa, &principal->txsc->sa_list,
 			      struct transmit_sa, list) {
-		if (is_ki_equal(&txsa->pkey->key_identifier, ki))
-			ieee802_1x_delete_transmit_sa(kay, txsa);
+		if (is_ki_equal(&txsa->pkey->key_identifier, ki) &&
+		    ieee802_1x_delete_transmit_sa(kay, txsa) != 0)
+			return -1;
 	}
 
 	/* remove the receive sa */
 	dl_list_for_each(rxsc, &principal->rxsc_list, struct receive_sc, list) {
 		dl_list_for_each_safe(rxsa, pre_rxsa, &rxsc->sa_list,
 				      struct receive_sa, list) {
-			if (is_ki_equal(&rxsa->pkey->key_identifier, ki))
-				ieee802_1x_delete_receive_sa(kay, rxsa);
+			if (is_ki_equal(&rxsa->pkey->key_identifier, ki) &&
+			    ieee802_1x_delete_receive_sa(kay, rxsa) != 0)
+				return -1;
 		}
 	}
 
@@ -3031,8 +3183,9 @@ int ieee802_1x_kay_enable_tx_sas(struct ieee802_1x_kay *kay,
 	dl_list_for_each(txsa, &principal->txsc->sa_list, struct transmit_sa,
 			 list) {
 		if (is_ki_equal(&txsa->pkey->key_identifier, lki)) {
+			if (secy_enable_transmit_sa(kay, txsa) != 0)
+				return -1;
 			txsa->in_use = true;
-			secy_enable_transmit_sa(kay, txsa);
 			ieee802_1x_cp_set_usingtransmitas(
 				principal->kay->cp, true);
 			ieee802_1x_cp_sm_step(principal->kay->cp);
@@ -3061,8 +3214,9 @@ int ieee802_1x_kay_enable_rx_sas(struct ieee802_1x_kay *kay,
 		dl_list_for_each(rxsa, &rxsc->sa_list, struct receive_sa, list)
 		{
 			if (is_ki_equal(&rxsa->pkey->key_identifier, lki)) {
+				if (secy_enable_receive_sa(kay, rxsa) != 0)
+					return -1;
 				rxsa->in_use = true;
-				secy_enable_receive_sa(kay, rxsa);
 				ieee802_1x_cp_set_usingreceivesas(
 					principal->kay->cp, true);
 				ieee802_1x_cp_sm_step(principal->kay->cp);
@@ -3232,9 +3386,6 @@ static int ieee802_1x_kay_mkpdu_validity_check(struct ieee802_1x_kay *kay,
 }
 
 
-/**
- * ieee802_1x_kay_decode_mkpdu -
- */
 static int ieee802_1x_kay_decode_mkpdu(struct ieee802_1x_kay *kay,
 				       const u8 *buf, size_t len)
 {
@@ -3309,7 +3460,8 @@ static int ieee802_1x_kay_decode_mkpdu(struct ieee802_1x_kay *kay,
 		handled[i] = false;
 
 	handled[0] = true;
-	for (; left_len > MKA_HDR_LEN + DEFAULT_ICV_LEN;
+	/* A zero-body parameter is exactly one header before the implicit ICV. */
+	for (; left_len >= MKA_HDR_LEN + DEFAULT_ICV_LEN;
 	     pos += body_len + MKA_HDR_LEN,
 		     left_len -= body_len + MKA_HDR_LEN) {
 		hdr = (struct ieee802_1x_mka_hdr *) pos;
@@ -3488,6 +3640,16 @@ static void kay_l2_receive(void *ctx, const u8 *src_addr, const u8 *buf,
 }
 
 
+
+
+
+
+
+
+
+
+
+
 /**
  * ieee802_1x_kay_init -
  */
@@ -3499,6 +3661,12 @@ ieee802_1x_kay_init(struct ieee802_1x_kay_ctx *ctx, enum macsec_policy policy,
 		    const char *ifname, const u8 *addr)
 {
 	struct ieee802_1x_kay *kay;
+
+	if (!ctx || !ifname || !addr || macsec_csindex >= CS_TABLE_SIZE) {
+		wpa_printf(MSG_ERROR, "KaY: Invalid initialization parameters");
+		os_free(ctx);
+		return NULL;
+	}
 
 	wpa_printf(MSG_DEBUG, "KaY: Initialize - ifname=%s addr=" MACSTR
 		   " port=%u priority=%u",
@@ -3625,6 +3793,8 @@ ieee802_1x_kay_deinit(struct ieee802_1x_kay *kay)
 		return;
 
 	wpa_printf(MSG_DEBUG, "KaY: state machine removed");
+	kay->terminating = true;
+	(void) secy_cp_control_enable_port(kay, false);
 
 	while (!dl_list_empty(&kay->participant_list)) {
 		participant = dl_list_entry(kay->participant_list.next,
@@ -3646,7 +3816,7 @@ ieee802_1x_kay_deinit(struct ieee802_1x_kay *kay)
 }
 
 
-static const char * mode_txt(enum mka_created_mode mode)
+static __maybe_unused const char * mode_txt(enum mka_created_mode mode)
 {
 	switch (mode) {
 	case PSK:
@@ -3670,22 +3840,23 @@ ieee802_1x_kay_create_mka(struct ieee802_1x_kay *kay,
 {
 	struct ieee802_1x_mka_participant *participant;
 	unsigned int usecs;
+	bool txsc_created = false;
+
+	if (!kay || !ckn || !cak) {
+		wpa_printf(MSG_ERROR, "KaY: KaY, CKN, or CAK is null");
+		return NULL;
+	}
 
 	wpa_printf(MSG_DEBUG,
 		   "KaY: Create MKA (ifname=%s mode=%s authenticator=%s)",
 		   kay->if_name, mode_txt(mode), yes_no(is_authenticator));
-
-	if (!kay || !ckn || !cak) {
-		wpa_printf(MSG_ERROR, "KaY: CKN or CAK is null");
-		return NULL;
-	}
 
 	if (cak->len != 16 && cak->len != 32) {
 		wpa_printf(MSG_ERROR, "KaY: Unexpected CAK length %u",
 			   (unsigned int) cak->len);
 		return NULL;
 	}
-	if (ckn->len > MAX_CKN_LEN) {
+	if (ckn->len == 0 || ckn->len > MAX_CKN_LEN) {
 		wpa_printf(MSG_ERROR, "KaY: CKN is out of range (>32 bytes)");
 		return NULL;
 	}
@@ -3777,9 +3948,14 @@ ieee802_1x_kay_create_mka(struct ieee802_1x_kay *kay,
 	secy_cp_control_offload(kay, kay->macsec_offload);
 	if (secy_create_transmit_sc(kay, participant->txsc))
 		goto fail;
+	txsc_created = true;
 
 	/* to derive KEK from CAK and CKN */
 	participant->kek.len = participant->cak.len;
+#if CONFIG_ETH_MACSEC_TEST_ENABLE
+	if (atomic_exchange(&s_test_fail_next_kek, false))
+		goto fail;
+#endif
 	if (mka_alg_tbl[kay->mka_algindex].kek_trfm(participant->cak.key,
 						    participant->cak.len,
 						    participant->ckn.name,
@@ -3809,8 +3985,11 @@ ieee802_1x_kay_create_mka(struct ieee802_1x_kay *kay,
 	dl_list_add(&kay->participant_list, &participant->list);
 
 	usecs = os_random() % (kay->mka_hello_time * 1000);
-	eloop_register_timeout(0, usecs, ieee802_1x_participant_timer,
-			       participant, NULL);
+	if (eloop_register_timeout(0, usecs, ieee802_1x_participant_timer,
+				   participant, NULL) != 0) {
+		dl_list_del(&participant->list);
+		goto fail;
+	}
 
 	/* Disable MKA lifetime for PSK mode.
 	 * The peer(s) can take a long time to come up, because we
@@ -3826,8 +4005,13 @@ ieee802_1x_kay_create_mka(struct ieee802_1x_kay *kay,
 	return participant;
 
 fail:
+	if (txsc_created)
+		secy_delete_transmit_sc(kay, participant->txsc);
 	os_free(participant->txsc);
-	os_free(participant);
+	bin_clear_free(participant, sizeof(*participant));
+#if CONFIG_ETH_MACSEC_TEST_ENABLE
+	atomic_store(&s_test_constructor_zeroized, true);
+#endif
 	return NULL;
 }
 
@@ -3857,6 +4041,22 @@ ieee802_1x_kay_delete_mka(struct ieee802_1x_kay *kay, struct mka_key_name *ckn)
 	}
 
 	eloop_cancel_timeout(ieee802_1x_participant_timer, participant, NULL);
+	/* Do not release peer, key or participant memory until every SecY
+	 * association was removed. A nonterminal deletion failure retains the
+	 * bookkeeping and closes the controlled port; terminal destruction
+	 * releases it after closing the whole generation. */
+	if (!kay->terminating) {
+		while ((rxsc = dl_list_first(&participant->rxsc_list,
+					     struct receive_sc, list))) {
+			if (!ieee802_1x_kay_deinit_receive_sc(participant, rxsc))
+				return;
+		}
+		if (participant->txsc &&
+		    !ieee802_1x_kay_deinit_transmit_sc(participant,
+						    participant->txsc))
+			return;
+		participant->txsc = NULL;
+	}
 	dl_list_del(&participant->list);
 
 	/* remove live peer */
@@ -3881,13 +4081,12 @@ ieee802_1x_kay_delete_mka(struct ieee802_1x_kay *kay, struct mka_key_name *ckn)
 	}
 	while ((rxsc = dl_list_first(&participant->rxsc_list,
 				     struct receive_sc, list)))
-		ieee802_1x_kay_deinit_receive_sc(participant, rxsc);
-	ieee802_1x_kay_deinit_transmit_sc(participant, participant->txsc);
+		(void) ieee802_1x_kay_deinit_receive_sc(participant, rxsc);
+	if (participant->txsc)
+		(void) ieee802_1x_kay_deinit_transmit_sc(participant,
+							participant->txsc);
 
-	os_memset(&participant->cak, 0, sizeof(participant->cak));
-	os_memset(&participant->kek, 0, sizeof(participant->kek));
-	os_memset(&participant->ick, 0, sizeof(participant->ick));
-	os_free(participant);
+	bin_clear_free(participant, sizeof(*participant));
 }
 
 
@@ -3929,6 +4128,21 @@ ieee802_1x_kay_new_sak(struct ieee802_1x_kay *kay)
 	wpa_printf(MSG_DEBUG, "KaY: new SAK signal");
 
 	return 0;
+}
+
+
+bool ieee802_1x_kay_can_retry_secy(struct ieee802_1x_kay *kay)
+{
+	struct ieee802_1x_mka_participant *participant;
+
+	if (!kay)
+		return false;
+
+	participant = ieee802_1x_kay_get_principal_participant(kay);
+	return !kay->backend_faulted && participant &&
+		participant->principal && participant->is_key_server &&
+		participant->advised_desired &&
+		!dl_list_empty(&participant->live_peers);
 }
 
 
@@ -4180,3 +4394,156 @@ int ieee802_1x_kay_get_mib(struct ieee802_1x_kay *kay, char *buf,
 }
 
 #endif /* CONFIG_CTRL_IFACE */
+
+#if CONFIG_ETH_MACSEC_TEST_ENABLE
+/* ESP-IDF regression accessors: confined to this test configuration.
+ * Preserve upstream KaY entry points and exercise the actual parser/SA code. */
+struct data_key *ieee802_1x_kay_test_alloc_data_key(size_t key_len)
+{
+	struct data_key *key = os_zalloc(sizeof(*key));
+	if (!key)
+		return NULL;
+	key->key = os_zalloc(key_len);
+	if (!key->key) {
+		os_free(key);
+		return NULL;
+	}
+	key->key_len = key_len;
+	ieee802_1x_kay_init_data_key(key);
+	atomic_store(&s_test_data_key_zeroized, false);
+	return key;
+}
+
+void ieee802_1x_kay_test_use_data_key(struct data_key *key)
+{
+	ieee802_1x_kay_use_data_key(key);
+}
+
+void ieee802_1x_kay_test_release_data_key(struct data_key *key)
+{
+	ieee802_1x_kay_deinit_data_key(key);
+}
+
+bool ieee802_1x_kay_test_data_key_zeroized(void)
+{
+	return atomic_load(&s_test_data_key_zeroized);
+}
+
+void ieee802_1x_kay_test_fail_next_kek_derivation(void)
+{
+	atomic_store(&s_test_constructor_zeroized, false);
+	atomic_store(&s_test_fail_next_kek, true);
+}
+
+bool ieee802_1x_kay_test_constructor_zeroized(void)
+{
+	return atomic_load(&s_test_constructor_zeroized);
+}
+
+int ieee802_1x_kay_test_encode_mkpdu(
+	struct ieee802_1x_mka_participant *participant,
+	u8 *out, size_t out_size, size_t *out_len)
+{
+	struct wpabuf *buf;
+	size_t length;
+	unsigned int i;
+	int ret;
+
+	if (!participant || !out || !out_len)
+		return -1;
+	*out_len = 0;
+
+	/* Match the production sender exactly. The encoder derives the EAPOL
+	 * packet-body length from wpabuf_tailroom(), so allocating out_size here
+	 * would create a malformed test MKPDU whenever the caller provides
+	 * headroom larger than the encoded packet. */
+	length = sizeof(struct ieee802_1x_hdr) + sizeof(struct ieee8023_hdr);
+	for (i = 0; i < ARRAY_SIZE(mka_body_handler); i++) {
+		if (mka_body_handler[i].body_present &&
+		    mka_body_handler[i].body_present(participant))
+			length += mka_body_handler[i].body_length(participant);
+	}
+	if (length > out_size)
+		return -1;
+
+	buf = wpabuf_alloc(length);
+	if (!buf)
+		return -1;
+	ret = ieee802_1x_kay_encode_mkpdu(participant, buf);
+	if (!ret && wpabuf_len(buf) == length) {
+		*out_len = wpabuf_len(buf);
+		os_memcpy(out, wpabuf_head(buf), *out_len);
+	} else {
+		ret = -1;
+	}
+	wpabuf_free(buf);
+	return ret;
+}
+
+int ieee802_1x_kay_test_decode_mkpdu(struct ieee802_1x_kay *kay,
+				     const u8 *buf, size_t len)
+{
+	return ieee802_1x_kay_decode_mkpdu(kay, buf, len);
+}
+
+int ieee802_1x_kay_test_decode_dist_sak(
+	struct ieee802_1x_mka_participant *participant,
+	const u8 *buf, size_t len)
+{
+	return ieee802_1x_mka_decode_dist_sak_body(participant, buf, len);
+}
+
+int ieee802_1x_kay_test_decode_sak_use(
+	struct ieee802_1x_mka_participant *participant,
+	const u8 *buf, size_t len)
+{
+	return ieee802_1x_mka_decode_sak_use_body(participant, buf, len);
+}
+
+int ieee802_1x_kay_test_get_lpn(
+	struct ieee802_1x_mka_participant *participant,
+	struct ieee802_1x_mka_ki *ki, u32 *lpn)
+{
+	if (!participant || !participant->kay || !ki || !lpn)
+		return -1;
+	*lpn = ieee802_1x_mka_get_lpn(participant, ki);
+	return participant->kay->backend_faulted ? -1 : 0;
+}
+
+bool ieee802_1x_kay_test_deinit_receive_sc(
+	struct ieee802_1x_mka_participant *participant,
+	struct receive_sc *sc)
+{
+	return ieee802_1x_kay_deinit_receive_sc(participant, sc);
+}
+
+bool ieee802_1x_kay_test_deinit_transmit_sc(
+	struct ieee802_1x_mka_participant *participant,
+	struct transmit_sc *sc)
+{
+	return ieee802_1x_kay_deinit_transmit_sc(participant, sc);
+}
+
+int ieee802_1x_kay_test_deadline_from_now(
+	struct os_reltime *deadline, os_time_t secs, suseconds_t usecs)
+{
+	if (!deadline || usecs >= 1000000 ||
+	    os_get_reltime(deadline) < 0)
+		return -1;
+	deadline->sec += secs;
+	deadline->usec += usecs;
+	if (deadline->usec >= 1000000) {
+		deadline->sec++;
+		deadline->usec -= 1000000;
+	}
+	return 0;
+}
+
+bool ieee802_1x_kay_test_deadline_expired(
+	const struct os_reltime *deadline, const struct os_reltime *now)
+{
+	if (!deadline || !now || (!deadline->sec && !deadline->usec))
+		return false;
+	return !os_reltime_before(now, deadline);
+}
+#endif /* CONFIG_ETH_MACSEC_TEST_ENABLE */
