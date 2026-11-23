@@ -625,7 +625,8 @@ esp_err_t wifi_prov_mgr_reset_sm_state_on_failure(void);
  * @return
  *  - ESP_OK      : Reset provisioning state machine successfully
  *  - ESP_FAIL    : Failed to reset provisioning state machine
- *  - ESP_ERR_INVALID_STATE : Manager not initialized
+ *  - ESP_ERR_INVALID_STATE : Manager not initialized, provisioning service
+ *                            not running, or auto-stop not disabled
  */
 esp_err_t wifi_prov_mgr_reset_sm_state_for_reprovision(void);
 

@@ -546,6 +546,9 @@ void wifi_prov_mgr_endpoint_unregister(const char *ep_name)
     RELEASE_LOCK(prov_ctx_lock);
 }
 
+/* Tears down the transport and the protocomm instance. Must be called
+ * without prov_ctx_lock held: stopping the transport waits for its task,
+ * whose request handlers take that lock. prov_state must be STOPPING. */
 static void prov_stop_and_notify(bool is_async)
 {
     esp_event_handler_unregister(WIFI_PROV_MGR_PVT_EVENT, WIFI_PROV_MGR_STOP,
@@ -571,6 +574,8 @@ static void prov_stop_and_notify(bool is_async)
         vTaskDelay(cleanup_delay / portTICK_PERIOD_MS);
     }
 
+    prov_ctx->mgr_config.scheme.prov_stop(prov_ctx->pc);
+
     protocomm_remove_endpoint(prov_ctx->pc, "prov-ctrl");
 
     protocomm_remove_endpoint(prov_ctx->pc, "prov-scan");
@@ -581,13 +586,22 @@ static void prov_stop_and_notify(bool is_async)
 
     protocomm_unset_version(prov_ctx->pc, "proto-ver");
 
-    /* All the extra application added endpoints are also
-     * removed automatically when prov_stop is called */
-    prov_ctx->mgr_config.scheme.prov_stop(prov_ctx->pc);
-
     /* Delete protocomm instance */
     protocomm_delete(prov_ctx->pc);
     prov_ctx->pc = NULL;
+
+    /* Free the proof of possession only now: the security 1 parameters held
+     * by protocomm pointed at the internal copy until the security was unset
+     * above, and a session handshake could have read it until the transport
+     * stopped. prov_state STOPPING keeps a concurrent start from touching
+     * these parameters. */
+    if (prov_ctx->protocomm_sec_params) {
+        if (prov_ctx->security == 1) {
+            uint8_t *pop = (uint8_t *)((protocomm_security1_params_t *) prov_ctx->protocomm_sec_params)->data;
+            free(pop);
+        }
+        prov_ctx->protocomm_sec_params = NULL;
+    }
 
     /* Free provisioning handlers */
     free(prov_ctx->wifi_prov_handlers->ctx);
@@ -607,9 +621,10 @@ static void prov_stop_and_notify(bool is_async)
     ESP_LOGI(TAG, "Provisioning stopped");
 
     if (is_async) {
-        /* NOTE: While calling this API in an async fashion,
-         * the context lock prov_ctx_lock has already been taken
-         */
+        /* The teardown above ran without prov_ctx_lock; take it for the
+         * state change as the blocking path does. The callbacks run under
+         * it as they did before. */
+        ACQUIRE_LOCK(prov_ctx_lock);
         prov_ctx->prov_state = WIFI_PROV_STATE_IDLE;
 
         ESP_LOGD(TAG, "execute_event_cb : %d", WIFI_PROV_END);
@@ -622,6 +637,7 @@ static void prov_stop_and_notify(bool is_async)
         if (esp_event_post(WIFI_PROV_EVENT, WIFI_PROV_END, NULL, 0, portMAX_DELAY) != ESP_OK) {
             ESP_LOGE(TAG, "Failed to post event WIFI_PROV_END");
         }
+        RELEASE_LOCK(prov_ctx_lock);
     }
 }
 
@@ -686,17 +702,6 @@ static bool wifi_prov_mgr_stop_service(bool blocking)
 
     ESP_LOGD(TAG, "Stopping provisioning");
     prov_ctx->prov_state = WIFI_PROV_STATE_STOPPING;
-
-    /* Free proof of possession */
-    if (prov_ctx->protocomm_sec_params) {
-        if (prov_ctx->security == 1) {
-            // In case of security 1 we keep an internal copy of "pop".
-            // Hence free it at this point
-            uint8_t *pop = (uint8_t *)((protocomm_security1_params_t *) prov_ctx->protocomm_sec_params)->data;
-            free(pop);
-        }
-        prov_ctx->protocomm_sec_params = NULL;
-    }
 
     /* Delete all scan results */
     for (uint16_t channel = 0; channel < 14; channel++) {
@@ -1018,7 +1023,13 @@ static void wifi_prov_mgr_event_handler_internal(
             }
         }
     } else if (event_base == WIFI_PROV_MGR_PVT_EVENT && event_id == WIFI_PROV_MGR_STOP) {
+        /* Stopping the transport waits for its task, whose request handlers
+         * take prov_ctx_lock, so run the stop without the lock as the blocking
+         * path does. prov_state is STOPPING, which fences concurrent stop and
+         * deinit calls meanwhile. */
+        RELEASE_LOCK(prov_ctx_lock);
         prov_stop_and_notify(true);
+        return;
     }
 
     RELEASE_LOCK(prov_ctx_lock);
@@ -1816,6 +1827,16 @@ esp_err_t wifi_prov_mgr_reset_sm_state_for_reprovision(void)
     esp_err_t ret = ESP_OK;
     wifi_config_t wifi_cfg_empty = {0};
     uint8_t restore_wifi_flag = 0;
+
+    /* Reachable from a client request; only valid while the service runs,
+     * as the teardown relies on STOPPING not being overwritten */
+    if (!prov_ctx ||
+            prov_ctx->prov_state <= WIFI_PROV_STATE_STARTING ||
+            prov_ctx->prov_state >= WIFI_PROV_STATE_STOPPING) {
+        ESP_LOGE(TAG, "Provisioning service not running");
+        ret = ESP_ERR_INVALID_STATE;
+        goto exit;
+    }
 
     if (!prov_ctx->mgr_info.capabilities.no_auto_stop) {
         ESP_LOGE(TAG, "Execute wifi_prov_mgr_disable_auto_stop() before calling this API");
