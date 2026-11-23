@@ -179,6 +179,10 @@ To enable the secure element support, and use it in your project for TLS connect
            .use_secure_element = true,
        };
 
+.. note::
+
+    The ATECC608A private key slot used by ESP-TLS is fixed, so only one key is available and only one ESP-TLS connection can use the secure element at a time. Close that connection before opening another one that uses the secure element. Connections that do not use the secure element are not affected.
+
 .. only:: SOC_DIG_SIGN_SUPPORTED
 
     .. _digital-signature-with-esp-tls:

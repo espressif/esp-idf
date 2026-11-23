@@ -63,6 +63,9 @@ struct esp_tls {
     mbedtls_pk_context serverkey;                                               /*!< Container for the private key of the server
                                                                                      certificate */
     };
+#ifdef CONFIG_ESP_TLS_USE_SECURE_ELEMENT
+    bool atecc_initialized;                                                     /*!< This connection initialized the ATECC device and must release it. */
+#endif
 #ifdef CONFIG_MBEDTLS_HARDWARE_ECDSA_SIGN
     bool use_ecdsa_peripheral;                                                  /*!< Use the ECDSA peripheral for the private key operations. */
     uint8_t ecdsa_efuse_blk;                                                    /*!< The efuse block number where the ECDSA key is stored. */

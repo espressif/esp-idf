@@ -179,6 +179,10 @@ ESP-TLS 支持在 ESP32 系列芯片上使用 ATECC608A 加密芯片，但必须
            .use_secure_element = true,
        };
 
+.. note::
+
+    ESP-TLS 使用的 ATECC608A 私钥槽位是固定的，因此只能使用一个密钥，同一时间只能有一个 ESP-TLS 连接使用安全元件。请先关闭该连接，再建立另一个使用安全元件的连接。不使用安全元件的连接不受影响。
+
 .. only:: SOC_DIG_SIGN_SUPPORTED
 
     .. _digital-signature-with-esp-tls:
