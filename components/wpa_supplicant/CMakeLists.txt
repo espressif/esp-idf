@@ -6,12 +6,34 @@ else()
     set(linker_fragments linker.lf)
 endif()
 
+# eloop.c is also built without Wi-Fi, so both registrations below need these.
+set(eloop_analyzer_flags
+    -Wno-analyzer-out-of-bounds
+    -Wno-analyzer-null-dereference
+    -Wno-analyzer-use-of-uninitialized-value
+    -Wno-analyzer-free-of-non-heap
+)
+list(JOIN eloop_analyzer_flags " " eloop_analyzer_flags)
+
 if( NOT CONFIG_ESP_WIFI_ENABLED
     AND NOT CONFIG_ESP_HOST_WIFI_ENABLED
     AND NOT CMAKE_BUILD_EARLY_EXPANSION )
-    # This component provides only "esp_supplicant" headers if WiFi not enabled
-    # (implementation supported optionally in a managed component esp_wifi_remote)
-    idf_component_register(INCLUDE_DIRS esp_supplicant/include)
+    if(NOT CONFIG_ESP_SUPPLICANT_SHARED_ELOOP)
+        # This component provides only "esp_supplicant" headers if WiFi not enabled
+        # (implementation supported optionally in a managed component esp_wifi_remote)
+        idf_component_register(INCLUDE_DIRS esp_supplicant/include)
+        return()
+    endif()
+    # Ethernet uses the shared eloop/OS port without pulling in Wi-Fi.
+    idf_component_register(
+        SRCS "port/os_xtensa.c" "port/eloop.c"
+        INCLUDE_DIRS esp_supplicant/include
+        PRIV_INCLUDE_DIRS include port/include src src/utils src/common
+        PRIV_REQUIRES mbedtls esp_timer esp_hw_support esp_rom esp_common freertos log)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE __ets__ ESP_SUPPLICANT ESPRESSIF_USE)
+    if(CONFIG_COMPILER_STATIC_ANALYZER AND CONFIG_IDF_TOOLCHAIN_GCC)
+        set_source_files_properties(port/eloop.c PROPERTIES COMPILE_FLAGS "${eloop_analyzer_flags}")
+    endif()
     return()
 endif()
 
@@ -88,6 +110,9 @@ set(esp_srcs "esp_supplicant/src/esp_eap_client.c"
     "esp_supplicant/src/esp_wpa3_offload.c"
     "esp_supplicant/src/esp_owe.c"
     "esp_supplicant/src/esp_nan_supplicant.c")
+if(CONFIG_ESP_SUPPLICANT_SHARED_ELOOP)
+    set(esp_srcs ${esp_srcs} "esp_supplicant/src/esp_eap_methods.c")
+endif()
 if(CONFIG_ESP_WIFI_SOFTAP_SUPPORT)
     set(esp_srcs ${esp_srcs} "esp_supplicant/src/esp_hostap.c")
 endif()
@@ -407,14 +432,6 @@ set_source_files_properties(
 )
 
 if(CONFIG_COMPILER_STATIC_ANALYZER AND CONFIG_IDF_TOOLCHAIN_GCC)
-    set(eloop_analyzer_flags
-        -Wno-analyzer-out-of-bounds
-        -Wno-analyzer-null-dereference
-        -Wno-analyzer-use-of-uninitialized-value
-        -Wno-analyzer-free-of-non-heap
-    )
-    list(JOIN eloop_analyzer_flags " " eloop_analyzer_flags)
-
     set_source_files_properties(
         src/rsn_supp/wpa.c
         PROPERTIES COMPILE_FLAGS

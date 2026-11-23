@@ -2,8 +2,12 @@ menu "Wi-Fi"
     visible if (SOC_WIFI_SUPPORTED || SOC_WIRELESS_HOST_SUPPORTED)
 
     config ESP_WIFI_ENABLED
-        bool
+        bool "Enable Wi-Fi" if SOC_WIFI_SUPPORTED
         default y if SOC_WIFI_SUPPORTED
+        help
+            Allow Wi-Fi to be disabled on Wi-Fi-capable SoCs for Ethernet-only
+            applications, including IEEE 802.1X and MACsec. The default
+            remains enabled for existing Wi-Fi applications.
 
     config ESP_HOST_WIFI_ENABLED
         bool "Host WiFi Enable"

@@ -1,0 +1,8 @@
+config ESP_SUPPLICANT_SHARED_ELOOP
+    bool
+    default n
+    help
+        Internal option: let Ethernet IEEE 802.1X/MACsec own the supplicant
+        event loop and EAP method registry, alone or together with Wi-Fi.
+        Features that need it enable it. When disabled, the Wi-Fi supplicant
+        contains no Ethernet support code.

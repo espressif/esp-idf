@@ -20,7 +20,10 @@
 #define INCLUDES_H
 
 #include "supplicant_opt.h"
+#include "sdkconfig.h"
+#if CONFIG_ESP_WIFI_ENABLED || CONFIG_ESP_HOST_WIFI_ENABLED
 #include "esp_private/esp_wifi_private.h"
+#endif
 
 #define AES_SMALL_TABLES
 #define CONFIG_NO_RANDOM_POOL
