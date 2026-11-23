@@ -3404,7 +3404,7 @@ static UINT check_fs (	/* 0:FAT/FAT32 VBR, 1:exFAT VBR, 2:Not FAT and valid BS, 
 
 
 /* Check for an MBR when sector zero also looks like a FAT VBR. */
-/* Returns 0:not an MBR, 1:valid MBR, 4:disk error. */
+/* Returns 0:not an MBR (or capacity unknown), 1:valid MBR. */
 
 static UINT check_mbr (
 	FATFS* fs	/* Filesystem object with sector zero already in the window */
@@ -3439,8 +3439,9 @@ static UINT check_mbr (
 	if (occupied == 0) return 0;
 
 	/* Boot code in an unpartitioned volume can occupy the same bytes. Only
-	 * prefer the partition table if all its allocations fit the device. */
-	if (disk_ioctl(fs->pdrv, GET_SECTOR_COUNT, &sectors) != RES_OK) return 4;
+	 * prefer the partition table if all its allocations fit the device.
+	 * Drivers without GET_SECTOR_COUNT keep the legacy sector-zero VBR behavior. */
+	if (disk_ioctl(fs->pdrv, GET_SECTOR_COUNT, &sectors) != RES_OK) return 0;
 	for (i = 0; i < 4; i++) {
 		pte = fs->win + MBR_Table + i * SZ_PTE;
 		if (pte[PTE_System] == 0) continue;
@@ -3467,8 +3468,7 @@ static UINT find_volume (	/* Returns BS status found in the hosting drive */
 	fmt = check_fs(fs, 0);				/* Load sector 0 and check for a FAT VBR. */
 	if (fmt >= 3) return fmt;				/* Invalid boot sector or disk error */
 	if (fmt <= 1 && part == 0) {
-		i = check_mbr(fs);
-		if (i != 1) return i == 4 ? 4 : fmt;
+		if (!check_mbr(fs)) return fmt;
 		/* A valid partition table takes precedence over a stale sector-zero
 		 * VBR. Do not fall back to that VBR if no partition can be mounted. */
 	}
@@ -3502,6 +3502,9 @@ static UINT find_volume (	/* Returns BS status found in the hosting drive */
 		mbr_pt[i] = ld_32(fs->win + MBR_Table + i * SZ_PTE + PTE_StLba);
 	}
 	i = part ? part - 1 : 0;		/* Table index to find first */
+	/* A disk error on any partition stops the auto search instead of moving on
+	 * to the next partition, so a transient read failure cannot cause a
+	 * different volume to be mounted. */
 	do {							/* Find an FAT volume */
 		fmt = mbr_pt[i] ? check_fs(fs, mbr_pt[i]) : 3;	/* Check if the partition is FAT */
 	} while (part == 0 && fmt >= 2 && fmt < 4 && ++i < 4);

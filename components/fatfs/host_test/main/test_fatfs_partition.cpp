@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2026 Spike (looxonline)
  *
  * SPDX-License-Identifier: Apache-2.0
+ *
+ * SPDX-FileContributor: 2026 Espressif Systems (Shanghai) CO LTD
  */
 #include <cstring>
 #include <map>
@@ -362,6 +364,9 @@ TEST_CASE("Only a coherent in-bounds MBR overrides a whole-device FAT VBR", "[fa
     SECTION("One sector beyond the device") {
         test.partition(0, 0x0c, 32, test.disk.sector_count - 31);
     }
+    SECTION("Device capacity is unknown") {
+        test.disk.capacity_result = RES_ERROR;
+    }
     REQUIRE(f_mount(&test.fs, test.path, 1) == FR_OK);
     CHECK(test.fs.volbase == 0);
     test.read_file();
@@ -377,14 +382,11 @@ TEST_CASE("Stale VBR is not a fallback after identifying a valid MBR", "[fatfs][
     SECTION("Sector zero read fails") {
         test.disk.failed_read = 0;
     }
-    SECTION("Capacity query fails") {
-        test.disk.capacity_result = RES_ERROR;
-    }
     SECTION("Partition boot sector read fails") {
         test.disk.failed_read = 32;
     }
     SECTION("Partition has no filesystem") {
-        test.disk.sector(32).assign(512, 0);
+        test.disk.sector(32).assign(test.disk.sector_size, 0);
         expected = FR_NO_FILESYSTEM;
     }
     REQUIRE(f_mount(&test.fs, test.path, 1) == expected);
