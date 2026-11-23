@@ -35,7 +35,7 @@
 #include "esp_eth_driver.h"
 #include "esp_eth_security.h"
 #include "esp_private/esp_eth_security_internal.h"
-#include "esp_eth_security_i.h"
+#include "esp_private/esp_eth_security_handler.h"
 
 #if CONFIG_ETH_802_1X_ENABLE
 #include "esp_private/esp_eth_eap_client.h"
@@ -727,6 +727,16 @@ bool esp_eth_security_handler_is_active(esp_eth_security_ctx_t *security_ctx)
     bool active = ctx && atomic_load(&ctx->initialized);
     handler_unlock();
     return active;
+}
+
+void esp_eth_security_protocol_dispatch_acquire(void)
+{
+    eloop_dispatch_acquire();
+}
+
+void esp_eth_security_protocol_dispatch_release(void)
+{
+    eloop_dispatch_release();
 }
 
 #endif /* CONFIG_ETH_802_1X_ENABLE || CONFIG_ETH_MACSEC_MKA_ENABLE */

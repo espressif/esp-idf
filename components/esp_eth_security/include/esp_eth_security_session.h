@@ -1,0 +1,281 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Espressif Systems (Shanghai) CO LTD
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "sdkconfig.h"
+#include "esp_err.h"
+#include "esp_eth_driver.h"
+#include "esp_eth_macsec.h"
+#include "esp_eth_security.h"
+#include "esp_eth_sublayer.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#if CONFIG_ETH_802_1X_ENABLE || CONFIG_ETH_MACSEC_MKA_ENABLE
+
+/**
+ * @brief Opaque Ethernet security session
+ *
+ * One session owns all 802.1X/MKA/MACsec control state for one physical
+ * Ethernet interface. Session operations are internally serialized. Except for
+ * the trivial handle/id accessors, APIs are task-context operations and may
+ * block; they are not ISR-safe. The default event loop must exist before
+ * esp_eth_security_session_new() and remain alive until session deletion.
+ *
+ * The terminal esp_eth_security_session_del() call must not race any other
+ * session API because successful deletion invalidates the handle itself.
+ *
+ * The Ethernet sublayer is the single entry point into the shared Ethernet
+ * interface, and the session works through it: it installs its hooks and
+ * link gating on the application's sublayer, so every child netif of that
+ * sublayer (and L2 TAP on it) is protected. The application keeps ownership of
+ * the Ethernet driver, the sublayer and the esp-netifs, and attaches netifs
+ * with the usual sublayer API (esp_eth_sublayer_vlan_add() +
+ * esp_netif_attach()). Direct physical-driver transmit calls bypass security.
+ *
+ * Lifecycle, in the usual Ethernet order:
+ * 1. install the Ethernet driver and create the sublayer;
+ * 2. create the session on the sublayer;
+ * 3. add sublayer children and attach esp-netifs;
+ * 4. esp_eth_start().
+ * The session must be created while Ethernet is stopped; this is a contract,
+ * not something the session can check reliably. Use
+ * ESP_ETH_SECURITY_EVENT_READY (or status.ready) as the data-plane usability
+ * decision. Teardown: quiesce the session, stop Ethernet and observe physical
+ * STOP, delete the session, then release the sublayer children, esp-netifs and
+ * sublayer as usual. The sublayer must outlive the session.
+ */
+typedef struct esp_eth_security_session_s esp_eth_security_session_t;
+
+typedef enum {
+    ESP_ETH_SECURITY_MODE_EAP_ONLY = 0,
+    ESP_ETH_SECURITY_MODE_MKA_PSK = 1,
+    ESP_ETH_SECURITY_MODE_EAP_MKA = 2,
+} esp_eth_security_mode_t;
+
+typedef enum {
+    ESP_ETH_SECURITY_MACSEC_INTEGRITY = 0,
+    ESP_ETH_SECURITY_MACSEC_ENCRYPT = 1,
+} esp_eth_security_macsec_protection_t;
+
+typedef enum {
+    ESP_ETH_SECURITY_TTLS_MSCHAPV2 = 0,
+    ESP_ETH_SECURITY_TTLS_MSCHAP = 1,
+    ESP_ETH_SECURITY_TTLS_PAP = 2,
+    ESP_ETH_SECURITY_TTLS_CHAP = 3,
+} esp_eth_security_ttls_phase2_t;
+
+typedef enum {
+    ESP_ETH_SECURITY_EAP_METHOD_TLS  = 1U << 0,
+    ESP_ETH_SECURITY_EAP_METHOD_PEAP = 1U << 1,
+    ESP_ETH_SECURITY_EAP_METHOD_TTLS = 1U << 2,
+    ESP_ETH_SECURITY_EAP_METHOD_ALL  = ESP_ETH_SECURITY_EAP_METHOD_TLS |
+                                       ESP_ETH_SECURITY_EAP_METHOD_PEAP |
+                                       ESP_ETH_SECURITY_EAP_METHOD_TTLS,
+} esp_eth_security_eap_method_t;
+
+#define ESP_ETH_SECURITY_MKA_MAX_KEY_LEN 32
+
+/**
+ * @brief MKA pre-shared CAK/CKN
+ */
+typedef struct {
+    uint8_t cak[ESP_ETH_SECURITY_MKA_MAX_KEY_LEN];
+    size_t cak_len; /*!< CAK length: 16 or 32 bytes */
+    uint8_t ckn[ESP_ETH_SECURITY_MKA_MAX_KEY_LEN];
+    size_t ckn_len; /*!< CKN length: 1..32 bytes */
+} esp_eth_security_mka_psk_t;
+
+/**
+ * @brief EAP credentials and server-authentication policy
+ *
+ * All pointed-to data is copied by esp_eth_security_session_new(). After that
+ * function returns ESP_OK, the caller may release or reuse the source buffers.
+ * Length -1 means a NUL-terminated string/PEM value; otherwise the explicit
+ * byte length is used. Explicitly sized @c server_domain and
+ * @c private_key_password values must not contain embedded NUL bytes.
+ */
+typedef struct {
+    const uint8_t *identity;
+    int identity_len;
+    const uint8_t *username;
+    int username_len;
+    const uint8_t *password;
+    int password_len;
+    const uint8_t *ca_cert;
+    int ca_cert_len;
+    const char *server_domain;     /*!< Exact expected server FQDN; mandatory for EAP modes */
+    int server_domain_len;
+    uint32_t allowed_methods;      /*!< ESP_ETH_SECURITY_EAP_METHOD_* mask; 0 = all usable methods. TLS needs a client cert/key pair; PEAP/TTLS need identity/username plus password. */
+    const uint8_t *client_cert;
+    int client_cert_len;
+    const uint8_t *private_key;
+    int private_key_len;
+    const uint8_t *private_key_password;
+    int private_key_password_len;
+    esp_eth_security_ttls_phase2_t ttls_phase2;
+} esp_eth_security_eap_credentials_t;
+
+/**
+ * @brief Ethernet security session configuration
+ *
+ * Initialize this structure with ESP_ETH_SECURITY_SESSION_CONFIG_DEFAULT()
+ * before overriding fields. The session copies all configuration and credential
+ * data needed after esp_eth_security_session_new() returns.
+ */
+typedef struct {
+    esp_eth_sublayer_handle_t sublayer; /*!< Application-owned sublayer of the secured Ethernet interface */
+    esp_eth_security_mode_t mode;
+    esp_eth_security_macsec_protection_t macsec_protection;
+
+    bool eap_auto_start;
+    uint32_t auth_timeout_ms;    /*!< Per-attempt timeout; 0 uses 30000 ms */
+    uint32_t max_retries;        /*!< Retry attempts after the initial attempt; 0 disables retries */
+    uint32_t reauth_period_sec;  /*!< Periodic reauthentication; 0 disables it */
+    esp_eth_security_eap_credentials_t eap;
+
+    esp_eth_security_mka_psk_t mka_psk; /*!< Required only for ESP_ETH_SECURITY_MODE_MKA_PSK */
+    bool replay_protect;
+    uint32_t replay_window;         /*!< Authenticated out-of-order PN window: 0..63 */
+    uint8_t actor_priority;          /*!< MKA actor priority; lower value has higher priority */
+} esp_eth_security_session_config_t;
+
+/**
+ * @brief Authoritative session status snapshot
+ *
+ * @c last_reason retains the most recent non-ESP_OK transition reason (for
+ * example authentication failure or link/session withdrawal) until the
+ * complete configured security chain reaches READY again.
+ */
+typedef struct {
+    uint64_t session_id; /*!< Non-zero identifier for this session lifetime */
+    esp_eth_security_mode_t mode;
+    esp_eth_port_auth_state_t port_auth_state;
+    bool link_up;
+    bool ready;
+    esp_err_t last_reason;
+} esp_eth_security_session_status_t;
+
+#define ESP_ETH_SECURITY_SESSION_CONFIG_DEFAULT() { \
+    .sublayer = NULL, \
+    .mode = ESP_ETH_SECURITY_MODE_EAP_ONLY, \
+    .macsec_protection = ESP_ETH_SECURITY_MACSEC_ENCRYPT, \
+    .eap_auto_start = true, \
+    .auth_timeout_ms = 30000, \
+    .max_retries = 3, \
+    .reauth_period_sec = 0, \
+    .eap = { \
+        .ttls_phase2 = ESP_ETH_SECURITY_TTLS_MSCHAPV2, \
+        .allowed_methods = ESP_ETH_SECURITY_EAP_METHOD_ALL, \
+    }, \
+    .replay_protect = true, \
+    .replay_window = 0, \
+    .actor_priority = 255, \
+}
+
+/**
+ * @brief Create security state on an Ethernet sublayer
+ *
+ * Installs the security hooks and link gating on @p config->sublayer. The
+ * sublayer must have been created without hooks or gate events of its own.
+ * Exactly one live security session may exist per Ethernet driver. Create the
+ * session while Ethernet is stopped, so it observes the complete physical
+ * lifecycle. The function deep-copies EAP credential material and MKA PSK
+ * material before returning ESP_OK.
+ *
+ * @return ESP_OK on success; ESP_ERR_INVALID_ARG for inconsistent policy or
+ * credential pointer/length pairs; ESP_ERR_INVALID_STATE if the Ethernet driver
+ * already has a session or the sublayer already has hooks or gate events;
+ * ESP_ERR_NOT_SUPPORTED when the selected mode is not built; ESP_ERR_NO_MEM on
+ * allocation failure; or a propagated initialization error from the
+ * Ethernet/security backend.
+ */
+esp_err_t esp_eth_security_session_new(const esp_eth_security_session_config_t *config,
+                                       esp_eth_security_session_t **out_session);
+
+/**
+ * @brief Start EAP authentication through the owning session
+ *
+ * This call is synchronous only for accepting/scheduling the attempt; EAP
+ * completion is asynchronous. Use ETH_SECURITY_EVENT and get_status() to
+ * observe authentication and READY transitions.
+ */
+esp_err_t esp_eth_security_session_auth_start(esp_eth_security_session_t *session);
+
+/**
+ * @brief Synchronously stop EAP authorization through the owning session
+ *
+ * On successful return an already-admitted EAP Success cannot reopen the
+ * controlled port. In EAP_MKA mode the EAP-derived MKA generation is retired
+ * as part of the same stop boundary.
+ */
+esp_err_t esp_eth_security_session_auth_stop(esp_eth_security_session_t *session);
+
+/**
+ * @brief Get one authoritative security status snapshot
+ */
+esp_err_t esp_eth_security_session_get_status(const esp_eth_security_session_t *session,
+                                              esp_eth_security_session_status_t *status);
+
+/**
+ * @brief Quiesce all security control work
+ *
+ * Call before stopping Ethernet, while the sublayer still exists. This is a terminal, fail-closed transition and may be retried if a
+ * retryable teardown error is returned. Prefer a normal application task for
+ * teardown; if event-loop queue pressure makes a callback-context attempt
+ * retryable, retry from task context.
+ */
+esp_err_t esp_eth_security_session_quiesce(esp_eth_security_session_t *session);
+
+/**
+ * @brief Destroy a quiesced session
+ *
+ * Call after esp_eth_security_session_quiesce() and after physical Ethernet
+ * STOP has been observed. Removes the security hooks and gating from the
+ * sublayer; the sublayer, its children and esp-netifs stay with the
+ * application. The owner must serialize this terminal destruction against all
+ * other session API calls. On ESP_OK the pointer becomes invalid.
+ */
+esp_err_t esp_eth_security_session_del(esp_eth_security_session_t *session);
+
+/**
+ * @brief Get the Ethernet sublayer the session is installed on
+ *
+ * Use esp_eth_sublayer_get_eth_handle() for the Ethernet driver handle.
+ *
+ * @return Sublayer handle, or NULL for a NULL session.
+ */
+esp_eth_sublayer_handle_t esp_eth_security_session_get_sublayer(const esp_eth_security_session_t *session);
+
+/**
+ * @brief Get the immutable identifier for this session lifetime
+ *
+ * The identifier is non-zero and is never reused during the current boot. It
+ * is copied into ETH_SECURITY_EVENT payloads so queued events from an older
+ * session can be rejected after the same Ethernet handle is reused.
+ *
+ * @return Session identifier, or 0 for a NULL session.
+ */
+uint64_t esp_eth_security_session_get_id(const esp_eth_security_session_t *session);
+
+#if CONFIG_ETH_MACSEC_ENABLE
+/**
+ * @brief Read MACsec statistics through the owning session
+ */
+esp_err_t esp_eth_security_session_get_macsec_stats(const esp_eth_security_session_t *session,
+                                                    esp_eth_macsec_stats_t *stats);
+#endif
+
+#endif /* CONFIG_ETH_802_1X_ENABLE || CONFIG_ETH_MACSEC_MKA_ENABLE */
+
+#ifdef __cplusplus
+}
+#endif

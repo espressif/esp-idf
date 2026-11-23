@@ -65,6 +65,7 @@ struct esp_eth_sublayer_s {
     esp_eth_sublayer_rx_hook_t rx_hook;
     void *hook_ctx;
     uint16_t netif_mtu_overhead;
+    uint16_t pre_hooks_mtu_overhead; /*!< Overhead to restore when installed hooks are removed */
 
 #if CONFIG_ETH_SUBLAYER_TRANSMIT_MUTEX
     SemaphoreHandle_t transmit_mutex;
@@ -147,7 +148,10 @@ out_no_post_tx:
     return ret;
 }
 
-static esp_err_t eth_sublayer_input(esp_eth_handle_t eth_handle, uint8_t *buffer, uint32_t length, void *priv, void *info)
+#if !CONFIG_ETH_MACSEC_TEST_ENABLE
+static
+#endif
+esp_err_t eth_sublayer_input(esp_eth_handle_t eth_handle, uint8_t *buffer, uint32_t length, void *priv, void *info)
 {
     esp_eth_sublayer_t *sub = (esp_eth_sublayer_t *)priv;
     esp_err_t ret = ESP_OK;
@@ -413,6 +417,20 @@ static void eth_action_got_ip(void *handler_args, esp_event_base_t base, int32_t
     }
 }
 
+static void sub_clear_gate_handlers(esp_eth_sublayer_handle_t sub)
+{
+    if (sub->connect_confirm_ctx_handler) {
+        esp_event_handler_instance_unregister(sub->connect_confirm.base, sub->connect_confirm.event_id,
+                                              sub->connect_confirm_ctx_handler);
+        sub->connect_confirm_ctx_handler = NULL;
+    }
+    if (sub->disconnect_trigger_ctx_handler) {
+        esp_event_handler_instance_unregister(sub->disconnect_trigger.base, sub->disconnect_trigger.event_id,
+                                              sub->disconnect_trigger_ctx_handler);
+        sub->disconnect_trigger_ctx_handler = NULL;
+    }
+}
+
 static esp_err_t sub_clear_handlers(esp_eth_sublayer_handle_t sub)
 {
     ESP_RETURN_ON_FALSE(sub, ESP_ERR_INVALID_ARG, TAG, "sublayer handle can't be null");
@@ -429,24 +447,15 @@ static esp_err_t sub_clear_handlers(esp_eth_sublayer_handle_t sub)
         esp_event_handler_instance_unregister(ETH_EVENT, ETHERNET_EVENT_CONNECTED, sub->connect_ctx_handler);
         sub->connect_ctx_handler = NULL;
     }
-    if (sub->connect_confirm_ctx_handler) {
-        esp_event_handler_instance_unregister(sub->connect_confirm.base, sub->connect_confirm.event_id,
-                                              sub->connect_confirm_ctx_handler);
-        sub->connect_confirm_ctx_handler = NULL;
-    }
     if (sub->disconnect_ctx_handler) {
         esp_event_handler_instance_unregister(ETH_EVENT, ETHERNET_EVENT_DISCONNECTED, sub->disconnect_ctx_handler);
         sub->disconnect_ctx_handler = NULL;
-    }
-    if (sub->disconnect_trigger_ctx_handler) {
-        esp_event_handler_instance_unregister(sub->disconnect_trigger.base, sub->disconnect_trigger.event_id,
-                                              sub->disconnect_trigger_ctx_handler);
-        sub->disconnect_trigger_ctx_handler = NULL;
     }
     if (sub->get_ip_ctx_handler) {
         esp_event_handler_instance_unregister(IP_EVENT, IP_EVENT_ETH_GOT_IP, sub->get_ip_ctx_handler);
         sub->get_ip_ctx_handler = NULL;
     }
+    sub_clear_gate_handlers(sub);
     return ESP_OK;
 }
 
@@ -665,4 +674,108 @@ esp_eth_handle_t esp_eth_sublayer_get_eth_handle(esp_eth_sublayer_handle_t subla
 uint16_t eth_sublayer_get_netif_mtu_overhead(esp_eth_sublayer_handle_t sublayer)
 {
     return sublayer ? sublayer->netif_mtu_overhead : 0;
+}
+
+static bool sub_has_hooks_or_gates(esp_eth_sublayer_handle_t sub)
+{
+    return sub->rx_hook || sub->tx_hook || sub->post_tx_hook || sub->hook_ctx ||
+           sub->connect_confirm.base || sub->disconnect_trigger.base;
+}
+
+esp_err_t eth_sublayer_install_hooks(esp_eth_sublayer_handle_t sublayer, const eth_sublayer_hooks_t *hooks)
+{
+    ESP_RETURN_ON_FALSE(sublayer && hooks && hooks->hook_ctx, ESP_ERR_INVALID_ARG, TAG, "invalid arg");
+    ESP_RETURN_ON_FALSE(hooks->netif_mtu_overhead <= ESP_ETH_SUBLAYER_MAX_NETIF_MTU_OVERHEAD,
+                        ESP_ERR_INVALID_SIZE, TAG, "netif MTU overhead is too large");
+    ESP_RETURN_ON_FALSE(!sub_has_hooks_or_gates(sublayer), ESP_ERR_INVALID_STATE, TAG,
+                        "sublayer already has hooks or gate events");
+
+#if CONFIG_ETH_SUBLAYER_TRANSMIT_MUTEX
+    /* Serialize with any in-flight TX through this sublayer. */
+    ESP_RETURN_ON_FALSE(xSemaphoreTake(sublayer->transmit_mutex, sublayer->transmit_mutex_timeout_ticks) == pdTRUE,
+                        ESP_ERR_TIMEOUT, TAG, "failed to lock sublayer transmit path");
+#endif
+    /* The gate identity must be visible before the handlers can run. */
+    sublayer->connect_confirm = hooks->connect_confirm_event;
+    sublayer->disconnect_trigger = hooks->disconnect_trigger_event;
+    sublayer->connect_confirmed = false;
+
+    esp_err_t ret = ESP_OK;
+    if (sublayer->connect_confirm.base) {
+        ret = esp_event_handler_instance_register(sublayer->connect_confirm.base, sublayer->connect_confirm.event_id,
+                                                  eth_action_connected, sublayer,
+                                                  &sublayer->connect_confirm_ctx_handler);
+    }
+    if (ret == ESP_OK && sublayer->disconnect_trigger.base) {
+        ret = esp_event_handler_instance_register(sublayer->disconnect_trigger.base,
+                                                  sublayer->disconnect_trigger.event_id,
+                                                  eth_action_disconnected, sublayer,
+                                                  &sublayer->disconnect_trigger_ctx_handler);
+    }
+    if (ret != ESP_OK) {
+        sub_clear_gate_handlers(sublayer);
+        memset(&sublayer->connect_confirm, 0, sizeof(sublayer->connect_confirm));
+        memset(&sublayer->disconnect_trigger, 0, sizeof(sublayer->disconnect_trigger));
+    } else {
+        /* Context and post-TX hook first, so a hook never runs with a stale context. */
+        sublayer->hook_ctx = hooks->hook_ctx;
+        sublayer->post_tx_hook = hooks->post_tx_hook;
+        sublayer->rx_hook = hooks->rx_hook;
+        sublayer->tx_hook = hooks->tx_hook;
+        sublayer->pre_hooks_mtu_overhead = sublayer->netif_mtu_overhead;
+        if (hooks->netif_mtu_overhead > sublayer->netif_mtu_overhead) {
+            sublayer->netif_mtu_overhead = hooks->netif_mtu_overhead;
+        }
+    }
+#if CONFIG_ETH_SUBLAYER_TRANSMIT_MUTEX
+    xSemaphoreGive(sublayer->transmit_mutex);
+#endif
+    ESP_RETURN_ON_ERROR(ret, TAG, "failed to register sublayer gate events");
+    return ESP_OK;
+}
+
+esp_err_t eth_sublayer_uninstall_hooks(esp_eth_sublayer_handle_t sublayer, void *hook_ctx)
+{
+    ESP_RETURN_ON_FALSE(sublayer && hook_ctx, ESP_ERR_INVALID_ARG, TAG, "invalid arg");
+    ESP_RETURN_ON_FALSE(sublayer->hook_ctx == hook_ctx, ESP_ERR_INVALID_STATE, TAG,
+                        "hooks are not owned by this context");
+
+#if CONFIG_ETH_SUBLAYER_TRANSMIT_MUTEX
+    ESP_RETURN_ON_FALSE(xSemaphoreTake(sublayer->transmit_mutex, sublayer->transmit_mutex_timeout_ticks) == pdTRUE,
+                        ESP_ERR_TIMEOUT, TAG, "failed to lock sublayer transmit path");
+#endif
+    sublayer->tx_hook = NULL;
+    sublayer->rx_hook = NULL;
+    sublayer->post_tx_hook = NULL;
+    sublayer->hook_ctx = NULL;
+    sublayer->netif_mtu_overhead = sublayer->pre_hooks_mtu_overhead;
+    sub_clear_gate_handlers(sublayer);
+    memset(&sublayer->connect_confirm, 0, sizeof(sublayer->connect_confirm));
+    memset(&sublayer->disconnect_trigger, 0, sizeof(sublayer->disconnect_trigger));
+    sublayer->connect_confirmed = false;
+#if CONFIG_ETH_SUBLAYER_TRANSMIT_MUTEX
+    xSemaphoreGive(sublayer->transmit_mutex);
+#endif
+    return ESP_OK;
+}
+
+bool eth_sublayer_binding_matches(esp_eth_sublayer_handle_t sublayer,
+                                  esp_eth_sublayer_rx_hook_t rx_hook,
+                                  esp_eth_sublayer_tx_hook_t tx_hook,
+                                  esp_eth_sublayer_post_tx_hook_t post_tx_hook,
+                                  void *hook_ctx,
+                                  esp_event_base_t connect_base, int32_t connect_id,
+                                  esp_event_base_t disconnect_base, int32_t disconnect_id)
+{
+    if (!sublayer) {
+        return false;
+    }
+    return sublayer->rx_hook == rx_hook &&
+           sublayer->tx_hook == tx_hook &&
+           sublayer->post_tx_hook == post_tx_hook &&
+           sublayer->hook_ctx == hook_ctx &&
+           sublayer->connect_confirm.base == connect_base &&
+           sublayer->connect_confirm.event_id == connect_id &&
+           sublayer->disconnect_trigger.base == disconnect_base &&
+           sublayer->disconnect_trigger.event_id == disconnect_id;
 }

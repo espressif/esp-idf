@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include "sdkconfig.h"
 #include "esp_err.h"
+#include "esp_eth_macsec.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -64,21 +65,6 @@ typedef struct {
  * @brief MACsec context (opaque)
  */
 typedef struct esp_eth_macsec_ctx esp_eth_macsec_ctx_t;
-
-/**
- * @brief Private runtime statistics for the standalone software SecY
- *
- * This type intentionally remains private until esp_eth exposes a stable
- * public MACsec control/data-plane API.
- */
-typedef struct {
-    uint64_t tx_protected;
-    uint64_t tx_bytes;
-    uint64_t rx_validated;
-    uint64_t rx_bytes;
-    uint64_t rx_integrity_fail;
-    uint64_t rx_replay_fail;
-} esp_eth_macsec_stats_t;
 
 /** Overhead added by MACsec encryption: SecTAG (max 16) + ICV (16) */
 #define ESP_ETH_MACSEC_OVERHEAD     32
