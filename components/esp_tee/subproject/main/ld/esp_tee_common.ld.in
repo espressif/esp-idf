@@ -52,6 +52,9 @@
 
 PROVIDE ( esp_tee_app_config        = SRAM_REE_SEG_START + TEE_APP_CFG_OFFSET );
 
+/* NOTE: Exported for the CI size metrics (free TEE DRAM) */
+_tee_heap_min_size = SRAM_TEE_HEAP_MIN_SIZE;
+
 /* Default entry point: */
 ENTRY(esp_tee_init);
 
