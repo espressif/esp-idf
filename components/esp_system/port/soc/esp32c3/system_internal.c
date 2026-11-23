@@ -61,6 +61,8 @@ void esp_system_reset_modules_on_exit(void)
     SET_PERI_REG_MASK(SYSTEM_PERIP_RST_EN1_REG, SYSTEM_DMA_RST | SYSTEM_CRYPTO_AES_RST | SYSTEM_CRYPTO_DS_RST |
                       SYSTEM_CRYPTO_HMAC_RST | SYSTEM_CRYPTO_RSA_RST | SYSTEM_CRYPTO_SHA_RST);
     REG_WRITE(SYSTEM_PERIP_RST_EN1_REG, 0);
+
+    CLEAR_PERI_REG_MASK(SYSTEM_RSA_PD_CTRL_REG, SYSTEM_RSA_MEM_FORCE_PD);
 }
 
 /* "inner" restart function for after RTOS, interrupts & anything else on this
