@@ -375,8 +375,10 @@ static int esp_dpp_handle_config_obj(struct dpp_authentication *auth,
         esp_wifi_sta_notify_dpp_config_set_internal(true);
     } else if (dpp_akm_sae(conf->akm)) {
         wifi_cfg->sta.threshold.authmode = WIFI_AUTH_WPA3_PSK;
+        esp_wifi_sta_notify_dpp_config_set_internal(false);
     } else if (dpp_akm_psk(conf->akm)) {
         wifi_cfg->sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+        esp_wifi_sta_notify_dpp_config_set_internal(false);
     }
 
     if (conf->connector) {
@@ -538,6 +540,7 @@ static esp_err_t esp_dpp_rx_peer_disc_resp(struct action_rx_param *rx_param)
                 goto fail;
             }
             os_memcpy(entry->aa, rx_param->sa, ETH_ALEN);
+            os_memcpy(entry->spa, gWpaSm.own_addr, ETH_ALEN);
             os_memcpy(entry->pmkid, intro.pmkid, PMKID_LEN);
             os_memcpy(entry->pmk, intro.pmk, intro.pmk_len);
             entry->pmk_len = intro.pmk_len;
@@ -840,6 +843,7 @@ static int esp_dpp_deinit(void *data, void *user_ctx)
         dpp_auth_deinit(s_dpp_ctx.dpp_auth);
         s_dpp_ctx.dpp_auth = NULL;
     }
+    esp_wifi_sta_notify_dpp_config_set_internal(false);
     atomic_store(&roc_in_progress, false);
     s_dpp_ctx.dpp_init_done = false;
     s_dpp_ctx.bootstrap_done = false;
@@ -1230,7 +1234,7 @@ esp_err_t esp_supp_dpp_start_listen(void)
     if (!s_dpp_ctx.dpp_init_done || !s_dpp_ctx.bootstrap_done) {
         wpa_printf(MSG_ERROR, "DPP: failed to start listen as dpp not initialized or bootstrapped.");
         dpp_api_unlock();
-        return ESP_FAIL;
+        return ESP_ERR_INVALID_STATE;
     }
     dpp_api_unlock();
 
@@ -1370,6 +1374,7 @@ esp_err_t esp_dpp_start_net_intro_protocol(uint8_t *bssid)
     struct dpp_authentication *auth = s_dpp_ctx.dpp_auth;
     struct wpabuf *buf = NULL;
     int ret = ESP_OK;
+    uint8_t curr_chan;
 
     if (!auth) {
         wpa_printf(MSG_ERROR, "DPP: net intro failed, no auth context");
@@ -1378,6 +1383,18 @@ esp_err_t esp_dpp_start_net_intro_protocol(uint8_t *bssid)
 
     dpp_cancel_auth_gas_timeouts(auth);
     s_dpp_ctx.peer_disc_resp_received = false;
+
+    curr_chan = esp_wifi_sta_get_bss_channel_internal(bssid);
+    if (curr_chan == 0) {
+        curr_chan = auth->curr_chan;
+        wpa_printf(MSG_WARNING,
+                   "DPP: AP channel unknown for " MACSTR ", using provisioning channel %d",
+                   MAC2STR(bssid), curr_chan);
+    } else if (curr_chan != auth->curr_chan) {
+        wpa_printf(MSG_INFO,
+                   "DPP: Peer Discovery on AP operating channel %d (provisioning channel %d)",
+                   curr_chan, auth->curr_chan);
+    }
 
     for (int i = 0; i < auth->num_conf_obj; i++) {
         os_memcpy(auth->peer_mac_addr, bssid, ETH_ALEN);
@@ -1388,7 +1405,7 @@ esp_err_t esp_dpp_start_net_intro_protocol(uint8_t *bssid)
         }
 
         if (esp_dpp_send_action_frame(bssid, wpabuf_head(buf), wpabuf_len(buf),
-                                      auth->curr_chan, OFFCHAN_TX_WAIT_TIME,
+                                      curr_chan, OFFCHAN_TX_WAIT_TIME,
                                       DPP_TX_PEER_DISCOVERY_REQ) != ESP_OK) {
             ret = ESP_FAIL;
         }
