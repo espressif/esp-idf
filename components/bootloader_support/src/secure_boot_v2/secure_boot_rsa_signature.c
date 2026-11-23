@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2022-2023 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -16,9 +16,9 @@
 
 static const char *TAG = "secure_boot_v2_rsa";
 
-esp_err_t verify_rsa_signature_block(const ets_secure_boot_signature_t *sig_block, const uint8_t *image_digest, const ets_secure_boot_sig_block_t *trusted_block)
+esp_err_t verify_rsa_signature_block(const uint8_t *image_digest, const ets_secure_boot_sig_block_t *trusted_block)
 {
-    if (!sig_block || !image_digest || !trusted_block) {
+    if (!image_digest || !trusted_block) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -26,7 +26,7 @@ esp_err_t verify_rsa_signature_block(const ets_secure_boot_signature_t *sig_bloc
     mbedtls_rsa_context pk;
     mbedtls_entropy_context entropy;
     mbedtls_ctr_drbg_context ctr_drbg;
-    const unsigned rsa_key_size = sizeof(sig_block->block[0].signature);
+    const unsigned rsa_key_size = sizeof(trusted_block->signature);
     unsigned char *sig_be = calloc(1, rsa_key_size);
     if (sig_be == NULL) {
         return ESP_ERR_NO_MEM;
