@@ -163,8 +163,12 @@
  * In SMP, this macro checks if the unblocked task can preempt either core:
  *   - If a yield is required on the current core, this macro return pdTRUE
  *   - if a yield is required on the other core, this macro will internally
- *     trigger it. If the other core has suspended its scheduler, the yield
- *     is pended instead, and that core's xTaskResumeAll() performs it.
+ *     trigger it.
+ *   - if no core with a running scheduler can take the task, the yield is
+ *     pended on each compatible core that has suspended its scheduler and
+ *     runs a lower priority task (or an equal priority task if
+ *     xYieldEqualPriority is pdTRUE). The xTaskResumeAll() of each such core
+ *     performs the yield.
  *
  * - In SMP, these macros must be called from a critical section (where the
  *   kernel locks are taken).
@@ -617,6 +621,10 @@ static BaseType_t prvCreateIdleTasks( void );
  *   other core.
  * - A core (current or other) will only yield if their schedulers are not
  *   suspended.
+ * - If no such core can be yielded, the yield is pended on every compatible
+ *   core that has suspended its scheduler and runs a lower priority task (or
+ *   an equal priority task if xYieldEqualPriority is pdTRUE). The
+ *   xTaskResumeAll() of each such core performs the yield.
  *
  * Todo: This can be optimized (IDF-5772)
  *
@@ -626,6 +634,8 @@ static BaseType_t prvCreateIdleTasks( void );
  * Exit:
  * - Returns pdTRUE if the current core requires yielding
  * - The other core will be triggered to yield if required
+ * - A yield is pended on each core that has suspended its scheduler, if
+ *   required
  *
  * @note This function must be called from a critical section where the kernel
  *       lock is taken).
@@ -876,19 +886,26 @@ static void prvAddNewTaskToReadyList( TCB_t * pxNewTCB ) PRIVILEGED_FUNCTION;
             taskYIELD_CORE( !xCurCoreID );
             xYieldRequiredCurrentCore = pdFALSE;
         }
-
-        /* If the target task can run on the other core and has a higher
-         * priority than that core's current task, but that core has suspended
-         * scheduling, pend the yield so that core's xTaskResumeAll() performs
-         * it. Otherwise the wakeup is lost. */
-        else if( ( taskIS_AFFINITY_COMPATIBLE( !xCurCoreID, pxTCB ) == pdTRUE ) &&
-                 ( uxTaskPriority > pxCurrentTCBs[ !xCurCoreID ]->uxPriority ) )
-        {
-            xYieldPending[ !xCurCoreID ] = pdTRUE;
-            xYieldRequiredCurrentCore = pdFALSE;
-        }
         else
         {
+            /* No core with a running scheduler can take the task. A task
+             * readied from task context goes directly on the ready list, so
+             * xYieldPending is the only record of the yield. Pend the yield on
+             * each compatible core that has suspended its scheduler and runs a
+             * lower priority task (or an equal priority task if
+             * xYieldEqualPriority is pdTRUE). */
+            BaseType_t xCoreID;
+
+            for( xCoreID = 0; xCoreID < configNUMBER_OF_CORES; xCoreID++ )
+            {
+                if( ( taskIS_AFFINITY_COMPATIBLE( xCoreID, pxTCB ) == pdTRUE ) &&
+                    ( uxTaskPriority > pxCurrentTCBs[ xCoreID ]->uxPriority ) &&
+                    ( uxSchedulerSuspended[ xCoreID ] != ( UBaseType_t ) 0U ) )
+                {
+                    xYieldPending[ xCoreID ] = pdTRUE;
+                }
+            }
+
             xYieldRequiredCurrentCore = pdFALSE;
         }
 
