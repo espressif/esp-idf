@@ -1,0 +1,2 @@
+# ESP32-S31 development board: YT8531 PHY on RGMII (the EMAC default pins)
+CONFIG_ETHERNET_PHY_YT8531=y

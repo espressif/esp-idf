@@ -777,6 +777,8 @@ Application Examples
 
   * :example:`ethernet/ptp` demonstrates the use of Precision Time Protocol (PTP) for time synchronization over Ethernet.
 
+  * :example:`ethernet/eth_802_1x` demonstrates how to secure an Ethernet link with IEEE 802.1X authentication and MACsec encryption, using the experimental Ethernet security session API.
+
   * :example:`network/vlan_support` demonstrates how to create virtual network interfaces over Ethernet, including VLAN and non-VLAN interfaces.
 
   * :example:`network/sta2eth` demonstrates how to create a 1-to-1 bridge using a Wi-Fi station and a wired interface such as Ethernet or USB.

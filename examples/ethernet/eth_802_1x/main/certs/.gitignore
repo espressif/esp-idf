@@ -1,0 +1,3 @@
+# Deployment-specific trust anchors and credentials are supplied locally.
+*.pem
+*.key

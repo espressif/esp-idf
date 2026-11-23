@@ -13,6 +13,20 @@ examples/ethernet/basic:
     - lwip
     - esp_driver_gpio
 
+examples/ethernet/eth_802_1x:
+  enable:
+    - if: SOC_EMAC_SUPPORTED == 1
+      reason: CI builds the internal EMAC setup; ethernet_init also supports SPI Ethernet on other chips.
+  disable:
+    - if: CONFIG_NAME == "wifi_coexist" and SOC_WIFI_SUPPORTED != 1
+      reason: needs Wi-Fi
+  depends_components:
+    - esp_eth
+    - esp_eth_security
+    - esp_netif
+    - lwip
+    - wpa_supplicant
+
 examples/ethernet/iperf:
   disable:
     - if: IDF_TARGET in ["esp32h21", "esp32h4"]

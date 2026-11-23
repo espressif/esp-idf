@@ -777,6 +777,8 @@ ESP-IDF 在宏 :c:macro:`ETH_DEFAULT_CONFIG` 中为安装驱动程序提供了�
 
   * :example:`ethernet/ptp` 演示了如何在以太网上使用精确时间协议 (PTP) 同步时间。
 
+  * :example:`ethernet/eth_802_1x` 演示了如何使用实验性的以太网安全会话 API，通过 IEEE 802.1X 认证和 MACsec 加密保护以太网链路。
+
   * :example:`network/vlan_support` 演示了如何在以太网上创建虚拟网络接口，包括 VLAN 和非 VLAN 接口。
 
   * :example:`network/sta2eth` 演示了如何使用 Wi-Fi station 和有线接口（如以太网或 USB）创建 1 对 1 的桥接。
