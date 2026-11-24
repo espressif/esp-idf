@@ -30,11 +30,6 @@ entries:
 entries:
     wifi_rx_iram -> iram0_text
 
-[scheme:extram_bss]
-entries:
-    bss -> extern_ram
-    common -> extern_ram
-
 [scheme:wifi_slp_iram]
 entries:
     wifi_slp_iram -> iram0_text

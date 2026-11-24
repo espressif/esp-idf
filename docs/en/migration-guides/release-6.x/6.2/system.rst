@@ -77,6 +77,13 @@ When ``CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL`` is enabled, the reserved pool's c
 
 With a non-zero ``CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL``, the internal-first attempt of ``malloc()`` now skips heaps that provide ``MALLOC_CAP_DEFAULT`` only at low priority (the reserve pool, and on some targets RTC RAM and SPM). These heaps are used only after PSRAM is exhausted.
 
+External BSS linker scheme
+--------------------------
+
+``esp_system`` now provides ``extram_bss`` even in builds without Wi-Fi. If you added ``[scheme:extram_bss]`` to your project or component as a workaround, remove that definition. Keep the mappings that use it. ``ldgen`` stops the build if it finds two definitions with the same name.
+
+If your scheme uses different placement rules, give it a new name and update its mappings.
+
 Software Restart
 ----------------
 
