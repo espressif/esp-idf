@@ -42,7 +42,8 @@ STRUCT_FIELD (uint32_t, 4, RV_UCTX_S9, s9)
 STRUCT_FIELD (uint32_t, 4, RV_UCTX_S10, s10)
 STRUCT_FIELD (uint32_t, 4, RV_UCTX_S11, s11)
 STRUCT_FIELD (uint32_t, 4, RV_UCTX_SATP, satp)                    /* satp value used while the task runs U-mode code */
-STRUCT_FIELD (uint32_t, 4, RV_UCTX_FAULT, fault)                  /* zero, the high word of the result of esp_privilege_call_user_code() */
+STRUCT_FIELD (uint32_t, 4, RV_UCTX_STATUS, status)                /* status of the run, see RV_UEXIT_RETURNED */
+STRUCT_FIELD (void *, 4, RV_UCTX_RUNTIME, runtime)                /* run context (privilege_domain_run_context_t) */
 STRUCT_FIELD (uint32_t, 4, RV_UCTX_USER_GP, user_gp)
 STRUCT_FIELD (uint32_t, 4, RV_UCTX_USER_TP, user_tp)
 STRUCT_FIELD (uint32_t, 4, RV_UCTX_MACHINE_HWLP_STATE, machine_hwlp_state)
@@ -55,9 +56,13 @@ STRUCT_END(RvUserCallCtx)
 #define RV_UCTX_SIZE      ALIGNUP(16, sizeof(RvUserCallCtx))
 #endif /* defined(_ASMLANGUAGE) || defined(__ASSEMBLER__) */
 
-/* Offsets of the fields of privilege_domain_run_context_t that the assembly code reads. The
- * structure itself is defined by esp_privilege, which checks the offsets. */
-#define RV_URUN_RETURN 0
+/* Status of a run of U-mode code. The status is RV_UEXIT_RETURNED until the run ends. */
+#define RV_UEXIT_RETURNED 0
+#define RV_UEXIT_FAULT    1
+
+/* Virtual address that the entry function of the U-mode code returns to. The address is outside the range that
+ * can be mapped for U-mode code, so the return raises an instruction page fault, which ends the run. */
+#define RV_USER_RETURN_ADDRESS 0xfffff000
 
 #if !(defined(_ASMLANGUAGE) || defined(__ASSEMBLER__))
 /**
@@ -88,7 +93,7 @@ static inline bool rv_user_frame_from_user(const void *frame)
  * @brief Rebuild the M-mode frame at the call that entered U-mode, from a trap frame taken from U-mode
  *
  * The call context above the trap frame holds the return address and the callee-saved registers of the M-mode code
- * that called esp_privilege_call_user_code(). Unwinding from the rebuilt frame gives the backtrace of that code.
+ * that called esp_privilege_umode_call_code(). Unwinding from the rebuilt frame gives the backtrace of that code.
  * The pc is inside the call instruction, so that it belongs to the calling function. Registers that the call
  * context does not hold are zero.
  *
@@ -122,21 +127,23 @@ static inline void rv_user_entry_frame(const void *frame, RvExcFrame *entry)
 }
 
 /**
- * @brief Handler of an ECALL from U-mode
+ * @brief Handler of an exception taken from U-mode
  *
- * @param frame Trap frame saved by the exception entry code
- * @return true if the handler took the ECALL, false to let the panic handler take it
+ * @param frame Trap frame saved by the exception entry code. The handler changes the frame to set where the task
+ *              resumes.
+ * @param cause Exception cause (mcause)
  */
-typedef bool (*rv_user_ecall_handler_t)(void *frame);
+typedef void (*rv_user_exception_handler_t)(void *frame, uint32_t cause);
 
 /**
- * @brief Set the handler that the exception entry code calls for an ECALL from U-mode
+ * @brief Set the handler that the exception entry code calls for an exception taken from U-mode
  *
- * Until a handler is set, an ECALL from U-mode reaches the panic handler.
+ * @note Must be called before the first entry into U-mode.
+ * @note The handler must not be NULL.
  *
- * @param ecall Handler of ECALLs, or NULL
+ * @param handler Handler of every exception taken from U-mode, including ECALL
  */
-void rv_user_trap_set_handlers(rv_user_ecall_handler_t ecall);
+void rv_user_trap_set_handler(rv_user_exception_handler_t handler);
 #endif /* !(defined(_ASMLANGUAGE) || defined(__ASSEMBLER__)) */
 #endif /* CONFIG_RISCV_USER_MODE_TRAPS */
 

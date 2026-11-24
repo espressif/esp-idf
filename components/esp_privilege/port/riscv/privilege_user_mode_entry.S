@@ -14,7 +14,7 @@
     .section .iram1, "ax"
 
 /**
- * @brief Call a function in U-mode and return its value
+ * @brief Call a function in U-mode and return its value and the status of the run
  *
  * The caller's context is saved at the top of its stack, which becomes the M-mode stack of
  * the task until the run ends.
@@ -25,11 +25,13 @@
  * @param a3 Initial user sp, 16-byte aligned
  * @param a4 satp value of the page tables that the U-mode code runs with
  * @param a5 Run context
- * @return The low word in a0 is the user result. The high word in a1 is zero
+ * @return
+ *      - a1. Status of the run, see RV_UEXIT_RETURNED
+ *      - a0. Value returned by the entry function or passed to the exit ECALL, if a1 is RV_UEXIT_RETURNED
  */
-    .global esp_privilege_call_user_code
-    .type esp_privilege_call_user_code, @function
-esp_privilege_call_user_code:
+    .global esp_privilege_umode_call_code
+    .type esp_privilege_umode_call_code, @function
+esp_privilege_umode_call_code:
     addi    sp, sp, -RV_UCTX_SIZE
     sw      ra, RV_UCTX_RA(sp)
     sw      gp, RV_UCTX_GP(sp)
@@ -47,7 +49,9 @@ esp_privilege_call_user_code:
     sw      s10, RV_UCTX_S10(sp)
     sw      s11, RV_UCTX_S11(sp)
     sw      a4, RV_UCTX_SATP(sp)
-    sw      zero, RV_UCTX_FAULT(sp)
+    /* Start the run with the status RV_UEXIT_RETURNED, which is zero */
+    sw      zero, RV_UCTX_STATUS(sp)
+    sw      a5, RV_UCTX_RUNTIME(sp)
     /* Start the run with a zero jvt */
     sw      zero, RV_UCTX_USER_JVT(sp)
 
@@ -66,7 +70,7 @@ esp_privilege_call_user_code:
 
     mv      a0, a1
     mv      a1, a2
-    lw      ra, RV_URUN_RETURN(a5)
+    li      ra, RV_USER_RETURN_ADDRESS
     /* Clear the registers that hold M-mode values, so that the M-mode values stay hidden from U-mode code. */
     li      gp, 0
     li      tp, 0
@@ -97,17 +101,17 @@ esp_privilege_call_user_code:
     li      t6, 0
     csrrw   sp, mscratch, sp
     mret
-    .size esp_privilege_call_user_code, .-esp_privilege_call_user_code
+    .size esp_privilege_umode_call_code, .-esp_privilege_umode_call_code
 
 /**
- * @brief Resume the caller of esp_privilege_call_user_code, in M-mode
+ * @brief Resume the caller of esp_privilege_umode_call_code, in M-mode
  *
- * The ecall handler redirects the task here, with sp pointing to the top of the M-mode stack
- * and a0 holding the value returned by the U-mode code.
+ * Ends a run. sp points to the top of the M-mode stack of the task. After a return of the entry function or an exit
+ * ECALL, a0 holds the returned value.
  */
-    .global esp_privilege_return_to_caller
-    .type esp_privilege_return_to_caller, @function
-esp_privilege_return_to_caller:
+    .global esp_privilege_umode_return_to_caller
+    .type esp_privilege_umode_return_to_caller, @function
+esp_privilege_umode_return_to_caller:
     lw      ra, RV_UCTX_RA(sp)
     lw      gp, RV_UCTX_GP(sp)
     lw      tp, RV_UCTX_TP(sp)
@@ -123,8 +127,8 @@ esp_privilege_return_to_caller:
     lw      s9, RV_UCTX_S9(sp)
     lw      s10, RV_UCTX_S10(sp)
     lw      s11, RV_UCTX_S11(sp)
-    /* RV32 returns a uint64_t in a0 and a1. a0 holds the value of the U-mode code, a1 is zero */
-    lw      a1, RV_UCTX_FAULT(sp)
+    /* RV32 returns a uint64_t in a0 and a1. a0 holds the value of the U-mode code, and a1 holds the status */
+    lw      a1, RV_UCTX_STATUS(sp)
     addi    sp, sp, RV_UCTX_SIZE
     ret
-    .size esp_privilege_return_to_caller, .-esp_privilege_return_to_caller
+    .size esp_privilege_umode_return_to_caller, .-esp_privilege_umode_return_to_caller
