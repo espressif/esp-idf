@@ -53,3 +53,12 @@ The ``pre_encrypted_ota`` example has been moved to the `idf-extra-components <h
     Allocations that request ``MALLOC_CAP_INTERNAL`` without ``MALLOC_CAP_DMA``, such as FreeRTOS task stacks and TCBs, no longer prefer the reserve pool and use it only after other internal heaps are exhausted. Explicit ``MALLOC_CAP_DMA`` requests still prefer the pool.
 
     With a non-zero :ref:`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL`, the internal-first attempt of ``malloc()`` now skips heaps that provide ``MALLOC_CAP_DEFAULT`` only at low priority: the reserve pool, and on some targets RTC RAM and SPM (for example, SPM and RTC RAM on ESP32-P4). Small ``malloc()`` allocations that previously landed in these heaps are now placed in PSRAM first; these heaps are used only after PSRAM is exhausted. Buffers that must stay in internal memory should be allocated with ``heap_caps_malloc()`` and ``MALLOC_CAP_INTERNAL``.
+
+External BSS linker scheme
+--------------------------
+
+``esp_system`` now provides ``extram_bss`` without relying on the Wi-Fi linker fragment.
+
+If you added ``[scheme:extram_bss]`` to your project or component as a workaround, remove that definition. Keep the mappings that use it. ``ldgen`` stops the build if it finds two definitions with the same name.
+
+If your scheme uses different placement rules, give it a new name and update its mappings.
