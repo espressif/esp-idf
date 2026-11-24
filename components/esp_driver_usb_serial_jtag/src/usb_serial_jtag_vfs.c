@@ -106,6 +106,8 @@ typedef struct {
     fsync_func_t fsync_func;
     // Timestamp of last time we managed to write something to the tx buffer
     int64_t last_tx_ts;
+    // TX FIFO is stuck, waiting for a new host IN token
+    bool tx_stucked;
 } usb_serial_jtag_vfs_context_t;
 
 //If the context should be dynamically initialized, remove this structure
@@ -145,6 +147,29 @@ static int usb_serial_jtag_open(__attribute__((unused)) void *ctx, const char * 
     return USJ_LOCAL_FD;
 }
 
+// Recover stuck EP1 once a new host IN token is observed.
+static bool usb_serial_jtag_try_recover_no_driver(void)
+{
+    if (usb_serial_jtag_is_driver_installed() || !usb_serial_jtag_ll_txfifo_stuck()) {
+        return false;
+    }
+    if (!s_ctx.tx_stucked) {
+        usb_serial_jtag_ll_clr_intsts_mask(USB_SERIAL_JTAG_INTR_TOKEN_REC_IN_EP1);
+        s_ctx.tx_stucked = true;
+        s_ctx.last_tx_ts = esp_timer_get_time();
+        return false;
+    }
+    if (usb_serial_jtag_ll_get_intraw_mask() & USB_SERIAL_JTAG_INTR_TOKEN_REC_IN_EP1) {
+        usb_serial_jtag_ll_clr_intsts_mask(USB_SERIAL_JTAG_INTR_TOKEN_REC_IN_EP1);
+        s_ctx.tx_stucked = false;
+        if (usb_serial_jtag_ll_txfifo_stuck()) {
+            usb_serial_jtag_ll_txfifo_flush();
+            return true;
+        }
+    }
+    return false;
+}
+
 static void usb_serial_jtag_tx_char_no_driver(int fd, int c)
 {
     uint8_t cc = (uint8_t)c;
@@ -155,16 +180,21 @@ static void usb_serial_jtag_tx_char_no_driver(int fd, int c)
     // we wait until the time has been more than TX_FLUSH_TIMEOUT_US since we successfully
     // sent the last byte. If it takes longer than TX_FLUSH_TIMEOUT_US, we drop every
     // byte until the buffer can be accessible again.
+    bool recovered = false;
     do {
         if (usb_serial_jtag_ll_txfifo_writable()) {
-            usb_serial_jtag_ll_write_txfifo(&cc, 1);
-            if (c == '\n') {
-                //Make sure line doesn't linger in fifo
+            s_ctx.tx_stucked = false;
+            if (usb_serial_jtag_ll_write_txfifo(&cc, 1) > 0 && c == '\n') {
+                // Make sure line doesn't linger in fifo
                 usb_serial_jtag_ll_txfifo_flush();
             }
-            //update time of last successful tx to now.
+            // update time of last successful tx to now.
             s_ctx.last_tx_ts = esp_timer_get_time();
             break;
+        }
+        if (!recovered && usb_serial_jtag_try_recover_no_driver()) {
+            recovered = true;
+            s_ctx.last_tx_ts = esp_timer_get_time();
         }
     } while ((esp_timer_get_time() - s_ctx.last_tx_ts) < TX_FLUSH_TIMEOUT_US);
 
@@ -338,20 +368,29 @@ static int usb_serial_jtag_fcntl(__attribute__((unused)) void *ctx, int fd, int 
 
 static int usb_serial_jtag_wait_tx_done_no_driver(int fd)
 {
-    usb_serial_jtag_ll_txfifo_flush();
-    //Wait for the host to have picked up the buffer, but honour the timeout in
-    //case the host is not listening.
-    while ((esp_timer_get_time() - s_ctx.last_tx_ts) < TX_FLUSH_TIMEOUT_US) {
+    if (usb_serial_jtag_ll_txfifo_writable()) {
+        s_ctx.tx_stucked = false;
+        usb_serial_jtag_ll_txfifo_flush();
+    }
+    // Wait for the host to have picked up the buffer, but honour the timeout in
+    // case the host is not listening.
+    bool recovered = false;
+    do {
         if (usb_serial_jtag_ll_txfifo_writable()) {
+            s_ctx.tx_stucked = false;
             s_ctx.last_tx_ts = esp_timer_get_time();
-            //The last transfer may have been a 64-byte one. Flush again in order to
-            //send a 0-byte packet to indicate the end of the USB transfer, otherwise
-            //those 64 bytes will get stuck in the hosts buffer.
+            // The last transfer may have been a 64-byte one. Flush again in order to
+            // send a 0-byte packet to indicate the end of the USB transfer, otherwise
+            // those 64 bytes will get stuck in the hosts buffer.
             usb_serial_jtag_ll_txfifo_flush();
             return 0;
         }
-    }
-    //Timeout. Host probably isn't listening.
+        if (!recovered && usb_serial_jtag_try_recover_no_driver()) {
+            recovered = true;
+            s_ctx.last_tx_ts = esp_timer_get_time();
+        }
+    } while ((esp_timer_get_time() - s_ctx.last_tx_ts) < TX_FLUSH_TIMEOUT_US);
+    // Timeout. Host probably isn't listening.
     return EIO;
 }
 
@@ -768,6 +807,7 @@ void usb_serial_jtag_vfs_use_nonblocking(void)
     s_ctx.tx_func = usb_serial_jtag_tx_char_no_driver;
     s_ctx.rx_func = usb_serial_jtag_rx_char_no_driver;
     s_ctx.fsync_func = usb_serial_jtag_wait_tx_done_no_driver;
+    s_ctx.tx_stucked = false;
     _lock_release_recursive(&s_ctx.write_lock);
     _lock_release_recursive(&s_ctx.read_lock);
 }
