@@ -81,6 +81,7 @@ esp_err_t lp_core_lp_adc_config_channel(adc_unit_t unit_id, adc_channel_t channe
  *
  * @return ESP_OK on success
  *         ESP_ERR_INVALID_ARG if the unit_id is invalid
+ *         ESP_ERR_TIMEOUT if the conversion does not complete in time
  *         ESP_FAIL if the read fails
  */
 esp_err_t lp_core_lp_adc_read_channel_raw(adc_unit_t unit_id, adc_channel_t channel, int *adc_raw);
@@ -108,6 +109,7 @@ esp_err_t lp_core_lp_adc_read_channel_raw(adc_unit_t unit_id, adc_channel_t chan
  *
  * @return ESP_OK on success
  *         ESP_ERR_INVALID_ARG if the unit_id is invalid or voltage_mv is NULL
+ *         ESP_ERR_TIMEOUT if the conversion does not complete in time
  *         ESP_FAIL if the read fails
  */
 esp_err_t lp_core_lp_adc_read_channel_converted(adc_unit_t unit_id, adc_channel_t channel, int *voltage_mv);
