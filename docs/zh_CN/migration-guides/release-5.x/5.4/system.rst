@@ -20,3 +20,12 @@ ESP ROM
 
 - 针对特定目标的头文件已从 `components/esp_rom/include/{target}/` 移至 `/esp_rom/{target}/include/{target}/`，`components/esp_rom/CMakeLists.txt` 文件已相应更新。如果遇到报错提示缺少头文件，例如 ``fatal error: esp32s3/rom/efuse.h: No such file or directory``，请在头文件包含命令中删除前导的相对路径。在今后的开发中，如果需要包含 `components/esp_rom` 路径下的任何头文件，请直接使用头文件名，无需包含特定芯片的相对文件夹路径。
 - 所有特定目标的 `rom/miniz.h` 文件已移除，因为它们已经被弃用。
+
+``extram_bss`` 链接器片段方案
+------------------------------
+
+``extram_bss`` 方案改由 ``esp_system`` 提供，不再依赖 Wi-Fi 组件的链接器片段。
+
+如果工程或组件曾自行定义 ``[scheme:extram_bss]`` 来弥补该方案缺失的问题，升级时请删除自定义的片段定义，保留现有映射。否则，``ldgen`` 会因重复定义而报错。
+
+如需保留自定义的放置规则，请为自定义方案改名，并更新相应的映射。

@@ -20,3 +20,12 @@ ESP ROM
 
 - All target-specific header files has been moved from `components/esp_rom/include/{target}/` to `/esp_rom/{target}/include/{target}/`, and `components/esp_rom/CMakeLists.txt` has been modified accordingly. If you encounter an error indicating a missing header file, such as ``fatal error: esp32s3/rom/efuse.h: No such file or directory``, try removing the leading relative path from the header file include command. In your current and future development, when including any header files located in `components/esp_rom` path, directly use the header file name without the chip-specific relative folder path.
 - All target-specific `rom/miniz.h` files are removed because they are deprecated.
+
+External BSS linker scheme
+--------------------------
+
+``esp_system`` now provides ``extram_bss`` without relying on the Wi-Fi linker fragment.
+
+If you added ``[scheme:extram_bss]`` to your project or component as a workaround, remove that definition. Keep the mappings that use it. ``ldgen`` stops the build if it finds two definitions with the same name.
+
+If your scheme uses different placement rules, give it a new name and update its mappings.
