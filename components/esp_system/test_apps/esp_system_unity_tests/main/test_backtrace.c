@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2021-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2021-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -146,6 +146,37 @@ TEST_CASE("Test esp_backtrace_print_all_tasks()", "[esp_system]")
 }
 
 #endif // CONFIG_IDF_TARGET_ARCH_XTENSA
+
+#if CONFIG_IDF_TARGET_ARCH_RISCV
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_debug_helpers.h"
+
+/* Busy-waits for at least one full tick period, so that the tick interrupt of this core saves a frame of this task
+ * outside esp_backtrace_print(). The test does not depend on where that frame is. */
+static void __attribute__((noinline)) spin_across_tick(void)
+{
+    const TickType_t start = xTaskGetTickCount();
+    while (xTaskGetTickCount() - start < 2) {
+        ;
+    }
+}
+
+static void __attribute__((noinline)) backtrace_print_caller(void)
+{
+    TEST_ASSERT_EQUAL(ESP_OK, esp_backtrace_print(10));
+}
+
+TEST_CASE("Test esp_backtrace_print() from a task prints the backtrace of its caller", "[esp_system]")
+{
+    spin_across_tick();
+    printf("Backtrace of the caller:\n");
+    backtrace_print_caller();
+    printf("Backtrace of the caller done\n");
+}
+
+#endif // CONFIG_IDF_TARGET_ARCH_RISCV
 
 #if CONFIG_ESP_SYSTEM_USE_FRAME_POINTER
 
