@@ -616,6 +616,10 @@ void wifi_pm_sleep_lock_release(void)
 }
 #endif //CONFIG_PM_ENABLE
 
+esp_err_t ieee80211_ftm_attach(void);
+void ftm_initiator_cleanup(void);
+uint32_t ftm_get_phy_comp(int ftm_role, void *ch, bool ftm_in_40mhz);
+
 #ifndef CONFIG_ESP_WIFI_FTM_ENABLE
 esp_err_t ieee80211_ftm_attach(void)
 {
@@ -626,6 +630,15 @@ esp_err_t ieee80211_ftm_attach(void)
 void ftm_initiator_cleanup(void)
 {
     /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+}
+
+uint32_t ftm_get_phy_comp(int ftm_role, void *ch, bool ftm_in_40mhz)
+{
+    /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+    (void)ftm_role;
+    (void)ch;
+    (void)ftm_in_40mhz;
+    return 0;
 }
 #endif /* CONFIG_ESP_WIFI_FTM_ENABLE */
 

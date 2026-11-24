@@ -32,3 +32,14 @@ Removed Functions
 - ``esp_wifi_sta_wpa2_ent_set_pac_file()``: use ``esp_eap_client_set_pac_file()``
 - ``esp_wifi_sta_wpa2_ent_set_fast_phase1_params()``: use ``esp_eap_client_set_fast_params()``
 - ``esp_wifi_sta_wpa2_use_default_cert_bundle()``: use ``esp_eap_client_use_default_cert_bundle()``
+
+Fine Timing Measurement (FTM)
+-----------------------------
+
+The FTM Initiator and Responder now support a PTP-compatible burst extension
+(``wifi_ftm_initiator_cfg_t::ptp_compatible`` and ``log_sync_intvl``) defined by
+IEEE 802.1AS-2020, used to carry time synchronization over FTM. The Responder
+request-decision callback (``wifi_ftm_req_cb_t``) returns
+``WIFI_FTM_RESP_RETRY_LATER`` with a comeback time, mapping to the IEEE 802.11-2024
+Status Indication "Request failed" (IEEE 802.11-2024 §9.4.2.166, Table 9-321).
+The :example:`ftm <wifi/ftm>` example demonstrates the PTP-compatible burst.

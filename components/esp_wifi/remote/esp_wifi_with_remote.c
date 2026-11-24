@@ -337,6 +337,16 @@ esp_err_t esp_wifi_ftm_get_report(wifi_ftm_report_entry_t *report, uint8_t num_e
     return esp_wifi_remote_ftm_get_report(report, num_entries);
 }
 
+esp_err_t esp_wifi_ftm_get_vendor_data(wifi_ftm_vendor_data_t *data, uint8_t num_entries)
+{
+    return esp_wifi_remote_ftm_get_vendor_data(data, num_entries);
+}
+
+esp_err_t esp_wifi_ftm_register_callbacks(const wifi_ftm_resp_cb_config_t *config)
+{
+    return esp_wifi_remote_ftm_register_callbacks(config);
+}
+
 esp_err_t esp_wifi_config_11b_rate(wifi_interface_t ifx, _Bool disable)
 {
     return esp_wifi_remote_config_11b_rate(ifx, disable);

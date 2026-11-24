@@ -671,7 +671,8 @@ typedef struct {
     uint32_t phy_11ac: 1;    /**< Bit: 5 flag to identify if 11ax mode is enabled or not */
     uint32_t phy_11ax: 1;    /**< Bit: 6 flag to identify if 11ax mode is enabled or not */
     uint32_t is_mesh_child: 1; /**< Bit: 7 flag to identify mesh child */
-    uint32_t reserved: 24;   /**< Bit: 8..31 reserved */
+    uint32_t ftm_initiator: 1; /**< Bit: 8 flag to identify if the station advertised FTM Initiator support */
+    uint32_t reserved: 23;   /**< Bit: 9..31 reserved */
 } wifi_sta_info_t;
 
 /**
@@ -898,13 +899,25 @@ typedef struct {
 typedef struct {
     uint8_t resp_mac[6];        /**< MAC address of the FTM Responder */
     uint8_t channel;            /**< Primary channel of the FTM Responder */
-    uint8_t frm_count;          /**< No. of FTM frames requested in terms of 4 or 8 bursts (allowed values - 0(No pref), 16, 24, 32, 64) */
+    uint8_t frm_count;          /**< No. of FTM frames requested in terms of 4 or 8 bursts (allowed values - 0(No pref), 8, 16, 24, 32, 64).
+                                      3 is additionally allowed when ptp_compatible is set. */
     uint16_t burst_period;      /**< Requested period between FTM bursts in 100's of milliseconds (allowed values 0(No pref) - 100) */
     uint8_t secondary_chan;     /**< Secondary channel of the FTM Responder.
-                                     0: no preference (auto-selected when the Initiator is in 40 MHz); 1: above; 2: below.
-                                     Ignored if the Initiator bandwidth is 20MHz OR when the Responder is the connected AP (its own secondary is used).
-                                     If it differs from the home channel's secondary while connected or in APSTA
-                                     on the same channel, the session falls back to 20 MHz. */
+                                      0: no preference (auto-selected when the Initiator is in 40 MHz); 1: above; 2: below.
+                                      Ignored if the Initiator bandwidth is 20MHz OR when the Responder is the connected AP (its own secondary is used).
+
+                                      If it differs from the home channel's secondary while connected or in APSTA
+                                      on the same channel, the session falls back to 20 MHz. */
+    bool report_vendor_ie;      /**< If true, collect the Vendor Specific IEs received during the session; fetch
+                                      them with esp_wifi_ftm_get_vendor_data(). Zero-initialize the struct before use. */
+    bool ptp_compatible;        /**< If true, request a PTP compatible burst, with the burst duration and Min
+                                      Delta FTM selected by log_sync_intvl. The burst layout follows
+                                      IEEE 802.1AS-2020 (a single ASAP burst of 3 FTM frames). */
+    int8_t log_sync_intvl;      /**< PTP sync interval as a power of two seconds. Only used when ptp_compatible
+                                      is set, ignored otherwise. Selects the burst duration and Min Delta FTM:
+                                      -5 gives 16 ms / 2.5 ms, -4 gives 32 ms / 5 ms, -3 gives 64 ms / 10 ms,
+                                      -2 and above gives 128 ms / 20 ms. Values below -5 are treated as -5.
+                                      The values are derived from IEEE 802.1AS-2020 §12.6, Table 12-3. */
 } wifi_ftm_initiator_cfg_t;
 
 #define ESP_WIFI_NAN_MAX_SVC_SUPPORTED  2      /**< Maximum number of NAN or NAN-USD services supported */
@@ -1486,23 +1499,46 @@ typedef enum {
     FTM_STATUS_USER_TERM,       /**< User triggered termination */
 } wifi_ftm_status_t;
 
+#define WIFI_FTM_VENDOR_IE_MIN_LEN  5    /**< Smallest complete Vendor Specific IE (Element ID + Length + 3 octet OUI) */
+#define WIFI_FTM_VENDOR_IE_MAX_LEN  100  /**< Max complete Vendor Specific IE size in octets (Element ID + Length + body) */
+
+#define WIFI_FTM_MAX_COMEBACK_TIME_SEC  3  /**< Longest comeback time, in seconds, this Initiator accepts from an FTM Responder */
+
 /**
-  * @brief Structure representing a report entry for Fine Timing Measurement (FTM) in Wi-Fi.
-  *
-  * This structure holds the information related to the FTM process between a Wi-Fi FTM Initiator
-  * and a Wi-Fi FTM Responder. FTM is used for precise distance measurement by timing the exchange
-  * of frames between devices.
-  */
+ * @brief Structure representing a report entry for Fine Timing Measurement (FTM) in Wi-Fi.
+ *
+ * This structure holds the information related to the FTM process between a Wi-Fi FTM Initiator
+ * and a Wi-Fi FTM Responder. FTM is used for precise distance measurement by timing the exchange
+ * of frames between devices.
+ */
 typedef struct {
     uint8_t dlog_token;     /**< Dialog Token of the FTM frame */
     int8_t rssi;            /**< RSSI of the FTM frame received */
-    uint32_t rtt;           /**< Round Trip Time in pSec with a peer */
-    uint64_t t1;            /**< Time of departure of FTM frame from FTM Responder in pSec */
-    uint64_t t2;            /**< Time of arrival of FTM frame at FTM Initiator in pSec */
-    uint64_t t3;            /**< Time of departure of ACK from FTM Initiator in pSec */
-    uint64_t t4;            /**< Time of arrival of ACK at FTM Responder in pSec */
+    uint32_t rtt;           /**< Round Trip Time in pSec with a peer. A value of UINT32_MAX marks a
+                                discarded/invalid per-entry measurement. */
+    uint64_t t1;            /**< Time of departure of FTM frame from FTM Responder in pSec. The low 48 bits are
+                                 the TOD carried on air, placed in the 2^48 pSec window nearest the Responder's
+                                 TSF Sync Info. Consistent within a session, but not an absolute TSF: the TOD
+                                 time base is the Responder's choice, an ESP Responder uses its MAC time. Rolls
+                                 over with the TSF Sync Info, every 2^32 uSec (71.6 min). Without a TSF Sync Info
+                                 it is the 48-bit TOD alone, rolling over modulo 2^48 pSec */
+    uint64_t t2;            /**< Time of arrival of FTM frame at FTM Initiator in pSec, continuous 64-bit local time */
+    uint64_t t3;            /**< Time of departure of ACK from FTM Initiator in pSec, continuous 64-bit local time */
+    uint64_t t4;            /**< Time of arrival of ACK at FTM Responder in pSec, on the same base as t1 */
     int16_t ppm;            /**< Clock frequency offset in parts per million (PPM) between local and peer device */
 } wifi_ftm_report_entry_t;
+
+/**
+  * @brief Vendor Specific IE captured from one FTM measurement frame
+  */
+typedef struct {
+    uint8_t dialog_token;       /**< Dialog Token of the measurement this IE describes. Match it against
+                                     wifi_ftm_report_entry_t::dlog_token. It is the Follow Up Dialog Token of the
+                                     frame the IE arrived in. 0 marks an IE from a frame that reports no measurement
+                                     (the initial FTM Response, and in a non-ASAP session the first frame after it). */
+    uint8_t vendor_ie_len;      /**< Valid octets in vendor_ie */
+    uint8_t vendor_ie[WIFI_FTM_VENDOR_IE_MAX_LEN]; /**< Complete Vendor Specific IE (Element ID + Length + body) */
+} wifi_ftm_vendor_data_t;
 
 /**
   * @brief Argument structure for WIFI_EVENT_FTM_REPORT event
@@ -1514,7 +1550,42 @@ typedef struct {
     uint32_t rtt_est;                           /**< Estimated Round-Trip-Time with peer in Nano-Seconds */
     uint32_t dist_est;                          /**< Estimated one-way distance in Centi-Meters */
     uint8_t ftm_report_num_entries;             /**< Number of entries in the FTM Report, use esp_wifi_ftm_get_report to fetch it */
+    uint8_t ftm_vendor_num_entries;             /**< Number of Vendor Specific IE entries captured, use esp_wifi_ftm_get_vendor_data to fetch them */
+    /* Burst parameters below are the values the Responder granted; 0 if the session ended before an FTM Response. */
+    bool asap;                                  /**< True if the Responder granted ASAP mode */
+    uint8_t burst_exponent;                     /**< Number of Bursts Exponent the Initiator scheduled, the session ran 2^burst_exponent bursts */
+    uint8_t ftms_per_burst;                     /**< FTM frames per burst */
+    uint8_t min_delta_ftm;                      /**< Min Delta FTM the Responder granted, in units of 100 us */
+    uint32_t phy_ftm_comp;                      /**< PHY calibration value applied to the timestamps for the channel,
+                                                     bandwidth and connection state the session ran in. Diagnostic only. */
+    uint32_t burst_duration_usec;               /**< Burst duration in micro-seconds */
 } wifi_event_ftm_report_t;
+
+/**
+  * @brief Outcome an FTM Responder application selects for an incoming FTM Request
+  */
+typedef enum {
+    WIFI_FTM_RESP_ACCEPT = 0,      /**< Run the burst */
+    WIFI_FTM_RESP_INCAPABLE,       /**< Refuse, the request cannot be served */
+    WIFI_FTM_RESP_RETRY_LATER,     /**< Refuse for now and ask the Initiator to come back, after the
+                                        comeback time the callback selects */
+} wifi_ftm_resp_status_t;
+
+/**
+  * @brief An FTM Request from a peer, presented to the FTM Responder application for a decision
+  *
+  * Every value is the one the Responder would grant, not the one the Initiator asked for.
+  */
+typedef struct {
+    uint8_t peer_mac[6];     /**< MAC address of the FTM Initiator */
+    uint8_t frm_count;       /**< Total FTM measurements the session would take across all bursts, saturated at 255 */
+    uint16_t burst_period;   /**< Burst period in units of 100 ms */
+    uint8_t min_delta_ftm;   /**< The spacing between FTM frames in units of 100 us, 0 if not specified */
+    bool asap;               /**< True if the burst would run in ASAP mode */
+    uint8_t burst_exponent;  /**< Number of Bursts Exponent, the burst runs 2^burst_exponent times */
+    uint8_t ftms_per_burst;  /**< FTM frames per burst */
+    uint32_t burst_duration_usec; /**< Burst duration in micro-seconds */
+} wifi_ftm_peer_request_t;
 
 #define WIFI_STATIS_BUFFER    (1<<0)    /**< Buffer status */
 #define WIFI_STATIS_RXTX      (1<<1)    /**< RX/TX status */
