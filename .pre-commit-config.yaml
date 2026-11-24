@@ -82,7 +82,7 @@ repos:
         name: Check CMake minimum version
         entry: tools/ci/check_cmake_min_version.py
         language: python
-        files: 'CMakeLists[^/]*\.txt$|\.cmake$'
+        files: 'CMakeLists[^/]*\.txt$|\.cmake$|^tools/idf_py_actions/create_ext\.py$'
       - id: check-cmake-min-version-test
         name: Test CMake minimum version check
         entry: python -m unittest tools/ci/test_check_cmake_min_version.py
