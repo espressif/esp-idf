@@ -98,8 +98,7 @@ bool btc_config_init(void)
             BTC_TRACE_ERROR("%s unable to allocate a config object.\n", __func__);
             goto error;
         }
-    }
-    if (config_save(config, CONFIG_FILE_PATH)) {
+    } else if (config_save(config, CONFIG_FILE_PATH)) {
         // unlink(LEGACY_CONFIG_FILE_PATH);
     }
 
