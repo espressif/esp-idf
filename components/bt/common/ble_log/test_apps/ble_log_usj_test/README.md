@@ -57,7 +57,9 @@ idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.perf" set-target esp3
 
 ## Supported targets
 
-ESP32-C3, ESP32-C5, ESP32-C6, ESP32-C61, ESP32-H2, ESP32-H21, ESP32-H4,
-ESP32-S3, ESP32-P4 (`SOC_USB_SERIAL_JTAG_SUPPORTED`).
+ESP32-C3, ESP32-C5, ESP32-C6, ESP32-C61, ESP32-H2, ESP32-S3.
+
+The app needs `SOC_USB_SERIAL_JTAG_SUPPORTED` and Bluetooth LE together,
+so a chip with the USJ port but no BLE radio is not covered here.
 
 CI builds are temporarily disabled until BLE Log test runners are available.
