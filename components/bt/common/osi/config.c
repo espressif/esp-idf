@@ -399,6 +399,38 @@ static bool get_config_size(const config_t *config, size_t *out_size)
     return true;
 }
 
+#if defined(BT_BLUEDROID_UNIT_TEST)
+/* One fault. The first |skip| nvs_get_blob calls in this file still hit storage.
+ * The next one returns |err| and does not touch storage. |err| == ESP_OK clears it.
+ * skip 0 fails the size probe. skip 1 fails the first data read.
+ */
+static esp_err_t s_config_nvs_read_fault;
+static unsigned s_config_nvs_read_skip;
+
+void config_test_fail_nvs_read(unsigned skip, esp_err_t err)
+{
+    s_config_nvs_read_skip = skip;
+    s_config_nvs_read_fault = err;
+}
+
+static esp_err_t config_nvs_get_blob(nvs_handle_t handle, const char *key, void *out_value, size_t *length)
+{
+    if (s_config_nvs_read_fault != ESP_OK) {
+        if (s_config_nvs_read_skip > 0) {
+            s_config_nvs_read_skip--;
+        } else {
+            esp_err_t err = s_config_nvs_read_fault;
+
+            s_config_nvs_read_fault = ESP_OK;
+            return err;
+        }
+    }
+    return (nvs_get_blob)(handle, key, out_value, length);
+}
+#else
+#define config_nvs_get_blob nvs_get_blob
+#endif
+
 static int get_config_size_from_flash(nvs_handle_t fp)
 {
     assert(fp != 0);
@@ -414,7 +446,7 @@ static int get_config_size_from_flash(nvs_handle_t fp)
     size_t total_length = 0;
     uint16_t i = 0;
     snprintf(keyname, keyname_bufsz, "%s%d", CONFIG_KEY, 0);
-    err = nvs_get_blob(fp, keyname, NULL, &length);
+    err = config_nvs_get_blob(fp, keyname, NULL, &length);
     if (err == ESP_ERR_NVS_NOT_FOUND) {
         osi_free(keyname);
         return 0;
@@ -428,7 +460,7 @@ static int get_config_size_from_flash(nvs_handle_t fp)
     while (length == CONFIG_FILE_MAX_SIZE) {
         length = CONFIG_FILE_DEFAULE_LENGTH;
         snprintf(keyname, keyname_bufsz, "%s%d", CONFIG_KEY, ++i);
-        err = nvs_get_blob(fp, keyname, NULL, &length);
+        err = config_nvs_get_blob(fp, keyname, NULL, &length);
 
         if (err == ESP_ERR_NVS_NOT_FOUND) {
             break;
@@ -617,8 +649,7 @@ static bool config_parse(nvs_handle_t fp, config_t *config)
     uint16_t i = 0;
     size_t length = CONFIG_FILE_DEFAULE_LENGTH;
     size_t total_length = 0;
-    char *line = osi_calloc(1024);
-    char *section = osi_calloc(1024);
+    const char *section = CONFIG_DEFAULT_SECTION;
     const size_t keyname_bufsz = sizeof(CONFIG_KEY) + 5 + 1; // including log10(sizeof(i))
     char *keyname = osi_calloc(keyname_bufsz);
     int buf_size = get_config_size_from_flash(fp);
@@ -632,13 +663,14 @@ static bool config_parse(nvs_handle_t fp, config_t *config)
     if(buf_size == 0) { //First use nvs
         goto ok;
     }
-    buf = osi_calloc(buf_size);
-    if (!line || !section || !buf || !keyname) {
+    /* Blob length excludes the terminator. Keep one 0 so strchr stops at the end. */
+    buf = osi_calloc((size_t)buf_size + 1);
+    if (!buf || !keyname) {
         err_code |= 0x01;
         goto error;
     }
     snprintf(keyname, keyname_bufsz, "%s%d", CONFIG_KEY, 0);
-    err = nvs_get_blob(fp, keyname, buf, &length);
+    err = config_nvs_get_blob(fp, keyname, buf, &length);
     if (err == ESP_ERR_NVS_NOT_FOUND) {
         goto ok;
     }
@@ -650,7 +682,7 @@ static bool config_parse(nvs_handle_t fp, config_t *config)
     while (length == CONFIG_FILE_MAX_SIZE) {
         length = CONFIG_FILE_DEFAULE_LENGTH;
         snprintf(keyname, keyname_bufsz, "%s%d", CONFIG_KEY, ++i);
-        err = nvs_get_blob(fp, keyname, buf + CONFIG_FILE_MAX_SIZE * i, &length);
+        err = config_nvs_get_blob(fp, keyname, buf + CONFIG_FILE_MAX_SIZE * i, &length);
 
         if (err == ESP_ERR_NVS_NOT_FOUND) {
             break;
@@ -661,22 +693,18 @@ static bool config_parse(nvs_handle_t fp, config_t *config)
         }
         total_length += length;
     }
-    char *p_line_end;
+    char *p_line_end = NULL;
     char *p_line_bgn = buf;
-    strcpy(section, CONFIG_DEFAULT_SECTION);
+    if (total_length == 0) {
+        goto ok;
+    }
 
     while ( (p_line_bgn < buf + total_length - 1) && (p_line_end = strchr(p_line_bgn, '\n'))) {
 
-        // get one line
-        int line_len = p_line_end - p_line_bgn;
-        if (line_len > 1023) {
-            OSI_TRACE_WARNING("%s exceed max line length on line %d.\n", __func__, line_num);
-            break;
-        }
-        memcpy(line, p_line_bgn, line_len);
-        line[line_len] = '\0';
+        /* In place: a HID descriptor line is far past 1023 bytes and must not drop later sections. */
+        *p_line_end = '\0';
+        char *line_ptr = trim(p_line_bgn);
         p_line_bgn = p_line_end + 1;
-        char *line_ptr = trim(line);
         ++line_num;
 
         // Skip blank and comment lines.
@@ -690,8 +718,9 @@ static bool config_parse(nvs_handle_t fp, config_t *config)
                 OSI_TRACE_WARNING("%s unterminated section name on line %d.\n", __func__, line_num);
                 continue;
             }
-            strncpy(section, line_ptr + 1, len - 2);
-            section[len - 2] = '\0';
+            /* section_new() copies the name. Terminate at ']' in this private buf. */
+            line_ptr[len - 1] = '\0';
+            section = line_ptr + 1;
         } else {
             char *split = strchr(line_ptr, '=');
             if (!split) {
@@ -707,12 +736,6 @@ ok:
     if (buf) {
         osi_free(buf);
     }
-    if (line) {
-        osi_free(line);
-    }
-    if (section) {
-        osi_free(section);
-    }
     if (keyname) {
         osi_free(keyname);
     }
@@ -721,12 +744,6 @@ ok:
 error:
     if (buf) {
         osi_free(buf);
-    }
-    if (line) {
-        osi_free(line);
-    }
-    if (section) {
-        osi_free(section);
     }
     if (keyname) {
         osi_free(keyname);

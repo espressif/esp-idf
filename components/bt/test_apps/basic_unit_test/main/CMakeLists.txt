@@ -8,12 +8,13 @@ idf_component_register(SRCS "test_bt_main.c"
                             "test_osi_slist.c"
                             "test_osi_thread.c"
                             "test_osi_alarm.c"
+                            "test_osi_config.c"
                             "test_prf_task.c"
                             "test_c2h_credit.c"
                             "test_packet_fragmenter.c"
                             "test_rfc_parse_data.c"
                        INCLUDE_DIRS "."
-                       PRIV_REQUIRES unity bt
+                       PRIV_REQUIRES unity bt nvs_flash
                        WHOLE_ARCHIVE)
 
 # Add private include directories from bt component to access internal headers
