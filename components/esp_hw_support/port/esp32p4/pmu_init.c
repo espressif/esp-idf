@@ -24,6 +24,7 @@
 #include "soc/lp_system_reg.h"
 #include "regi2c_ctrl.h"
 #include "esp_rom_sys.h"
+#include "esp_hw_log.h"
 #include "soc/rtc.h"
 
 static __attribute__((unused)) const char *TAG = "pmu_init";
@@ -216,15 +217,14 @@ void pmu_init(void)
         if ((rst_reason == RESET_REASON_CHIP_POWER_ON) || (rst_reason == RESET_REASON_SYS_BROWN_OUT)   \
             || (rst_reason == RESET_REASON_SYS_RWDT) || (rst_reason == RESET_REASON_SYS_SUPER_WDT)   \
             || (rst_reason == RESET_REASON_CORE_PWR_GLITCH)) {
-            /* Only initial pvt dig dbias when power on or reset rtc module */
+            /* INIT + hand over DBIAS_SEL together on power-on style reset and deep-sleep wake */
             pvt_dig_dbias_init();
         }
-        pvt_auto_dbias_init();
-        pvt_func_enable(true);
+        pvt_auto_dbias_enable(true, true);
         esp_rom_delay_us(1000);
     }
     else {
-        ESP_HW_LOGW(TAG, "blk_version is less than 2, pvt function not supported in efuse.");
+        ESP_HW_LOGW(TAG, "blk_version is less than 2 or equal to 100, pvt function not supported in efuse.");
     }
 #endif
 #if !CONFIG_ESP32P4_SELECTS_REV_LESS_V3
