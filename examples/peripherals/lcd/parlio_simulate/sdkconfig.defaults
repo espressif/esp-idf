@@ -3,3 +3,22 @@ CONFIG_LV_USE_OBSERVER=y
 CONFIG_LV_USE_SYSMON=y
 CONFIG_LV_USE_PERF_MONITOR=y
 CONFIG_FREERTOS_HZ=1000
+
+# Cache decoded image headers so LittleFS files are not re-probed every frame.
+CONFIG_LV_IMAGE_HEADER_CACHE_DEF_CNT=4
+
+# Use the custom partition table which reserves a LittleFS "storage" partition.
+CONFIG_PARTITION_TABLE_CUSTOM=y
+
+# Enable LVGL's POSIX file system so images can be loaded from LittleFS.
+# Use 'S' (83 in ASCII) as the drive letter.
+CONFIG_LV_USE_FS_POSIX=y
+CONFIG_LV_FS_POSIX_LETTER=83
+
+# Enable LZ4 image decompression through the external espressif/lz4 library.
+# The external library is pulled automatically via lvgl/idf_component.yml.
+CONFIG_LV_USE_LZ4=y
+CONFIG_LV_USE_LZ4_INTERNAL=n
+
+# Compressed .bin images must be decompressed as a whole image in RAM.
+CONFIG_LV_BIN_DECODER_RAM_LOAD=y
