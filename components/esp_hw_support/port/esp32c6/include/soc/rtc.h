@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2022-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -97,8 +97,8 @@ set sleep_init default param
 #define RTC_CNTL_DG_VDD_DRV_B_SLP_DEFAULT 254
 
 #if CONFIG_ESP_ENABLE_PVT
-/*
-set pvt default param
+/**
+* @brief Set PVT default param
 */
 #define PVT_CHANNEL0_SEL        34
 #define PVT_CHANNEL1_SEL        38
@@ -119,28 +119,19 @@ set pvt default param
 #define PVT_DELAY_NUM_PUMP      95
 
 /**
- * @brief Initialize PVT related parameters
+ * @brief Initialize PVT dig dbias
  */
-void pvt_auto_dbias_init(void);
+void pvt_dig_dbias_init(void);
 
 /**
- * @brief Enable or disable PVT functions
+ * @brief Enable or disable auto dbias functions
  *
- * @param enable  true to enable, false to disable
+ * @param enable   true to enable, false to disable
+ * @param reconfig true: soft-reset + rewrite channel/cmd/threshold/timer config;
+ *                 false: only gate clocks/monitor/timer, keep existing config
+ *                 (e.g. after TOP retention restore). Ignored when enable is false.
  */
-void pvt_func_enable(bool enable);
-
-/**
- * @brief Initialize charge pump related parameters
- */
-void charge_pump_init(void);
-
-/**
- * @brief Enable or disable charge pump functions
- *
- * @param enable  true to enable, false to disable
- */
-void charge_pump_enable(bool enable);
+void pvt_auto_dbias_enable(bool enable, bool reconfig);
 
 #endif //#if CONFIG_ESP_ENABLE_PVT
 
