@@ -25,6 +25,9 @@
 #endif
 #include "hal/uart_ll.h"
 #include "hal/sec_ll.h"
+#include "hal/modem_syscon_ll.h"
+#include "hal/modem_lpcon_ll.h"
+#include "hal/modem_clock_ll.h"
 #include "hal/riscv_trace_hal.h"
 #include "esp_memory_utils.h"
 #if CONFIG_ESP_SYSTEM_HW_STACK_GUARD && CONFIG_COMPILER_ENABLE_RISCV_ZCMP
@@ -35,6 +38,7 @@ extern int _bss_end;
 
 #include "esp32h4/rom/cache.h"
 #include "esp32h4/rom/ets_sys.h"
+#include "soc/pcr_reg.h"
 // TODO: IDF-11911 need refactor
 
 FORCE_INLINE_ATTR void reset_uart_tx_fifos(void)
@@ -45,6 +49,13 @@ FORCE_INLINE_ATTR void reset_uart_tx_fifos(void)
             esp_rom_output_tx_wait_idle(i);
         }
     }
+}
+
+FORCE_INLINE_ATTR void reset_modem(void)
+{
+    modem_syscon_ll_reset_all(&MODEM_SYSCON);
+    modem_lpcon_ll_reset_all(&MODEM_LPCON);
+    modem_clock_ll_reset();
 }
 
 FORCE_INLINE_ATTR void reset_peripherals(void)
@@ -63,7 +74,6 @@ FORCE_INLINE_ATTR void reset_peripherals(void)
     SET_PERI_REG_MASK(PCR_UART0_CONF_REG, PCR_UART0_RST_EN);
     SET_PERI_REG_MASK(PCR_UART1_CONF_REG, PCR_UART1_RST_EN);
     SET_PERI_REG_MASK(PCR_SYSTIMER_CONF_REG, PCR_SYSTIMER_RST_EN);
-    SET_PERI_REG_MASK(PCR_MODEM_CONF_REG, PCR_MODEM_RST_EN);
     SET_PERI_REG_MASK(PCR_PWM0_CONF_REG, PCR_PWM0_RST_EN);
     SET_PERI_REG_MASK(PCR_PWM1_CONF_REG, PCR_PWM1_RST_EN);
     //ETM may directly control the GPIO or other peripherals even after CPU reset. Reset to stop these control.
@@ -76,7 +86,6 @@ FORCE_INLINE_ATTR void reset_peripherals(void)
     CLEAR_PERI_REG_MASK(PCR_UART0_CONF_REG, PCR_UART0_RST_EN);
     CLEAR_PERI_REG_MASK(PCR_UART1_CONF_REG, PCR_UART1_RST_EN);
     CLEAR_PERI_REG_MASK(PCR_SYSTIMER_CONF_REG, PCR_SYSTIMER_RST_EN);
-    CLEAR_PERI_REG_MASK(PCR_MODEM_CONF_REG, PCR_MODEM_RST_EN);
     CLEAR_PERI_REG_MASK(PCR_PWM0_CONF_REG, PCR_PWM0_RST_EN);
     CLEAR_PERI_REG_MASK(PCR_PWM1_CONF_REG, PCR_PWM1_RST_EN);
     CLEAR_PERI_REG_MASK(PCR_ETM_CONF_REG, PCR_ETM_RST_EN);
@@ -110,6 +119,7 @@ void esp_system_reset_modules_on_exit(void)
     // A software reset leaves the trace encoders running, and they would write into RAM after restart
     riscv_trace_hal_stop_all_encoders();
     reset_uart_tx_fifos();
+    reset_modem();
     reset_peripherals();
     reset_crypto();
     // Reset crypto clk mux to XTAL (always-on); otherwise if the parent is gated off,

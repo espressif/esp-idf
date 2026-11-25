@@ -32,13 +32,14 @@ FORCE_INLINE_ATTR bool modem_clock_ll_source_is_pll(void)
 }
 
 /**
- * Ungate modem bus/root clocks and release modem reset on modem_conf.
- * Sets modem_apb_clk_en=1, modem_clk_en=1, modem_rst_en=0 in one write; other
- * fields preserved. Use after SW_CPU_RESET where modem_conf may retain a gated
- * or held-in-reset state.
+ * Ungate modem bus/root clocks and release modem reset.
+ * Sets modem_ctrl0.reg_modem_clk_en=1, then modem_conf modem_apb_clk_en=1,
+ * modem_clk_en=1, modem_rst_en=0 (other modem_conf fields preserved). Use after
+ * SW_CPU_RESET where these fields may retain a gated or held-in-reset state.
  */
 FORCE_INLINE_ATTR void _modem_clock_ll_ungate(void)
 {
+    HP_SYS_CLKRST.modem_ctrl0.reg_modem_clk_en = 1;
     hp_sys_clkrst_modem_conf_reg_t conf;
     conf.val = HP_SYS_CLKRST.modem_conf.val;
     conf.modem_apb_clk_en = 1;
@@ -96,6 +97,13 @@ FORCE_INLINE_ATTR void _modem_clock_ll_select_clock_source(soc_module_clk_t src)
         (void)__DECLARE_RCC_ATOMIC_ENV; \
         _modem_clock_ll_select_clock_source(__VA_ARGS__); \
     } while (0)
+
+/** Pulse HP_SYS_CLKRST modem domain reset. */
+FORCE_INLINE_ATTR void modem_clock_ll_reset(void)
+{
+    HP_SYS_CLKRST.modem_conf.modem_rst_en = 1;
+    HP_SYS_CLKRST.modem_conf.modem_rst_en = 0;
+}
 
 #ifdef __cplusplus
 }
