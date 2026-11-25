@@ -22,9 +22,6 @@
 #include "esp_cpu.h"
 #include "hal/wdt_hal.h"
 #include "hal/clk_tree_ll.h"
-#if SOC_MODEM_CLOCK_SUPPORTED
-#include "hal/modem_lpcon_ll.h"
-#endif
 #include "hal/adc_ll.h"
 #include "hal/aes_ll.h"
 #include "hal/assist_debug_ll.h"

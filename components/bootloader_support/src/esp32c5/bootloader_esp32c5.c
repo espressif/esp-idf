@@ -44,6 +44,7 @@
 #include "hal/regi2c_ctrl_ll.h"
 #include "hal/brownout_ll.h"
 #include "hal/axi_icm_ll.h"
+#include "esp_private/modem_init.h"
 
 static const char *TAG = "boot.esp32c5";
 
@@ -86,6 +87,8 @@ static void bootloader_super_wdt_auto_feed(void)
 
 static inline void bootloader_hardware_init(void)
 {
+    esp_modem_domain_init_early();
+
     // Clear bit reset_event_bypass to ensure that the system bus is also reset during a core reset (WDT),
     // preventing bus freezing caused by an incorrect MSPI core reset in ROM.
     axi_icm_ll_reset_with_core_reset(true);
