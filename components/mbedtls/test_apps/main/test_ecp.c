@@ -3,7 +3,7 @@
  * Focus on testing functionality where we use ESP32 hardware
  * accelerated crypto features.
  *
- * SPDX-FileCopyrightText: 2021-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2021-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -156,6 +156,24 @@ const uint8_t ecc_p192_small_mul_res_y[] = {
     0xD4, 0xE9, 0x4E, 0x4D, 0x89, 0x4D, 0xB5, 0x99,
     0x8A, 0xE1, 0x85, 0x81, 0x27, 0x38, 0x23, 0x32,
     0x92, 0xCF, 0xE8, 0x38, 0xCA, 0x39, 0xF2, 0xE1
+};
+
+const uint8_t ecc_p192_small_x_y[] = {
+    0x2D, 0xF5, 0xFA, 0x08, 0xAB, 0x47, 0x4E, 0x8F,
+    0x8F, 0x2A, 0xD5, 0xCA, 0xCA, 0x82, 0x64, 0x34,
+    0x7D, 0x1F, 0xB3, 0x00, 0x43, 0x21, 0x46, 0x87
+};
+
+const uint8_t ecc_p192_y1_x[] = {
+    0x6D, 0x9D, 0x78, 0x98, 0x20, 0xA2, 0xC1, 0x92,
+    0x37, 0xC9, 0x6A, 0xD4, 0xB8, 0xD8, 0x6B, 0x87,
+    0xFB, 0x49, 0xD4, 0xD6, 0xC7, 0x28, 0xB8, 0x4F
+};
+
+const uint8_t ecc_p192_sqrt_b[] = {
+    0x84, 0x97, 0xA9, 0xFA, 0x11, 0x9F, 0xF3, 0x4C,
+    0x9C, 0x24, 0xA1, 0x56, 0xED, 0x0D, 0x44, 0xA0,
+    0xC5, 0xF5, 0xD1, 0xF1, 0x9F, 0xC9, 0xF0, 0xED
 };
 
 const uint8_t ecc_p256_point_x[] = {
@@ -526,6 +544,11 @@ static void test_ecp_verify_rejects_unreduced(mbedtls_ecp_group_id id, mbedtls_m
     mbedtls_ecp_group_free(&grp);
 }
 
+TEST_CASE("mbedtls ECP point verify rejects unreduced coordinates with SECP192R1", "[mbedtls]")
+{
+    test_ecp_verify_rejects_unreduced(MBEDTLS_ECP_DP_SECP192R1, 2, ecc_p192_small_x_y);
+}
+
 TEST_CASE("mbedtls ECP point verify rejects unreduced coordinates with SECP256R1", "[mbedtls]")
 {
     test_ecp_verify_rejects_unreduced(MBEDTLS_ECP_DP_SECP256R1, 5, ecc_p256_small_x_y);
@@ -635,6 +658,11 @@ static void test_ecc_mul_scalar_range(mbedtls_ecp_group_id id)
     mbedtls_ecp_group_free(&grp);
 }
 
+TEST_CASE("ECC point multiply rejects out-of-range scalar with SECP192R1", "[mbedtls]")
+{
+    test_ecc_mul_scalar_range(MBEDTLS_ECP_DP_SECP192R1);
+}
+
 TEST_CASE("ECC point multiply rejects out-of-range scalar with SECP256R1", "[mbedtls]")
 {
     test_ecc_mul_scalar_range(MBEDTLS_ECP_DP_SECP256R1);
@@ -707,6 +735,12 @@ static void test_ecc_verify_rejects_unreduced(mbedtls_ecp_group_id id, mbedtls_m
     mbedtls_mpi_free(&y);
     mbedtls_mpi_free(&x);
     mbedtls_ecp_group_free(&grp);
+}
+
+TEST_CASE("ECC point verify rejects unreduced coordinates with SECP192R1", "[mbedtls]")
+{
+    test_ecc_verify_rejects_unreduced(MBEDTLS_ECP_DP_SECP192R1, 2, ecc_p192_small_x_y,
+                                      ecc_p192_y1_x, ecc_p192_sqrt_b);
 }
 
 TEST_CASE("ECC point verify rejects unreduced coordinates with SECP256R1", "[mbedtls]")
