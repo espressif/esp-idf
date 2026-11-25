@@ -26,6 +26,7 @@
 #include "soc/spi_mem_reg.h"
 #include "soc/ext_mem_defs.h"
 #include "soc/assist_debug_reg.h"
+#include "soc/trace_reg.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -145,6 +146,19 @@ TEST_CASE("Test APM violation: KM PCR", "[apm_violation]")
     TEST_FAIL_MESSAGE("APM violation should have been generated");
 }
 #endif
+
+TEST_CASE("Test APM violation: TRACE", "[apm_violation]")
+{
+    uint32_t val = 0;
+    REG_WRITE(TRACE_MEM_START_ADDR_REG, val);
+    TEST_FAIL_MESSAGE("APM violation should have been generated");
+}
+
+TEST_CASE("Test APM violation: ASSIST_DEBUG", "[apm_violation]")
+{
+    REG_WRITE(DR_REG_ASSIST_DEBUG_BASE + 0x10, 0);
+    TEST_FAIL_MESSAGE("APM violation should have been generated");
+}
 
 // NOTE: For C6/H2, SWDT and BOD are protected using PMP, thus this test
 // generates a store access fault instead of APM violation

@@ -10,6 +10,8 @@
 #include "soc/spi_mem_reg.h"
 #include "soc/efuse_reg.h"
 #include "soc/pcr_reg.h"
+#include "soc/assist_debug_reg.h"
+#include "soc/cache_reg.h"
 
 #include "soc/apm_defs.h"
 #include "hal/apm_types.h"
@@ -50,6 +52,17 @@ static const char *TAG = "esp_tee_apm_prot_cfg";
 #else
 #define HP_APM_SPI1_REG_END      HP_APM_SPI1_REG_START
 #endif
+
+/* NOTE: ASSIST_DEBUG (Region monitoring) module protection */
+#define HP_APM_ASSIST_DBG_REG_START    ASSIST_DEBUG_CORE_0_AREA_DRAM0_0_MIN_REG
+#if CONFIG_ESP_SYSTEM_HW_STACK_GUARD
+#define HP_APM_ASSIST_DBG_REG_END      ASSIST_DEBUG_CORE_0_SP_MIN_REG
+#else
+#define HP_APM_ASSIST_DBG_REG_END      ASSIST_DEBUG_CORE_0_RCD_EN_REG
+#endif
+
+/* NOTE: Cache debug bus protection */
+#define HP_APM_CACHE_DBG_REG    CACHE_L1_CACHE_OBJECT_CTRL_REG
 
 /* NOTE: Following are the master IDs for setting the security mode and access through APM:
  * +---------+-------------+
@@ -112,45 +125,49 @@ static void enable_tee_mode_access(void)
 
 /* HP_APM: REE0 mode accessible regions */
 static apm_hal_ctrl_region_cfg_t hp_apm_regn_cfg_ree0[] = {
-    /* Region 1: CPU peripherals (RW) */
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M0, 1, DR_REG_TRACE_BASE, 0x600D0000, APM_PERM_R | APM_PERM_W),
+    /* Region 1/2: CPU peripherals (RW) - Protected: TRACE, ASSIST_DEBUG (Region monitoring), cache debug bus */
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M0, 1, DR_REG_ASSIST_DEBUG_BASE, HP_APM_ASSIST_DBG_REG_START, APM_PERM_R | APM_PERM_W),
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M0, 2, HP_APM_ASSIST_DBG_REG_END, HP_APM_CACHE_DBG_REG, APM_PERM_R | APM_PERM_W),
 
-    /* Region 2: RTC memory (RWX) */
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M1, 2, SOC_RTC_IRAM_LOW, SOC_RTC_IRAM_HIGH, APM_PERM_ALL),
+    /* Region 3: RTC memory (RWX) */
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M1, 3, SOC_RTC_IRAM_LOW, SOC_RTC_IRAM_HIGH, APM_PERM_ALL),
 
-    /* Region 3: Peripherals [Start - MMU] (RW) */
+    /* Region 4: Peripherals [Start - MMU] (RW) */
     /* Protected: MMU */
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 3, SOC_PERIPHERAL_LOW, SPI_MEM_MMU_ITEM_CONTENT_REG(0), APM_PERM_R | APM_PERM_W),
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 4, SOC_PERIPHERAL_LOW, SPI_MEM_MMU_ITEM_CONTENT_REG(0), APM_PERM_R | APM_PERM_W),
 
-    /* Region 4: Peripherals [MMU - SPI1] (RW) */
+    /* Region 5: Peripherals [MMU - SPI1] (RW) */
     /* Protected: SPI1 */
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 4, SPI_MEM_MMU_POWER_CTRL_REG(0), HP_APM_SPI1_REG_START, APM_PERM_R | APM_PERM_W),
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 5, SPI_MEM_MMU_POWER_CTRL_REG(0), HP_APM_SPI1_REG_START, APM_PERM_R | APM_PERM_W),
 
-    /* Region 5: Peripherals [SPI1 - Interrupt Matrix] (RW) */
+    /* Region 6: Peripherals [SPI1 - Interrupt Matrix] (RW) */
     /* Protected: Interrupt Matrix */
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 5, HP_APM_SPI1_REG_END, DR_REG_INTMTX_BASE, APM_PERM_R | APM_PERM_W),
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 6, HP_APM_SPI1_REG_END, DR_REG_INTMTX_BASE, APM_PERM_R | APM_PERM_W),
 
-    /* Region 6/7: Peripherals [PCNT - HMAC] (RW) */
+    /* Region 7/8: Peripherals [PCNT - HMAC] (RW) */
     /* Protected: AES, SHA, ECC, DS, HMAC */
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 6, DR_REG_PCNT_BASE, DR_REG_AES_BASE, APM_PERM_R | APM_PERM_W),
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 7, DR_REG_RSA_BASE, DR_REG_ECC_MULT_BASE, APM_PERM_R | APM_PERM_W),
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 7, DR_REG_PCNT_BASE, DR_REG_AES_BASE, APM_PERM_R | APM_PERM_W),
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 8, DR_REG_RSA_BASE, DR_REG_ECC_MULT_BASE, APM_PERM_R | APM_PERM_W),
 
-    /* Region 9/10: Peripherals [ECDSA - TEE Controller & APM] (RW) */
-    /* Protected: the whole crypto PCR block - plus APM, TEE Controller */
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 9, DR_REG_ECDSA_BASE, PCR_AES_CONF_REG, APM_PERM_R | APM_PERM_W),
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 10, PCR_IOMUX_CONF_REG, DR_REG_TEE_BASE, APM_PERM_R | APM_PERM_W),
+    /* Region 10/11/12: Peripherals [ECDSA - TEE Controller & APM] (RW) */
+    /* Protected: MEM_MONITOR, the whole crypto PCR block - plus APM, TEE Controller */
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 10, DR_REG_ECDSA_BASE, DR_REG_MEM_MONITOR_BASE, APM_PERM_R | APM_PERM_W),
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 11, DR_REG_PAU_BASE, PCR_AES_CONF_REG, APM_PERM_R | APM_PERM_W),
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 12, PCR_IOMUX_CONF_REG, DR_REG_TEE_BASE, APM_PERM_R | APM_PERM_W),
 
-    /* Region 11: Peripherals [Miscellaneous - PMU] (RW) */
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 11, DR_REG_MISC_BASE, DR_REG_PMU_BASE, APM_PERM_R | APM_PERM_W),
+    /* Region 13: Peripherals [Miscellaneous - PMU] (RW) */
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 13, DR_REG_MISC_BASE, DR_REG_PMU_BASE, APM_PERM_R | APM_PERM_W),
 
-    /* Region 12/13: REE SRAM (RW) / ROM .data/.bss (R) - configured at runtime */
+    /* Region 14: Unused */
+
+    /* Region 15: REE SRAM (RW) - configured at runtime */
 };
 
 /* HP_APM: REE0 mode masters' configuration */
 static apm_hal_ctrl_sec_mode_cfg_t hp_apm_ctrl_sec_mode_cfg_ree0 =
     APM_HAL_SEC_MODE_CFG(APM_CTRL_HP_APM, APM_SEC_MODE_REE0, hp_apm_regn_cfg_ree0);
 
-/* NOTE: The ROM .data/.bss start differs per ROM revision; overlapping APM regions OR their permissions */
+/* NOTE: The ROM .data/.bss start differs per ROM revision; non-CPU masters get no access to it */
 static void configure_ree_sram_regions(void)
 {
     const uint32_t rom_data_start = (uint32_t)ets_rom_layout_p->dram0_rtos_reserved_start & ~(sizeof(uint32_t) - 1);
@@ -158,10 +175,8 @@ static void configure_ree_sram_regions(void)
 
     /* NOTE: Without the REE SRAM region, the MODEM master hits an APM violation during Wi-Fi init */
     apm_hal_ctrl_region_cfg_t regns[] = {
-        /* Region 12: REE SRAM region (RW) */
-        APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M2, 12, SOC_NS_IRAM_START, rom_data_start, APM_PERM_R | APM_PERM_W),
-        /* Region 13: ROM .data/.bss (R) */
-        APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M2, 13, rom_data_start, SOC_IRAM_HIGH, APM_PERM_R),
+        /* Region 15: REE SRAM region (RW) */
+        APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M2, 15, SOC_NS_IRAM_START, rom_data_start, APM_PERM_R | APM_PERM_W),
     };
     apm_hal_ctrl_sec_mode_cfg_t cfg = APM_HAL_SEC_MODE_CFG(APM_CTRL_HP_APM, APM_SEC_MODE_REE0, regns);
     apm_hal_set_ctrl_sec_mode_cfg(&cfg);
@@ -179,8 +194,8 @@ static apm_hal_ctrl_region_cfg_t lp_apm_regn_cfg_ree0[] = {
     /* Protected: eFuse BLK x */
     APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M0, 0, DR_REG_PMU_BASE, LP_APM_EFUSE_REG_START, APM_PERM_R | APM_PERM_W),
 
-    /* Region 1: LP Peripherals [eFuse - END] (RW) */
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M0, 1, LP_APM_EFUSE_REG_END, DR_REG_TRACE_BASE, APM_PERM_R | APM_PERM_W),
+    /* Region 1: LP Peripherals [eFuse - OTP debug] (RW) */
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M0, 1, LP_APM_EFUSE_REG_END, DR_REG_OTP_DEBUG_BASE, APM_PERM_R | APM_PERM_W),
 };
 
 /*---------------- TEE APM API-----------------------*/
