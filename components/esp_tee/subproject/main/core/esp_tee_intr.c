@@ -66,6 +66,12 @@ void esp_tee_route_intr_matrix(int cpu_no, uint32_t model_num, uint32_t intr_num
         return;
     }
 
+    /* Force the ASSIST_DEBUG source to the TEE line and lock it */
+    if (model_num == ETS_ASSIST_DEBUG_INTR_SOURCE) {
+        intr_num = ETS_ASSIST_DEBUG_INUM;
+        esp_tee_protect_intr_src(model_num);
+    }
+
     esp_rom_route_intr_matrix(cpu_no, model_num, intr_num);
     ESP_LOGV(TAG, "Connected src %d to int %d (cpu %d)", model_num, intr_num, cpu_no);
 
