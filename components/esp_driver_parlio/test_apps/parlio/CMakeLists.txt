@@ -15,6 +15,7 @@ if(CONFIG_COMPILER_DUMP_RTL_FILES)
         ${CMAKE_BINARY_DIR}/esp-idf/esp_driver_parlio
         ${CMAKE_BINARY_DIR}/esp-idf/hal
         ${CMAKE_BINARY_DIR}/esp-idf/esp_hal_parlio
+        ${CMAKE_BINARY_DIR}/esp-idf/esp_driver_bitscrambler
     )
     string(JOIN "," PARLIO_RTL_DIRS_JOINED ${PARLIO_RTL_DIRS})
     add_custom_target(

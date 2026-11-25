@@ -9,6 +9,10 @@ entries:
         if SOC_PARLIO_TX_SUPPORT_LOOP_TRANSMISSION = y:
             parlio_tx: parlio_tx_gdma_buffer_switched_callback (noflash)
 
+        if SOC_BITSCRAMBLER_SUPPORTED = y:
+            parlio_bitscrambler: parlio_tx_unit_bs_enable (noflash)
+            parlio_bitscrambler: parlio_tx_unit_bs_disable (noflash)
+
     if PARLIO_RX_ISR_HANDLER_IN_IRAM = y:
         parlio_rx: parlio_rx_default_eof_callback (noflash)
         parlio_rx: parlio_rx_default_desc_done_callback (noflash)
