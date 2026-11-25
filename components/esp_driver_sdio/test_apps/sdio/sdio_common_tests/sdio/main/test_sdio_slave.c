@@ -19,7 +19,7 @@
 #include "driver/sdio_slave.h"
 #include "soc/soc_caps.h"
 #include "soc/sdio_slave_pins.h"
-#include "soc/sdio_slc_struct.h"
+#include "soc/slc_struct.h"
 
 #include "test_dualboard_utils.h"
 #include "../../sdio_common_test.h"
