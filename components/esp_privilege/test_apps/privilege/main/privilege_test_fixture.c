@@ -4,13 +4,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* Memory of domains that the tests allocate, map and free */
+/* Helpers that map and free the memory of test domains, load programs and run the programs on separate tasks */
 
 #include <string.h>
 #include "esp_heap_caps.h"
 #include "esp_cache.h"
 #include "esp_memory_utils.h"
 #include "freertos/FreeRTOS.h"
+#include "unity.h"
 #include "esp_privilege_umode_domain.h"
 #include "privilege_test_fixture.h"
 #include "umode_elf.h"
@@ -173,4 +174,37 @@ esp_err_t test_domain_load_app_with(const uint8_t *elf, size_t size, uint32_t ca
     }
     *domain = created;
     return ESP_OK;
+}
+
+static void runner_task(void *arg)
+{
+    test_runner_t *runner = arg;
+    runner->err = esp_privilege_umode_domain_run(runner->domain, runner->selector, runner->arg, &runner->result);
+    xSemaphoreGive(runner->done);
+    /* The task that waits for the run deletes this task */
+    vTaskSuspend(NULL);
+}
+
+/* Deletes the task of the runner also when the run did not end, so that the task cannot write into the runner after
+ * a failed test */
+static void delete_runner(test_runner_t *runner)
+{
+    vTaskDelete(runner->task);
+    vSemaphoreDelete(runner->done);
+}
+
+void test_runner_start(test_runner_t *runner, BaseType_t core)
+{
+    runner->done = xSemaphoreCreateBinary();
+    TEST_ASSERT_NOT_NULL(runner->done);
+    TEST_ASSERT_EQUAL(pdPASS, xTaskCreatePinnedToCore(runner_task, "runner", 4096, runner, TEST_MAIN_TASK_PRIO - 1,
+                                                      &runner->task, core));
+}
+
+void test_runner_wait(test_runner_t *runner)
+{
+    const bool ended = xSemaphoreTake(runner->done, pdMS_TO_TICKS(5000)) == pdTRUE;
+    delete_runner(runner);
+    TEST_ASSERT_TRUE(ended);
+    TEST_ESP_OK(runner->err);
 }
