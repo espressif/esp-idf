@@ -68,23 +68,23 @@ ESP-TEE 提供以信任根 (RoT) 为中心的安全执行环境。信任根是�
 
 .. _tee-memory-allocation:
 
-内存分配
---------
+存储器分配
+----------
 
-ESP-TEE 将内存划分为 TEE 和 REE 的独立区域，把一部分内部 SRAM 和外部 flash 分配给 TEE。这种隔离保护 TEE 内的敏感数据和操作，防止 REE 未经授权的访问。
+ESP-TEE 将存储器划分为 TEE 和 REE 的独立区域，把一部分内部 SRAM 和外部 flash 分配给 TEE。这种隔离保护 TEE 内的敏感数据和操作，防止 REE 未经授权的访问。
 
 .. _tee-internal-memory:
 
 内部存储器 (SRAM)
 ^^^^^^^^^^^^^^^^^
 
-依据 :ref:`esp-tee-trusted-execution-environment-` 菜单中 :ref:`内存配置 <esp-tee-trusted-execution-environment--enable-the-esp-tee-framework-memory-configuration>` 一节下的 Kconfig 选项，将内部存储器分配给 TEE。其余内存全部分配给 REE。
+依据 :ref:`esp-tee-trusted-execution-environment-` 菜单中 :ref:`存储器配置 <esp-tee-trusted-execution-environment--enable-the-esp-tee-framework-memory-configuration>` 一节下的 Kconfig 选项，将内部存储器分配给 TEE。其余存储器全部分配给 REE。
 
 .. warning::
 
   修改上述值需自行承担风险，这可能导致构建失败或运行时故障。
 
-TEE 和 REE 各自拥有独立的堆分配器，分别在分配给对应应用程序的内存中工作。
+TEE 和 REE 各自拥有独立的堆分配器，分别在分配给对应应用程序的存储器中工作。
 
 .. _tee-external-memory:
 
@@ -141,7 +141,7 @@ TEE 向 REE 开放的所有功能都实现为安全服务。REE 可以通过接�
 
    - 设置 :menuitem:`CONFIG_SECURE_TEE_LOG_LEVEL`，以选择日志详细级别。
 
-#. **配置 TEE 内存区域**：
+#. **配置 TEE 存储器区域**：
 
    - 设置 :menuitem:`CONFIG_SECURE_TEE_IRAM_SIZE`，以配置 TEE IRAM 大小。
 
@@ -195,6 +195,29 @@ TEE 二进制文件的构建是可复现的，与 REE 应用程序配置无关�
 镜像中仍嵌入打包元数据（flash 模式/频率/容量、芯片版本上下限、版本字符串、ESP-IDF 版本和 ELF 摘要），因此即使已编译代码不变，这些元数据变化也会改变整个镜像文件的 SHA-256。
 
 **代码哈希** 不包含镜像头、应用程序描述符、校验和以及附加摘要，只覆盖镜像段，因此标识的是已编译的代码。可以使用 :component_file:`esp_tee/scripts/esp_tee_code_hash/esp_tee_code_hash.py` 从已构建的镜像计算代码哈希，设备也会在证明令牌中上报该值（见 :doc:`tee-attestation`）。
+
+.. _tee-limitations:
+
+限制
+----
+
+- TEE 内部不支持多任务。安全服务调用会按顺序处理，新的请求将保持挂起，直到当前调用完成。
+- TEE 访问 flash 期间，会暂停调度器，并禁用所有不在 IRAM 中的中断，以免并发访问 flash。
+- 暂不支持以下功能：
+
+  .. list::
+
+      - :doc:`Light-sleep 和 Deep-sleep 模式 <../../api-reference/system/sleep_modes>`
+      :SOC_SPIRAM_SUPPORTED: - :doc:`片外 RAM (PSRAM) <../../api-guides/external-ram>`
+
+- 以下外设保留给 TEE，REE 无法访问：
+
+  .. list::
+
+      - 存储器访问监控
+      - 辅助调试（区域监视）
+      - RISC-V 跟踪编码器（见 :menuitem:`CONFIG_ESP_RISCV_TRACE_ENABLE`）
+      :SOC_KEY_MANAGER_SUPPORT_KEY_DEPLOYMENT: - 密钥管理器和硬件唯一密钥 (HUK)
 
 应用示例
 --------

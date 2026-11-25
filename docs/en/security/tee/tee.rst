@@ -196,6 +196,29 @@ The image still embeds packaging metadata (flash mode/frequency/size, chip revis
 
 The **code hash** leaves out the image header, the app descriptor, the checksum and the appended digest, and covers the image segments only, so it identifies the compiled code. It can be computed from a built image with :component_file:`esp_tee/scripts/esp_tee_code_hash/esp_tee_code_hash.py` and is reported by the device in the attestation token (see :doc:`tee-attestation`).
 
+.. _tee-limitations:
+
+Limitations
+-----------
+
+- Multitasking is not supported within the TEE. Secure service calls are processed sequentially, and new requests remain pending until the ongoing call completes.
+- While the TEE accesses flash, the scheduler is suspended and all interrupts not residing in IRAM are disabled to prevent concurrent flash access.
+- The following features are not supported yet:
+
+  .. list::
+
+      - :doc:`Light-sleep and Deep-sleep modes <../../api-reference/system/sleep_modes>`
+      :SOC_SPIRAM_SUPPORTED: - :doc:`External RAM (PSRAM) <../../api-guides/external-ram>`
+
+- The following peripherals are reserved for the TEE and are not accessible from the REE:
+
+  .. list::
+
+      - Memory Monitor
+      - Debug Assistant (Region monitoring)
+      - RISC-V Trace Encoder (see :menuitem:`CONFIG_ESP_RISCV_TRACE_ENABLE`)
+      :SOC_KEY_MANAGER_SUPPORT_KEY_DEPLOYMENT: - Key Manager and Hardware Unique Key (HUK)
+
 Application Examples
 --------------------
 
