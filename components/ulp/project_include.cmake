@@ -77,6 +77,17 @@ function(__setup_ulp_project app_name project_path prefix prefix_append_bin_name
         endif()
 
         __ulp_resolve_toolchain_type(toolchain_type "${type}")
+        if(NOT type OR NOT type STREQUAL toolchain_type)
+            if(type)
+                set(problem "TYPE ${type} of the ULP project '${app_name}' is not enabled in the configuration.")
+            else()
+                set(problem "No ULP type is enabled in the configuration for the ULP project '${app_name}'.")
+            endif()
+            # Print a warning and continue, so that menuconfig can be opened to enable the type.
+            message(WARNING "${problem} Enable CONFIG_ULP_COPROC_ENABLED and the type of the ULP project in "
+                            "menuconfig. If TYPE is given in your CMakeLists.txt file, check that TYPE is correct.")
+        endif()
+
         if(toolchain_type STREQUAL "riscv")
             set(TOOLCHAIN_FLAG ${ulp_subproject_dir}/components/ulp_riscv/toolchain-ulp-riscv.cmake)
         elseif(toolchain_type STREQUAL "fsm")
@@ -222,9 +233,9 @@ function(validate_ulp_type ULP_TYPE)
         # require an explicit TYPE to decide which toolchain to use.
         if((CONFIG_ULP_COPROC_TYPE_RISCV STREQUAL "y") AND (CONFIG_ULP_COPROC_TYPE_FSM STREQUAL "y"))
             message(FATAL_ERROR "Both CONFIG_ULP_COPROC_TYPE_FSM and CONFIG_ULP_COPROC_TYPE_RISCV are enabled "
-                                "in menuconfig, but calling ulp_embed_binary without TYPE, so the toolchain to use "
-                                "is ambiguous. Call ulp_embed_binary(... TYPE fsm) or ulp_embed_binary(... TYPE riscv)"
-                                " to select the desired ULP type in your CMakeLists.txt file.")
+                                "in menuconfig, but TYPE is not given, so the toolchain to use is ambiguous. Add "
+                                "TYPE fsm or TYPE riscv to the ulp_embed_binary() or ulp_add_project() call in "
+                                "your CMakeLists.txt file to select the ULP type.")
         endif()
     endif()
 endfunction()
