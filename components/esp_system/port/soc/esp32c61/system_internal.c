@@ -25,6 +25,7 @@
 #if SOC_MODEM_CLOCK_SUPPORTED
 #include "hal/modem_syscon_ll.h"
 #include "hal/modem_lpcon_ll.h"
+#include "hal/modem_clock_ll.h"
 #endif
 
 #include "esp32c61/rom/cache.h"
@@ -44,6 +45,7 @@ void IRAM_ATTR esp_system_reset_modules_on_exit(void)
 #if SOC_MODEM_CLOCK_SUPPORTED
     modem_syscon_ll_reset_all(&MODEM_SYSCON);
     modem_lpcon_ll_reset_all(&MODEM_LPCON);
+    modem_clock_ll_reset();
 #endif
 
     // Set Peripheral clk rst
