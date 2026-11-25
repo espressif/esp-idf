@@ -17,6 +17,9 @@ if(${target} STREQUAL "esp32c6")
 endif()
 
 set(srcs "cpu.c" "port/${IDF_TARGET}/esp_cpu_intr.c" "esp_memory_utils.c" "port/${IDF_TARGET}/cpu_region_protect.c")
+if(CONFIG_SOC_MODEM_CLOCK_SUPPORTED)
+    list(APPEND srcs "modem/modem_init.c")
+endif()
 if(NOT BOOTLOADER_BUILD)
     list(APPEND srcs "esp_clk.c"
                      "clk_ctrl_os.c"
@@ -187,7 +190,7 @@ else()
 endif()
 
 idf_component_register(SRCS ${srcs}
-                       INCLUDE_DIRS include include/soc include/soc/${target} dma/include ldo/include
+                       INCLUDE_DIRS include include/soc include/soc/${target} dma/include ldo/include modem/include
                        PRIV_INCLUDE_DIRS port/include include/esp_private
                        REQUIRES ${requires}
                        PRIV_REQUIRES "${priv_requires}"
