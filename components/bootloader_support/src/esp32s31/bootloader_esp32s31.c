@@ -28,8 +28,7 @@
 #include "hal/brownout_ll.h"
 #include "soc/pmu_reg.h"
 #include "hal/regi2c_ctrl_ll.h"
-#include "hal/modem_lpcon_ll.h"
-#include "hal/modem_clock_ll.h"
+#include "esp_private/modem_init.h"
 #include "soc/reset_reasons.h"
 #include "hal/assist_debug_ll.h"
 #include "esp_rom_sys.h"
@@ -51,16 +50,11 @@ static inline void bootloader_hardware_init(void)
     gpio_ll_pulldown_dis(&GPIO, 41);
     gpio_ll_func_sel(&GPIO, 41, PIN_FUNC_GPIO);
 
-    modem_lpcon_ll_enable_bus_clock(true);
-    /* SW_CPU_RESET retains modem_conf; ungate bus/root clock and clear reset. */
-    _modem_clock_ll_ungate();
-    /* BBPLL may be disabled, reset clock selection to XTAL. */
-    _modem_clock_ll_select_clock_source(SOC_MOD_CLK_XTAL);
+    esp_modem_domain_init_early();
 
 #if !CONFIG_IDF_ENV_FPGA
     /* Enable analog i2c master clock */
     _regi2c_ctrl_ll_master_enable_clock(true); // keep ana i2c mst clock always enabled in bootloader
-    regi2c_ctrl_ll_master_force_enable_clock(true); // TODO: IDF-14678 Remove this?
     regi2c_ctrl_ll_master_configure_clock();
 #endif
 

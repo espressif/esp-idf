@@ -11,7 +11,6 @@
 #include <stdlib.h>
 #include <stdbool.h>
 #include "soc/soc.h"
-#include "soc/hp_sys_clkrst_struct.h"
 #include "hal/assert.h"
 #include "modem/modem_lpcon_struct.h"
 #include "hal/modem_clock_types.h"
@@ -19,12 +18,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-__attribute__((always_inline))
-static inline void modem_lpcon_ll_enable_bus_clock(bool enable)
-{
-    HP_SYS_CLKRST.modem_ctrl0.reg_modem_clk_en = enable;
-}
 
 __attribute__((always_inline))
 static inline void modem_lpcon_ll_enable_test_clk(modem_lpcon_dev_t *hw, bool en)
