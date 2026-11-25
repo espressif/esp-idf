@@ -25,9 +25,7 @@ typedef int (*esp_privilege_user_fn_t)(uint32_t arg0, uint32_t arg1);
 typedef struct privilege_domain_run_context privilege_domain_run_context_t;
 
 struct privilege_domain_run_context {
-    uint32_t gp;                /* initial user gp */
-    uint32_t tp;                /* initial user tp */
-    uint32_t return_address;    /* user address that the entry function returns to */
+    uint32_t return_address; /* user address that the entry function returns to */
 };
 
 /**
@@ -59,6 +57,4 @@ void esp_privilege_frame_to_machine(void *frame);
  */
 bool esp_privilege_ecall_handler(void *frame);
 
-ESP_STATIC_ASSERT(offsetof(privilege_domain_run_context_t, gp) == RV_URUN_GP, "assembly GP offset");
-ESP_STATIC_ASSERT(offsetof(privilege_domain_run_context_t, tp) == RV_URUN_TP, "assembly TP offset");
 ESP_STATIC_ASSERT(offsetof(privilege_domain_run_context_t, return_address) == RV_URUN_RETURN, "assembly return offset");

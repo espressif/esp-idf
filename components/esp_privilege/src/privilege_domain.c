@@ -105,8 +105,9 @@ static bool valid_region(uint32_t virtual_address, const void *memory, size_t si
 /* Checks the entry point and the stack of esp_privilege_umode_domain_finalize() before the page tables are read */
 static bool valid_start(const esp_privilege_umode_domain_entry_t *start)
 {
-    /* RISC-V instructions are 2-byte aligned, and the calling convention keeps the stack 16-byte aligned */
-    if ((start->entry & 1) || (start->stack & 15) || (start->stack_size & 15)) {
+    /* RISC-V instructions are 2-byte aligned. The stack starts at a page, and its size keeps the top of the stack
+     * 16-byte aligned, as the calling convention requires. */
+    if ((start->entry & 1) || (start->stack & (ESP_PRIVILEGE_UMODE_DOMAIN_PAGE_SIZE - 1)) || (start->stack_size & 15)) {
         return false;
     }
     return start->stack_size != 0 && start->stack_size <= UINT32_MAX - start->stack;
@@ -194,8 +195,6 @@ esp_err_t esp_privilege_umode_domain_run(esp_privilege_umode_domain_handle_t dom
         return ESP_ERR_INVALID_STATE;
     }
     const privilege_domain_run_context_t context = {
-        .gp = domain->start.global_pointer,
-        .tp = domain->start.thread_pointer,
         .return_address = PRIVILEGE_DOMAIN_RETURN_ADDRESS,
     };
     /* Runs the entry function in U-mode on this task and returns when the run ends */

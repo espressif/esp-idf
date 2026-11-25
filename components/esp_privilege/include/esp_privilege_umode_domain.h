@@ -51,13 +51,14 @@ typedef struct esp_privilege_umode_domain *esp_privilege_umode_domain_handle_t;
 #define ESP_PRIVILEGE_UMODE_DOMAIN_ADDRESS_LIMIT (0u - ESP_PRIVILEGE_UMODE_DOMAIN_PAGE_SIZE)
 #endif /* CONFIG_IDF_TARGET_ARCH_RISCV */
 
-/** Entry point and initial register values of the domain code, in virtual addresses */
+/** Entry point and stack of the domain code, in virtual addresses */
 typedef struct {
     uint32_t entry;          /**< Address of the entry function. Must be executable and 2-byte aligned, as RISC-V instructions are. */
-    uint32_t stack;          /**< Lowest address of the stack. Must be 16-byte aligned, as the RISC-V calling convention requires. */
+    uint32_t stack;          /**< Lowest address of the stack. Must be a multiple of
+                                  ESP_PRIVILEGE_UMODE_DOMAIN_PAGE_SIZE. The page below must be unmapped or mapped
+                                  without ESP_PRIVILEGE_UMODE_DOMAIN_WRITE, so that a stack overflow raises an
+                                  exception. */
     uint32_t stack_size;     /**< Stack size in bytes. Must be a nonzero multiple of 16, so that the top of the stack is 16-byte aligned, as the RISC-V calling convention requires. */
-    uint32_t global_pointer; /**< Initial gp value. */
-    uint32_t thread_pointer; /**< Initial tp value. */
 } esp_privilege_umode_domain_entry_t;
 
 /** Reason why a run of the domain code ended */
@@ -141,10 +142,10 @@ esp_err_t esp_privilege_umode_domain_map(esp_privilege_umode_domain_handle_t dom
  * - The stack is readable, writable and not executable.
  * - The page right below the stack is not writable, so that a stack overflow raises an exception.
  *
- * Afterwards the memory map of the domain is fixed, and the domain can run.
+ * After this function returns ESP_OK, the memory map of the domain is fixed, and the domain can run.
  *
  * @param[in] domain Domain handle
- * @param[in] start Entry point, stack and initial registers
+ * @param[in] start Entry point and stack
  * @return
  *      - ESP_OK. The domain is ready to run
  *      - ESP_ERR_INVALID_ARG. The entry point, the stack, a mapping, a pointer or the calling context is invalid

@@ -66,10 +66,10 @@ esp_privilege_call_user_code:
 
     mv      a0, a1
     mv      a1, a2
-    lw      gp, RV_URUN_GP(a5)
-    lw      tp, RV_URUN_TP(a5)
     lw      ra, RV_URUN_RETURN(a5)
     /* Clear the registers that hold M-mode values, so that the M-mode values stay hidden from U-mode code. */
+    li      gp, 0
+    li      tp, 0
     li      t0, 0
     li      t1, 0
     li      t2, 0

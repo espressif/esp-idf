@@ -45,7 +45,6 @@ static esp_privilege_umode_domain_entry_t runtime(void)
 {
     return (esp_privilege_umode_domain_entry_t) {
         .entry = CODE_VA, .stack = STACK_VA, .stack_size = 4096,
-        .global_pointer = 123, .thread_pointer = 456,
     };
 }
 

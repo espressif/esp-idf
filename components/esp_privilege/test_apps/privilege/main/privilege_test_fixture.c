@@ -159,7 +159,6 @@ esp_err_t test_domain_load_app_with(const uint8_t *elf, size_t size, uint32_t ca
                                              regions[i].permissions);
     }
     if (err == ESP_OK) {
-        /* Without linker relaxation the program does not use gp, and it has no thread-local storage */
         const esp_privilege_umode_domain_entry_t start = {
             .entry = image.entry, .stack = stack, .stack_size = TEST_APP_STACK_SIZE,
         };

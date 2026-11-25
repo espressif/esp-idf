@@ -57,9 +57,7 @@ STRUCT_END(RvUserCallCtx)
 
 /* Offsets of the fields of privilege_domain_run_context_t that the assembly code reads. The
  * structure itself is defined by esp_privilege, which checks the offsets. */
-#define RV_URUN_GP 0
-#define RV_URUN_TP 4
-#define RV_URUN_RETURN 8
+#define RV_URUN_RETURN 0
 
 #if !(defined(_ASMLANGUAGE) || defined(__ASSEMBLER__))
 /**
