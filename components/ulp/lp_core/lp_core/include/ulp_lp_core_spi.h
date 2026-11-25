@@ -21,10 +21,10 @@ typedef uint32_t lp_spi_bus_t;
  * This structure describes one SPI transaction. The descriptor should not be modified until the transaction finishes.
  */
 typedef struct {
-    uint32_t tx_length;             /*!< Total data length to transmit in bytes */
-    uint32_t rx_length;             /*!< Total data length to receive in bytes */
-    const void *tx_buffer;          /*!< Pointer to the transmit buffer. Must be set for master mode transactions. Can be NULL for slave mode transactions. */
-    void *rx_buffer;                /*!< Pointer to the receive buffer. Must be set for slave mode transactions. Can be NULL for master mode transactions. */
+    uint32_t tx_length;             /*!< Number of bytes to transmit. Must be 0 when ``tx_buffer`` is NULL. */
+    uint32_t rx_length;             /*!< Number of bytes to receive. Must be 0 when ``rx_buffer`` is NULL. */
+    const void *tx_buffer;          /*!< Pointer to the transmit buffer, or NULL. */
+    void *rx_buffer;                /*!< Pointer to the receive buffer, or NULL. */
     lp_spi_bus_t bus;               /*!< The LP SPI bus to transmit the data on */
     // The following are only used in master mode transactions
     int command;                    /*!< Command data, of which the length is set in the ``command_bits`` field of this structure. */
@@ -90,6 +90,7 @@ esp_err_t lp_core_lp_spi_slave_arm(lp_spi_transaction_t *trans_desc);
  *
  * @return esp_err_t        ESP_OK when successful
  *                          ESP_ERR_INVALID_ARG if the configuration is invalid
+ *                          ESP_ERR_INVALID_STATE if no transaction was armed with `lp_core_lp_spi_slave_arm()`
  *                          ESP_ERR_TIMEOUT when the operation times out
  */
 esp_err_t lp_core_lp_spi_slave_wait(lp_spi_transaction_t *trans_desc, int32_t ticks_to_wait);
