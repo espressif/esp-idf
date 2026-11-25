@@ -5,3 +5,5 @@ entries:
         spi_hal_iram (noflash)
     if SPI_SLAVE_ISR_IN_IRAM = y:
         spi_slave_hal_iram (noflash)
+        if SOC_SPI_SUPPORT_SLAVE_HD_VER2 = y:
+            spi_slave_hd_hal_iram (noflash)
