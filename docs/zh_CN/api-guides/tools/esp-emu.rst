@@ -3,7 +3,7 @@ ESP 模拟器 (esp-emu)
 
 :link_to_translation:`en:[English]`
 
-乐鑫维护了 `esp-emu <https://github.com/espressif/esp-emulator>`_，这是一个支持 {IDF_TARGET_NAME} 的模拟器。该模拟器无需真实硬件即可运行已构建的应用程序。它可以模拟 {IDF_TARGET_NAME} 的 CPU、内存和多个外设。
+乐鑫维护 `esp-emu <https://github.com/espressif/esp-emulator>`_，这是一个支持 {IDF_TARGET_NAME} 的模拟器。它通过模拟 {IDF_TARGET_NAME} 的 CPU、内存和多个外设，使应用程序无需真实硬件即可运行。
 
 :doc:`idf.py <idf-py>` 支持在该模拟器中运行和调试应用程序，因此不必将应用程序烧录到开发板，也可以便捷地进行测试。
 
@@ -40,15 +40,15 @@ ESP 模拟器 (esp-emu)
 
 该命令会构建应用程序，生成合并后的 flash 镜像，然后启动模拟器。模拟器会运行自己的控制台，并直接在终端中打印固件输出。
 
-要停止模拟器，请按 ``Ctrl-C``。模拟器在 ``--timeout`` 超时或 ``--exit-on`` 匹配时也会退出。
+要停止模拟器，请按 ``Ctrl-C``。达到指定的 ``--timeout`` 时，或在输出中检测到指定的 ``--exit-on`` 字符串时，模拟器也会退出。
 
-要在固定时间后停止模拟器，请使用 ``--timeout`` 选项：
+要在指定时长后停止模拟器，请使用 ``--timeout`` 选项：
 
 .. code-block:: console
 
     idf.py esp-emu --timeout 10s
 
-要在某个字符串出现在输出中时立即以退出码 0 退出，请使用 ``--exit-on`` 选项：
+要使模拟器在输出中出现指定字符串时以状态码 0 退出，请使用 ``--exit-on`` 选项：
 
 .. code-block:: console
 
@@ -65,7 +65,7 @@ ESP 模拟器 (esp-emu)
 
     idf.py esp-emu --gdb
 
-  该命令会在复位向量处暂停并启动模拟器，同时启动一个 GDB 服务器。GDB 连接后程序才开始运行。控制台输出会保留在该终端中。
+  该命令会以在复位向量处暂停的状态启动模拟器，并启动 GDB 服务器。GDB 连接后应用程序才开始执行。模拟器的控制台输出仍显示在该终端中。
 
 * 在第二个终端中运行：
 
