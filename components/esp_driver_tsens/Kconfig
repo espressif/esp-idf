@@ -10,7 +10,7 @@ menu "ESP-Driver:Temperature Sensor Configurations"
 
     config TEMP_SENSOR_ISR_IRAM_SAFE
         depends on SOC_TEMPERATURE_SENSOR_INTR_SUPPORT
-        bool "Temperature sensor ISR IRAM-Safe"
+        bool "Temperature sensor ISR IRAM-Safe" if !SPI_FLASH_AUTO_SUSPEND
         default n
         help
             Ensure the Temperature Sensor interrupt is IRAM-Safe by allowing the interrupt handler to be

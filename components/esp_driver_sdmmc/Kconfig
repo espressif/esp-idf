@@ -3,7 +3,7 @@ menu "ESP-Driver:SD Host SDMMC Controller Configurations"
     depends on SOC_SDMMC_HOST_SUPPORTED
 
     config SD_HOST_SDMMC_ISR_CACHE_SAFE
-        bool "SD Host ISR Cache-Safe"
+        bool "SD Host ISR Cache-Safe" if !SPI_FLASH_AUTO_SUSPEND
         default n
         help
             Ensure the SD Host SDMMC driver ISR is Cache-Safe. When enabled,
