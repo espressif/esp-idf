@@ -815,6 +815,13 @@ wpa_validate_wpa_ie(struct wpa_authenticator *wpa_auth,
 			&data.pmkid[i * PMKID_LEN], PMKID_LEN);
 		sm->pmksa = pmksa_cache_auth_get(wpa_auth->pmksa, sm->addr,
 				&data.pmkid[i * PMKID_LEN]);
+		/* A cached key is usable only with its negotiated AKM. Skip
+		 * incompatible entries and continue the PMKID search. */
+		if (sm->pmksa && sm->pmksa->akmp != sm->wpa_key_mgmt) {
+			wpa_printf(MSG_DEBUG,
+				   "RSN: PMKSA AKM differs from negotiated AKM");
+			sm->pmksa = NULL;
+		}
 		if (sm->pmksa) {
 			pmkid = sm->pmksa->pmkid;
 			break;

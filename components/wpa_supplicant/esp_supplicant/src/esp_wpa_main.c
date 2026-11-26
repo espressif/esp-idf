@@ -149,8 +149,14 @@ bool  wpa_attach(void)
 
 uint8_t  *wpa_ap_get_wpa_ie(size_t *ie_len)
 {
-    struct hostapd_data *hapd = (struct hostapd_data *)esp_wifi_get_hostap_private_internal();
+    struct hostapd_data *hapd;
 
+    if (!ie_len) {
+        return NULL;
+    }
+    *ie_len = 0;
+
+    hapd = (struct hostapd_data *)esp_wifi_get_hostap_private_internal();
     if (!hapd || !hapd->wpa_auth || !hapd->wpa_auth->wpa_ie) {
         return NULL;
     }
@@ -185,6 +191,12 @@ bool wpa_ap_rx_eapol(void *hapd_data, void *sm_data, u8 *data, size_t data_len)
 void wpa_ap_get_peer_spp_msg(void *sm_data, bool *spp_cap, bool *spp_req)
 {
     struct sta_info *sta = sm_data;
+
+    if (!spp_cap || !spp_req) {
+        return;
+    }
+    *spp_cap = false;
+    *spp_req = false;
 
     if (!sta || !sta->wpa_sm) {
         return;
@@ -411,6 +423,19 @@ static int check_n_add_wps_sta(struct hostapd_data *hapd, struct sta_info *sta_i
 }
 #endif
 
+#ifdef CONFIG_SAE
+/* Same RSNXE decision as the normal (Re)Association Response path */
+static bool hostap_omit_rsnxe(struct hostapd_data *hapd, const u8 *rsnxe)
+{
+#ifdef CONFIG_WPA3_COMPAT
+    if (hapd && hapd->conf && hapd->conf->rsn_override_omit_rsnxe) {
+        return true;
+    }
+#endif
+    return !rsnxe;
+}
+#endif /* CONFIG_SAE */
+
 static bool hostap_sta_join(wpa_station_join_param_t *join)
 {
     struct sta_info *sta_info = NULL;
@@ -443,7 +468,7 @@ static bool hostap_sta_join(wpa_station_join_param_t *join)
 #ifdef CONFIG_SAE
         if (old_sta->lock && os_semphr_take(old_sta->lock, 0) != TRUE) {
             wpa_printf(MSG_INFO, "Ignore assoc request as softap is busy with sae calculation for station "MACSTR, MAC2STR(bssid));
-            if (esp_send_assoc_resp(hapd, bssid, WLAN_STATUS_ASSOC_REJECTED_TEMPORARILY, rsnxe ? false : true, subtype) != WLAN_STATUS_SUCCESS) {
+            if (esp_send_assoc_resp(hapd, bssid, WLAN_STATUS_ASSOC_REJECTED_TEMPORARILY, hostap_omit_rsnxe(hapd, rsnxe), subtype) != WLAN_STATUS_SUCCESS) {
                 goto fail;
             }
             return false;
@@ -472,7 +497,7 @@ static bool hostap_sta_join(wpa_station_join_param_t *join)
 #ifdef CONFIG_SAE
     if (sta_info->lock && os_semphr_take(sta_info->lock, 0) != TRUE) {
         wpa_printf(MSG_INFO, "Ignore assoc request as softap is busy with sae calculation for station "MACSTR, MAC2STR(bssid));
-        if (esp_send_assoc_resp(hapd, bssid, WLAN_STATUS_ASSOC_REJECTED_TEMPORARILY, rsnxe ? false : true, subtype) != WLAN_STATUS_SUCCESS) {
+        if (esp_send_assoc_resp(hapd, bssid, WLAN_STATUS_ASSOC_REJECTED_TEMPORARILY, hostap_omit_rsnxe(hapd, rsnxe), subtype) != WLAN_STATUS_SUCCESS) {
             goto fail;
         }
         return false;

@@ -17,6 +17,10 @@
 #include "utils/includes.h"
 #include "crypto/crypto.h"
 #include "common/sae.h"
+#include "common/defs.h"
+#include "common/wpa_common.h"
+#include "common/ieee802_11_defs.h"
+#include "crypto/sha256.h"
 #include "utils/wpabuf.h"
 #include "test_utils.h"
 #include "test_wpa_supplicant_common.h"
@@ -222,6 +226,70 @@ TEST_CASE("Test SAE H2E complete workflow", "[wpa3_sae_h2e]")
     }
     sae_clear_data(&sae1);
     sae_clear_data(&sae2);
+}
+
+/*
+ * A retried H2E commit from a STA carries the Anti-Clogging Token Container
+ * element followed by the AKM Suite Selector element (SAE-EXT-KEY). The
+ * parser has to step over the container to find the selector.
+ */
+TEST_CASE("Test SAE H2E commit with token container and AKM suite selector", "[wpa3_sae_h2e]")
+{
+    set_leak_threshold(600);
+    struct sae_data sta;
+    struct sae_data ap;
+    struct wpabuf *commit = NULL;
+    struct wpabuf *token = NULL;
+    struct sae_pt *pt = NULL;
+    const u8 sta_addr[ETH_ALEN] = { 0x4d, 0x3f, 0x2f, 0xff, 0xe3, 0x87 };
+    const u8 ap_addr[ETH_ALEN] = { 0xa5, 0xd8, 0xaa, 0x95, 0x8e, 0x3c };
+    const char *ssid = "sae-ext-key-test";
+    const char *password = "sae-ext-key-password";
+    int groups[] = { IANA_SECP256R1, 0 };
+    const u8 *parsed_token = NULL;
+    size_t parsed_token_len = 0;
+
+    memset(&sta, 0, sizeof(sta));
+    memset(&ap, 0, sizeof(ap));
+
+    TEST_ASSERT(sae_set_group(&sta, IANA_SECP256R1) == 0);
+    TEST_ASSERT(sae_set_group(&ap, IANA_SECP256R1) == 0);
+    sta.h2e = 1;
+    ap.h2e = 1;
+    sta.akmp = WPA_KEY_MGMT_SAE_EXT_KEY;
+
+    pt = sae_derive_pt(NULL, (const u8 *)ssid, strlen(ssid),
+                       (const u8 *)password, strlen(password), NULL);
+    TEST_ASSERT_NOT_NULL(pt);
+    TEST_ASSERT(sae_prepare_commit_pt(&sta, pt, sta_addr, ap_addr, NULL, NULL) == 0);
+    TEST_ASSERT(sae_prepare_commit_pt(&ap, pt, ap_addr, sta_addr, NULL, NULL) == 0);
+
+    token = wpabuf_alloc(SHA256_MAC_LEN);
+    TEST_ASSERT_NOT_NULL(token);
+    os_memset(wpabuf_put(token, SHA256_MAC_LEN), 0xa5, SHA256_MAC_LEN);
+
+    commit = wpabuf_alloc(SAE_COMMIT_MAX_LEN);
+    TEST_ASSERT_NOT_NULL(commit);
+    TEST_ASSERT(sae_write_commit(&sta, commit, token, NULL) == 0);
+
+    TEST_ASSERT_EQUAL(WLAN_STATUS_SUCCESS,
+                      sae_parse_commit(&ap, wpabuf_head(commit), wpabuf_len(commit),
+                                       &parsed_token, &parsed_token_len, groups, 1));
+
+    /* Token from the container is handed back to the caller */
+    TEST_ASSERT_NOT_NULL(parsed_token);
+    TEST_ASSERT_EQUAL(SHA256_MAC_LEN, parsed_token_len);
+    TEST_ASSERT_EQUAL_MEMORY(wpabuf_head(token), parsed_token, SHA256_MAC_LEN);
+
+    /* AKM Suite Selector after the container is still seen */
+    TEST_ASSERT_EQUAL_HEX32(RSN_AUTH_KEY_MGMT_SAE_EXT_KEY, ap.peer_akm_suite_selector);
+    TEST_ASSERT_EQUAL(WPA_KEY_MGMT_SAE_EXT_KEY, ap.akmp);
+
+    wpabuf_free(commit);
+    wpabuf_free(token);
+    sae_deinit_pt(pt);
+    sae_clear_data(&sta);
+    sae_clear_data(&ap);
 }
 
 #endif /* CONFIG_WPA3_SAE */
