@@ -61,7 +61,11 @@ static void tee_panic_end(void)
 
 void __assert_func(const char *file, int line, const char *func, const char *expr)
 {
+#if CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT
+    tee_panic_print("Assert failed at PC 0x%08x\r\n", (intptr_t)__builtin_return_address(0) - 4);
+#else
     tee_panic_print("Assert failed in %s, %s:%d (%s)\r\n", func, file, line, expr);
+#endif
     tee_panic_print("\n\n");
 
     tee_panic_end();
@@ -71,7 +75,7 @@ void __assert_func(const char *file, int line, const char *func, const char *exp
 void abort(void)
 {
 #if !CONFIG_ESP_SYSTEM_PANIC_SILENT_REBOOT
-    tee_panic_print("abort() was called at PC 0x%08x\r\n\n", (intptr_t)__builtin_return_address(0) - 3);
+    tee_panic_print("abort() was called at PC 0x%08x\r\n\n", (intptr_t)__builtin_return_address(0) - 4);
     tee_panic_print("\n\n");
 #endif
 

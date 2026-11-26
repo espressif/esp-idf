@@ -237,7 +237,8 @@ menu "ESP-TEE (Trusted Execution Environment)"
             help
                 Disables the TEE logs. The TEE panic output is reduced to the fault reason and
                 a minimal register dump (MEPC, RA, SP, MSTATUS, MCAUSE, MTVAL), without the
-                general-purpose registers and the stack memory dump.
+                general-purpose registers and the stack memory dump. TEE assertions stay enabled,
+                but are built as silent (no file, line or expression strings).
 
                 Recommended for production builds that want TEE panic diagnostics without
                 exposing the TEE register and stack contents.

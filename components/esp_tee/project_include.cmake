@@ -87,6 +87,12 @@ __esp_tee_sdkconfig_set(content "CONFIG_APP_REPRODUCIBLE_BUILD" y)
 __esp_tee_sdkconfig_set(content "CONFIG_APP_PROJECT_VER_FROM_CONFIG" n)
 # NOTE: cm.push may re-enable interrupts in M-mode (mstatus.mie = 0), so only the REE uses Zcmp
 __esp_tee_sdkconfig_set(content "CONFIG_COMPILER_ENABLE_RISCV_ZCMP" n)
+# NOTE: TEE logs disabled - keep the assertions, but drop their file/line/expression strings
+if(content MATCHES "\nCONFIG_SECURE_TEE_LOG_LEVEL=0\n"
+   AND content MATCHES "\nCONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE=y")
+    __esp_tee_sdkconfig_set(content "CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE" n)
+    __esp_tee_sdkconfig_set(content "CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT" y)
+endif()
 
 file(WRITE "${esp_tee_sdkconfig}" "${content}")
 
