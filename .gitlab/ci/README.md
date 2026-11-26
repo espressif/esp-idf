@@ -58,8 +58,13 @@ cases bypasses dependency-change selection only, not manifest eligibility.
 Consequently, unlisted apps disappear from Clang app lists and test jobs may
 shrink even when the old manifest-filter setting was not enabled.
 
-CI installs the released idf-ci 1.4.1 or newer (below 2.0) and its
+CI installs the released idf-ci 1.5.1 or newer (below 2.0) and its
 idf-build-apps dependency (3.1.1+ on Python 3.10+, 2.17.1+ on older Python).
+`pytest.ini` enables root-relative JUnit `app_path`; this needs
+pytest-embedded 2.10.1+ on Python 3.10+. Unity case naming and stash
+consumption require a pytest-embedded release newer than 2.10.2. Update the
+idf-ci dependency constraint before merging this branch.
+
 The custom `ci_python_constraint_branch` remains until the default v6.2
 constraints permit these idf-build-apps releases. Check the installed versions
 and generated GCC/Clang app lists and test YAML in the generator job before
