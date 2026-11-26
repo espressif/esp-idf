@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Download and launch the stable BLE Log host tools from a configured ESP-IDF project."""
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
@@ -34,7 +36,8 @@ def host_suffix() -> tuple[str, str]:
 
 def stable_asset(tool: str, system: str, suffix: str) -> tuple[str, str, int, str]:
     tag = tool + '_stable'
-    name_pattern = re.compile(rf'{tool}_{system}_v[0-9]+(?:\.[0-9]+)+{re.escape(suffix)}')
+    prefix = f'{tool}_{system}_'
+    name_pattern = re.compile(rf'{prefix}v[0-9]+(?:\.[0-9]+)+{re.escape(suffix)}')
     try:
         with urlopen(f'https://api.github.com/repos/{REPOSITORY}/releases/tags/{tag}', timeout=20) as response:
             assets = [(a['name'], a.get('digest') or '', a.get('size', 0)) for a in json.load(response)['assets']]
@@ -57,7 +60,7 @@ def stable_asset(tool: str, system: str, suffix: str) -> tuple[str, str, int, st
             f'Cannot identify a verified {system} binary at https://github.com/{REPOSITORY}/releases/tag/{tag}'
         )
     name, digest, size = matches[0]
-    version = name.removeprefix(f'{tool}_{system}_').removesuffix(suffix)
+    version = name[len(prefix) : len(name) - len(suffix)]
     return f'https://github.com/{REPOSITORY}/releases/download/{tag}/{name}', digest, size, version
 
 
