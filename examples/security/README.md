@@ -39,6 +39,8 @@ The steps include:
 
 ## Key Manager Signing
 
+> **Note:** ESP-IDF support for the Key Manager is currently disabled on all targets. This example is kept for reference only and does not run on any target.
+
 This example demonstrates how to use the Key Manager peripheral for cryptographic signing operations on Key Manager supported chips. The Key Manager provides secure key deployment and management, allowing keys to be used for cryptographic operations without exposing the raw key material.
 The example showcases:
 * ECDSA signing using Key Manager deployed keys via PSA Crypto API.
