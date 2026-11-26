@@ -9,10 +9,6 @@
 #ifndef STA_INFO_H
 #define STA_INFO_H
 
-#ifdef CONFIG_SAE
-#include <stdatomic.h>
-#endif
-
 /* STA flags */
 #define WLAN_STA_AUTH BIT(0)
 #define WLAN_STA_ASSOC BIT(1)
@@ -64,12 +60,14 @@ struct sta_info {
 
 #ifdef ESP_SUPPLICANT
 #ifdef CONFIG_SAE
-	void *lock;
 	struct sae_data *sae;
-	atomic_bool sae_commit_processing;	/* halt queuing commit while we are
-				 * processing commit for that station  */
-	atomic_bool remove_pending;	/* Flag to indicate to free station when
-				 * whose mutex is taken by task */
+	/*
+	 * During SAE reauthentication, keep the currently accepted context
+	 * separate from the candidate exchange. sta->sae owns the candidate;
+	 * sae_accepted remains immutable until the candidate is accepted or
+	 * aborted.
+	 */
+	struct sae_data *sae_accepted;
 	struct wpabuf *sae_data;
 #endif /* CONFIG_SAE */
 #endif /* ESP_SUPPLICANT */
@@ -77,8 +75,48 @@ struct sta_info {
         u16 owe_group;
         u8 *owe_pmk;
 	size_t owe_pmk_len;
-        struct crypto_ecdh *owe_ecdh;
+        struct wpabuf *owe_pubkey; /* immutable public key for this exchange */
+        struct owe_crypto_job *owe_job; /* borrowed; worker owns in-flight job */
+        /*
+         * Exact group-19 peer DH IE used by the current association. Needed
+         * to distinguish a retransmitted Association Request (reuse own
+         * public key) from a genuinely new OWE key agreement. Store the
+         * complete 37-byte Extension IE, not only its 35-byte Length-field
+         * payload, so differences in the final key octets cannot alias.
+         */
+        u8 owe_peer_dh[37];
+        u8 owe_peer_dh_len;
+        /* Set only when the current association reused an existing PMKSA. */
+        bool owe_pmksa_reused;
 #endif /* CONFIG_OWE_SOFTAP */
+#ifdef CONFIG_SAE
+	/*
+	 * Crypto offload state for SAE. All fields are touched only on the
+	 * Wi-Fi task, so no locking is required.
+	 *
+	 * crypto_busy: an SAE crypto job for this STA is currently being processed
+	 *              by the offload worker. While set, further requests from
+	 *              this peer are rejected temporarily.
+	 * crypto_gen:  bumped every time a job is offloaded. The value is
+	 *              captured in the job so a completion that races with STA
+	 *              removal / re-add (same MAC) can be detected and discarded.
+	 */
+	bool crypto_busy;
+	u64 crypto_gen;
+	/*
+	 * Whether the current SAE attempt created the hostapd STA entry.
+	 * Pending-timeout and Confirm error paths run after the Commit job has
+	 * completed, so they must not assume that any station is newly created.
+	 */
+	bool sae_attempt_sta_created;
+	/*
+	 * An SAE attempt may be initiated while an existing WPA2-PSK station is
+	 * still associated in transition mode. Save its authentication algorithm
+	 * so an unsuccessful SAE candidate cannot dismantle that association.
+	 */
+	bool sae_preserve_legacy_assoc;
+	u16 sae_previous_auth_alg;
+#endif /* CONFIG_SAE */
 
 };
 
@@ -106,8 +144,6 @@ int ap_for_each_sta(struct hostapd_data *hapd,
 			      void *ctx),
 		    void *ctx);
 struct sta_info * ap_get_sta(struct hostapd_data *hapd, const u8 *sta);
-/* Caller must hold HOSTAPD_STA_LIST_LOCK(hapd) for the duration of the lookup. */
-struct sta_info * ap_get_sta_internal(struct hostapd_data *hapd, const u8 *sta);
 void ap_sta_hash_add(struct hostapd_data *hapd, struct sta_info *sta);
 void ap_free_sta(struct hostapd_data *hapd, struct sta_info *sta);
 void hostapd_free_stas(struct hostapd_data *hapd);
