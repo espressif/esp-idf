@@ -59,7 +59,9 @@ cases bypasses dependency-change selection only, not manifest eligibility.
 Consequently, unlisted apps disappear from Clang app lists and test jobs may
 shrink even when the old manifest-filter setting was not enabled.
 
-CI uses the release-specific Python constraints.
+CI uses idf-ci 1.6.0 or later (below 2.0) from the release-specific Python
+constraints. pytest-embedded provides Unity case naming and root-relative
+JUnit app paths.
 
 ## What if Expected Jobs ARE NOT Created?
 
