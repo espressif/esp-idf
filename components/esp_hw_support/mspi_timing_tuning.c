@@ -535,6 +535,10 @@ void mspi_timing_change_speed_mode_cache_safe(bool switch_down)
     // cache is freeze, the access will fail and will keep retrying. This will completely block the L1 Cache,
     // causing the current core to be unable to access the stack and data in the L2 RAM, which will causes a
     // deadlock, so we need to stall another core at first.
+    //
+    // The cache sync registers are shared by both cores. Take the msync lock before the stall, so the other core is
+    // never stopped inside esp_cache_msync() while the L1 D-Cache writeback below overwrites them.
+    esp_cache_sync_ops_enter_critical_section();
     esp_ipc_isr_stall_other_cpu();
 #endif
     /**
@@ -562,6 +566,7 @@ void mspi_timing_change_speed_mode_cache_safe(bool switch_down)
 
 #if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE && !CONFIG_FREERTOS_UNICORE
     esp_ipc_isr_release_other_cpu();
+    esp_cache_sync_ops_exit_critical_section();
 #endif
 }
 
