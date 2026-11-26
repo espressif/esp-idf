@@ -264,7 +264,7 @@ it from a caller-owned, yieldable task and serialize it with init, deinit, enabl
 and flush. ISR, critical sections, a suspended scheduler and shared system
 callbacks (including ESP Timer) are unsupported. An
 uninitialized module is a no-op. Pause closes
-admission directly under the writer-admission lock, then wakes and waits for
+admission directly under the lifecycle lock, then wakes and waits for
 writers using the existing drain loop. An already closed gate still requires
 waiting for writers; it is not an early-return condition.
 On all supported chips, once pause has run, controller disable leaves producer
@@ -282,6 +282,17 @@ writers have not exited after 1 second, pause asserts
 with admission closed instead of returning a timeout error. Builds with assertions
 disabled keep waiting, so unfinished writers cannot be deleted. Buffer ownership
 and waiter counts stay internal to BLE Log.
+
+Writer admission does not take `ble_log_spin_lock`: controller logging may
+already hold the controller lock, while timestamp sampling takes that lock
+under the BLE Log lock. Lock-free admission avoids this lock-order deadlock.
+A relaxed gate pre-check rejects calls that observe logging disabled without
+touching the reference count; other calls increment the reference and recheck
+the gate. These operations are not atomic together. A writer delayed after
+the pre-check can increment after pause finishes draining; deleting its task
+before it releases that reference can make the next drain assert (or keep
+waiting with assertions disabled). This teardown window is temporarily
+accepted to remove the writer-admission deadlock.
 
 The drain uses the shared LBM lifetime reference count, which also covers
 snapshots and console dumps. A successful claim remains an unfinished write
