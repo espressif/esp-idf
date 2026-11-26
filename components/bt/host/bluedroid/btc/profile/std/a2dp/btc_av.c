@@ -538,6 +538,17 @@ static BOOLEAN btc_av_state_opening_handler(btc_sm_event_t event, void *p_data)
         btc_sm_change_state(btc_av_cb.sm_handle, BTC_AV_STATE_IDLE);
         break;
 
+    case BTA_AV_CLOSE_EVT: {
+        /* The link went down before the stream was opened, otherwise the state
+         * machine would stay in opening and never reach idle again. */
+        tBTA_AV_CLOSE *close = (tBTA_AV_CLOSE *)p_data;
+        btc_report_connection_state(ESP_A2D_CONNECTION_STATE_DISCONNECTED, &(btc_av_cb.peer_bda), 0,
+                                    close->disc_rsn);
+        btc_queue_advance();
+        btc_sm_change_state(btc_av_cb.sm_handle, BTC_AV_STATE_IDLE);
+        break;
+    }
+
     case BTA_AV_OPEN_EVT: {
         tBTA_AV *p_bta_data = (tBTA_AV *)p_data;
         esp_a2d_connection_state_t conn_stat;
