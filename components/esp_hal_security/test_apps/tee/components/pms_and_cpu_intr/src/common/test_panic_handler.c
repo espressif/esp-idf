@@ -50,7 +50,7 @@ void test_panicHandler(RvExcFrame *frame, int exccause)
         }
     }
 
-    if (mcause == MCAUSE_ILLEGAL_INSTRUCTION) {
+    if (mcause == CAUSE_ILLEGAL_INSTRUCTION) {
         uint32_t mscratch = RV_READ_CSR(mscratch);
         /* Check if panic is from the interrupt or PMS related test-cases */
         if (mscratch == 0xDEADC0DE) {
@@ -71,7 +71,7 @@ void test_panicHandler(RvExcFrame *frame, int exccause)
 #else
     if (regs->mtval >= SOC_PERIPHERAL_LOW && regs->mtval < SOC_PERIPHERAL_HIGH) {
 #endif
-        if (mcause == MCAUSE_LOAD_ACCESS_FAULT || mcause == MCAUSE_STORE_ACCESS_FAULT) {
+        if (mcause == CAUSE_LOAD_ACCESS || mcause == CAUSE_STORE_ACCESS) {
             panic_print("[PERI_ACC] %s at 0x%08x (%s)\n\r", rsn, regs->mtval, (regs->mstatus & MSTATUS_MPP) ? "M-mode" : "U-mode");
             frame->mepc += 0x04U;
             RV_WRITE_CSR(uscratch, regs->mtval);

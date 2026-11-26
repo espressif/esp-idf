@@ -236,26 +236,26 @@ void esp_gdbstub_tcb_to_regfile(TaskHandle_t tcb, esp_gdbstub_gdb_regfile_t *dst
 int esp_gdbstub_get_signal(const esp_gdbstub_frame_t *frame)
 {
     switch (frame->mcause) {
-        case 0:   /* Instruction address misaligned */
-        case 1:   /* Instruction access fault */
-        case 2:   /* Illegal instruction */
+        case CAUSE_MISALIGNED_FETCH:
+        case CAUSE_FETCH_ACCESS:
+        case CAUSE_ILLEGAL_INSTRUCTION:
             return 4;  /* SIGILL  */
-        case 3:   /* Breakpoint */
+        case CAUSE_BREAKPOINT:
             return 5;  /* SIGTRAP  */
-        case 4:   /* Load address misaligned */
-        case 5:   /* Load access fault */
-        case 6:   /* Store/AMO address misaligned */
-        case 7:   /* Store/AMO access fault */
+        case CAUSE_MISALIGNED_LOAD:
+        case CAUSE_LOAD_ACCESS:
+        case CAUSE_MISALIGNED_STORE:
+        case CAUSE_STORE_ACCESS:
             return 11;  /* SIGSEGV  */
-        case 8:   /* Environment call from U-mode */
-        case 9:   /* Environment call from S-mode */
+        case CAUSE_USER_ECALL:
+        case CAUSE_SUPERVISOR_ECALL:
         // case 10:  /* Reserved */
-        case 11:  /* Environment call from M-mode */
+        case CAUSE_MACHINE_ECALL:
             return 5;  /* SIGTRAP  */
-        case 12:  /* Instruction page fault */
-        case 13:  /* Load page fault */
+        case CAUSE_FETCH_PAGE_FAULT:
+        case CAUSE_LOAD_PAGE_FAULT:
         // case 14:  /* Reserved */
-        case 15:  /* Store/AMO page fault */
+        case CAUSE_STORE_PAGE_FAULT:
             return 11;  /* SIGSEGV  */
     };
 

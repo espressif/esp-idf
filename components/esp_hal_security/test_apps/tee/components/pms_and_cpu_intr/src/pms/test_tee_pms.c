@@ -171,7 +171,7 @@ IRAM_ATTR static void lp_cpu_peri_addr_rw(uint32_t peri_addr, bool should_panic)
             TEST_ASSERT_TRUE(pms_lp_excp_flag);
             TEST_ASSERT_EQUAL_HEX32(peri_addr, pms_lp_excp_addr);
         } else {
-            TEST_ASSERT(RECV_EXCP() == MCAUSE_STORE_ACCESS_FAULT);
+            TEST_ASSERT(RECV_EXCP() == CAUSE_STORE_ACCESS);
             TEST_ASSERT_EQUAL_HEX32(peri_addr, RECV_ADDR());
             esp_rom_printf("[PERI_ACC] Store access fault at 0x%08x\n", peri_addr);
         }
@@ -201,7 +201,7 @@ IRAM_ATTR static void lp_cpu_peri_addr_rw(uint32_t peri_addr, bool should_panic)
             TEST_ASSERT_TRUE(pms_lp_excp_flag);
             TEST_ASSERT_EQUAL_HEX32(peri_addr, pms_lp_excp_addr);
         } else {
-            TEST_ASSERT(RECV_EXCP() == MCAUSE_LOAD_ACCESS_FAULT);
+            TEST_ASSERT(RECV_EXCP() == CAUSE_LOAD_ACCESS);
             TEST_ASSERT_EQUAL_HEX32(peri_addr, RECV_ADDR());
             esp_rom_printf("[PERI_ACC] Load access fault at 0x%08x\n", peri_addr);
         }

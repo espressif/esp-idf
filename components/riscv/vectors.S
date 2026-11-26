@@ -23,7 +23,6 @@
 #else /* CONFIG_RISCV_USER_MODE_TRAPS */
     .equ INTR_CONTEXT_SIZE, CONTEXT_SIZE
 #endif /* CONFIG_RISCV_USER_MODE_TRAPS */
-    .equ EXC_ILLEGAL_INSTRUCTION, 0x2
     .equ panic_from_exception, xt_unhandled_exception
     .equ panic_from_isr, panicHandler
 
@@ -271,7 +270,7 @@ _panic_handler:
     /* Check if the exception was cause by a coprocessor instruction. If this is the case, we have
      * to lazily save the registers inside the current owner's save area */
     /* Check if the exception is Illegal instruction */
-    li    a1, EXC_ILLEGAL_INSTRUCTION
+    li    a1, CAUSE_ILLEGAL_INSTRUCTION
     bne   s0, a1, _panic_handler_not_coproc
     /* In case this is due to a coprocessor, set ra right now to simplify the logic below */
     la    ra, _return_from_exception
@@ -384,7 +383,7 @@ _panic_handler_not_coproc:
     bgeu  a1, t0, _call_panic_handler
     sw    a1, RV_STK_MCAUSE(sp)
 #ifdef CONFIG_ESP_SYSTEM_GDBSTUB_RUNTIME
-    li    t0, 3
+    li    t0, CAUSE_BREAKPOINT
     beq   a1, t0, _call_gdbstub_handler
 #endif
     call  panic_from_exception

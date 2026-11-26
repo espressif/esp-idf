@@ -133,7 +133,7 @@ bool panic_soc_check_pseudo_cause(void *f, panic_info_t *info)
     /* Cache errors when reading instructions will result in an illegal instructions,
        before any cache error interrupts trigger. We override the exception cause if
        any cache errors are active to more accurately report the actual reason */
-    if (esp_cache_err_has_active_err() && ((frame->mcause == MCAUSE_ILLEGAL_INSTRUCTION) || (frame->mcause == MCAUSE_ILLIGAL_INSTRUCTION_ACCESS) || (frame->mcause == MCAUSE_LOAD_ACCESS_FAULT))) {
+    if (esp_cache_err_has_active_err() && ((frame->mcause == CAUSE_ILLEGAL_INSTRUCTION) || (frame->mcause == CAUSE_FETCH_ACCESS) || (frame->mcause == CAUSE_LOAD_ACCESS))) {
         pseudo_cause = true;
         frame->mcause = ETS_CACHEERR_INUM;
     }

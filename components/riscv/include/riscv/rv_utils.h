@@ -392,13 +392,13 @@ FORCE_INLINE_ATTR uintptr_t rv_utils_asynchronous_bus_get_error_pc(void)
         return 0;
     }
     mcause = RV_READ_CSR(mcause) & 0xFF;
-    if (mcause == 5) { /* Load access fault */
+    if (mcause == CAUSE_LOAD_ACCESS) {
         /* Get the oldest PC at which the load instruction failed */
         error_pc = RV_READ_CSR(CSR_ESP_LDPC1);
         if (error_pc == 0) {
             error_pc = RV_READ_CSR(CSR_ESP_LDPC0);
         }
-    } else if (mcause == 7) { /* Store access fault */
+    } else if (mcause == CAUSE_STORE_ACCESS) {
         /* Get the oldest PC at which the store instruction failed */
         error_pc = RV_READ_CSR(CSR_ESP_STPC2);
         if (error_pc == 0) {

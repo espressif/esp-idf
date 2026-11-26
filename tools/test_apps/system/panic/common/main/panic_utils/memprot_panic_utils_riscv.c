@@ -1,17 +1,16 @@
 /*
- * SPDX-FileCopyrightText: 2015-2022 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2015-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #include "riscv/rvruntime-frames.h"
+#include "riscv/encoding.h"
 #include "esp_private/panic_internal.h"
 
 #include "esp_rom_sys.h"
 #include "soc/periph_defs.h"
 #include "hal/memprot_ll.h"
-
-#define MCAUSE_ILLEGAL_INSTRUCTION  (2)
 
 extern void panic_arch_fill_info(void *frame, panic_info_t *info);
 
@@ -35,7 +34,7 @@ void __wrap_panic_arch_fill_info(void *frame, panic_info_t *info)
 {
     RvExcFrame *regs = (RvExcFrame *) frame;
 
-    if (regs->mcause == MCAUSE_ILLEGAL_INSTRUCTION) {
+    if (regs->mcause == CAUSE_ILLEGAL_INSTRUCTION) {
 
         uint32_t pms_violate_intr = memprot_ll_dram0_get_monitor_status_intr()  |
                                     memprot_ll_iram0_get_monitor_status_intr()  |

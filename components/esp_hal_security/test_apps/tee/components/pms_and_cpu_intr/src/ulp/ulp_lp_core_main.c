@@ -35,13 +35,13 @@ void restore_default_vector_table(void)
 void test_panicHandler(void *frame, int exccause)
 {
     switch (exccause) {
-    case MCAUSE_INST_ACCESS_FAULT:
+    case CAUSE_FETCH_ACCESS:
         SEND_EXCP(1);
         break;
-    case MCAUSE_LOAD_ACCESS_FAULT:
+    case CAUSE_LOAD_ACCESS:
         SEND_EXCP(5);
         break;
-    case MCAUSE_STORE_ACCESS_FAULT:
+    case CAUSE_STORE_ACCESS:
         SEND_EXCP(7);
         break;
     default:
