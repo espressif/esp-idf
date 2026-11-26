@@ -38,37 +38,6 @@ LOG_MODULE_REGISTER(ISO_BGAP, CONFIG_BT_ISO_LOG_LEVEL);
 extern void btc_ble_5_gap_callback(tBTA_DM_BLE_5_GAP_EVENT event,
                                    tBTA_DM_BLE_5_GAP_CB_PARAMS *params);
 
-#if (BLE_50_EXTEND_SYNC_EN == TRUE)
-/* Active PA sync handle tracker. Used to synthesize a PA_SYNC_LOST event
- * to the iso task when the application calls
- * esp_ble_gap_periodic_adv_sync_terminate(): Bluedroid's
- * BTM_BLE_5_GAP_PERIODIC_ADV_SYNC_TERMINATE_COMPLETE_EVT only carries a
- * status byte and lacks sync_handle, so we recover it from here. This
- * mirrors NimBLE host behavior, where ble_gap_periodic_adv_sync_terminate
- * internally enqueues a sync_lost event.
- *
- * The tracker is populated by both PA_SYNC_ESTAB (direct scan-and-sync)
- * and PA_SYNC_TRANS_RECV (PAST-delivered sync) on success, and cleared
- * by real PA_SYNC_LOST or by the synthesized terminate path below.
- *
- * Single-slot — assumes one active PA sync (and at most one in-flight
- * terminate) at a time. The audio examples never hold multiple PA syncs
- * concurrently. Multi-sync acceptors / Broadcast Assistants will need an
- * N-slot tracker plus per-terminate intent capture.
- *
- * TODO(bluedroid): drop this once
- * BTM_BLE_5_GAP_PERIODIC_ADV_SYNC_TERMINATE_COMPLETE_EVT also surfaces
- * sync_handle (BTM_BlePeriodicAdvSyncTerm in btm_ble_5_gap.c knows the
- * handle, it just isn't propagated into cb_params). Ideally Bluedroid
- * would directly synthesize a SYNC_LOST event on successful terminate,
- * matching the NimBLE host contract; then both this tracker and the
- * synthesis below become dead code. */
-#define ISO_PA_SYNC_HANDLE_NONE     0xFFFF
-/* Reset in bt_le_bluedroid_gap_init() (not static init) so a deinit/init cycle
- * restarts from "no active sync"; static init runs only once at boot. */
-static BT_ISO_EXT_RAM_BSS_ATTR uint16_t active_pa_sync_handle;
-#endif /* BLE_50_EXTEND_SYNC_EN == TRUE */
-
 /* Fast-path BTA → iso-queue post.
  *
  * BTU calls gap_app_cb directly; this function bypasses the BTC dispatch
@@ -273,18 +242,8 @@ static void bt_le_bluedroid_gap_post_event_bta(tBTA_DM_BLE_5_GAP_EVENT event,
         qev->pa_sync.adv_ca = e->adv_clk_accuracy;
 
         if (e->status == 0) {
-            if (active_pa_sync_handle != ISO_PA_SYNC_HANDLE_NONE) {
-                /* Concurrent PA sync: single-slot tracker overwrites the
-                 * existing handle, so a later terminate on the first sync
-                 * would synthesize SYNC_LOST against the wrong one.
-                 * See ISO_PA_SYNC_HANDLE_NONE doc for the multi-sync TODO. */
-                LOG_WRN("[B]PaSyncEstabOverwrite[%04x->%04x]",
-                        active_pa_sync_handle, e->sync_handle);
-            } else {
-                LOG_INF("[B]PaSyncEstab[%04x][%s]",
-                        e->sync_handle, bt_hex(e->adv_addr, BT_ADDR_SIZE));
-            }
-            active_pa_sync_handle = e->sync_handle;
+            LOG_INF("[B]PaSyncEstab[%04x][%s]",
+                    e->sync_handle, bt_hex(e->adv_addr, BT_ADDR_SIZE));
         }
         break;
     }
@@ -296,34 +255,30 @@ static void bt_le_bluedroid_gap_post_event_bta(tBTA_DM_BLE_5_GAP_EVENT event,
         qev->pa_sync_lost.sync_handle = params->sync_lost.sync_handle;
         qev->pa_sync_lost.reason = 0;
 
-        if (active_pa_sync_handle == qev->pa_sync_lost.sync_handle) {
-            LOG_INF("[B]PaSyncLost[%04x]", qev->pa_sync_lost.sync_handle);
-            active_pa_sync_handle = ISO_PA_SYNC_HANDLE_NONE;
-        }
+        LOG_INF("[B]PaSyncLost[%04x]", qev->pa_sync_lost.sync_handle);
         break;
 
     case BTM_BLE_5_GAP_PERIODIC_ADV_SYNC_TERMINATE_COMPLETE_EVT:
         /* Host-commanded terminate: synthesize PA_SYNC_LOST so the iso
          * task sees a unified sync-end event regardless of whether the
          * sync was lost on-air or torn down via
-         * esp_ble_gap_periodic_adv_sync_terminate(). The complete event
-         * only carries status; recover sync_handle from the tracker.
-         * See ISO_PA_SYNC_HANDLE_NONE definition for limitations and
-         * the Bluedroid TODO. */
-        if (params->per_adv_sync_term.status != BTM_SUCCESS ||
-                active_pa_sync_handle == ISO_PA_SYNC_HANDLE_NONE) {
+         * esp_ble_gap_periodic_adv_sync_terminate(), as the NimBLE host's
+         * ble_gap_periodic_adv_sync_terminate() does. The complete event
+         * names the sync it was for (BTM_BlePeriodicAdvSyncTerm), so any
+         * number of syncs may be held and torn down in any order. */
+        if (params->per_adv_sync_term.status != BTM_SUCCESS) {
             LOG_WRN("[B]PaSyncTermNoSynth[%02x][%04x]",
-                    params->per_adv_sync_term.status, active_pa_sync_handle);
+                    params->per_adv_sync_term.status,
+                    params->per_adv_sync_term.sync_handle);
             free(qev);
             return;
         }
 
         qev->type = BT_LE_GAP_APP_PARAM_PA_SYNC_LOST;
-        qev->pa_sync_lost.sync_handle = active_pa_sync_handle;
+        qev->pa_sync_lost.sync_handle = params->per_adv_sync_term.sync_handle;
         qev->pa_sync_lost.reason = 0;
 
-        LOG_INF("[B]PaSyncTermSynth[%04x]", active_pa_sync_handle);
-        active_pa_sync_handle = ISO_PA_SYNC_HANDLE_NONE;
+        LOG_INF("[B]PaSyncTermSynth[%04x]", qev->pa_sync_lost.sync_handle);
         break;
 
     case BTM_BLE_5_GAP_PERIODIC_ADV_REPORT_EVT: {
@@ -368,21 +323,9 @@ static void bt_le_bluedroid_gap_post_event_bta(tBTA_DM_BLE_5_GAP_EVENT event,
          * value alone. */
         memcpy(qev->pa_sync_past.src_addr.val, r->addr, BT_ADDR_SIZE);
 
-#if (BLE_50_EXTEND_SYNC_EN == TRUE)
-        /* PAST-established syncs need tracker too: a later app-initiated
-         * terminate hits TERMINATE_COMPLETE_EVT regardless of how the sync
-         * was originally created. Gated by BLE_50_EXTEND_SYNC_EN since
-         * that's where the tracker decl + LOST/TERMINATE consumers live. */
         if (r->status == 0) {
-            if (active_pa_sync_handle != ISO_PA_SYNC_HANDLE_NONE) {
-                LOG_WRN("[B]PaSyncTransOverwrite[%04x->%04x]",
-                        active_pa_sync_handle, r->sync_handle);
-            } else {
-                LOG_INF("[B]PaSyncTrans[%04x]", r->sync_handle);
-            }
-            active_pa_sync_handle = r->sync_handle;
+            LOG_INF("[B]PaSyncTrans[%04x]", r->sync_handle);
         }
-#endif /* BLE_50_EXTEND_SYNC_EN == TRUE */
         break;
     }
 #endif /* BLE_FEAT_PERIODIC_ADV_SYNC_TRANSFER == TRUE */
@@ -424,10 +367,6 @@ free:
 
 int bt_le_bluedroid_gap_init(void)
 {
-#if (BLE_50_EXTEND_SYNC_EN == TRUE)
-    active_pa_sync_handle = ISO_PA_SYNC_HANDLE_NONE;
-#endif
-
     BTM_BleGapRegisterCallback(gap_app_cb);
 
     return 0;
