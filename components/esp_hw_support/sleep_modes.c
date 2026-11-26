@@ -26,6 +26,7 @@
 #include "esp_private/system_internal.h"
 #include "esp_private/sleep_retention.h"
 #include "esp_private/io_mux.h"
+#include "esp_private/esp_cache_private.h"
 #include "esp_log.h"
 #include "esp_newlib.h"
 #include "esp_timer.h"
@@ -1254,6 +1255,12 @@ static esp_err_t FORCE_IRAM_ATTR deep_sleep_start(bool allow_sleep_rejection)
     /* Disable interrupts and stall another core in case another task writes
      * to RTC memory while we calculate RTC memory CRC.
      */
+#if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE && !CONFIG_FREERTOS_UNICORE
+    /* Take the msync lock before the stall, so the other core is never stopped
+     * inside esp_cache_msync() while the sleep path writes back the whole L1 D-Cache.
+     */
+    esp_cache_sync_ops_enter_critical_section();
+#endif
     esp_ipc_isr_stall_other_cpu();
     esp_ipc_isr_stall_pause();
 
@@ -1324,6 +1331,9 @@ static esp_err_t FORCE_IRAM_ATTR deep_sleep_start(bool allow_sleep_rejection)
     // Never returns here, except that the sleep is rejected.
     esp_ipc_isr_stall_resume();
     esp_ipc_isr_release_other_cpu();
+#if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE && !CONFIG_FREERTOS_UNICORE
+    esp_cache_sync_ops_exit_critical_section();
+#endif
 #if !CONFIG_FREERTOS_UNICORE
     esp_clk_private_unlock();
 #endif
@@ -1468,6 +1478,13 @@ esp_err_t esp_light_sleep_start(void)
 #endif
 
 #if !CONFIG_FREERTOS_UNICORE
+#if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE
+    /* Take the msync lock before stalling or preparing the other core, so it is never
+     * stopped inside esp_cache_msync() while the sleep path writes back the whole
+     * L1 D-Cache. Released on the wakeup path below, after the other core.
+     */
+    esp_cache_sync_ops_enter_critical_section();
+#endif
 #if ESP_SLEEP_POWER_DOWN_CPU && SOC_PM_CPU_RETENTION_BY_SW
     sleep_smp_cpu_sleep_prepare();
 #else
@@ -1668,6 +1685,9 @@ esp_err_t esp_light_sleep_start(void)
     sleep_smp_cpu_wakeup_prepare();
 #else
     esp_ipc_isr_release_other_cpu();
+#endif
+#if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE
+    esp_cache_sync_ops_exit_critical_section();
 #endif
 #endif
 
