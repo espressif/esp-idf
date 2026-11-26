@@ -21,7 +21,8 @@
 typedef enum {
     BTC_PRF_QUE_CONNECT = 0,
     BTC_PRF_QUE_ADVANCE,
-    BTC_PRF_QUE_REMOVE_UUID
+    BTC_PRF_QUE_REMOVE_UUID,
+    BTC_PRF_QUE_ADVANCE_BUSY_CONNECT
 } btc_prf_que_act_t;
 
 typedef bt_status_t (*btc_connect_cb_t) (bt_bdaddr_t *bda, uint16_t uuid);
@@ -44,6 +45,7 @@ typedef union {
 bt_status_t btc_queue_connect(uint16_t uuid, const bt_bdaddr_t *bda, btc_connect_cb_t connect_cb);
 void btc_queue_advance(void);
 void btc_queue_remove_uuid(uint16_t uuid);
+void btc_queue_advance_busy_connect(uint16_t uuid, const bt_bdaddr_t *bda);
 bt_status_t btc_queue_connect_next(void);
 void btc_queue_release(void);
 
