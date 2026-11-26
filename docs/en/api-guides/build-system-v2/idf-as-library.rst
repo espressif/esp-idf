@@ -84,3 +84,8 @@ Without ``ESP_PLATFORM``, the same ``CMakeLists.txt`` builds an ordinary host ex
 .. note::
 
     A project that builds a single library this way uses the IMMEDIATE optional-requires mode by default. To get the same minimal, v1-like component set as :cmakev2:ref:`idf_project_default`, set the mode to DEFERRED after :cmakev2:ref:`idf_project_init`. See :ref:`cmakev2-optional-requires`.
+
+Using ESP-IDF from Another Build System
+=======================================
+
+Another build system, or a CMake project that does not include ESP-IDF, can use an ESP-IDF library through an export. :cmakev2:ref:`idf_export_library` writes the compile flags and the link line of a library created with :cmakev2:ref:`idf_build_library` as GCC response files, and also a pkg-config file, a CMake package and a Meson machine file. With ``STANDALONE``, it also copies the header files, the archives and the linker scripts, so that the export can be moved and used without ESP-IDF. The :example:`idf_export example <build_system/cmakev2/features/idf_export>` builds the application in :example:`app <build_system/cmakev2/features/idf_export/app>` with GNU Make, CMake and Meson.

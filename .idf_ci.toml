@@ -12,6 +12,8 @@ exclude_dirs = [
     'tools/bt/ble_log_console',
     'components/ulp/test_apps/lp_core/host_tests/lp_core_custom_linker',
     'components/ulp/test_apps/lp_core/host_tests/lp_core_custom_linker_v2',
+    # The project exports a library and has no executable, so idf.py cannot build it.
+    'examples/build_system/cmakev2/features/idf_export',
 ]
 
 [local_runtime_envs]
