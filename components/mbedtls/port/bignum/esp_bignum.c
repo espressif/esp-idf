@@ -254,14 +254,17 @@ static int esp_mpi_wait_intr(void)
         return -1;
     }
 
+    return 0;
+}
+
+static void esp_mpi_isr_deinitialise(void)
+{
 #ifdef CONFIG_PM_ENABLE
     esp_pm_lock_release(s_pm_cpu_lock);
     esp_pm_lock_release(s_pm_sleep_lock);
 #endif  // CONFIG_PM_ENABLE
 
     mpi_hal_interrupt_enable(false);
-
-    return 0;
 }
 #endif // CONFIG_MBEDTLS_MPI_USE_INTERRUPT
 
@@ -444,23 +447,26 @@ static int esp_mpi_exp_mod( mbedtls_mpi *Z, const mbedtls_mpi *X, const mbedtls_
 
     esp_mpi_exp_mpi_mod_hw_op(X_ptr, Y, M, Rinv, Mprime, num_words);
     ret = mbedtls_mpi_grow(Z, m_words);
-    if (ret != 0) {
-        esp_mpi_disable_hardware_hw_op();
-        goto cleanup;
-    }
 
 #if defined(CONFIG_MBEDTLS_MPI_USE_INTERRUPT)
-    ret = esp_mpi_wait_intr();
-    if (ret != 0) {
-        esp_mpi_disable_hardware_hw_op();
-        goto cleanup;
+    if (ret == 0) {
+        ret = esp_mpi_wait_intr();
     }
 #endif //CONFIG_MBEDTLS_MPI_USE_INTERRUPT
 
-    /* Read back the result */
-    mpi_hal_read_result_hw_op(Z->MBEDTLS_PRIVATE(p), Z->MBEDTLS_PRIVATE(n), m_words);
+    if (ret == 0) {
+        /* Read back the result */
+        mpi_hal_read_result_hw_op(Z->MBEDTLS_PRIVATE(p), Z->MBEDTLS_PRIVATE(n), m_words);
+    }
+
+#if defined(CONFIG_MBEDTLS_MPI_USE_INTERRUPT)
+    esp_mpi_isr_deinitialise();
+#endif //CONFIG_MBEDTLS_MPI_USE_INTERRUPT
 
     esp_mpi_disable_hardware_hw_op();
+    if (ret != 0) {
+        goto cleanup;
+    }
 #endif
 
     // Compensate for negative X
