@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise first install, cache reuse and recovery without a network or a DUT."""
 
+from __future__ import annotations
+
 import hashlib
 import io
 import json
