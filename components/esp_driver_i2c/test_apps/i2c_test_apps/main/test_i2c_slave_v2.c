@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2024-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2024-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  */
@@ -101,6 +101,7 @@ static bool i2c_slave_receive_cb(i2c_slave_dev_handle_t i2c_slave, const i2c_sla
 
 static void i2c_slave_read_test_v2(void)
 {
+    unity_wait_for_signal("i2c master init first");
     i2c_slave_dev_handle_t handle;
     event_queue = xQueueCreate(2, sizeof(i2c_slave_event_t));
     assert(event_queue);
@@ -172,6 +173,8 @@ static void i2c_master_write_test_v2(void)
 
     i2c_master_dev_handle_t dev_handle;
     TEST_ESP_OK(i2c_master_bus_add_device(bus_handle, &dev_cfg, &dev_handle));
+
+    unity_send_signal("i2c master init first");
 
     unity_wait_for_signal("i2c slave init finish");
 
@@ -302,6 +305,8 @@ static void i2c_master_write_test_with_customize_api(void)
 
     i2c_master_dev_handle_t dev_handle;
     TEST_ESP_OK(i2c_master_bus_add_device(bus_handle, &dev_cfg, &dev_handle));
+
+    unity_send_signal("i2c master init first");
 
     unity_wait_for_signal("i2c slave init finish");
 
