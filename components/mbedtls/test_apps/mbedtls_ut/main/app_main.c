@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2022-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  */
@@ -9,6 +9,7 @@
 #include "freertos/task.h"
 #include "unity.h"
 #include "memory_checks.h"
+#include "esp_heap_caps.h"
 #include "soc/soc_caps.h"
 #include "esp_newlib.h"
 #include "esp_random.h"
@@ -41,6 +42,15 @@ void setUp(void)
     heap_caps_free(buf);
     psa_destroy_key(key_id);
 #endif // SOC_AES_SUPPORTED
+
+#if SOC_SHA_SUPPORT_DMA
+    uint8_t *sha_buf = heap_caps_calloc(1, 1024, MALLOC_CAP_DMA | MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    TEST_ASSERT_NOT_NULL(sha_buf);
+    uint8_t digest[32];
+    size_t digest_len = 0;
+    psa_hash_compute(PSA_ALG_SHA_256, sha_buf, 1024, digest, sizeof(digest), &digest_len);
+    heap_caps_free(sha_buf);
+#endif // SOC_SHA_SUPPORT_DMA
 
     test_utils_record_free_mem();
     test_utils_set_leak_level(CONFIG_UNITY_CRITICAL_LEAK_LEVEL_GENERAL, ESP_LEAK_TYPE_CRITICAL, ESP_COMP_LEAK_GENERAL);
