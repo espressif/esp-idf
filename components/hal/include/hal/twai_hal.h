@@ -42,6 +42,7 @@ extern "C" {
 #if defined(CONFIG_TWAI_ERRATA_FIX_RX_FRAME_INVALID) || defined(CONFIG_TWAI_ERRATA_FIX_RX_FIFO_CORRUPT)
 #define TWAI_HAL_STATE_FLAG_TX_NEED_RETRY       (1 << 7)    //TX needs to be restarted due to errata workarounds
 #endif
+#define TWAI_HAL_STATE_FLAG_RESET_PENDING       (1 << 8)    //Reset required but pending until bus recovery completes
 
 //Interrupt Events
 #define TWAI_HAL_EVENT_BUS_OFF                  (1 << 0)
