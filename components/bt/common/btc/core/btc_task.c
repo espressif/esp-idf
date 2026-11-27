@@ -322,18 +322,9 @@ static bt_status_t btc_task_post(btc_msg_t *msg, uint32_t timeout)
     return BT_STATUS_SUCCESS;
 }
 
-/**
- * transfer an message to another module in the different task.
- * @param  msg       message
- * @param  arg       parameter
- * @param  arg_len   length of parameter
- * @param  copy_func deep copy function
- * @param  free_func deep free function
- * @return           BT_STATUS_SUCCESS: success
- *                   others: fail
- */
-bt_status_t btc_transfer_context(btc_msg_t *msg, void *arg, int arg_len, btc_arg_deep_copy_t copy_func,
-                                    btc_arg_deep_free_t free_func)
+static bt_status_t btc_transfer_context_internal(btc_msg_t *msg, void *arg, int arg_len,
+                                                 btc_arg_deep_copy_t copy_func, btc_arg_deep_free_t free_func,
+                                                 uint32_t timeout)
 {
     btc_msg_t* lmsg;
     bt_status_t ret;
@@ -368,7 +359,7 @@ bt_status_t btc_transfer_context(btc_msg_t *msg, void *arg, int arg_len, btc_arg
         }
     }
 
-    ret = btc_task_post(lmsg, OSI_THREAD_MAX_TIMEOUT);
+    ret = btc_task_post(lmsg, timeout);
     if (ret != BT_STATUS_SUCCESS) {
         if (copy_func && free_func) {
             free_func(lmsg);
@@ -377,6 +368,28 @@ bt_status_t btc_transfer_context(btc_msg_t *msg, void *arg, int arg_len, btc_arg
     }
 
     return ret;
+}
+
+/**
+ * transfer an message to another module in the different task.
+ * @param  msg       message
+ * @param  arg       parameter
+ * @param  arg_len   length of parameter
+ * @param  copy_func deep copy function
+ * @param  free_func deep free function
+ * @return           BT_STATUS_SUCCESS: success
+ *                   others: fail
+ */
+bt_status_t btc_transfer_context(btc_msg_t *msg, void *arg, int arg_len, btc_arg_deep_copy_t copy_func,
+                                    btc_arg_deep_free_t free_func)
+{
+    return btc_transfer_context_internal(msg, arg, arg_len, copy_func, free_func, OSI_THREAD_MAX_TIMEOUT);
+}
+
+bt_status_t btc_transfer_context_nb(btc_msg_t *msg, void *arg, int arg_len, btc_arg_deep_copy_t copy_func,
+                                    btc_arg_deep_free_t free_func)
+{
+    return btc_transfer_context_internal(msg, arg, arg_len, copy_func, free_func, 0);
 }
 
 /**
