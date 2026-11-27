@@ -2066,6 +2066,34 @@ err:
     return ret;
 }
 
+esp_err_t i2s_channel_clear_data(i2s_chan_handle_t handle)
+{
+    I2S_NULL_POINTER_CHECK(TAG, handle);
+    ESP_RETURN_ON_FALSE(I2S_CHANNEL_USES_DMA(handle), ESP_ERR_NOT_SUPPORTED, TAG,
+                        "clear data requires the DMA memory data path on this channel");
+
+    esp_err_t ret = ESP_OK;
+    i2s_controller_t *locked_controller = i2s_channel_lock(handle);
+    ESP_GOTO_ON_FALSE(handle->state == I2S_CHAN_STATE_READY, ESP_ERR_INVALID_STATE, err,
+                      TAG, "data can only be cleared when the channel is READY");
+    ESP_GOTO_ON_FALSE(handle->dma.bufs != NULL, ESP_ERR_INVALID_STATE, err,
+                      TAG, "DMA buffers have not been allocated");
+
+    for (uint32_t i = 0; i < handle->dma.desc_num; i++) {
+        memset(handle->dma.bufs[i], 0, handle->dma.buf_size);
+        i2s_dma_buf_sync(handle, handle->dma.bufs[i], handle->dma.buf_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+    }
+    handle->dma.curr_ptr = NULL;
+    handle->dma.rw_pos = 0;
+    if (handle->msg_queue) {
+        xQueueReset(handle->msg_queue);
+    }
+
+err:
+    i2s_channel_unlock(locked_controller);
+    return ret;
+}
+
 esp_err_t i2s_channel_write(i2s_chan_handle_t handle, const void *src, size_t size, size_t *bytes_written, uint32_t timeout_ms)
 {
     I2S_NULL_POINTER_CHECK(TAG, handle);

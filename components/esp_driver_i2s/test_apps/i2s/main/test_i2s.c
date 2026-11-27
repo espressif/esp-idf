@@ -1802,6 +1802,7 @@ TEST_CASE("i2s_destination_test", "[i2s]")
     TEST_ESP_OK(i2s_channel_register_event_callback(tx, &tx_sync_cbs, NULL));
 #endif
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, i2s_channel_preload_data(tx, buf, sizeof(buf), &loaded));
+    TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, i2s_channel_clear_data(tx));
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, i2s_channel_write(tx, buf, sizeof(buf), &written, 0));
     TEST_ESP_OK(i2s_del_channel(tx));
     tx = NULL;
@@ -1814,6 +1815,7 @@ TEST_CASE("i2s_destination_test", "[i2s]")
     // DMA event callbacks rely on the DMA data path and are not available on the Bluetooth path.
     i2s_event_callbacks_t rx_dma_cbs = { .on_recv = i2s_rx_on_recv_callback };
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, i2s_channel_register_event_callback(rx, &rx_dma_cbs, NULL));
+    TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, i2s_channel_clear_data(rx));
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, i2s_channel_read(rx, buf, sizeof(buf), &read_bytes, 0));
     TEST_ESP_OK(i2s_del_channel(rx));
     rx = NULL;
@@ -1827,5 +1829,89 @@ TEST_CASE("i2s_destination_test", "[i2s]")
     chan_cfg.rx_destination = I2S_DESTINATION_BT;
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, i2s_new_channel(&chan_cfg, NULL, &rx));
     chan_cfg.rx_destination = I2S_DESTINATION_DMA;
+#endif
+}
+
+static void i2s_channel_clear_data_test(bool dma_buffer_in_psram)
+{
+    i2s_chan_handle_t tx_handle = NULL;
+    i2s_chan_handle_t rx_handle = NULL;
+    i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    chan_cfg.dma_desc_num = 4;
+    chan_cfg.dma_frame_num = 128;
+    chan_cfg.auto_clear_before_cb = false;
+    chan_cfg.auto_clear_after_cb = false;
+    chan_cfg.dma_buffer_in_psram = dma_buffer_in_psram;
+
+    TEST_ESP_OK(i2s_new_channel(&chan_cfg, &tx_handle, &rx_handle));
+
+    i2s_std_config_t std_cfg = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(SAMPLE_RATE),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(SAMPLE_BITS, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = I2S_TEST_MASTER_DEFAULT_PIN,
+    };
+    std_cfg.gpio_cfg.din = std_cfg.gpio_cfg.dout;  // GPIO loopback
+
+    TEST_ESP_OK(i2s_channel_init_std_mode(tx_handle, &std_cfg));
+    TEST_ESP_OK(i2s_channel_init_std_mode(rx_handle, &std_cfg));
+
+    i2s_chan_info_t tx_info = {};
+    TEST_ESP_OK(i2s_channel_get_info(tx_handle, &tx_info));
+    size_t total_size = tx_info.total_dma_buf_size;
+    TEST_ASSERT_GREATER_THAN(0, total_size);
+
+    uint8_t *tx_buf = calloc(1, total_size);
+    uint8_t *rx_buf = calloc(1, total_size);
+    TEST_ASSERT_NOT_NULL(tx_buf);
+    TEST_ASSERT_NOT_NULL(rx_buf);
+
+    /* Fill all DMA buffers with pattern A, clear, then preload only half with pattern B:
+     * verifies queue/pointer reset (preload succeeds), new data (0xA5), and zeroed remainder (0x00, no 0x5A). */
+    size_t loaded = 0;
+    memset(tx_buf, 0x5A, total_size);
+    TEST_ESP_OK(i2s_channel_preload_data(tx_handle, tx_buf, total_size, &loaded));
+    TEST_ASSERT_EQUAL(total_size, loaded);
+
+    TEST_ESP_OK(i2s_channel_clear_data(tx_handle));
+    TEST_ESP_OK(i2s_channel_clear_data(rx_handle));
+
+    size_t half_size = total_size / 2;
+    memset(tx_buf, 0xA5, half_size);
+    TEST_ESP_OK(i2s_channel_preload_data(tx_handle, tx_buf, half_size, &loaded));
+    TEST_ASSERT_EQUAL(half_size, loaded);
+
+    TEST_ESP_OK(i2s_channel_enable(rx_handle));
+    TEST_ESP_OK(i2s_channel_enable(tx_handle));
+    size_t read_bytes = 0;
+    TEST_ESP_OK(i2s_channel_read(rx_handle, rx_buf, total_size, &read_bytes, 1000));
+    TEST_ASSERT_EQUAL(total_size, read_bytes);
+
+    bool found_pattern_b = false;
+    bool found_zero = false;
+    for (size_t i = 0; i < total_size; i++) {
+        TEST_ASSERT_NOT_EQUAL_UINT8(0x5A, rx_buf[i]);
+        if (rx_buf[i] == 0xA5) {
+            found_pattern_b = true;
+        } else if (rx_buf[i] == 0x00) {
+            found_zero = true;
+        }
+    }
+    TEST_ASSERT_TRUE(found_pattern_b);
+    TEST_ASSERT_TRUE(found_zero);
+
+    TEST_ESP_OK(i2s_channel_disable(tx_handle));
+    TEST_ESP_OK(i2s_channel_disable(rx_handle));
+    free(tx_buf);
+    free(rx_buf);
+    TEST_ESP_OK(i2s_del_channel(tx_handle));
+    TEST_ESP_OK(i2s_del_channel(rx_handle));
+}
+
+TEST_CASE("I2S_channel_clear_data_test", "[i2s]")
+{
+    i2s_channel_clear_data_test(false);
+
+#if SOC_PSRAM_DMA_CAPABLE && CONFIG_SPIRAM
+    i2s_channel_clear_data_test(true);
 #endif
 }
