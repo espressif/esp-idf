@@ -45,7 +45,7 @@ extern "C" {
 /**
  * Current TEE version string, as stored in the TEE app descriptor
  *
- * Format: `<major>.<minor>.<patch>~v<IDF major>.<IDF minor>.<IDF patch>` (e.g., "1.2.0~v6.2.0"), where the
+ * Format: `<major>.<minor>.<patch>~v<IDF major>.<IDF minor>.<IDF patch>` (e.g., "1.1.0~v6.0.0"), where the
  * numeric part identifies the TEE source and the suffix the ESP-IDF release it was built with
  */
 #define ESP_TEE_VERSION_STR  __ESP_TEE_XSTR(ESP_TEE_VERSION_MAJOR) "." \
