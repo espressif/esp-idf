@@ -959,7 +959,6 @@ static int esp_dpp_deinit(void *data, void *user_ctx)
         dpp_auth_deinit(s_dpp_ctx.dpp_auth);
         s_dpp_ctx.dpp_auth = NULL;
     }
-    esp_wifi_sta_notify_dpp_config_set_internal(false);
     atomic_store(&roc_in_progress, false);
     s_dpp_ctx.bootstrap_done = false;
     s_dpp_ctx.dpp_deinit_pending = false;
