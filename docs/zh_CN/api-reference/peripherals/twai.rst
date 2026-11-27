@@ -13,15 +13,15 @@
 概述
 ====
 
-TWAI 是一种适用于汽车和工业应用的高可靠性的多主机实时串行异步通信协议。它兼容 ISO11898-1 标准定义的帧结构，可以支持 11 位 ID 的标准帧和 29 位 ID 的扩展帧。支持报文优先级和无损仲裁，支持自动重传和故障自动隔离机制。{IDF_TARGET_NAME} 包含 {IDF_TARGET_CONFIG_SOC_TWAI_CONTROLLER_NUM} 个 TWAI 控制器，可以创建 {IDF_TARGET_CONFIG_SOC_TWAI_CONTROLLER_NUM} 个驱动实例。
+TWAI 是一种兼容 ISO 11898-1 CAN 协议标准的通信协议，适用于汽车和工业应用。它可以支持 11 位 ID 的标准帧和 29 位 ID 的扩展帧。支持报文优先级和无损仲裁，支持自动重传和故障自动隔离机制。
 
 .. only:: SOC_TWAI_FD_SUPPORTED
 
-    {IDF_TARGET_NAME} TWAI 控制器兼容 ISO11898-1 FD (a.k.a. CAN FD) 格式帧，可以发送和接收经典格式和 FD 格式帧。
+    {IDF_TARGET_NAME} 集成 {IDF_TARGET_CONFIG_SOC_TWAI_CONTROLLER_NUM} 个 CAN FD 控制器（即兼容 CAN FD 协议的控制器；ESP-IDF 中对应的驱动名称为 TWAI），可以发送和接收经典格式和 ISO 11898-1 FD（也称 CAN FD）格式帧。
 
 .. only:: not SOC_TWAI_FD_SUPPORTED
 
-    {IDF_TARGET_NAME} TWAI 控制器 **不兼容 ISO11898-1 FD 格式帧，并会将这些帧解析为错误。**
+    {IDF_TARGET_NAME} 集成 {IDF_TARGET_CONFIG_SOC_TWAI_CONTROLLER_NUM} 个 TWAI 控制器，兼容 CAN 2.0 (Classic)， **不兼容 ISO 11898-1 FD 格式帧，并会将这些帧解析为错误。**
 
 基于硬件的高容错、多主机特性，该驱动的主要应用场景包括：
 

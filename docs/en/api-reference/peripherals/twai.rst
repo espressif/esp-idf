@@ -13,15 +13,15 @@ This document introduces the features of the Two-Wire Automotive Interface (TWAI
 Overview
 ========
 
-TWAI is a highly reliable, multi-master, real-time, serial asynchronous communication protocol designed for automotive and industrial applications. It is compatible with the frame structure defined in the ISO 11898-1 standard and supports both standard frames with 11-bit identifiers and extended frames with 29-bit identifiers. The protocol supports message prioritization with lossless arbitration, automatic retransmission, and fault confinement mechanisms. The {IDF_TARGET_NAME} includes {IDF_TARGET_CONFIG_SOC_TWAI_CONTROLLER_NUM} TWAI controllers, allowing for the creation of {IDF_TARGET_CONFIG_SOC_TWAI_CONTROLLER_NUM} driver instances.
+TWAI is an ISO 11898-1 CAN compatible protocol designed for automotive and industrial applications. It supports both standard frames with 11-bit identifiers and extended frames with 29-bit identifiers. The protocol supports message prioritization with lossless arbitration, automatic retransmission, and fault confinement mechanisms.
 
 .. only:: SOC_TWAI_FD_SUPPORTED
 
-    The TWAI controllers on the {IDF_TARGET_NAME} also compatible with FD format (a.k.a. CAN FD) frames defined in ISO 11898-1, and can transmit and receive both classic and FD format frames.
+    The {IDF_TARGET_NAME} integrates {IDF_TARGET_CONFIG_SOC_TWAI_CONTROLLER_NUM} CAN FD controller(s) (that is, controller(s) compatible with the CAN FD protocol; the corresponding driver in ESP-IDF is named TWAI). Each controller can transmit and receive both classic and ISO 11898-1 FD (a.k.a. CAN FD) format frames.
 
 .. only:: not SOC_TWAI_FD_SUPPORTED
 
-    The TWAI controllers on the {IDF_TARGET_NAME} are **not compatible with FD format frames and will interpret such frames as errors.**
+    The {IDF_TARGET_NAME} integrates {IDF_TARGET_CONFIG_SOC_TWAI_CONTROLLER_NUM} TWAI controller(s), which are compatible with CAN 2.0 (Classic). FD format frames are **not supported and will be interpreted as errors.**
 
 Thanks to its hardware-based fault tolerance and multi-master architecture, the TWAI driver is ideal for scenarios such as:
 
