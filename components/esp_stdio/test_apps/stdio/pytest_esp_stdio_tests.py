@@ -4,9 +4,12 @@
 # HW runs: use --embedded-services esp,idf (not idf alone) so serial is attached.
 # See README.md in this directory for QEMU vs hardware commands and common failures.
 #
+import os
+
 import pexpect
 import pytest
 from pytest_embedded import Dut
+from pytest_embedded_idf.app import FlashFile
 from pytest_embedded_idf.utils import idf_parametrize
 from pytest_embedded_idf.utils import soc_filtered_targets
 
@@ -23,6 +26,17 @@ def not_expect(dut: Dut, output_regex: str) -> None:
         pass
     else:
         raise RuntimeError(f'Found not_expect output {output_regex}')
+
+
+def flash_bootloader(dut: Dut, build_path: str) -> None:
+    """Flash only the bootloader from another build of this app, keeping the app on the chip."""
+    offset = int(dut.app.sdkconfig.get('BOOTLOADER_OFFSET_IN_FLASH', 0))
+    app_flash_files = dut.app.flash_files
+    dut.app.flash_files = [FlashFile(offset, os.path.join(build_path, 'bootloader', 'bootloader.bin'), False)]
+    try:
+        dut.serial.flash()
+    finally:
+        dut.app.flash_files = app_flash_files
 
 
 @pytest.mark.generic
@@ -58,6 +72,29 @@ def test_esp_system_stdio_only_serial_jtag(dut: Dut) -> None:
 @idf_parametrize('target', soc_filtered_targets('SOC_USB_SERIAL_JTAG_SUPPORTED == 1'), indirect=['target'])
 def test_esp_system_stdio_only_serial_jtag_no_vfs(dut: Dut) -> None:
     dut.expect('2nd stage bootloader')
+    _expect_app_main_banner(dut)
+    dut.expect('Hello World')
+
+
+@pytest.mark.usb_serial_jtag
+@idf_parametrize('config', ['serial_jtag_only_no_vfs'], indirect=['config'])
+@idf_parametrize('flash_port', ['/dev/serial_ports/ttyUSB-esp32'], indirect=['flash_port'])
+@idf_parametrize('port', ['/dev/serial_ports/ttyACM-esp32'], indirect=['port'])
+@idf_parametrize('target', soc_filtered_targets('SOC_USB_SERIAL_JTAG_SUPPORTED == 1'), indirect=['target'])
+def test_esp_system_stdio_only_serial_jtag_uart_bootloader(dut: Dut, app_downloader) -> None:  # type: ignore
+    # The app keeps the ROM output setup the bootloader left until it routes ROM output itself.
+    # A bootloader built with the UART console leaves ROM output on USB-Serial-JTAG as well,
+    # which printed every early log character twice once the app's console was also USB-Serial-JTAG.
+    _expect_app_main_banner(dut)
+
+    build_dir = f'build_{dut.target}_stdio_no_vfs'
+    if app_downloader:
+        app_downloader.download_app(dut.app.app_path, build_dir, 'flash')
+    flash_bootloader(dut, os.path.join(dut.app.app_path, build_dir))
+
+    dut.expect('2nd stage bootloader')
+    # Doubled output reads 'ccppuu__ssttaarrtt::  PPrroo  ccppuu ...', which does not match.
+    dut.expect('cpu_start: Pro cpu start user code', timeout=10)
     _expect_app_main_banner(dut)
     dut.expect('Hello World')
 
