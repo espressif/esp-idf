@@ -87,7 +87,7 @@ FORCE_INLINE_ATTR void rv_utils_restore_intlevel_regval(uint32_t restoreval)
 FORCE_INLINE_ATTR uint32_t rv_utils_set_intlevel_regval(uint32_t intlevel)
 {
 #if CONFIG_SECURE_ENABLE_TEE
-    unsigned prv_mode = RV_READ_CSR(CSR_PRV_MODE);
+    unsigned prv_mode = RV_READ_CSR(CSR_ESP_PRV_MODE);
 
     unsigned old_xstatus;
     if (prv_mode == PRV_M) {

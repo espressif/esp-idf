@@ -1,18 +1,16 @@
 /*
- * SPDX-FileCopyrightText: 2010-2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2010-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: CC0-1.0
  */
     #include "sdkconfig.h"
     #include "soc/soc_caps.h"
+    #include "riscv/csr_esp.h"
 
-    /* RISC-V fast GPIO special registers, taken from "hal/dedic_gpio_cpu_ll.h" */
-    #define CSR_GPIO_IN_USER    0x804
-    #define CSR_GPIO_OUT_USER   0x805
     /* Special register for machine cycle count */
 
 #if SOC_CPU_HAS_CSR_PC
-    #define CSR_PCCR_MACHINE    0x7e2
+    #define CSR_PCCR_MACHINE    CSR_ESP_PCCR_MACHINE
 #else
     #define CSR_PCCR_MACHINE    mcycle
 #endif
@@ -74,7 +72,7 @@ uart_send_byte:
     /* Setup t3 to as we will send all 8 bits of the parameter (t0) */
     li t3, 8
     /* Start bit, clear/reset TX bit */
-    csrrc zero, CSR_GPIO_OUT_USER, a2
+    csrrc zero, CSR_ESP_GPIO_OUT_USER, a2
     /* Wait a bit, depends on the baudrate configured */
     call uart_delay
 uart_send_byte_loop:
@@ -84,11 +82,11 @@ uart_send_byte_loop:
      * Using branches, we can arrange the code to have roughly the same timings in both cases. */
     beqz t2, uart_send_bit_zero
     /* The following will set the GPIO pointed by the lowest bit to 1 */
-    csrrs zero, CSR_GPIO_OUT_USER, a2
+    csrrs zero, CSR_ESP_GPIO_OUT_USER, a2
     j uart_send_bit_after
 uart_send_bit_zero:
     /* If the bit was 0, we have to "clear" the GPIO */
-    csrrc zero, CSR_GPIO_OUT_USER, a2
+    csrrc zero, CSR_ESP_GPIO_OUT_USER, a2
 uart_send_bit_after:
     call uart_delay
     /* Shift the parameter right */
@@ -97,7 +95,7 @@ uart_send_bit_after:
     addi t3, t3, -1
     bnez t3, uart_send_byte_loop
     /* Stop bit, set bit to 1 */
-    csrrs zero, CSR_GPIO_OUT_USER, a2
+    csrrs zero, CSR_ESP_GPIO_OUT_USER, a2
     call uart_delay
     /* Restore return address before returning */
     mv ra, t1
@@ -148,8 +146,8 @@ uart_receive_char:
     mv t1, ra
     li a5, 0
 uart_receive_wait:
-    /* Wait for the start bit. The input GPIO is bound to the lowest bit of CSR_GPIO_IN_USER */
-    csrr t0, CSR_GPIO_IN_USER
+    /* Wait for the start bit. The input GPIO is bound to the lowest bit of CSR_ESP_GPIO_IN_USER */
+    csrr t0, CSR_ESP_GPIO_IN_USER
     sra t0, t0, a2
     andi t0, t0, 1
     /* Check that the input pin is 0 (start bit) */
@@ -164,7 +162,7 @@ uart_receive_wait:
 uart_receive_next_bit:
     call uart_delay
     /* Read the next bit of RX */
-    csrr t0, CSR_GPIO_IN_USER
+    csrr t0, CSR_ESP_GPIO_IN_USER
     sra t0, t0, a2
     andi t0, t0, 1
     /* Add the bit we've just received to a5 */

@@ -190,7 +190,7 @@ _1:
 
     /* Restore MINTTHRESH_CSR */
     sw      zero, 0(t0)
-    csrw    MINTTHRESH_CSR, t1
+    csrw    CSR_MINTTHRESH, t1
 
 _skip_thresh_restore:
     /* Backup the A0 register
@@ -246,9 +246,9 @@ _svc_call_enter:
     SVC_LOCK_ACQUIRE t0, _svc_call_reject
 
     # Check if REE is in a critical section
-    csrr    t0, UINTTHRESH_CSR      # t0 = current UINTTHRESH
+    csrr    t0, CSR_UINTTHRESH      # t0 = current UINTTHRESH
     /* NOTE: REE level = max(UINTTHRESH, UIL): an REE ISR taken in U-mode runs at UIL with UINTTHRESH 0 */
-    csrr    t1, UINTSTATUS_CSR
+    csrr    t1, CSR_UINTSTATUS
     andi    t1, t1, UINTSTATUS_UIL_V
     bgeu    t0, t1, 1f
     mv      t0, t1
@@ -256,10 +256,10 @@ _svc_call_enter:
     beqz    t0, _process_ecall      # if threshold == 0 -> continue
 
     # Save current MINTTHRESH and mirror UINTTHRESH into MINTTHRESH
-    csrr    t1, MINTTHRESH_CSR      # t1 = current MINTTHRESH
+    csrr    t1, CSR_MINTTHRESH      # t1 = current MINTTHRESH
     la      t2, _s_intr_thresh
     sw      t1, 0(t2)               # save old MINTTHRESH
-    csrw    MINTTHRESH_CSR, t0      # set MINTTHRESH = UINTTHRESH
+    csrw    CSR_MINTTHRESH, t0      # set MINTTHRESH = UINTTHRESH
 
 _process_ecall:
     /* Save the U-mode (i.e. REE) stack pointer */
@@ -408,7 +408,7 @@ _found_intr:
     li      t1, ~(VECTORS_MCAUSE_REASON_MASK | (UCAUSE_UPIL_V << UCAUSE_UPIL_S))
     and     t0, t0, t1
     /* Set UPIL to the current REE interrupt level (uil), restored by uret on ISR exit */
-    csrr    t1, UINTSTATUS_CSR
+    csrr    t1, CSR_UINTSTATUS
     andi    t1, t1, UINTSTATUS_UIL_V
     slli    t1, t1, UCAUSE_UPIL_S
     or      t0, t0, t1
@@ -425,7 +425,7 @@ _found_intr:
     lw      t2, 0(t1)
     fence
     srli    t2, t2, CLIC_INT_CTL_S
-    csrw    UINTTHRESH_CSR, t2
+    csrw    CSR_UINTTHRESH, t2
 
     /* Enable the U-mode interrupt delegation */
     li      t0, INTMTX_SIG_IDX_ASSERT_IN_SEC_REG

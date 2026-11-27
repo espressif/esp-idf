@@ -39,9 +39,9 @@ FORCE_INLINE_ATTR void test_rv_utils_set_xtvec(uint32_t xtvec_val, int mode)
 FORCE_INLINE_ATTR void test_rv_utils_set_xtvt(uint32_t xtvt_val, int mode)
 {
     if (mode == PRV_M) {
-        RV_WRITE_CSR(MTVT_CSR, xtvt_val);
+        RV_WRITE_CSR(CSR_MTVT, xtvt_val);
     } else {
-        RV_WRITE_CSR(UTVT_CSR, xtvt_val);
+        RV_WRITE_CSR(CSR_UTVT, xtvt_val);
     }
 }
 
@@ -119,9 +119,9 @@ FORCE_INLINE_ATTR void test_rv_utils_intr_set_threshold(int priority_threshold, 
     uint32_t adj_threshold = ((priority_threshold << (8 - NLBITS)) | 0x1f);
     if (mode == PRV_M) {
         REG_SET_FIELD(CLIC_INT_THRESH_REG, CLIC_CPU_INT_THRESH, adj_threshold);
-        RV_WRITE_CSR(MINTTHRESH_CSR, adj_threshold);
+        RV_WRITE_CSR(CSR_MINTTHRESH, adj_threshold);
     } else {
-        RV_WRITE_CSR(UINTTHRESH_CSR, adj_threshold);
+        RV_WRITE_CSR(CSR_UINTTHRESH, adj_threshold);
     }
 }
 

@@ -9,6 +9,7 @@
 #include "soc/clic_reg.h"
 #include "soc/interrupt_reg.h"
 
+#include "riscv/csr_clic.h"
 #include "riscv/encoding.h"
 #include "riscv/rvruntime-frames.h"
 #include "esp_private/panic_reason.h"
@@ -18,8 +19,6 @@
 
     .equ SAVE_REGS, 32
     .equ CONTEXT_SIZE, (SAVE_REGS * 4)
-    .equ UINTTHRESH_CSR,  0x047
-    .equ UINTSTATUS_CSR,  0xCB1
     .equ RV_INTR_NUM, (CLIC_EXT_INTR_NUM_OFFSET + SOC_CPU_INTR_NUM)
 
 /* Macro which first allocates space on the stack to save general
@@ -195,12 +194,12 @@ _test_uintr_handler:
     csrci   ustatus, USTATUS_UIE
 
     /* Restore the U-mode interrupt threshold level */
-    csrr    t0, UINTSTATUS_CSR
+    csrr    t0, CSR_UINTSTATUS
     bnez    t0, _skip_thresh_reset
-    csrr    t0, UINTTHRESH_CSR
+    csrr    t0, CSR_UINTTHRESH
     li      t1, (1 << (8 - NLBITS)) - 1
     beq     t0, t1, _skip_thresh_reset
-    csrw    UINTTHRESH_CSR, t1
+    csrw    CSR_UINTTHRESH, t1
 _skip_thresh_reset:
 
     /* Restore the rest of the registers. */

@@ -107,10 +107,10 @@ static void esp_gdbstub_dsp_regs_to_regfile (esp_gdbstub_gdb_regfile_t *dst)
      *       Therefore, we must enable the coprocessor before reading or writing its registers.
      */
     rv_utils_enable_dsp();
-    dst->dsp.xacc_l = RV_READ_CSR(CSR_DSP_XACC_L);
-    dst->dsp.xacc_h = RV_READ_CSR(CSR_DSP_XACC_H);
-    dst->dsp.sar = RV_READ_CSR(CSR_DSP_SAR);
-    dst->dsp.status = RV_READ_CSR(CSR_DSP_STATUS);
+    dst->dsp.xacc_l = RV_READ_CSR(CSR_ESP_DSP_XACC_L);
+    dst->dsp.xacc_h = RV_READ_CSR(CSR_ESP_DSP_XACC_H);
+    dst->dsp.sar = RV_READ_CSR(CSR_ESP_DSP_SAR);
+    dst->dsp.status = RV_READ_CSR(CSR_ESP_DSP_STATUS);
     rv_utils_disable_dsp();
 }
 #endif
@@ -479,13 +479,13 @@ static void esp_gdbstub_set_dsp_register(uint32_t reg_index, uint32_t value)
      */
     rv_utils_enable_dsp();
     if (reg_index == 0) {
-        RV_WRITE_CSR(CSR_DSP_XACC_L, value);
+        RV_WRITE_CSR(CSR_ESP_DSP_XACC_L, value);
     } else if (reg_index == 1) {
-        RV_WRITE_CSR(CSR_DSP_XACC_H, value);
+        RV_WRITE_CSR(CSR_ESP_DSP_XACC_H, value);
     } else if (reg_index == 2) {
-        RV_WRITE_CSR(CSR_DSP_SAR, value);
+        RV_WRITE_CSR(CSR_ESP_DSP_SAR, value);
     } else if (reg_index == 3) {
-        RV_WRITE_CSR(CSR_DSP_STATUS, value);
+        RV_WRITE_CSR(CSR_ESP_DSP_STATUS, value);
     }
     rv_utils_disable_dsp();
 }

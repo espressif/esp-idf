@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2024-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2024-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -10,6 +10,7 @@
 #include "esp_private/vectors_const.h"
 
 #include "riscv/csr.h"
+#include "riscv/csr_clic.h"
 #include "riscv/encoding.h"
 #include "riscv/rvruntime-frames.h"
 #include "soc/tee_reg.h"
@@ -74,12 +75,12 @@ void panic_print_registers(const void *f, int core)
         { "UIP       ", RV_READ_CSR(uip)      },
 #endif
 #if SOC_INT_CLIC_SUPPORTED
-        { "USCRATCH  ", RV_READ_CSR(0x040)  },
-        { "MEXSTATUS ", RV_READ_CSR(0x7E1)  },
-        { "MINTSTATUS", RV_READ_CSR(0xFB1)  },
-        { "MINTTHRESH", RV_READ_CSR(0x347)  },
-        { "UINTSTATUS", RV_READ_CSR(0xCB1)  },
-        { "UINTTHRESH", RV_READ_CSR(0x047)  },
+        { "USCRATCH  ", RV_READ_CSR(uscratch)          },
+        { "MEXSTATUS ", RV_READ_CSR(CSR_ESP_MEXSTATUS) },
+        { "MINTSTATUS", RV_READ_CSR(CSR_MINTSTATUS)    },
+        { "MINTTHRESH", RV_READ_CSR(CSR_MINTTHRESH)    },
+        { "UINTSTATUS", RV_READ_CSR(CSR_UINTSTATUS)    },
+        { "UINTTHRESH", RV_READ_CSR(CSR_UINTTHRESH)    },
 #endif
     };
 

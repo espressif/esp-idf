@@ -21,7 +21,7 @@
 #define CONDITIONAL_RWX         PMP_R | PMP_W | PMP_X
 
 #define IS_PMA_ENTRY_UNLOCKED(ENTRY) \
-    ((RV_READ_CSR((CSR_PMACFG0) + (ENTRY)) & PMA_L) == 0)
+    ((RV_READ_CSR((CSR_ESP_PMACFG0) + (ENTRY)) & PMA_L) == 0)
 
 #define SWD_PROT_REG_START      (LP_WDT_SWD_CONFIG_REG)
 #define SWD_PROT_REG_END        (LP_WDT_INT_CLR_REG)

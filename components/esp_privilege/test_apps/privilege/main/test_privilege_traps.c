@@ -215,11 +215,11 @@ TEST_CASE("a program cannot change the CSRs of M-mode code", "[privilege][privil
     esp_privilege_umode_domain_handle_t domain = load_app();
     /* The program writes its own jvt, and M-mode code keeps a zero jvt */
     TEST_ASSERT_EQUAL(0, run_value(domain, APP_TRAPS_WRITE_JVT, 0x5a));
-    TEST_ASSERT_EQUAL_HEX32(0, RV_READ_CSR(JVT_CSR));
+    TEST_ASSERT_EQUAL_HEX32(0, RV_READ_CSR(jvt));
     /* Check that a write to mie or mintthresh ends the run with an illegal instruction exception and that both CSRs
      * keep the M-mode values */
     const uint32_t mie = RV_READ_CSR(mie);
-    const uint32_t mintthresh = RV_READ_CSR(MINTTHRESH_CSR);
+    const uint32_t mintthresh = RV_READ_CSR(CSR_MINTTHRESH);
     static const uint32_t masks[] = { APP_TRAPS_WRITE_MIE, APP_TRAPS_CRITICAL_SECTION };
     for (uint32_t i = 0; i < sizeof(masks) / sizeof(masks[0]); i++) {
         const esp_privilege_umode_domain_result_t result = run_app(domain, masks[i], 0);
@@ -227,6 +227,6 @@ TEST_CASE("a program cannot change the CSRs of M-mode code", "[privilege][privil
         TEST_ASSERT_EQUAL(CAUSE_ILLEGAL_INSTRUCTION, result.fault.cause);
     }
     TEST_ASSERT_EQUAL_HEX32(mie, RV_READ_CSR(mie));
-    TEST_ASSERT_EQUAL_HEX32(mintthresh, RV_READ_CSR(MINTTHRESH_CSR));
+    TEST_ASSERT_EQUAL_HEX32(mintthresh, RV_READ_CSR(CSR_MINTTHRESH));
     TEST_ESP_OK(test_domain_destroy(domain));
 }

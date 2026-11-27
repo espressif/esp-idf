@@ -96,7 +96,7 @@ rv_core_critical_regs_save:
     sw      t3, RV_SLP_CTX_MIP(t0)
     csrr    t1, mepc
     sw      t1, RV_SLP_CTX_MEPC(t0)
-    csrr    t2, MINTTHRESH_CSR
+    csrr    t2, CSR_MINTTHRESH
     sw      t2, RV_SLP_CTX_MINTTHRESH(t0)
 
     /*
@@ -165,7 +165,7 @@ rv_core_critical_regs_restore:
     sw      t1, RV_SLP_CTX_PMUFUNC(t0)
 
     lw      t2, RV_SLP_CTX_MINTTHRESH(t0)
-    csrw    MINTTHRESH_CSR, t2
+    csrw    CSR_MINTTHRESH, t2
     lw      t2, RV_SLP_CTX_MEPC(t0)
     csrw    mepc, t2
     lw      t3, RV_SLP_CTX_MIP(t0)

@@ -9,6 +9,7 @@
 #include "soc/clic_reg.h"
 #include "soc/interrupt_reg.h"
 
+#include "riscv/csr_clic.h"
 #include "riscv/encoding.h"
 #include "riscv/rvruntime-frames.h"
 #include "esp_private/panic_reason.h"
@@ -24,7 +25,6 @@
     .equ INTR_M2U_MAGIC,  0x1f
     .equ INTR_U2M_RTNVAL, 0xc0de
     .equ VECTORS_XCAUSE_XPIE_MASK, 0x08000000
-    .equ CSR_UINTTHRESH, 0x047
     .equ panic_from_excp, test_panicHandler
 
     .global _test_uintr_handler

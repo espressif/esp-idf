@@ -68,7 +68,6 @@
 
 #if SOC_CPU_HAS_HWLOOP
 #include "riscv/csr.h"
-#include "riscv/csr_hwlp.h"
 #endif
 
 #if ( SOC_CPU_COPROC_NUM > 0 )
@@ -157,7 +156,7 @@ BaseType_t xPortStartScheduler(void)
 
 #if SOC_CPU_HAS_HWLOOP
     /* Initialize the Hardware loop feature */
-    RV_WRITE_CSR(CSR_HWLP_STATE_REG, HWLP_INITIAL_STATE);
+    RV_WRITE_CSR(CSR_ESP_HWLP_STATE, HWLP_INITIAL_STATE);
 #endif /* SOC_CPU_HAS_HWLOOP */
 #endif /* ( SOC_CPU_COPROC_NUM > 0 ) */
 

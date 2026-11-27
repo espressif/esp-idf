@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2022-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -92,7 +92,7 @@ rv_core_critical_regs_save:
     sw      t3, RV_SLP_CTX_MIP(t0)
     csrr    t1, mepc
     sw      t1, RV_SLP_CTX_MEPC(t0)
-    csrr    t2, MINTTHRESH_CSR
+    csrr    t2, CSR_MINTTHRESH
     sw      t2, RV_SLP_CTX_MINTTHRESH(t0)
 
     /*
@@ -118,13 +118,6 @@ rv_core_critical_regs_save:
 
     .size   rv_core_critical_regs_save, . - rv_core_critical_regs_save
 
-
-#define CSR_PCER_U              0x800
-#define CSR_PCMR_U              0x801
-#define PCER_CYCLES             (1<<0)  /* count clock cycles */
-#define PCMR_GLOBAL_EN          (1<<0)  /* enable count */
-#define pcer                    CSR_PCER_U
-#define pcmr                    CSR_PCMR_U
 
 /*
 --------------------------------------------------------------------------------
@@ -166,7 +159,7 @@ rv_core_critical_regs_restore:
     sw      t1, RV_SLP_CTX_PMUFUNC(t0)
 
     lw      t2, RV_SLP_CTX_MINTTHRESH(t0)
-    csrw    MINTTHRESH_CSR, t2
+    csrw    CSR_MINTTHRESH, t2
     lw      t2, RV_SLP_CTX_MEPC(t0)
     csrw    mepc, t2
     lw      t3, RV_SLP_CTX_MIP(t0)

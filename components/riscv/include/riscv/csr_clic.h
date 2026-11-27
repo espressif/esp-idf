@@ -6,6 +6,7 @@
 #pragma once
 
 #include "soc/interrupt_reg.h"
+#include "riscv/encoding.h"
 #include "soc/soc_caps.h"
 
 #if SOC_INT_CLIC_SUPPORTED
@@ -31,17 +32,24 @@
 /**
  * @brief CSR to set the interrupt jump table address is MTVT.
  */
-#define MTVT_CSR    0x307
-#define UTVT_CSR    0x007
-#define MSCRATCHCSW_CSR 0x348
+#define MTVT_CSR            CSR_MTVT
+#define UTVT_CSR            CSR_UTVT
+#define MSCRATCHCSW_CSR     CSR_MSCRATCHCSW
 
 #if INTTHRESH_STANDARD
 
 /* The ESP32-C5 (MP), C61, H4 and P4 (since REV2) use the standard CLIC specification, for example, it defines the mintthresh CSR */
-#define MINTSTATUS_CSR      0xFB1
-#define UINTSTATUS_CSR      0xCB1
-#define MINTTHRESH_CSR      0x347
-#define UINTTHRESH_CSR      0x047
+/* Numbers of the CLIC specification v0.9. riscv-isa-sim has other numbers for mintstatus and uintstatus, and has no
+ * mintthresh and uintthresh. */
+#define CSR_MINTSTATUS      0xFB1
+#define CSR_UINTSTATUS      0xCB1
+#define CSR_MINTTHRESH      0x347
+#define CSR_UINTTHRESH      0x047
+
+#define MINTSTATUS_CSR      CSR_MINTSTATUS
+#define UINTSTATUS_CSR      CSR_UINTSTATUS
+#define MINTTHRESH_CSR      CSR_MINTTHRESH
+#define UINTTHRESH_CSR      CSR_UINTTHRESH
 
 #elif !defined(MINTSTATUS_CSR)
     #error "Non-standard CLIC CSRs must be defined for the current target!"

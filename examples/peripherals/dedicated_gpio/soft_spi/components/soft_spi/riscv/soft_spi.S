@@ -1,13 +1,10 @@
 /*
- * SPDX-FileCopyrightText: 2010-2022 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2010-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: CC0-1.0
  */
     #include "sdkconfig.h"
-
-    /* RISC-V fast GPIO special registers, taken from "hal/dedic_gpio_cpu_ll.h" */
-    #define CSR_GPIO_IN_USER    0x804
-    #define CSR_GPIO_OUT_USER   0x805
+    #include "riscv/csr_esp.h"
 
     .section .text
 
@@ -37,7 +34,7 @@ asm_emulate_spi_shift_byte:
     /* Move a0 (TX) to t6 as we will use a0 as a parameter and a return value for subroutines */
     mv t6, a0
     /* Start by asserting chip select (bit in a5), setting it to 0 */
-    csrrc zero, CSR_GPIO_OUT_USER, a5
+    csrrc zero, CSR_ESP_GPIO_OUT_USER, a5
     /* Reading the bytes one by one, this is less efficient but simpler. */
 spi_process_byte:
     lb a0, (t6)
@@ -60,7 +57,7 @@ spi_no_store:
 spi_wait:
     add t6, t6, -1
     bnez t6, spi_wait
-    csrrs zero, CSR_GPIO_OUT_USER, a5
+    csrrs zero, CSR_ESP_GPIO_OUT_USER, a5
     ret
 
     /**
@@ -97,12 +94,12 @@ spi_send_receive_bit:
      * - Use csrrs to set the pin, if value is 1
      * - Use csrrc (below) to set the pin, if value is 0
      */
-    csrrs zero, CSR_GPIO_OUT_USER, t1
+    csrrs zero, CSR_ESP_GPIO_OUT_USER, t1
     /* Flip the data bit thanks to MOSI bitmask */
     xor t1, t1, t0
     /* Set Clock pin to 0. Thus, we need to set its bit in t1, use its bitmask for this. */
     xor t1, t1, a3
-    csrrc zero, CSR_GPIO_OUT_USER, t1
+    csrrc zero, CSR_ESP_GPIO_OUT_USER, t1
     /* We have some time here as we need to delay between the clock pulses, while making the time
      * after clock is set to high again smaller. Let's prepare the next bit from a0 and decrement
      * the iteration count */
@@ -114,9 +111,9 @@ spi_send_receive_bit:
     nop
     .endr
     /* Set Clock to 1, without modifying the other bits */
-    csrrs zero, CSR_GPIO_OUT_USER, a3
+    csrrs zero, CSR_ESP_GPIO_OUT_USER, a3
     /* Sample data coming on the MISO line */
-    csrr t2, CSR_GPIO_IN_USER
+    csrr t2, CSR_ESP_GPIO_IN_USER
     /* Extract the incoming bit and put it in bit 0 */
     srl t2, t2, a6
     andi t2, t2, 1

@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2022-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -8,11 +8,10 @@
 #include "rvsleep-frames.h"
 #include "freertos/FreeRTOSConfig.h"
 #include "sdkconfig.h"
+#include "riscv/csr_clic.h"
 
 #include "soc/cache_reg.h"
 #define CACHE_MAP_L1_CACHE_MASK     (BIT(0) | BIT(1) | BIT(4))
-#define MTVT                        (0x307)
-#define MINTTHRESH                  (0x347)
 
     .section    .spm.data,"aw"
     .global     rv_core_critical_regs_frame
@@ -92,10 +91,10 @@ rv_core_critical_regs_save:
     sw      t2, RV_SLP_CTX_MTVEC(t0)
     csrr    t3, mcause
     sw      t3, RV_SLP_CTX_MCAUSE(t0)
-    csrr    t4, MTVT
+    csrr    t4, CSR_MTVT
     sw      t4, RV_SLP_CTX_MTVT(t0)
 #if !CONFIG_ESP32P4_SELECTS_REV_LESS_V3
-    csrr    t4, MINTTHRESH
+    csrr    t4, CSR_MINTTHRESH
     sw      t4, RV_SLP_CTX_MINTTHRESH(t0)
 #endif
     csrr    t1, mtval
@@ -181,10 +180,10 @@ rv_core_critical_regs_restore:
     lw      t2, RV_SLP_CTX_MSTATUS(t0)
     csrw    mstatus, t2
     lw      t4, RV_SLP_CTX_MTVT(t0)
-    csrw    MTVT, t4
+    csrw    CSR_MTVT, t4
 #if !CONFIG_ESP32P4_SELECTS_REV_LESS_V3
     lw      t1, RV_SLP_CTX_MINTTHRESH(t0)
-    csrw    MINTTHRESH, t1
+    csrw    CSR_MINTTHRESH, t1
 #endif
     lw      t3, RV_SLP_CTX_MTVEC(t0)
     csrw    mtvec, t3

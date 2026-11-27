@@ -23,7 +23,7 @@ extern "C" {
 #endif
 
 #if CONFIG_SECURE_ENABLE_TEE
-#define IS_PRV_M_MODE()  (RV_READ_CSR(CSR_PRV_MODE) == PRV_M)
+#define IS_PRV_M_MODE()  (RV_READ_CSR(CSR_ESP_PRV_MODE) == PRV_M)
 #else
 #define IS_PRV_M_MODE()  (1UL)
 #endif
@@ -46,9 +46,9 @@ FORCE_INLINE_ATTR uint32_t rv_utils_get_interrupt_threshold(void)
 #if INTTHRESH_STANDARD
     uint32_t threshold;
     if (IS_PRV_M_MODE()) {
-        threshold = RV_READ_CSR(MINTTHRESH_CSR);
+        threshold = RV_READ_CSR(CSR_MINTTHRESH);
     } else {
-        threshold = RV_READ_CSR(UINTTHRESH_CSR);
+        threshold = RV_READ_CSR(CSR_UINTTHRESH);
     }
 #else
     uint32_t threshold = REG_READ(CLIC_INT_THRESH_REG);
@@ -62,7 +62,7 @@ FORCE_INLINE_ATTR uint32_t rv_utils_get_interrupt_threshold(void)
  */
 FORCE_INLINE_ATTR void rv_utils_set_mtvt(uint32_t mtvt_val)
 {
-    RV_WRITE_CSR(MTVT_CSR, mtvt_val);
+    RV_WRITE_CSR(CSR_MTVT, mtvt_val);
 }
 
 /**
@@ -72,9 +72,9 @@ FORCE_INLINE_ATTR void rv_utils_set_mtvt(uint32_t mtvt_val)
 FORCE_INLINE_ATTR void rv_utils_set_xtvt(uint32_t xtvt_val)
 {
     if (IS_PRV_M_MODE()) {
-        RV_WRITE_CSR(MTVT_CSR, xtvt_val);
+        RV_WRITE_CSR(CSR_MTVT, xtvt_val);
     } else {
-        RV_WRITE_CSR(UTVT_CSR, xtvt_val);
+        RV_WRITE_CSR(CSR_UTVT, xtvt_val);
     }
 }
 
@@ -85,9 +85,9 @@ FORCE_INLINE_ATTR void rv_utils_set_xtvt(uint32_t xtvt_val)
 FORCE_INLINE_ATTR void rv_utils_wfe_mode_enable(bool en)
 {
     if (en) {
-        RV_SET_CSR(MEXSTATUS, MEXSTATUS_WFFEN);
+        RV_SET_CSR(CSR_ESP_MEXSTATUS, MEXSTATUS_WFFEN);
     } else {
-        RV_CLEAR_CSR(MEXSTATUS, MEXSTATUS_WFFEN);
+        RV_CLEAR_CSR(CSR_ESP_MEXSTATUS, MEXSTATUS_WFFEN);
     }
 }
 #endif
@@ -99,9 +99,9 @@ FORCE_INLINE_ATTR uint32_t rv_utils_get_interrupt_level_regval(void)
 {
 #if INTTHRESH_STANDARD
     if (IS_PRV_M_MODE()) {
-        return RV_READ_CSR(MINTSTATUS_CSR);
+        return RV_READ_CSR(CSR_MINTSTATUS);
     } else {
-        return RV_READ_CSR(UINTSTATUS_CSR);
+        return RV_READ_CSR(CSR_UINTSTATUS);
     }
 #else
     return RV_READ_CSR(MINTSTATUS_CSR);
@@ -115,9 +115,9 @@ FORCE_INLINE_ATTR uint32_t rv_utils_get_interrupt_level(void)
 {
 #if INTTHRESH_STANDARD
     if (IS_PRV_M_MODE()) {
-        return CLIC_STATUS_TO_INT(RV_READ_CSR(MINTSTATUS_CSR));
+        return CLIC_STATUS_TO_INT(RV_READ_CSR(CSR_MINTSTATUS));
     } else {
-        return CLIC_USTATUS_TO_INT(RV_READ_CSR(UINTSTATUS_CSR));
+        return CLIC_USTATUS_TO_INT(RV_READ_CSR(CSR_UINTSTATUS));
     }
 #else
     return CLIC_STATUS_TO_INT(RV_READ_CSR(MINTSTATUS_CSR));
@@ -135,9 +135,9 @@ FORCE_INLINE_ATTR void rv_utils_restore_intlevel_regval(uint32_t restoreval)
 {
 #if INTTHRESH_STANDARD
     if (IS_PRV_M_MODE()) {
-        RV_WRITE_CSR(MINTTHRESH_CSR, restoreval);
+        RV_WRITE_CSR(CSR_MINTTHRESH, restoreval);
     } else {
-        RV_WRITE_CSR(UINTTHRESH_CSR, restoreval);
+        RV_WRITE_CSR(CSR_UINTTHRESH, restoreval);
     }
 #else
     REG_WRITE(CLIC_INT_THRESH_REG, restoreval);
@@ -173,9 +173,9 @@ FORCE_INLINE_ATTR uint32_t rv_utils_set_intlevel_regval(uint32_t intlevel)
 {
 #if INTTHRESH_STANDARD
     if (IS_PRV_M_MODE()) {
-        return RV_SWAP_CSR(MINTTHRESH_CSR, intlevel);
+        return RV_SWAP_CSR(CSR_MINTTHRESH, intlevel);
     } else {
-        return RV_SWAP_CSR(UINTTHRESH_CSR, intlevel);
+        return RV_SWAP_CSR(CSR_UINTTHRESH, intlevel);
     }
 #else // !INTTHRESH_STANDARD
     uint32_t old_mstatus = RV_CLEAR_CSR(mstatus, MSTATUS_MIE);

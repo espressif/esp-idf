@@ -79,7 +79,7 @@ static SPM_IRAM_ATTR RvCoreNonCriticalSleepFrame * rv_core_noncritical_regs_save
 
     frame->mscratch  = RV_READ_CSR(mscratch);
     frame->misa      = RV_READ_CSR(misa);
-    frame->mhcr      = RV_READ_CSR(MHCR);
+    frame->mhcr      = RV_READ_CSR(CSR_ESP_MHCR);
     frame->tselect   = RV_READ_CSR(tselect);
     frame->tdata1    = RV_READ_CSR(tdata1);
     frame->tdata2    = RV_READ_CSR(tdata2);
@@ -97,13 +97,13 @@ static SPM_IRAM_ATTR void rv_core_noncritical_regs_restore(void)
 {
     RvCoreNonCriticalSleepFrame *frame = s_cpu_retention.retent.non_critical_frame[esp_cpu_get_core_id()];
 
-    RV_WRITE_CSR(mscratch, frame->mscratch);
-    RV_WRITE_CSR(misa,     frame->misa);
-    RV_WRITE_CSR(MHCR,     frame->mhcr);
-    RV_WRITE_CSR(tselect,  frame->tselect);
-    RV_WRITE_CSR(tdata1,   frame->tdata1);
-    RV_WRITE_CSR(tdata2,   frame->tdata2);
-    RV_WRITE_CSR(tcontrol, frame->tcontrol);
+    RV_WRITE_CSR(mscratch,     frame->mscratch);
+    RV_WRITE_CSR(misa,         frame->misa);
+    RV_WRITE_CSR(CSR_ESP_MHCR, frame->mhcr);
+    RV_WRITE_CSR(tselect,      frame->tselect);
+    RV_WRITE_CSR(tdata1,       frame->tdata1);
+    RV_WRITE_CSR(tdata2,       frame->tdata2);
+    RV_WRITE_CSR(tcontrol,     frame->tcontrol);
     RV_SLEEP_RESTORE_PMP_REGS(frame->pmpaddr, frame->pmpcfg);
 
     RV_SLEEP_RESTORE_PMA_REGS(frame->pmaaddr, frame->pmacfg);

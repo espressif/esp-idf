@@ -9,6 +9,7 @@
 #include <assert.h>
 
 #include "riscv/csr.h"
+#include "riscv/csr_clic.h"
 #include "riscv/interrupt.h"
 
 #include "hal/interrupt_clic_ll.h"
@@ -110,8 +111,8 @@ FORCE_INLINE_ATTR void rv_utils_tee_intr_set_threshold(int priority_threshold)
 {
     uint32_t adj_threshold = ((priority_threshold << (8 - NLBITS)) | 0x1f);
     REG_SET_FIELD(CLIC_INT_THRESH_REG, CLIC_CPU_INT_THRESH, adj_threshold);
-    RV_WRITE_CSR(MINTTHRESH_CSR, adj_threshold);
-    RV_WRITE_CSR(UINTTHRESH_CSR, adj_threshold);
+    RV_WRITE_CSR(CSR_MINTTHRESH, adj_threshold);
+    RV_WRITE_CSR(CSR_UINTTHRESH, adj_threshold);
 }
 
 FORCE_INLINE_ATTR void rv_utils_tee_intr_set_mode(int rv_int_num, int mode)

@@ -40,20 +40,6 @@ ESP_LOG_ATTR_TAG(TAG, "sleep");
 static DRAM_ATTR  sleep_cpu_retention_t s_cpu_retention;
 
 
-#define CUSTOM_CSR_PCER_MACHINE        0x7e0
-#define CUSTOM_CSR_PCMR_MACHINE        0x7e1
-#define CUSTOM_CSR_PCCR_MACHINE        0x7e2
-#define CUSTOM_CSR_CPU_TESTBUS_CTRL    0x7e3
-#define CUSTOM_CSR_PCER_USER           0x800
-#define CUSTOM_CSR_PCMR_USER           0x801
-#define CUSTOM_CSR_PCCR_USER           0x802
-#define CUSTOM_CSR_GPIO_OEN_USER       0x803
-#define CUSTOM_CSR_GPIO_IN_USER        0x804
-#define CUSTOM_CSR_GPIO_OUT_USER       0x805
-#define CUSTOM_CSR_CO_EXCEPTION_CAUSE  0x7f0
-#define CUSTOM_CSR_CO_HWLP             0x7f1
-#define CUSTOM_CSR_CO_AIA              0x7f2
-
 extern RvCoreCriticalSleepFrame *rv_core_critical_regs_frame;
 
 FORCE_INLINE_ATTR uint32_t save_mstatus_and_disable_global_int(void)
@@ -87,16 +73,16 @@ static IRAM_ATTR RvCoreNonCriticalSleepFrame * rv_core_noncritical_regs_save(voi
     frame->uepc      = RV_READ_CSR(uepc);
     frame->ucause    = RV_READ_CSR(ucause);
 
-    frame->mpcer     = RV_READ_CSR(CUSTOM_CSR_PCER_MACHINE);
-    frame->mpcmr     = RV_READ_CSR(CUSTOM_CSR_PCMR_MACHINE);
-    frame->mpccr     = RV_READ_CSR(CUSTOM_CSR_PCCR_MACHINE);
-    frame->cpu_testbus_ctrl = RV_READ_CSR(CUSTOM_CSR_CPU_TESTBUS_CTRL);
-    frame->upcer     = RV_READ_CSR(CUSTOM_CSR_PCER_USER);
-    frame->upcmr     = RV_READ_CSR(CUSTOM_CSR_PCMR_USER);
-    frame->upccr     = RV_READ_CSR(CUSTOM_CSR_PCCR_USER);
-    frame->ugpio_oen = RV_READ_CSR(CUSTOM_CSR_GPIO_OEN_USER);
-    frame->ugpio_in  = RV_READ_CSR(CUSTOM_CSR_GPIO_IN_USER);
-    frame->ugpio_out = RV_READ_CSR(CUSTOM_CSR_GPIO_OUT_USER);
+    frame->mpcer     = RV_READ_CSR(CSR_ESP_PCER_MACHINE);
+    frame->mpcmr     = RV_READ_CSR(CSR_ESP_PCMR_MACHINE);
+    frame->mpccr     = RV_READ_CSR(CSR_ESP_PCCR_MACHINE);
+    frame->cpu_testbus_ctrl = RV_READ_CSR(CSR_ESP_CPU_TESTBUS_CTRL);
+    frame->upcer     = RV_READ_CSR(CSR_ESP_PCER_USER);
+    frame->upcmr     = RV_READ_CSR(CSR_ESP_PCMR_USER);
+    frame->upccr     = RV_READ_CSR(CSR_ESP_PCCR_USER);
+    frame->ugpio_oen = RV_READ_CSR(CSR_ESP_GPIO_OEN_USER);
+    frame->ugpio_in  = RV_READ_CSR(CSR_ESP_GPIO_IN_USER);
+    frame->ugpio_out = RV_READ_CSR(CSR_ESP_GPIO_OUT_USER);
     return frame;
 }
 
@@ -119,16 +105,16 @@ static IRAM_ATTR void rv_core_noncritical_regs_restore(RvCoreNonCriticalSleepFra
     RV_WRITE_CSR(uepc,     frame->uepc);
     RV_WRITE_CSR(ucause,   frame->ucause);
 
-    RV_WRITE_CSR(CUSTOM_CSR_PCER_MACHINE, frame->mpcer);
-    RV_WRITE_CSR(CUSTOM_CSR_PCMR_MACHINE, frame->mpcmr);
-    RV_WRITE_CSR(CUSTOM_CSR_PCCR_MACHINE, frame->mpccr);
-    RV_WRITE_CSR(CUSTOM_CSR_CPU_TESTBUS_CTRL, frame->cpu_testbus_ctrl);
-    RV_WRITE_CSR(CUSTOM_CSR_PCER_USER,    frame->upcer);
-    RV_WRITE_CSR(CUSTOM_CSR_PCMR_USER,    frame->upcmr);
-    RV_WRITE_CSR(CUSTOM_CSR_PCCR_USER,    frame->upccr);
-    RV_WRITE_CSR(CUSTOM_CSR_GPIO_OEN_USER,frame->ugpio_oen);
-    RV_WRITE_CSR(CUSTOM_CSR_GPIO_IN_USER, frame->ugpio_in);
-    RV_WRITE_CSR(CUSTOM_CSR_GPIO_OUT_USER,frame->ugpio_out);
+    RV_WRITE_CSR(CSR_ESP_PCER_MACHINE,     frame->mpcer);
+    RV_WRITE_CSR(CSR_ESP_PCMR_MACHINE,     frame->mpcmr);
+    RV_WRITE_CSR(CSR_ESP_PCCR_MACHINE,     frame->mpccr);
+    RV_WRITE_CSR(CSR_ESP_CPU_TESTBUS_CTRL, frame->cpu_testbus_ctrl);
+    RV_WRITE_CSR(CSR_ESP_PCER_USER,        frame->upcer);
+    RV_WRITE_CSR(CSR_ESP_PCMR_USER,        frame->upcmr);
+    RV_WRITE_CSR(CSR_ESP_PCCR_USER,        frame->upccr);
+    RV_WRITE_CSR(CSR_ESP_GPIO_OEN_USER,    frame->ugpio_oen);
+    RV_WRITE_CSR(CSR_ESP_GPIO_IN_USER,     frame->ugpio_in);
+    RV_WRITE_CSR(CSR_ESP_GPIO_OUT_USER,    frame->ugpio_out);
 }
 
 static IRAM_ATTR void cpu_domain_dev_regs_save(cpu_domain_dev_sleep_frame_t *frame)

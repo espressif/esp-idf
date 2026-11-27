@@ -14,7 +14,6 @@
 #include "soc/soc_caps.h"
 #if SOC_CPU_HAS_DSP
 #include "riscv/csr.h"
-#include "riscv/csr_dsp.h"
 #endif
 
 static SemaphoreHandle_t sem = NULL;
@@ -35,7 +34,7 @@ static void test_dsp(void * arg)
     uint32_t xacc_l, xacc_h, sar;
 
     /* Set DSP owner to current task by accessing a DSP register */
-    (void) RV_READ_CSR(CSR_DSP_XACC_L);
+    (void) RV_READ_CSR(CSR_ESP_DSP_XACC_L);
 
 dsp_start:
     asm volatile ("nop");
@@ -44,9 +43,9 @@ dsp_start:
         vTaskDelay(50 / portTICK_PERIOD_MS);
     }
 
-    xacc_l = RV_READ_CSR(CSR_DSP_XACC_L);
-    xacc_h = RV_READ_CSR(CSR_DSP_XACC_H);
-    sar = RV_READ_CSR(CSR_DSP_SAR);
+    xacc_l = RV_READ_CSR(CSR_ESP_DSP_XACC_L);
+    xacc_h = RV_READ_CSR(CSR_ESP_DSP_XACC_H);
+    sar = RV_READ_CSR(CSR_ESP_DSP_SAR);
 
     if (xacc_l == 0x12345670 + (uint32_t) arg &&
         xacc_h == (uint32_t) arg &&

@@ -287,7 +287,7 @@ IRAM_ATTR void test_delay_ms(uint32_t ms)
 #if SOC_CPU_HAS_CSR_PC
     esp_rom_delay_us(us);
 #else
-    if (RV_READ_CSR(CSR_PRV_MODE) == PRV_M) {
+    if (RV_READ_CSR(CSR_ESP_PRV_MODE) == PRV_M) {
         esp_rom_delay_us(us);
     } else {
         uint32_t start = RV_READ_CSR(cycle);

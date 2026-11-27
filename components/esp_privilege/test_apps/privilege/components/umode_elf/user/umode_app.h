@@ -15,6 +15,7 @@
 #define MSTATUS_CSR       0x300
 #define MIE_CSR           0x304
 #define MINTTHRESH_CSR    0x347
+#define JVT_CSR           0x017
 #define CYCLE_CSR         0xc00
 
 /* Read and write a CSR */
