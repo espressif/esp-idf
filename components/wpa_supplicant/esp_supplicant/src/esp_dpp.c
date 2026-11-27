@@ -1449,7 +1449,7 @@ esp_err_t esp_supp_dpp_start_listen(void)
     if (!s_dpp_ctx.dpp_init_done || s_dpp_ctx.dpp_deinit_pending || !s_dpp_ctx.bootstrap_done) {
         wpa_printf(MSG_ERROR, "DPP: failed to start listen as dpp not initialized or bootstrapped.");
         dpp_api_unlock();
-        return ESP_FAIL;
+        return ESP_ERR_INVALID_STATE;
     }
     dpp_api_unlock();
 
@@ -1686,7 +1686,17 @@ esp_err_t esp_dpp_start_net_intro_protocol(uint8_t *bssid)
     dpp_cancel_auth_gas_timeouts(auth);
     s_dpp_ctx.peer_disc_resp_received = false;
 
-    curr_chan = auth->curr_chan;
+    curr_chan = esp_wifi_sta_get_bss_channel_internal(bssid);
+    if (curr_chan == 0) {
+        curr_chan = auth->curr_chan;
+        wpa_printf(MSG_WARNING,
+                   "DPP: AP channel unknown for " MACSTR ", using provisioning channel %d",
+                   MAC2STR(bssid), curr_chan);
+    } else if (curr_chan != auth->curr_chan) {
+        wpa_printf(MSG_INFO,
+                   "DPP: Peer Discovery on AP operating channel %d (provisioning channel %d)",
+                   curr_chan, auth->curr_chan);
+    }
 
     for (int i = 0; i < auth->num_conf_obj; i++) {
         os_memcpy(auth->peer_mac_addr, bssid, ETH_ALEN);
