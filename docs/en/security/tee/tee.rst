@@ -162,7 +162,7 @@ Firmware Versioning
 
 The TEE firmware carries its own version, independent of the ESP-IDF version, in the ``version`` field of its application descriptor (:cpp:type:`esp_app_desc_t`). It is printed in the TEE boot log and reported through the :doc:`attestation <tee-attestation>` token.
 
-The version is defined in :component_file:`esp_tee/version.cmake` and :component_file:`esp_tee/include/esp_tee_version.h` and has the form ``<major>.<minor>.<patch>~v<IDF major>.<IDF minor>.<IDF patch>`` (e.g., ``1.2.0~v6.2.0``), following `Semantic Versioning <https://semver.org/>`_: the TEE version identifies the TEE source, while the suffix identifies the ESP-IDF release it was built with.
+The version is defined in :component_file:`esp_tee/version.cmake` and :component_file:`esp_tee/include/esp_tee_version.h` and has the form ``<major>.<minor>.<patch>~v<IDF major>.<IDF minor>.<IDF patch>`` (e.g., ``1.4.0~v6.3.0``): the TEE version identifies the TEE source, while the suffix identifies the ESP-IDF release it was built with.
 
 .. list-table::
    :header-rows: 1
@@ -173,10 +173,12 @@ The version is defined in :component_file:`esp_tee/version.cmake` and :component
    * - ``1.0.x``
      - v5.5
    * - ``1.1.x``
-     - v6.0, v6.1
+     - v6.0
    * - ``1.2.x``
-     - v6.2
+     - v6.1
    * - ``1.3.x``
+     - v6.2
+   * - ``1.4.x``
      - v6.3
 
 .. note::
