@@ -70,6 +70,9 @@ tools/test_apps/system/flash_auto_suspend_iram_reduction:
     - if: IDF_TARGET == "esp32h4"
       temporary: true
       reason: lack of runners  # TODO: IDFCI-11111
+    - if: IDF_TARGET == "esp32s3"
+      temporary: true
+      reason: memprot split addr out of range (IRAM < 16KB)  # TODO: IDF-16823
     - if: IDF_TARGET == "esp32s31"
       temporary: true
       reason: lack of runners  # TODO: IDF-15531
