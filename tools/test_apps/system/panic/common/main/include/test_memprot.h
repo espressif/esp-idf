@@ -91,6 +91,8 @@ void test_non_cache_spiram_xip_heap_execute_violation(void);
 void test_non_cache_irom_mask_reg_write_violation(void);
 
 void test_non_cache_spiram_heap_execute_violation(void);
+
+void test_light_sleep_non_cache_spiram_heap_execute_violation(void);
 #endif
 
 void test_spiram_heap_execute_violation(void);

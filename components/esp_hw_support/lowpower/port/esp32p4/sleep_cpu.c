@@ -72,6 +72,7 @@ FORCE_INLINE_ATTR void restore_csr_enable_global_int(uint32_t mstatus_val, uint3
 #endif
 }
 
+__attribute__((optimize("-O2")))
 static SPM_IRAM_ATTR RvCoreNonCriticalSleepFrame * rv_core_noncritical_regs_save(void)
 {
     RvCoreNonCriticalSleepFrame *frame = s_cpu_retention.retent.non_critical_frame[esp_cpu_get_core_id()];
@@ -104,6 +105,28 @@ static SPM_IRAM_ATTR RvCoreNonCriticalSleepFrame * rv_core_noncritical_regs_save
     frame->pmpcfg1   = RV_READ_CSR(pmpcfg1);
     frame->pmpcfg2   = RV_READ_CSR(pmpcfg2);
     frame->pmpcfg3   = RV_READ_CSR(pmpcfg3);
+#if !CONFIG_ESP32P4_SELECTS_REV_LESS_V3
+    frame->pmpaddr16 = RV_READ_CSR(pmpaddr16);
+    frame->pmpaddr17 = RV_READ_CSR(pmpaddr17);
+    frame->pmpaddr18 = RV_READ_CSR(pmpaddr18);
+    frame->pmpaddr19 = RV_READ_CSR(pmpaddr19);
+    frame->pmpaddr20 = RV_READ_CSR(pmpaddr20);
+    frame->pmpaddr21 = RV_READ_CSR(pmpaddr21);
+    frame->pmpaddr22 = RV_READ_CSR(pmpaddr22);
+    frame->pmpaddr23 = RV_READ_CSR(pmpaddr23);
+    frame->pmpaddr24 = RV_READ_CSR(pmpaddr24);
+    frame->pmpaddr25 = RV_READ_CSR(pmpaddr25);
+    frame->pmpaddr26 = RV_READ_CSR(pmpaddr26);
+    frame->pmpaddr27 = RV_READ_CSR(pmpaddr27);
+    frame->pmpaddr28 = RV_READ_CSR(pmpaddr28);
+    frame->pmpaddr29 = RV_READ_CSR(pmpaddr29);
+    frame->pmpaddr30 = RV_READ_CSR(pmpaddr30);
+    frame->pmpaddr31 = RV_READ_CSR(pmpaddr31);
+    frame->pmpcfg4   = RV_READ_CSR(pmpcfg4);
+    frame->pmpcfg5   = RV_READ_CSR(pmpcfg5);
+    frame->pmpcfg6   = RV_READ_CSR(pmpcfg6);
+    frame->pmpcfg7   = RV_READ_CSR(pmpcfg7);
+#endif
 
     frame->pmaaddr0  = RV_READ_CSR(CSR_PMAADDR(0));
     frame->pmaaddr1  = RV_READ_CSR(CSR_PMAADDR(1));
@@ -141,6 +164,7 @@ static SPM_IRAM_ATTR RvCoreNonCriticalSleepFrame * rv_core_noncritical_regs_save
     return frame;
 }
 
+__attribute__((optimize("-O2")))
 static SPM_IRAM_ATTR void rv_core_noncritical_regs_restore(void)
 {
     RvCoreNonCriticalSleepFrame *frame = s_cpu_retention.retent.non_critical_frame[esp_cpu_get_core_id()];
@@ -172,6 +196,28 @@ static SPM_IRAM_ATTR void rv_core_noncritical_regs_restore(void)
     RV_WRITE_CSR(pmpcfg1,  frame->pmpcfg1);
     RV_WRITE_CSR(pmpcfg2,  frame->pmpcfg2);
     RV_WRITE_CSR(pmpcfg3,  frame->pmpcfg3);
+#if !CONFIG_ESP32P4_SELECTS_REV_LESS_V3
+    RV_WRITE_CSR(pmpaddr16,frame->pmpaddr16);
+    RV_WRITE_CSR(pmpaddr17,frame->pmpaddr17);
+    RV_WRITE_CSR(pmpaddr18,frame->pmpaddr18);
+    RV_WRITE_CSR(pmpaddr19,frame->pmpaddr19);
+    RV_WRITE_CSR(pmpaddr20,frame->pmpaddr20);
+    RV_WRITE_CSR(pmpaddr21,frame->pmpaddr21);
+    RV_WRITE_CSR(pmpaddr22,frame->pmpaddr22);
+    RV_WRITE_CSR(pmpaddr23,frame->pmpaddr23);
+    RV_WRITE_CSR(pmpaddr24,frame->pmpaddr24);
+    RV_WRITE_CSR(pmpaddr25,frame->pmpaddr25);
+    RV_WRITE_CSR(pmpaddr26,frame->pmpaddr26);
+    RV_WRITE_CSR(pmpaddr27,frame->pmpaddr27);
+    RV_WRITE_CSR(pmpaddr28,frame->pmpaddr28);
+    RV_WRITE_CSR(pmpaddr29,frame->pmpaddr29);
+    RV_WRITE_CSR(pmpaddr30,frame->pmpaddr30);
+    RV_WRITE_CSR(pmpaddr31,frame->pmpaddr31);
+    RV_WRITE_CSR(pmpcfg4,  frame->pmpcfg4);
+    RV_WRITE_CSR(pmpcfg5,  frame->pmpcfg5);
+    RV_WRITE_CSR(pmpcfg6,  frame->pmpcfg6);
+    RV_WRITE_CSR(pmpcfg7,  frame->pmpcfg7);
+#endif
 
     RV_WRITE_CSR(CSR_PMAADDR(0), frame->pmaaddr0);
     RV_WRITE_CSR(CSR_PMAADDR(1), frame->pmaaddr1);

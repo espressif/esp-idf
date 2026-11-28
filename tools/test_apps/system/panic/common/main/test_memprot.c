@@ -21,6 +21,11 @@
 #include "test_memprot.h"
 #include "sdkconfig.h"
 
+#if CONFIG_PM_ESP_SLEEP_POWER_DOWN_CPU
+#include "esp_sleep.h"
+#include "esp_private/sleep_cpu.h"
+#endif
+
 #if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE
 #include "hal/cache_ll.h"
 #endif
@@ -514,6 +519,16 @@ void test_non_cache_spiram_heap_execute_violation(void)
     memcpy(test_addr, &foo_d, 1024);
     run_function(test_addr);
 }
+
+#if CONFIG_PM_ESP_SLEEP_POWER_DOWN_CPU
+void test_light_sleep_non_cache_spiram_heap_execute_violation(void)
+{
+    ESP_ERROR_CHECK(sleep_cpu_configure(true));
+    ESP_ERROR_CHECK(esp_sleep_enable_timer_wakeup(10 * 1000));
+    ESP_ERROR_CHECK(esp_light_sleep_start());
+    test_non_cache_spiram_heap_execute_violation();
+}
+#endif
 #endif
 #endif /* CONFIG_SPIRAM */
 
