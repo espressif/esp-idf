@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2023-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2023-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -13,6 +13,8 @@
 #include "esp_err.h"
 #include "esp_private/esp_system_attr.h"
 #include "esp_private/esp_cpu_internal.h"
+#include "riscv/rvruntime-frames.h"
+#include "riscv/libunwind-riscv.h"
 #include <string.h>
 
 #if CONFIG_ESP_SYSTEM_USE_EH_FRAME
@@ -42,14 +44,25 @@ esp_err_t ESP_SYSTEM_IRAM_ATTR esp_backtrace_print(int depth)
 
     const int current_core = xPortGetCoreID();
 
-    TaskSnapshot_t snapshot = { 0 };
-    BaseType_t ret = vTaskGetSnapshot(xTaskGetCurrentTaskHandleForCore(current_core), &snapshot);
+    const void *frame;
+    RvExcFrame current_frame = { 0 };
 
-    if (ret != pdTRUE) {
-        return ESP_ERR_NOT_FOUND;
+    if (!xPortInIsrContext()) {
+        /* pxTopOfStack of the running task holds the frame of the last interrupt that the task took, which is stale
+         * in task context. Unwind from here. */
+        UNW_GET_CONTEXT(&current_frame);
+        frame = &current_frame;
+    } else {
+        /* In an interrupt, pxTopOfStack of the running task holds the frame of the code that the interrupt stopped */
+        TaskSnapshot_t snapshot = { 0 };
+        BaseType_t ret = vTaskGetSnapshot(xTaskGetCurrentTaskHandleForCore(current_core), &snapshot);
+
+        if (ret != pdTRUE) {
+            return ESP_ERR_NOT_FOUND;
+        }
+
+        frame = snapshot.pxTopOfStack;
     }
-
-    void *frame = snapshot.pxTopOfStack;
 
     esp_cpu_frame_t backtrace_frame = {};
     memcpy(&backtrace_frame, frame, sizeof(esp_cpu_frame_t));
