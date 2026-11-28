@@ -992,6 +992,13 @@ mainmenu "Espressif IoT Development Framework Configuration"
             depends on IDF_TARGET_ARCH_RISCV && !IDF_TARGET_ESP32C2 && !IDF_TARGET_ESP32C3
             help
                 Define _GLIBCXX_HAVE_ATOMIC_LOCK_POLICY=1 when compiling C++ code.
+                picolibc does not get this explicit define.
+
+                With GCC and picolibc, pass -specs=atomic_lock_policy.specs
+                instead. That specs file defines the same macro and links
+                libstdc++_atomic_lock_policy instead of libstdc++, so prebuilt
+                libstdc++ objects use the same lock-free policy. The library
+                is provided for picolibc multilibs that include the A extension.
 
                 libstdc++ selects between a lock-free and a mutex-based policy for
                 std::shared_ptr reference counting based on this macro. Enabling this

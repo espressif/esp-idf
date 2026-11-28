@@ -820,6 +820,10 @@ macro(idf_project_init)
             endif()
         endforeach()
 
+        if(COMMAND idf_toolchain_rerun_abi_detection)
+            idf_toolchain_rerun_abi_detection()
+        endif()
+
         # Initialize global flash targets.
         __init_project_flash_targets()
 

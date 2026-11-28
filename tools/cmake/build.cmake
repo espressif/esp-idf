@@ -480,6 +480,10 @@ macro(__build_process_project_includes)
             include("${COMPONENT_DIR}/project_include.cmake")
         endif()
     endforeach()
+
+    if(COMMAND idf_toolchain_rerun_abi_detection)
+        idf_toolchain_rerun_abi_detection()
+    endif()
 endmacro()
 
 #
