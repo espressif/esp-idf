@@ -341,11 +341,20 @@ struct dirent *esp_vfs_readdir(DIR *pdir)
 
 int esp_vfs_readdir_r(DIR *pdir, struct dirent *entry, struct dirent* *out_dirent)
 {
-    const vfs_entry_t *vfs = get_vfs_for_index(pdir->dd_vfs_idx);
+    /* Per POSIX, readdir_r returns 0 on success or an error number on failure. */
     struct _reent __attribute__((unused)) *r = __getreent();
+    if (pdir == NULL || entry == NULL || out_dirent == NULL) {
+        __errno_r(r) = EINVAL;
+        return EINVAL;
+    }
+    const vfs_entry_t *vfs = get_vfs_for_index(pdir->dd_vfs_idx);
     if (vfs == NULL) {
-        errno = EBADF;
-        return -1;
+        __errno_r(r) = EBADF;
+        return EBADF;
+    }
+    if (vfs->vfs->dir == NULL || vfs->vfs->dir->readdir_r_p == NULL) {
+        __errno_r(r) = ENOSYS;
+        return ENOSYS;
     }
     int ret;
     CHECK_AND_CALL_SUBCOMPONENT(ret, r, vfs, dir, readdir_r, pdir, entry, out_dirent);
