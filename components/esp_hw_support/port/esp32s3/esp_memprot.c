@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020-2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2020-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -7,6 +7,7 @@
 #include <string.h>
 #include "sdkconfig.h"
 #include "freertos/FreeRTOSConfig.h"
+#include "soc/soc.h"
 #include "soc/periph_defs.h"
 #include "esp_intr_alloc.h"
 #include "hal/memprot_ll.h"
@@ -50,12 +51,23 @@ static esp_err_t esp_mprot_cpuid_valid(const int core)
 
 static void *esp_memprot_iram0_get_def_split_addr(void)
 {
-    return (void *)(uint32_t)&_iram_text_end;
+    uint32_t split_addr = (uint32_t)&_iram_text_end;
+    /*
+     * With 16 KB ICache, iram0_0_seg starts at 0x40374000 (SRAM0 ICACHE_1),
+     * which is protected separately by MEMPROT_PMS_AREA_ICACHE_1. If all IRAM
+     * code fits inside ICACHE_1, _iram_text_end is below SOC_DIRAM_IRAM_LOW
+     * (0x40378000), while the I/D split-line hardware only covers DIRAM.
+     * Clamp to SOC_DIRAM_IRAM_LOW so all DIRAM is DRAM-only.
+     */
+    if (split_addr < SOC_DIRAM_IRAM_LOW) {
+        split_addr = SOC_DIRAM_IRAM_LOW;
+    }
+    return (void *)split_addr;
 }
 
 static void *esp_memprot_dram0_get_def_split_addr(void)
 {
-    return (void *)MAP_IRAM_TO_DRAM((uint32_t)&_iram_text_end);
+    return (void *)MAP_IRAM_TO_DRAM((uint32_t)esp_memprot_iram0_get_def_split_addr());
 }
 
 static void *esp_memprot_rtcfast_get_min_split_addr(void)
@@ -997,7 +1009,7 @@ esp_err_t esp_mprot_set_prot(const esp_memp_config_t *memp_config)
         }
     }
 
-    //reenable the protection
+    //re-enable the protection
     if (use_iram0) {
         for (size_t x = 0; x < core_count; x++) {
             ESP_MEMPROT_ERR_CHECK(ret, esp_mprot_monitor_clear_intr(MEMPROT_TYPE_IRAM0_SRAM, memp_config->target_cpu[x]))
