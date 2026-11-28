@@ -333,13 +333,17 @@ struct dirent *esp_vfs_readdir(DIR *pdir)
 
 int esp_vfs_readdir_r(DIR *pdir, struct dirent *entry, struct dirent* *out_dirent)
 {
+    /* readdir_r returns an error number, not -1 (POSIX). */
     struct _reent __attribute__((unused)) *r = __getreent();
-    VFS_RETURN_ON_NULL_PTR(r, pdir, EINVAL, -1);
-    VFS_RETURN_ON_NULL_PTR(r, entry, EINVAL, -1);
-    VFS_RETURN_ON_NULL_PTR(r, out_dirent, EINVAL, -1);
+    VFS_RETURN_ON_NULL_PTR(r, pdir, EINVAL, EINVAL);
+    VFS_RETURN_ON_NULL_PTR(r, entry, EINVAL, EINVAL);
+    VFS_RETURN_ON_NULL_PTR(r, out_dirent, EINVAL, EINVAL);
     const vfs_entry_t *vfs = get_vfs_for_index(pdir->dd_vfs_idx);
     if (vfs == NULL) {
-        VFS_RETURN_ERR(r, EBADF, -1);
+        VFS_RETURN_ERR(r, EBADF, EBADF);
+    }
+    if (vfs->vfs->dir == NULL || vfs->vfs->dir->readdir_r_p == NULL) {
+        VFS_RETURN_ERR(r, ENOSYS, ENOSYS);
     }
     int ret;
     CHECK_AND_CALL_SUBCOMPONENT(ret, r, vfs, dir, readdir_r, pdir, entry, out_dirent);
