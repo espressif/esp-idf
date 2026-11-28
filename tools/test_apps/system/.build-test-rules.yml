@@ -60,6 +60,8 @@ tools/test_apps/system/flash_auto_suspend_iram_reduction:
   disable:
     - if: SOC_SPI_MEM_SUPPORT_AUTO_SUSPEND != 1
       reason: Targets do not support auto-suspend
+    - if: CONFIG_NAME == "esp32s3_low_iram" and IDF_TARGET != "esp32s3"
+      reason: Only ESP32-S3 has the ICACHE_1 IRAM region below SOC_DIRAM_IRAM_LOW
   disable_test:
     - if: IDF_TARGET == "esp32h2"
       temporary: true
