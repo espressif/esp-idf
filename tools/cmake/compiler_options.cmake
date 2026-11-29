@@ -638,3 +638,23 @@ function(__generate_prefix_map compile_options_var lto_compile_options_var lto_l
     set(${lto_compile_options_var} ${lto_compile_options} PARENT_SCOPE)
     set(${lto_link_options_var} ${lto_link_options} PARENT_SCOPE)
 endfunction()
+
+#[[
+    __get_compile_time_lto_option(<var>)
+
+    *var[out]*
+
+        The compile option, or an empty string.
+
+    Get the compile option that compiles a component library with LTO, so that
+    CONFIG_COMPILER_LTO_COMPILETIME and the LTO opt-out of the build have one
+    definition.
+#]]
+function(__get_compile_time_lto_option var)
+    __get_allowed_compiler_features(optimization_allowed kasan_allowed lto_allowed)
+    set(lto_option "")
+    if(CONFIG_COMPILER_LTO_COMPILETIME AND lto_allowed)
+        set(lto_option "-flto=auto")
+    endif()
+    set(${var} "${lto_option}" PARENT_SCOPE)
+endfunction()

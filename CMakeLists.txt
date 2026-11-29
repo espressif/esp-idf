@@ -41,7 +41,8 @@ foreach(component_target ${build_component_targets})
     set(__idf_component_context 0)
 endforeach()
 
-if(CONFIG_COMPILER_LTO_COMPILETIME AND NOT BOOTLOADER_BUILD AND NOT ESP_TEE_BUILD)
+__get_compile_time_lto_option(lto_compile_option)
+if(lto_compile_option)
     include("${CMAKE_CURRENT_LIST_DIR}/tools/cmake/lto.cmake")
     idf_build_get_property(build_components BUILD_COMPONENTS)
     # Components whose object code is placed by a linker fragment (their own or
@@ -57,7 +58,7 @@ if(CONFIG_COMPILER_LTO_COMPILETIME AND NOT BOOTLOADER_BUILD AND NOT ESP_TEE_BUIL
         get_target_property(type ${component_lib} TYPE)
         if(NOT ldfragment AND NOT no_lto AND NOT component_name IN_LIST lto_placed_components
                 AND type STREQUAL "STATIC_LIBRARY")
-            target_compile_options(${component_lib} PRIVATE -flto=auto)
+            target_compile_options(${component_lib} PRIVATE ${lto_compile_option})
         endif()
     endforeach()
 endif()
@@ -71,27 +72,7 @@ if(NOT bootloader_build AND NOT esp_tee_build)
     __component_validation_run_checks()
 endif()
 
-# KASAN: exclude low-level / hardware-access components from instrumentation.
+# Build the low-level and hardware-access components without KASAN instrumentation.
 # Apply the exclusion after add_subdirectory() so every target already exists.
-# The exclusion set itself is defined in tools/cmake/kasan.cmake and shared with
-# the Build system v2, which applies it in idf_build_library().
-if(CONFIG_COMPILER_KASAN AND NOT BOOTLOADER_BUILD AND NOT ESP_TEE_BUILD)
-    include("${CMAKE_CURRENT_LIST_DIR}/tools/cmake/kasan.cmake")
-    idf_build_get_property(__kasan_all_components BUILD_COMPONENTS)
-    kasan_filter_excluded_components(__kasan_excluded_components ${__kasan_all_components})
-
-    foreach(__kasan_comp ${__kasan_excluded_components})
-        set(__kasan_lib "__idf_${__kasan_comp}")
-        if(TARGET ${__kasan_lib})
-            get_target_property(__kasan_type ${__kasan_lib} TYPE)
-            if(NOT __kasan_type STREQUAL "INTERFACE_LIBRARY")
-                # Only apply to real (non-INTERFACE) libraries that have source
-                # files. INTERFACE libraries have no sources so there is nothing
-                # to de-instrument, and adding an INTERFACE compile option would
-                # propagate -fno-sanitize to all downstream consumers (including
-                # the application under test).
-                target_compile_options(${__kasan_lib} PRIVATE "-fno-sanitize=kernel-address")
-            endif()
-        endif()
-    endforeach()
-endif()
+idf_build_get_property(build_components BUILD_COMPONENTS)
+__kasan_exclude_components(${build_components})

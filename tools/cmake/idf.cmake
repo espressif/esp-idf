@@ -50,6 +50,7 @@ if(NOT __idf_env_set)
     include(version)
     include(gdbinit)
     include(compiler_options)
+    include(kasan)
     include(openocd)
     include(err_codes)
 
