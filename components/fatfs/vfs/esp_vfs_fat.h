@@ -323,7 +323,8 @@ size_t esp_vfs_fat_get_sector_size(esp_blockdev_handle_t bdl_handle);
  * @return
  *      - ESP_OK on success
  *      - ESP_ERR_INVALID_ARG if any of the arguments is invalid
- *      - ESP_ERR_INVALID_SIZE if a provided buffer is too small
+ *      - ESP_ERR_INVALID_SIZE if a provided buffer is too small, or the block device
+ *        is smaller than one FAT sector
  *      - ESP_ERR_INVALID_STATE if the block device is already used by another instance
  *      - ESP_ERR_NO_MEM if all FATFS drives are in use or a buffer can not be allocated
  *      - ESP_FAIL if the filesystem can not be mounted
@@ -401,7 +402,9 @@ esp_vfs_fs_t esp_vfs_fat_get_fs(esp_vfs_fat_ctx_t *ctx);
  * @return
  *      - ESP_OK on success
  *      - ESP_ERR_INVALID_ARG if any of the arguments is invalid
- *      - ESP_ERR_INVALID_STATE if the block device is already used by another instance
+ *      - ESP_ERR_INVALID_STATE if the block device is already used by another instance,
+ *        or `base_path` is already registered with VFS
+ *      - ESP_ERR_INVALID_SIZE if the block device is smaller than one FAT sector
  *      - ESP_ERR_NO_MEM if memory can not be allocated or no free drives
  *      - ESP_FAIL if the filesystem can not be mounted
  *      - other errors from esp_vfs_register_fs_instance()
@@ -713,6 +716,9 @@ esp_err_t esp_vfs_fat_spiflash_unmount_ro(const char* base_path, const char* par
 /**
  * @brief Convenience function to mount a FatFS volume on a BDL (Block Device Layer) device
  *
+ * Thin wrapper around esp_vfs_fat_mount(). The caller owns the BDL stack and releases
+ * it separately.
+ *
  * The FatFS logical sector size is derived from BDL geometry as
  * LCM(FF_MIN_SS, read_size, write_size [, erase_size]).  erase_size is
  * included when it fits within FF_MAX_SS, making the sector erase-aligned
@@ -721,7 +727,11 @@ esp_err_t esp_vfs_fat_spiflash_unmount_ro(const char* base_path, const char* par
  *
  * The caller is responsible for constructing the BDL stack (e.g. partition BDL ->
  * WL BDL) before calling this function.  Read-only devices are detected
- * automatically.
+ * automatically; for those, and whenever mount_config->read_only is set, the
+ * volume is mounted read-only and never formatted.
+ *
+ * One BDL device can be mounted at one base path only; use separate BDL handles
+ * (e.g. slices of a partitioned device) to mount several volumes.
  *
  * @param base_path     path where FATFS partition should be mounted (e.g. "/spiflash")
  * @param bdl_handle    BDL device handle providing the storage
@@ -730,6 +740,9 @@ esp_err_t esp_vfs_fat_spiflash_unmount_ro(const char* base_path, const char* par
  * @return
  *      - ESP_OK on success
  *      - ESP_ERR_INVALID_ARG if any of the arguments is invalid
+ *      - ESP_ERR_INVALID_STATE if the BDL device is already mounted, or base_path
+ *        is already registered with VFS
+ *      - ESP_ERR_INVALID_SIZE if the BDL device is smaller than one FatFS sector
  *      - ESP_ERR_NO_MEM if memory can not be allocated or no free drives
  *      - ESP_FAIL if partition can not be mounted
  */
@@ -740,15 +753,21 @@ esp_err_t esp_vfs_fat_bdl_mount(const char *base_path,
 /**
  * @brief Unmount FAT filesystem and release resources acquired using esp_vfs_fat_bdl_mount
  *
+ * Same as esp_vfs_fat_unmount(), and also checks that `bdl_handle` is the device
+ * mounted at `base_path`. A volume is identified by its mount point; the handle
+ * check rejects a device that is not the one mounted there.
+ *
  * @note This function does NOT release the BDL device handle — the caller owns
  *       the BDL stack lifecycle.
  *
  * @param base_path     path where partition was registered (e.g. "/spiflash")
- * @param bdl_handle    BDL device handle used during mount
+ * @param bdl_handle    BDL device passed to esp_vfs_fat_bdl_mount() for this path
  *
  * @return
  *      - ESP_OK on success
- *      - ESP_ERR_INVALID_STATE if esp_vfs_fat_bdl_mount hasn't been called
+ *      - ESP_ERR_INVALID_ARG if base_path or bdl_handle is NULL
+ *      - ESP_ERR_INVALID_STATE if nothing is mounted at base_path, or bdl_handle
+ *        is not the device mounted there
  */
 esp_err_t esp_vfs_fat_bdl_unmount(const char *base_path, esp_blockdev_handle_t bdl_handle);
 

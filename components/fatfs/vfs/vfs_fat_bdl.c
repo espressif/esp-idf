@@ -168,6 +168,11 @@ esp_err_t esp_vfs_fat_init(esp_vfs_fat_ctx_t *ctx, const esp_vfs_fat_resources_t
         goto fail;
     }
     size_t sec_num = (size_t)(bdl_handle->geometry.disk_size / sec_size);
+    if (sec_num == 0) {
+        ESP_LOGE(TAG, "the BDL device is smaller than one %u-byte sector", (unsigned)sec_size);
+        ret = ESP_ERR_INVALID_SIZE;
+        goto fail;
+    }
 
     /* The volume window is idle while formatting, so it doubles as the f_mkfs work area */
     void *mkfs_work = NULL;
@@ -181,6 +186,9 @@ esp_err_t esp_vfs_fat_init(esp_vfs_fat_ctx_t *ctx, const esp_vfs_fat_resources_t
 #endif
 
     if (bdl_handle->device_flags.read_only) {
+        if (mount_config->format_if_mount_failed) {
+            ESP_LOGW(TAG, "the BDL device is read-only, ignoring format_if_mount_failed");
+        }
         FRESULT fresult = f_mount(&fat_ctx->fs, drv, 1);
         if (fresult != FR_OK) {
             ESP_LOGW(TAG, "f_mount failed (%d)", fresult);
@@ -292,8 +300,14 @@ esp_err_t esp_vfs_fat_bdl_mount(const char *base_path,
 
 esp_err_t esp_vfs_fat_bdl_unmount(const char *base_path, esp_blockdev_handle_t bdl_handle)
 {
-    vfs_fat_ctx_t *fat_ctx = base_path ? vfs_fat_find_by_path(base_path) : NULL;
-    ESP_RETURN_ON_FALSE(fat_ctx && !fat_ctx->legacy && fat_ctx->bdl == bdl_handle, ESP_ERR_INVALID_STATE, TAG,
-                        "BDL device isn't mounted at this path, call esp_vfs_fat_bdl_mount first");
+    ESP_RETURN_ON_FALSE(base_path, ESP_ERR_INVALID_ARG, TAG, "base_path is NULL");
+    ESP_RETURN_ON_FALSE(bdl_handle != ESP_BLOCKDEV_HANDLE_INVALID, ESP_ERR_INVALID_ARG, TAG,
+                        "bdl_handle is NULL");
+
+    vfs_fat_ctx_t *fat_ctx = vfs_fat_find_by_path(base_path);
+    ESP_RETURN_ON_FALSE(fat_ctx && !fat_ctx->legacy, ESP_ERR_INVALID_STATE, TAG,
+                        "'%s' isn't mounted, call esp_vfs_fat_bdl_mount first", base_path);
+    ESP_RETURN_ON_FALSE(fat_ctx->bdl == bdl_handle, ESP_ERR_INVALID_STATE, TAG,
+                        "BDL device isn't mounted at '%s'", base_path);
     return esp_vfs_fat_unmount(base_path);
 }
