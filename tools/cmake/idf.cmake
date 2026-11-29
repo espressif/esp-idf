@@ -49,7 +49,7 @@ if(NOT __idf_env_set)
     include(dfu)
     include(version)
     include(gdbinit)
-    include(prefix_map)
+    include(compiler_options)
     include(openocd)
     include(err_codes)
 
