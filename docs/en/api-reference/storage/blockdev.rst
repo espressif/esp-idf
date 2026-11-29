@@ -131,6 +131,21 @@ Consumers keep the vocabulary of their own domain, and BDL does not override it.
 
 For stack layers, use **provider** for the bottom layer, **middleware** for a layer with BDL links in both directions, and **consumer** for the top. Creation proceeds bottom-up and destruction top-down.
 
+:example:`storage/bdl/basic` is this stack on internal SPI flash. VFS FatFS is the BDL consumer: ``esp_vfs_fat_bdl_mount()`` takes the wear-levelling handle and registers the volume with VFS, and that layer exposes no block-device handle of its own. Wear levelling is the BDL middleware. The partition handle is the BDL provider.
+
+.. mermaid::
+
+    flowchart TB
+        app["Application<br/>POSIX calls on /spiflash"]
+        vfs["BDL consumer<br/>VFS FatFS<br/>esp_vfs_fat_bdl_mount()<br/>no block-device handle upward"]
+        wl["BDL middleware<br/>wear levelling<br/>wl_get_blockdev()"]
+        part["BDL provider<br/>partition<br/>esp_partition_get_blockdev()"]
+        flash["storage partition<br/>internal SPI flash"]
+        app --> vfs
+        vfs -->|"consumes the wear-levelling handle"| wl
+        wl -->|"consumes the partition handle"| part
+        part --> flash
+
 Contracts
 ---------
 

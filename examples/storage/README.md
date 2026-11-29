@@ -11,7 +11,7 @@ The examples are grouped into sub-directories by category. Each category directo
 * `fatfs/fs_operations` — broader FATFS file and directory operations.
 * `fatfs/ext_flash` — FATFS on an external SPI flash chip.
 * `fatfs/fatfsgen` — build-time FATFS image generation.
-* `fatfs/bdl_wl` — FATFS with wear-levelling block device layer (BDL).
+* `bdl/basic` (`fatfs_wl_bdl`) — basic BDL stack for FAT on a wear-levelled SPI flash partition (`esp_partition` → WL → FatFS).
 * `wear_levelling` — wear levelling + FATFS lifecycle (mount, write/read, format, verify, rewrite). Not a duplicate of `fatfs/getting_started`; use that for the minimal first demo.
 * `littlefs` — LittleFS on flash (wear management is built into LittleFS; not the wear_levelling component).
 * `custom_flash_driver` — implement a custom flash chip driver by overriding the default driver.

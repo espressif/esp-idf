@@ -131,6 +131,21 @@
 
 对于协议栈的各层，底层称为 **provider** （提供者），具有双向 BDL 链接的层称为 **middleware** （中间件），顶层称为 **consumer** （使用者）。创建自下而上进行，销毁自上而下进行。
 
+:example:`storage/bdl/basic` 就是内部 SPI flash 上的这样一个协议栈。VFS FatFS 是 BDL consumer（使用者）：``esp_vfs_fat_bdl_mount()`` 接收磨损均衡句柄并把卷注册到 VFS，这一层不再向上提供块设备句柄。磨损均衡是 BDL middleware（中间件）。分区句柄是 BDL provider（提供者）。
+
+.. mermaid::
+
+    flowchart TB
+        app["应用程序<br/>对 /spiflash 的 POSIX 调用"]
+        vfs["BDL consumer<br/>VFS FatFS<br/>esp_vfs_fat_bdl_mount()<br/>向上不再提供块设备句柄"]
+        wl["BDL middleware<br/>磨损均衡<br/>wl_get_blockdev()"]
+        part["BDL provider<br/>分区<br/>esp_partition_get_blockdev()"]
+        flash["storage 分区<br/>内部 SPI flash"]
+        app --> vfs
+        vfs -->|"使用磨损均衡句柄"| wl
+        wl -->|"使用分区句柄"| part
+        part --> flash
+
 约定
 ----
 

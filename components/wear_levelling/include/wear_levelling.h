@@ -149,12 +149,12 @@ size_t wl_sector_size(wl_handle_t handle);
   *       ESP_ERR_INVALID_SIZE to prevent silent truncation (fail-fast).
   *
   * @warning This call always constructs a new, standalone engine. It does not consult
-  *          the legacy ``wl_handle_t`` table used by :cpp:func:`wl_mount`, nor detect
-  *          another live BDL WL instance on the same bottom device. Do not call it twice
-  *          for the same medium, and do not mix it with :cpp:func:`wl_mount` on that
-  *          medium — overlapping instances can corrupt wear-levelling metadata.
-  *          Concurrent access through several BDL handles to one shared WL instance is
-  *          not implemented yet.
+  *          the legacy wl_handle_t table used by wl_mount(), nor detect another live
+  *          BDL wear-levelling instance on the same bottom device. Do not call it twice
+  *          for the same medium, and do not mix it with wl_mount() on that medium.
+  *          Overlapping instances can corrupt wear-levelling metadata. Concurrent access
+  *          through several BDL handles to one shared wear-levelling instance is not
+  *          implemented yet.
   *
   * @param[in]  bdl_bottom_device Handle of the bottom block device layer instance (e.g. partition BDL)
   * @param[out] out_bdl_handle_ptr Handle of the created wear-levelling block device instance

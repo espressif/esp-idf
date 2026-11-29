@@ -1,5 +1,15 @@
 # Documentation: .gitlab/ci/README.md#manifest-file-to-control-the-buildtest-apps
 
+examples/storage/bdl/basic:
+  depends_components:
+    - esp_blockdev
+    - fatfs
+    - vfs
+    - wear_levelling
+  disable_test:
+    - if: IDF_TARGET != "esp32"
+      reason: only one target needed
+
 examples/storage/custom_flash_driver:
   depends_components:
     - spi_flash

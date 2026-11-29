@@ -322,7 +322,8 @@ size_t esp_vfs_fat_get_sector_size(esp_blockdev_handle_t bdl_handle);
  *
  * @return
  *      - ESP_OK on success
- *      - ESP_ERR_INVALID_ARG if any of the arguments is invalid
+ *      - ESP_ERR_INVALID_ARG if any of the arguments is invalid, including
+ *        `read_only` combined with `format_if_mount_failed`
  *      - ESP_ERR_INVALID_SIZE if a provided buffer is too small, or the block device
  *        is smaller than one FAT sector
  *      - ESP_ERR_INVALID_STATE if the block device is already used by another instance
@@ -401,7 +402,8 @@ esp_vfs_fs_t esp_vfs_fat_get_fs(esp_vfs_fat_ctx_t *ctx);
  *
  * @return
  *      - ESP_OK on success
- *      - ESP_ERR_INVALID_ARG if any of the arguments is invalid
+ *      - ESP_ERR_INVALID_ARG if any of the arguments is invalid, including
+ *        `read_only` combined with `format_if_mount_failed`
  *      - ESP_ERR_INVALID_STATE if the block device is already used by another instance,
  *        or `base_path` is already registered with VFS
  *      - ESP_ERR_INVALID_SIZE if the block device is smaller than one FAT sector
@@ -726,9 +728,11 @@ esp_err_t esp_vfs_fat_spiflash_unmount_ro(const char* base_path, const char* par
  * the FTL/WL layer handles erase internally).
  *
  * The caller is responsible for constructing the BDL stack (e.g. partition BDL ->
- * WL BDL) before calling this function.  Read-only devices are detected
- * automatically; for those, and whenever mount_config->read_only is set, the
- * volume is mounted read-only and never formatted.
+ * WL BDL) before calling this function.  A device that reports itself read-only
+ * is mounted read-only and never formatted; `format_if_mount_failed` is ignored
+ * for that device.  `mount_config->read_only` combined with `format_if_mount_failed`
+ * is rejected.  `mount_config->read_only` alone mounts a writable device read-only
+ * and does not format it.
  *
  * One BDL device can be mounted at one base path only; use separate BDL handles
  * (e.g. slices of a partitioned device) to mount several volumes.
@@ -739,7 +743,8 @@ esp_err_t esp_vfs_fat_spiflash_unmount_ro(const char* base_path, const char* par
  *
  * @return
  *      - ESP_OK on success
- *      - ESP_ERR_INVALID_ARG if any of the arguments is invalid
+ *      - ESP_ERR_INVALID_ARG if any of the arguments is invalid, including
+ *        `read_only` combined with `format_if_mount_failed`
  *      - ESP_ERR_INVALID_STATE if the BDL device is already mounted, or base_path
  *        is already registered with VFS
  *      - ESP_ERR_INVALID_SIZE if the BDL device is smaller than one FatFS sector
