@@ -59,7 +59,7 @@
 句柄
 ^^^^
 
-块设备通过 :cpp:type:`esp_blockdev_handle_t` 进行访问。可以从对应的组件获取该句柄，遵循 ``<component>_get_blockdev()`` 的命名约定；当设备不再使用时，必须调用对应的 ``<component>_release_blockdev()`` 辅助函数来释放该句柄。注意，应该将句柄视为黑盒对象：只能通过 ``components/esp_blockdev/include/esp_blockdev.h`` 中提供的公开 API 来使用，不要移动或修改其所引用的内存。
+块设备通过 :cpp:type:`esp_blockdev_handle_t` 进行访问。可以从对应的组件获取该句柄，遵循 ``<component>_get_blockdev()`` 的命名约定；当设备不再使用时，必须通过设备自身的 ``release`` 操作（即 ``dev->ops->release(dev)``）来释放该句柄。注意，应该将句柄视为黑盒对象：只能通过 ``components/esp_blockdev/include/esp_blockdev.h`` 中提供的公开 API 来使用，不要移动或修改其所引用的内存。
 
 几何与标志
 ^^^^^^^^^^
@@ -92,6 +92,44 @@
    if (dev->ops->release) {
        ESP_ERROR_CHECK(dev->ops->release(dev));
    }
+
+命名约定
+^^^^^^^^
+
+一个 BDL 协议栈跨越多个所有权层级，每个层级都只使用一组固定的动词。请在代码、日志和文档中保持一致；不要使用 ``acquire``、 ``obtain``、 ``build``、 ``assemble`` 和 ``tear down`` 等同义词来描述这些操作。
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 20 20 35
+
+   * - 层级
+     - 创建
+     - 销毁
+     - 示例
+   * - 单个 BDL 句柄
+     - ``get``
+     - ``release``
+     - ``wl_get_blockdev()``、 ``dev->ops->release(dev)``
+   * - 自行分配介质的单个 BDL 句柄
+     - ``create``
+     - ``release``
+     - ``esp_blockdev_memory_create_with_heap_caps()``
+   * - 绑定到协议栈的使用者
+     - 使用者自身的动词
+     - 对应的反向操作
+     - ``esp_vfs_fat_bdl_mount()`` / ``esp_vfs_fat_bdl_unmount()``
+   * - 由应用程序拥有的协议栈
+     - ``create``
+     - ``destroy``
+     - ``bdl_stack_create()`` / ``bdl_stack_destroy()``
+
+当调用适配的是一个已经存在的介质时使用 ``get``，例如分区、flash 芯片、SD 卡、调用方提供的缓冲区，或父设备的某个区域。此时介质的生命周期长于句柄，句柄只是该介质的一个视图。当调用自行分配底层存储时使用 ``create``，此时释放句柄也会一并丢弃其中的数据。
+
+``release`` 始终只针对单个句柄，而 ``destroy`` 始终针对整个协议栈，二者不可互换。在协议栈的创建函数内部，``unwind`` 用于命名错误处理路径，负责释放此前已创建的各层；它作用于一个部分创建的协议栈，因此不同于要求协议栈完整的 ``destroy``。
+
+使用者保留其自身领域的术语，BDL 不会覆盖这些术语。文件系统使用挂载与卸载，而 NVS 使用初始化与反初始化。唯一的要求是使用者的这组操作必须对称。
+
+对于协议栈的各层，底层称为 **provider** （提供者），具有双向 BDL 链接的层称为 **middleware** （中间件），顶层称为 **consumer** （使用者）。创建自下而上进行，销毁自上而下进行。
 
 约定
 ----
@@ -230,6 +268,7 @@ ioctl 命令空间 (``0x00`` ~ ``0xFF``) 由 ESP-IDF 项目中的所有组件共
 应用示例
 --------
 
+- :example:`storage/bdl/basic` （``fatfs_wl_bdl``）演示了在内部 SPI flash 上构建读写 FAT 卷的基础 BDL 协议栈：``esp_partition`` → 磨损均衡 → 通过 ``esp_vfs_fat_bdl_mount()`` 挂载 FatFS。
 - :example:`storage/generic_partition_bdl` 演示了如何仅使用块设备层在运行时对裸块设备进行分区：将 MBR 分区表写入整盘 BDL（SPI flash 数据分区或 SD/eMMC 卡），并在通用分区 BDL 切片上挂载 FATFS 和 LittleFS。
 
 API 参考
