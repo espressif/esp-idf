@@ -312,8 +312,6 @@ function(__init_compiler_options)
         list(APPEND compile_options "-Wno-pointer-bool-conversion")
         # mbedTLS md5.c triggers this warning in md5_test_buf (false positive)
         list(APPEND compile_options "-Wno-string-concatenation")
-        # multiple cases of implicit conversions between unrelated enum types
-        list(APPEND compile_options "-Wno-enum-conversion")
         # When IRAM_ATTR is specified both in function declaration and definition,
         # it produces different section names, since section names include __COUNTER__.
         # Occurs in multiple places.
@@ -415,8 +413,6 @@ function(__init_compiler_options)
     if(CONFIG_COMPILER_DISABLE_GCC13_WARNINGS)
         list(APPEND compile_options "-Wno-xor-used-as-pow")
         list(APPEND c_compile_options "-Wno-enum-int-mismatch")
-        list(APPEND cxx_compile_options "-Wno-self-move"
-                                        "-Wno-dangling-reference")
     endif()
 
     if(CONFIG_COMPILER_DISABLE_GCC14_WARNINGS)
@@ -426,10 +422,19 @@ function(__init_compiler_options)
     if(CONFIG_COMPILER_DISABLE_GCC15_WARNINGS)
         list(APPEND c_compile_options "-Wno-unterminated-string-initialization")
         list(APPEND c_compile_options "-Wno-header-guard")
+    endif()
+
+    # CONFIG_COMPILER_DISABLE_GCC13_WARNINGS and CONFIG_COMPILER_DISABLE_GCC15_WARNINGS both turn off the self-move
+    # and dangling-reference warnings.
+    if(CONFIG_COMPILER_DISABLE_GCC13_WARNINGS OR CONFIG_COMPILER_DISABLE_GCC15_WARNINGS)
         list(APPEND cxx_compile_options "-Wno-self-move")
-        list(APPEND cxx_compile_options "-Wno-template-body")
+        if(CONFIG_COMPILER_DISABLE_GCC15_WARNINGS)
+            list(APPEND cxx_compile_options "-Wno-template-body")
+        endif()
         list(APPEND cxx_compile_options "-Wno-dangling-reference")
-        list(APPEND cxx_compile_options "-Wno-defaulted-function-deleted")
+        if(CONFIG_COMPILER_DISABLE_GCC15_WARNINGS)
+            list(APPEND cxx_compile_options "-Wno-defaulted-function-deleted")
+        endif()
     endif()
 
     # GCC-specific options
