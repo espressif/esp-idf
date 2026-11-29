@@ -220,7 +220,10 @@ function(__init_compiler_options)
     endif()
 
     # With the GCC toolchain, the root CMakeLists.txt build sets the RTTI option only in the toolchain flags below. The
-    # other builds set the RTTI option in cxx_compile_options and link_options.
+    # builds that __init_project_configuration() configures add the RTTI option to cxx_compile_options and
+    # link_options as well, so that the build tool rebuilds the objects when CONFIG_COMPILER_CXX_RTTI changes. The
+    # build tool does not track the content of the toolchain response files. With other toolchains, every build sets
+    # the RTTI option only in cxx_compile_options and link_options.
     if(cxx_enabled AND (IDF_BUILD_V2 OR NOT CONFIG_IDF_TOOLCHAIN_GCC)) # TODO IDF-14338
         if(CONFIG_COMPILER_CXX_RTTI)
             list(APPEND cxx_compile_options "-frtti")
@@ -231,8 +234,11 @@ function(__init_compiler_options)
     endif()
 
     # The compiler ABI detection reads the toolchain flags to find the implicit link directories. With the GCC
-    # toolchain, the root CMakeLists.txt reruns the compiler ABI detection after this function.
-    if(CONFIG_IDF_TOOLCHAIN_GCC AND NOT IDF_BUILD_V2)
+    # toolchain, the root CMakeLists.txt reruns the compiler ABI detection after this function. For the builds that
+    # __init_project_configuration() configures, components/esp_libc/project_include.cmake reruns the detection.
+    # Subprojects that receive their toolchain from the parent build, with IDF_CUSTOM_TOOLCHAIN set, keep their
+    # toolchain flags.
+    if(CONFIG_IDF_TOOLCHAIN_GCC AND NOT (IDF_BUILD_V2 AND IDF_CUSTOM_TOOLCHAIN))
         if(CONFIG_COMPILER_CXX_RTTI)
             idf_toolchain_remove_flags(CXX_COMPILE_OPTIONS "-fno-rtti"
                                        LINK_OPTIONS "-fno-rtti")
