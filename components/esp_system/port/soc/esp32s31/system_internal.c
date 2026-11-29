@@ -42,19 +42,31 @@ extern int _bss_end;
 #include "soc/lp_clkrst_reg.h"
 #include "soc/hp_system_reg.h"
 #include "soc/cnnt_sys_struct.h"
+#include "hal/sdmmc_hal.h"
+#include "hal/sdmmc_ll.h"
 
-void esp_system_reset_modules_on_exit(void)
+FORCE_INLINE_ATTR void reset_uart_tx_fifos(void)
 {
-    // A software reset leaves the trace encoders running, and they would write into RAM after restart
-    riscv_trace_hal_stop_all_encoders();
-
     // Flush any data left in UART FIFOs
     for (int i = 0; i < SOC_UART_HP_NUM; ++i) {
         if (uart_ll_is_enabled(i)) {
             esp_rom_output_tx_wait_idle(i);
         }
     }
+}
 
+FORCE_INLINE_ATTR void abort_sdmmc_dma(void)
+{
+    if ((REG_READ(HP_SYS_CLKRST_SDIO_HOST_CTRL0_REG) & HP_SYS_CLKRST_REG_SDMMC_SYS_CLK_EN) != 0) {
+        sdmmc_hal_context_t hal = {
+            .dev = SDMMC_LL_GET_HW(0),
+        };
+        (void)sdmmc_hal_abort_dma(&hal);
+    }
+}
+
+FORCE_INLINE_ATTR void reset_peripherals(void)
+{
     // Stop the USB OTG 2.0 core: its dedicated DWC DMA can also move PSRAM data. Its AHB/APB
     // reset enable defaults to 1 and is cleared at init, so assert it and keep it asserted.
     CNNT_SYS_REG.sys_usb_otg20_ctrl.sys_usb_otg20_ahb_rst_en = 1;
@@ -65,7 +77,10 @@ void esp_system_reset_modules_on_exit(void)
     CNNT_SYS_REG.sys_hp_sdmmc_ctrl.sys_sdmmc_rst_en = 0;
     CNNT_SYS_REG.sys_hp_emac_ctrl.sys_emac_rst_en = 1;
     CNNT_SYS_REG.sys_hp_emac_ctrl.sys_emac_rst_en = 0;
+}
 
+FORCE_INLINE_ATTR void reset_bus_dma(void)
+{
     // Note: AXI bus doesn't allow an undergoing transaction to be interrupted in the middle
     // If you want to reset a AXI master, you should make sure that the master is in IDLE first
     if (gdma_ll_is_bus_clock_enabled(1)) {
@@ -91,10 +106,24 @@ void esp_system_reset_modules_on_exit(void)
     // For other AXI DMAs, we have already stop them above.
     gdma_ll_reset_register(0);
     gdma_ll_reset_register(2);
+}
 
+FORCE_INLINE_ATTR void force_ecc_mem(void)
+{
     CLEAR_PERI_REG_MASK(HP_SYSTEM_ECC_MEM_LP_CTRL_REG, HP_SYSTEM_ECC_MEM_LP_EN);
     SET_PERI_REG_MASK(HP_SYSTEM_ECC_MEM_LP_CTRL_REG, HP_SYSTEM_ECC_MEM_LP_FORCE_CTRL);
+}
 
+void esp_system_reset_modules_on_exit(void)
+{
+    // A software reset leaves the trace encoders running, and they would write into RAM after restart
+    riscv_trace_hal_stop_all_encoders();
+    reset_uart_tx_fifos();
+    // Stop the SDMMC DMA before resetting the SDMMC module.
+    abort_sdmmc_dma();
+    reset_peripherals();
+    reset_bus_dma();
+    force_ecc_mem();
     // Reset crypto clk mux to XTAL (always-on); otherwise if the parent is gated off,
     // next-boot ROM encryption ops can hang.
     sec_ll_crypto_clk_src_sel(SOC_MOD_CLK_XTAL);

@@ -44,23 +44,26 @@ extern int _bss_end;
 #include "esp32c61/rom/rtc.h"
 #include "soc/pcr_reg.h"
 
-void esp_system_reset_modules_on_exit(void)
+FORCE_INLINE_ATTR void reset_uart_tx_fifos(void)
 {
-    // A software reset leaves the trace encoders running, and they would write into RAM after restart
-    riscv_trace_hal_stop_all_encoders();
-
     // Flush any data left in UART FIFOs before reset the UART peripheral
     for (int i = 0; i < SOC_UART_HP_NUM; ++i) {
         if (uart_ll_is_enabled(i)) {
             esp_rom_output_tx_wait_idle(i);
         }
     }
+}
 
+FORCE_INLINE_ATTR void reset_modem(void)
+{
 #if SOC_MODEM_CLOCK_SUPPORTED
     modem_syscon_ll_reset_all(&MODEM_SYSCON);
     modem_lpcon_ll_reset_all(&MODEM_LPCON);
 #endif
+}
 
+FORCE_INLINE_ATTR void reset_peripherals(void)
+{
     // Stop the DMA masters before the MSPI AXI bus is reset below: a DMA can still be moving data from/to PSRAM.
     SET_PERI_REG_MASK(PCR_GDMA_CONF_REG, PCR_GDMA_RST_EN);
     CLEAR_PERI_REG_MASK(PCR_GDMA_CONF_REG, PCR_GDMA_RST_EN);
@@ -88,7 +91,10 @@ void esp_system_reset_modules_on_exit(void)
     CLEAR_PERI_REG_MASK(PCR_MODEM_CONF_REG, PCR_MODEM_RST_EN);
     CLEAR_PERI_REG_MASK(PCR_ETM_CONF_REG, PCR_ETM_RST_EN);
     CLEAR_PERI_REG_MASK(PCR_REGDMA_CONF_REG, PCR_REGDMA_RST_EN);
+}
 
+FORCE_INLINE_ATTR void reset_crypto(void)
+{
     // Reset crypto peripherals. This ensures a clean state for the crypto peripherals after a CPU restart
     // and hence avoiding any possibility with crypto failure in ROM security workflows.
     // We also avoid resetting all the crypto peripherals at once because it would create a period when
@@ -105,11 +111,19 @@ void esp_system_reset_modules_on_exit(void)
     SET_PERI_REG_MASK(PCR_ECDSA_CONF_REG, PCR_ECDSA_RST_EN);
     CLEAR_PERI_REG_MASK(PCR_ECDSA_CONF_REG, PCR_ECDSA_RST_EN);
 #endif // !CONFIG_SECURE_ENABLE_TEE
+}
 
+void esp_system_reset_modules_on_exit(void)
+{
+    // A software reset leaves the trace encoders running, and they would write into RAM after restart
+    riscv_trace_hal_stop_all_encoders();
+    reset_uart_tx_fifos();
+    reset_modem();
+    reset_peripherals();
+    reset_crypto();
     // Reset crypto clk mux to XTAL (always-on); otherwise if the parent is gated off,
     // next-boot ROM encryption ops can hang.
     sec_ll_crypto_clk_src_sel(SOC_MOD_CLK_XTAL);
-
     // UART's sclk is controlled in the PCR register and does not reset with the UART module. The ROM missed enabling
     // it when initializing the ROM UART. If it is not turned on, it will trigger LP_WDT in the ROM.
     uart_ll_sclk_enable(&UART0);

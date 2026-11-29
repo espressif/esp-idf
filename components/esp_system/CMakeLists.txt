@@ -126,7 +126,7 @@ else()
 
     set(priv_requires esp_mspi esp_timer esp_mm
                       esp_hal_clock esp_hal_mspi esp_hal_wdt esp_hal_debug_assist
-                      esp_hal_uart esp_hal_dma esp_hal_security
+                      esp_hal_uart esp_hal_dma esp_hal_security esp_hal_sd
                       # [refactor-todo] requirements due to init code,
                       # should be removable once using component init functions
                       # link-time registration is used.
@@ -145,6 +145,7 @@ else()
         # added below based on the config value.
         list(APPEND priv_requires esp_pm)
     endif()
+
 
     idf_component_register(SRCS "${srcs}"
                         INCLUDE_DIRS include

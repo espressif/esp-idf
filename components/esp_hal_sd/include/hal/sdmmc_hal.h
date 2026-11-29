@@ -12,6 +12,7 @@
 
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -40,6 +41,18 @@ void sdmmc_hal_init(sdmmc_hal_context_t *hal);
  * @param hal Context of the HAL
  */
 void sdmmc_hal_deinit(sdmmc_hal_context_t *hal);
+
+/**
+ * @brief Abort any active SDMMC IDMAC transfer and reset the DMA, FIFO, and controller.
+ *
+ * Each step waits with a bounded timeout so a wedged host cannot stall a restart.
+ * The caller must ensure the SDMMC bus clock is enabled before calling this function.
+ *
+ * @param hal Context of the HAL
+ * @return true if all abort and reset steps completed within their timeouts,
+ *         false if any step timed out
+ */
+bool sdmmc_hal_abort_dma(sdmmc_hal_context_t *hal);
 
 #ifdef __cplusplus
 }

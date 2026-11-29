@@ -29,10 +29,13 @@
 
 #include "esp32s3/rom/cache.h"
 #include "esp32s3/rom/rtc.h"
+#include "soc/system_reg.h"
+#include "hal/sdmmc_hal.h"
+#include "hal/sdmmc_ll.h"
 
 extern int _bss_end;
 
-void esp_system_reset_modules_on_exit(void)
+FORCE_INLINE_ATTR void reset_uart_tx_fifos(void)
 {
     // Flush any data left in UART FIFOs before reset the UART peripheral
     for (int i = 0; i < SOC_UART_HP_NUM; ++i) {
@@ -40,14 +43,30 @@ void esp_system_reset_modules_on_exit(void)
             esp_rom_output_tx_wait_idle(i);
         }
     }
+}
 
+FORCE_INLINE_ATTR void reset_wifi_bt(void)
+{
     // Reset wifi/bluetooth/ethernet/sdio (bb/mac)
     SET_PERI_REG_MASK(SYSTEM_CORE_RST_EN_REG,
                       SYSTEM_WIFIBB_RST | SYSTEM_FE_RST | SYSTEM_WIFIMAC_RST | SYSTEM_SDIO_RST |
                       SYSTEM_EMAC_RST | SYSTEM_MACPWR_RST | SYSTEM_BTBB_RST | SYSTEM_BTBB_REG_RST |
                       SYSTEM_RW_BTMAC_RST | SYSTEM_RW_BTLP_RST | SYSTEM_RW_BTMAC_REG_RST | SYSTEM_RW_BTLP_REG_RST);
     REG_WRITE(SYSTEM_CORE_RST_EN_REG, 0);
+}
 
+FORCE_INLINE_ATTR void abort_sdmmc_dma(void)
+{
+    if ((REG_READ(SYSTEM_PERIP_CLK_EN1_REG) & SYSTEM_SDIO_HOST_CLK_EN) != 0) {
+        sdmmc_hal_context_t hal = {
+            .dev = SDMMC_LL_GET_HW(0),
+        };
+        (void)sdmmc_hal_abort_dma(&hal);
+    }
+}
+
+FORCE_INLINE_ATTR void reset_peripherals(void)
+{
     // Stop the USB OTG core before the resets below
     SET_PERI_REG_MASK(SYSTEM_PERIP_RST_EN0_REG, SYSTEM_USB_RST);
     REG_WRITE(SYSTEM_PERIP_RST_EN0_REG, 0);
@@ -65,12 +84,25 @@ void esp_system_reset_modules_on_exit(void)
                       SYSTEM_TIMERS_RST | SYSTEM_SPI01_RST | SYSTEM_UART_RST | SYSTEM_SYSTIMER_RST |
                       SYSTEM_PWM0_RST | SYSTEM_PWM1_RST);
     REG_WRITE(SYSTEM_PERIP_RST_EN0_REG, 0);
+}
 
+FORCE_INLINE_ATTR void reset_crypto(void)
+{
     // Reset crypto peripherals. This ensures a clean state for the crypto peripherals after a CPU restart
     // and hence avoiding any possibility with crypto failure in ROM security workflows.
     SET_PERI_REG_MASK(SYSTEM_PERIP_RST_EN1_REG, SYSTEM_CRYPTO_AES_RST | SYSTEM_CRYPTO_DS_RST |
                       SYSTEM_CRYPTO_HMAC_RST | SYSTEM_CRYPTO_RSA_RST | SYSTEM_CRYPTO_SHA_RST);
     REG_WRITE(SYSTEM_PERIP_RST_EN1_REG, 0);
+}
+
+void esp_system_reset_modules_on_exit(void)
+{
+    reset_uart_tx_fifos();
+    reset_wifi_bt();
+    // Stop the SDMMC DMA before resetting the SDMMC module.
+    abort_sdmmc_dma();
+    reset_peripherals();
+    reset_crypto();
 }
 
 /* "inner" restart function for after RTOS, interrupts & anything else on this
