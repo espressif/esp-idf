@@ -182,12 +182,7 @@ uint32_t esp_clk_tree_rc_slow_get_freq_hz(esp_clk_tree_src_freq_precision_t prec
     }
     // Calibrate directly on RC_SLOW.
     if (precision != ESP_CLK_TREE_SRC_FREQ_PRECISION_CACHED || !s_calibrated_freq.rc_slow) {
-#if CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32S2 || CONFIG_IDF_TARGET_ESP32S3
-        /* These chips name the internal 150 kHz oscillator RTC_CAL_INTERNAL_OSC. */
-        s_calibrated_freq.rc_slow = rtc_clk_freq_cal(rtc_clk_cal(RTC_CAL_INTERNAL_OSC, DEFAULT_RC_SLOW_CAL_CYCLES));
-#else
         s_calibrated_freq.rc_slow = rtc_clk_freq_cal(rtc_clk_cal(RTC_CAL_RC_SLOW, DEFAULT_RC_SLOW_CAL_CYCLES));
-#endif
     }
     return s_calibrated_freq.rc_slow;
 #else
