@@ -13,6 +13,7 @@
 #include "psa_crypto_core.h"
 #include "constant_time_internal.h"
 #include "esp_log.h"
+#include "mbedtls/platform.h"
 
 static const char *TAG = "psa_crypto_driver_esp_aes";
 
@@ -87,7 +88,7 @@ static psa_status_t esp_aes_cipher_setup(
             goto exit;
     }
 
-    esp_aes_context *ctx = (esp_aes_context *) malloc(sizeof(esp_aes_context));
+    esp_aes_context *ctx = (esp_aes_context *) mbedtls_calloc(1, sizeof(esp_aes_context));
     if (ctx == NULL) {
         status = PSA_ERROR_INSUFFICIENT_MEMORY;
         goto exit;
@@ -616,7 +617,7 @@ psa_status_t esp_aes_cipher_abort(
     esp_aes_context *ctx = (esp_aes_context *) esp_aes_driver_ctx->esp_aes_ctx;
     if (ctx != NULL) {
         esp_aes_free(ctx);
-        free(ctx);
+        mbedtls_free(ctx);
     }
     mbedtls_platform_zeroize(esp_aes_driver_ctx, sizeof(*esp_aes_driver_ctx));
     return PSA_SUCCESS;

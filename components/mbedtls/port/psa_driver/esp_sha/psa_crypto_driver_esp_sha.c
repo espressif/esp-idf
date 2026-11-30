@@ -339,7 +339,7 @@ psa_status_t esp_sha_hash_abort(esp_sha_hash_operation_t *operation)
             break;
     }
 
-    free(operation->sha_ctx);
+    heap_caps_free(operation->sha_ctx);
     operation->sha_ctx = NULL;
     return bad_state ? PSA_ERROR_BAD_STATE : PSA_SUCCESS;
 }
@@ -412,7 +412,7 @@ psa_status_t esp_sha_hash_clone(
 
     if (status != PSA_SUCCESS) {
         mbedtls_platform_zeroize(ctx, ctx_size);
-        free(ctx);
+        heap_caps_free(ctx);
         return status;
     }
 
