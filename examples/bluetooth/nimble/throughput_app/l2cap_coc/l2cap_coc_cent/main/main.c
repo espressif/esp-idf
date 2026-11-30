@@ -354,7 +354,9 @@ static int cent_l2cap_coc_event_cb(struct ble_l2cap_event *event, void *arg)
         return 0;
 
     case BLE_L2CAP_EVENT_COC_TX_UNSTALLED:
-        /* status==0: SDU delivered; status!=0: NimBLE dropped it (ENOMEM) — don't count. */
+        /* status 0: fully submitted. ENOMEM: nothing submitted, channel still up.
+         * ENOTCONN: a prefix was submitted and the channel is going down.
+         * Neither error is counted as delivered. The stack already freed the SDU. */
         chan_stalled = false;
         if (event->tx_unstalled.status == 0) {
             if (cent_seg_tx_done) {
@@ -556,12 +558,15 @@ static void cent_send_task(void *arg)
                     }
                     continue;
                 } else if (rc == BLE_HS_ENOMEM) {
+                    /* Nothing submitted. Caller still owns sdu_tx. */
+                    os_mbuf_free_chain(sdu_tx);
                     vTaskDelay(1);
                     continue;
                 } else {
                     ESP_LOGE(TAG, "Send failed; rc=%d", rc);
-                    if (rc == BLE_HS_EBADDATA) {
-                        os_mbuf_free_chain(sdu_tx);
+                    os_mbuf_free_chain(sdu_tx);
+                    if (rc == BLE_HS_ENOTCONN) {
+                        lost_connection = true;
                     }
                     break;
                 }
@@ -578,6 +583,8 @@ static void cent_send_task(void *arg)
             }
 
             if (lost_connection) {
+                cent_seg_tx_done = NULL;
+                cent_seg_tx_drop = NULL;
                 break;
             }
 
@@ -608,7 +615,7 @@ static void cent_send_task(void *arg)
             ESP_LOGI(TAG, "| Time   : %-5" PRIu32 " s                                |", elapsed_ms / 1000);
             ESP_LOGI(TAG, "+-------------------------------------------------+");
             if (dropped > 0) {
-                ESP_LOGW(TAG, "%" PRIu32 " SDUs dropped (ENOMEM); raise BT_NIMBLE_MSYS_1_BLOCK_COUNT",
+                ESP_LOGW(TAG, "%" PRIu32 " SDUs dropped; for BLE_HS_ENOMEM raise BT_NIMBLE_MSYS_1_BLOCK_COUNT",
                          dropped);
             }
         }
