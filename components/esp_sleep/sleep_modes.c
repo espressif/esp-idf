@@ -802,8 +802,8 @@ static SLEEP_FN_ATTR void sleep_low_power_clock_calibration(bool is_dslp)
 #endif
         if (clk_cal_before_sleep) {
             s_config.rtc_clk_cal_period = rtc_clk_cal(CLK_CAL_RTC_SLOW, RTC_CLK_SRC_CAL_CYCLES);
+            esp_clk_slowclk_cal_set(s_config.rtc_clk_cal_period);
         }
-        esp_clk_slowclk_cal_set(s_config.rtc_clk_cal_period);
     }
 #endif
 
