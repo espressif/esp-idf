@@ -38,8 +38,6 @@ typedef enum {
 static _Atomic dac_channel_fsm_t s_dac_chan_fsm[SOC_DAC_CHAN_NUM] = {
     [0 ... SOC_DAC_CHAN_NUM - 1] = DAC_CHAN_FSM_IDLE,
 };
-/* Global dac spin lock for the whole DAC driver */
-portMUX_TYPE dac_spinlock = portMUX_INITIALIZER_UNLOCKED;
 
 esp_err_t dac_priv_channel_register(dac_channel_t chan_id)
 {

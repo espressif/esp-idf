@@ -23,6 +23,7 @@
 #include "hal/i2s_periph.h"
 #include "dac_priv_dma.h"
 #include "esp_private/i2s_platform.h"
+#include "esp_private/esp_clk_tree_common.h"
 #include "esp_clk_tree.h"
 #include "esp_log.h"
 #include "esp_check.h"
