@@ -87,16 +87,29 @@ set(linkage_type PUBLIC)
 
 if(CONFIG_MBEDTLS_CERTIFICATE_BUNDLE)
     set(bundle_name "x509_crt_bundle")
-    set(DEFAULT_CRT_DIR ${COMPONENT_DIR}/esp_crt_bundle)
+    # Certificate data directory published by the esp_crt_bundle_data managed component,
+    # if the project depends on it; otherwise the snapshot shipped with ESP-IDF
+    idf_build_get_property(DEFAULT_CRT_DIR ESP_CRT_BUNDLE_DATA_DIR)
+    if(DEFAULT_CRT_DIR)
+        message(STATUS "Certificate bundle data from esp_crt_bundle_data component: ${DEFAULT_CRT_DIR}")
+    else()
+        set(DEFAULT_CRT_DIR ${COMPONENT_DIR}/esp_crt_bundle)
+    endif()
 
     # Generate custom certificate bundle using the generate_cert_bundle utility
     set(GENERATE_CERT_BUNDLEPY ${python} ${COMPONENT_DIR}/esp_crt_bundle/gen_crt_bundle.py)
 
+    set(crt_data_dir ${CMAKE_CURRENT_BINARY_DIR}/crt_data)
+    foreach(crt_file cacrt_all.pem cacrt_local.pem cacrt_deprecated.pem cmn_crt_authorities.csv)
+        configure_file(${DEFAULT_CRT_DIR}/${crt_file} ${crt_data_dir}/${crt_file} COPYONLY)
+    endforeach()
+
     if(CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL)
-        list(APPEND crt_paths ${DEFAULT_CRT_DIR}/cacrt_all.pem)
+        list(APPEND crt_paths ${crt_data_dir}/cacrt_all.pem)
     elseif(CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN)
-        list(APPEND crt_paths ${DEFAULT_CRT_DIR}/cacrt_all.pem)
-        list(APPEND args --filter ${DEFAULT_CRT_DIR}/cmn_crt_authorities.csv)
+        list(APPEND crt_paths ${crt_data_dir}/cacrt_all.pem)
+        set(crt_filter_path ${crt_data_dir}/cmn_crt_authorities.csv)
+        list(APPEND args --filter ${crt_filter_path})
     endif()
 
     # Currently cacrt_local.pem contains deprecated certificates that are still required for certain certificate chains.
@@ -106,13 +119,13 @@ if(CONFIG_MBEDTLS_CERTIFICATE_BUNDLE)
     # Therefore, cacrt_local.pem is only appended if cross-signed verification is not enabled.
     if((CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL OR CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN)
         AND NOT CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY)
-        list(APPEND crt_paths ${DEFAULT_CRT_DIR}/cacrt_local.pem)
+        list(APPEND crt_paths ${crt_data_dir}/cacrt_local.pem)
     endif()
 
     # Add deprecated root certs if enabled. This config is not visible if the default cert
     # bundle is not selected
     if(CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEPRECATED_LIST)
-        list(APPEND crt_paths ${DEFAULT_CRT_DIR}/cacrt_deprecated.pem)
+        list(APPEND crt_paths ${crt_data_dir}/cacrt_deprecated.pem)
     endif()
 
     if(CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE)
@@ -130,10 +143,10 @@ if(CONFIG_MBEDTLS_CERTIFICATE_BUNDLE)
     # Generate bundle according to config
     add_custom_command(OUTPUT ${crt_bundle}
         COMMAND ${GENERATE_CERT_BUNDLEPY} ${args}
-        DEPENDS ${custom_bundle_path}
+        DEPENDS ${crt_paths} ${crt_filter_path} ${COMPONENT_DIR}/esp_crt_bundle/gen_crt_bundle.py
         VERBATIM)
 
-    add_custom_target(custom_bundle DEPENDS ${cert_bundle})
+    add_custom_target(custom_bundle DEPENDS ${crt_bundle})
     add_dependencies(${COMPONENT_LIB} custom_bundle)
 
 
