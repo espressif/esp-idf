@@ -7,7 +7,6 @@
 #pragma once
 
 #include <stdint.h>
-#include <stddef.h>
 #include <assert.h>
 #include "soc/soc_caps.h"
 #include "esp_err.h"
@@ -19,14 +18,11 @@ extern "C" {
 
 /* Magic "RVOC" (RISC-V trace OpenOCD control) and ABI version. */
 #define ESP_RISCV_TRACE_OCD_MAGIC           (0x434F5652)
-#define ESP_RISCV_TRACE_OCD_ABI_VERSION     1
+#define ESP_RISCV_TRACE_OCD_ABI_VERSION     2
 
-/* ABI 1 structure sizes. */
+/* ABI v2 structure sizes. */
 #define ESP_RISCV_TRACE_OCD_HDR_SIZE        20
 #define ESP_RISCV_TRACE_OCD_CORE_SIZE       40
-
-/* Offset of ack_seq, the only word OpenOCD writes. */
-#define ESP_RISCV_TRACE_OCD_ACK_SEQ_OFFSET  32
 
 /* Capture mode requested by OpenOCD. */
 typedef enum {
@@ -41,17 +37,16 @@ typedef enum {
     ESP_RISCV_TRACE_OCD_STATE_STREAMING = 1,
     ESP_RISCV_TRACE_OCD_STATE_LOOPING   = 2,
     ESP_RISCV_TRACE_OCD_STATE_STOPPED   = 3,
-    ESP_RISCV_TRACE_OCD_STATE_OVERRUN   = 4,
-    ESP_RISCV_TRACE_OCD_STATE_ERROR     = 5,
+    ESP_RISCV_TRACE_OCD_STATE_ERROR     = 4,
 } esp_riscv_trace_ocd_state_t;
 
 /* Per-core error code. */
 typedef enum {
     ESP_RISCV_TRACE_OCD_ERR_NONE         = 0,
-    ESP_RISCV_TRACE_OCD_ERR_OVERRUN      = 1,
-    ESP_RISCV_TRACE_OCD_ERR_FIFO_OVF     = 2,
-    ESP_RISCV_TRACE_OCD_ERR_HEAD_INVALID = 3,
-    ESP_RISCV_TRACE_OCD_ERR_FIFO_TIMEOUT = 4,
+    ESP_RISCV_TRACE_OCD_ERR_FIFO_OVF     = 1,
+    ESP_RISCV_TRACE_OCD_ERR_HEAD_INVALID = 2,
+    ESP_RISCV_TRACE_OCD_ERR_FIFO_TIMEOUT = 3,
+    ESP_RISCV_TRACE_OCD_ERR_BANK_LOST    = 4,
 } esp_riscv_trace_ocd_error_t;
 
 /*
@@ -68,17 +63,21 @@ typedef enum {
  *
  * Streaming handshake for one core.
  *
- * The two banks are filled in turn. Each completed bank gets the next number
- * (1, 2, 3, ...), and seq is the number of the newest completed bank.
+ * Firmware fills bank 0 and bank 1 in turn. It must not overwrite a bank that OpenOCD has
+ * not copied yet. After OpenOCD copies a bank, it writes the bank's number to ack_seq.
  *
- *   1. Firmware fills bank b and publishes it with bank_len[b] = bytes and bank_seq[b] = ++seq.
- *   2. OpenOCD reads every bank whose number is above ack_seq, oldest first, then writes
- *      the newest number it read to ack_seq.
- *   3. Firmware writes into bank b again only when ack_seq >= bank_seq[b]. If OpenOCD
- *      has not read it yet, firmware stops the capture with OVERRUN.
+ * When bank 0 is done, firmware writes bank_len[0], then the bank's number to bank_seq[0],
+ * then the same number to seq. Bank 1 uses bank_len[1] and bank_seq[1]. OpenOCD reads seq
+ * first, then reads the bank fields in a separate read.
  *
- * For example, with seq = 5 and ack_seq = 4 the bank numbered 5 is waiting for OpenOCD, and the
- * other bank (numbered 4) is already read and can be refilled.
+ * For example, bank 0 fills and gets number 1, and firmware starts filling bank 1. Bank 1
+ * fills and gets number 2. Firmware can fill bank 0 again once ack_seq is 1 or more. Until
+ * then the core waits in the memory-full interrupt with interrupts masked. If OpenOCD ends
+ * the stream by writing 0 to session_tag during the wait, the core stops tracing and
+ * leaves bank 0 as it is.
+ *
+ * Numbers wrap from UINT32_MAX to 0, so a bank_seq of 0 does not mean the bank is unused.
+ * Compare numbers with esp_riscv_trace_ocd_seq_after().
  */
 
 /* Per-core state. Firmware writes every field except ack_seq. */
@@ -97,16 +96,15 @@ typedef struct {
 
 static_assert(sizeof(esp_riscv_trace_ocd_core_t) == ESP_RISCV_TRACE_OCD_CORE_SIZE,
               "OpenOCD core entry must be 40 bytes");
-static_assert(offsetof(esp_riscv_trace_ocd_core_t, ack_seq) == ESP_RISCV_TRACE_OCD_ACK_SEQ_OFFSET,
-              "OpenOCD writes ack_seq at offset 32");
 
-/* Descriptor header. abi_version is the layout contract with OpenOCD. */
+/* OpenOCD uses fixed offsets. Change abi_version if the header or core entry layout changes. */
 typedef struct {
     uint32_t magic;                                   /*!< ESP_RISCV_TRACE_OCD_MAGIC */
     uint8_t  abi_version;                             /*!< ESP_RISCV_TRACE_OCD_ABI_VERSION */
     uint8_t  core_count;                              /*!< Number of entries in cores[] */
+    uint16_t session_tag;                             /*!< OpenOCD capture tag. OpenOCD writes 0 to end a stream */
     esp_riscv_trace_snapshot_desc_t *snapshot;        /*!< Snapshot root */
-    esp_err_t (*start)(uint32_t core_mask, int mode); /*!< Starts all cores in core_mask, or none */
+    esp_err_t (*start)(uint32_t core_mask, int mode, uint32_t session_tag); /*!< Starts all core_mask cores or none */
     esp_err_t (*stop)(uint32_t core_mask);            /*!< Stops the OpenOCD captures in core_mask */
 } esp_riscv_trace_ocd_hdr_t;
 

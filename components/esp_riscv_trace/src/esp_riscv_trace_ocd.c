@@ -194,7 +194,7 @@ static bool core_mask_is_valid(uint32_t core_mask)
 }
 
 /* Starts every core in core_mask, or none. A failure stops the cores already started here. */
-static esp_err_t ocd_start(uint32_t core_mask, int mode)
+static esp_err_t ocd_start(uint32_t core_mask, int mode, uint32_t session_tag)
 {
     if (!core_mask_is_valid(core_mask)) {
         return ESP_ERR_INVALID_ARG;
@@ -202,7 +202,7 @@ static esp_err_t ocd_start(uint32_t core_mask, int mode)
     if (mode != ESP_RISCV_TRACE_OCD_MODE_LOOP) {
         return ESP_ERR_NOT_SUPPORTED;
     }
-    if (core_mask & active_core_mask()) {
+    if (active_core_mask()) {
         return ESP_ERR_INVALID_STATE;
     }
     /* A halted app call or snapshot update is in progress. OpenOCD resumes and retries. */
@@ -210,6 +210,8 @@ static esp_err_t ocd_start(uint32_t core_mask, int mode)
         return ESP_ERR_NOT_FINISHED;
     }
 
+    /* The header field holds the low 16 bits. */
+    g_esp_riscv_trace_ocd.hdr.session_tag = (uint16_t)session_tag;
     uint32_t started = 0;
     for (int core = 0; core < SOC_CPU_CORES_NUM; core++) {
         if (!(core_mask & BIT(core))) {
