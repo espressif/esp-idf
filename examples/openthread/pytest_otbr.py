@@ -110,7 +110,7 @@ def erase_flash_after_all_cases() -> Generator[None, None, None]:
 
     serial_ports = list(dict.fromkeys(filter(None, map(os.getenv, PORT_MAPPING))))
     for serial_port in serial_ports:
-        command = ['python', '-m', 'esptool', '--port', serial_port, 'erase-flash']
+        command = ['python', '-m', 'esptool', '--port', serial_port, 'erase_flash']
         logging.info(f'Erasing flash on {serial_port}: {" ".join(command)}')
         result = subprocess.run(command, capture_output=True, text=True)
         logging.info(f'Erase flash stdout on {serial_port}:\n{result.stdout}')
