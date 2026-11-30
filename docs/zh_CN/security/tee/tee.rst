@@ -162,7 +162,7 @@ TEE 向 REE 开放的所有功能都实现为安全服务。REE 可以通过接�
 
 TEE 固件在其应用程序描述符 (:cpp:type:`esp_app_desc_t`) 的 ``version`` 字段中携带独立于 ESP-IDF 版本的自身版本。该版本会打印在 TEE 启动日志中，并通过 :doc:`证明 <tee-attestation>` 令牌上报。
 
-版本定义在 :component_file:`esp_tee/version.cmake` 和 :component_file:`esp_tee/include/esp_tee_version.h` 中，格式为 ``<major>.<minor>.<patch>~v<IDF major>.<IDF minor>.<IDF patch>`` （例如 ``1.2.0~v6.2.0``），遵循 `语义化版本 <https://semver.org/>`_：TEE 版本标识 TEE 源码，后缀标识构建所用的 ESP-IDF 版本。
+版本定义在 :component_file:`esp_tee/version.cmake` 和 :component_file:`esp_tee/include/esp_tee_version.h` 中，格式为 ``<major>.<minor>.<patch>~v<IDF major>.<IDF minor>.<IDF patch>`` （例如 ``1.1.0~v6.0.0``）：TEE 版本标识 TEE 源码，后缀标识构建所用的 ESP-IDF 版本。
 
 .. list-table::
    :header-rows: 1
@@ -173,9 +173,7 @@ TEE 固件在其应用程序描述符 (:cpp:type:`esp_app_desc_t`) 的 ``version
    * - ``1.0.x``
      - v5.5
    * - ``1.1.x``
-     - v6.0、v6.1
-   * - ``1.2.x``
-     - v6.2
+     - v6.0
 
 可复现构建与代码哈希
 ^^^^^^^^^^^^^^^^^^^^
