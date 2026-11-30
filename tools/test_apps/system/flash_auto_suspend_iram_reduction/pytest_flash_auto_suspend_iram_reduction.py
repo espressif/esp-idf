@@ -17,9 +17,6 @@ from pytest_embedded_idf.utils import soc_filtered_targets
                 pytest.mark.temp_skip_ci(targets=['esp32h2'], reason='flash clock lose in startup'),  # TODO: IDF-15212
                 pytest.mark.temp_skip_ci(targets=['esp32h21'], reason='lack of runners'),  # TODO: IDF-16185
                 pytest.mark.temp_skip_ci(targets=['esp32h4'], reason='lack of runners'),  # TODO: IDFCI-11111
-                pytest.mark.temp_skip_ci(
-                    targets=['esp32s3'], reason='memprot split addr out of range (IRAM < 16KB)'
-                ),  # TODO: IDF-16823
                 pytest.mark.temp_skip_ci(targets=['esp32s31'], reason='lack of runners'),  # TODO: IDF-15531
             ),
         )
