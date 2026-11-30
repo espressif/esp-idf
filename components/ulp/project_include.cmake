@@ -49,16 +49,6 @@ function(__setup_ulp_project app_name project_path prefix prefix_append_bin_name
             set(ulp_binary_dir "${CMAKE_CURRENT_BINARY_DIR}/${app_name}")
         endif()
 
-        foreach(source ${sources})
-            get_filename_component(ps_source ${source} NAME_WE)
-            set(ps_output ${ulp_binary_dir}/${ps_source}.ulp.S)
-            list(APPEND ps_sources ${ps_output})
-        endforeach()
-
-        if(NOT binary_names)
-            set(binary_names "${app_name}")
-        endif()
-
         # Full ULP subprojects may emit multiple binaries. Embed each declared
         # output in the main app so runtime code can choose which ULP program
         # to load.
@@ -76,50 +66,34 @@ function(__setup_ulp_project app_name project_path prefix prefix_append_bin_name
                 ${ulp_binary_dir}/${binary_name}.elf)
         endforeach()
 
-        # Replace the separator for the list of ULP source files that will be passed to
-        # the external ULP project. This is a workaround to the bug https://public.kitware.com/Bug/view.php?id=16137.
-        string(REPLACE ";" "|" ulp_s_sources "${ulp_s_sources}")
-
         idf_build_get_property(sdkconfig SDKCONFIG)
         idf_build_get_property(idf_path IDF_PATH)
         idf_build_get_property(idf_target IDF_TARGET)
         idf_build_get_property(python PYTHON)
         idf_build_get_property(extra_cmake_args EXTRA_CMAKE_ARGS)
 
-        if(IDF_TARGET STREQUAL "esp32")
-            # esp32 only supports FSM
+        if((CONFIG_ULP_COPROC_TYPE_RISCV STREQUAL "y") AND (CONFIG_ULP_COPROC_TYPE_FSM STREQUAL "y"))
+            message(STATUS "Both RISCV and FSM are enabled, using '${type}' toolchain for ${app_name} ULP project.")
+        endif()
+
+        __ulp_resolve_toolchain_type(toolchain_type "${type}")
+        if(NOT type OR NOT type STREQUAL toolchain_type)
             if(type)
-                string(TOLOWER "${type}" type_lower)
-                if(type_lower STREQUAL "riscv")
-                    message(FATAL_ERROR "TYPE=riscv is not supported on ${IDF_TARGET}. "
-                                        "Only FSM type is available for ULP on this target.")
-                endif()
-            endif()
-            set(TOOLCHAIN_FLAG ${ulp_subproject_dir}/components/ulp_fsm/toolchain-${idf_target}-ulp.cmake)
-            set(ULP_IS_RISCV OFF)
-        elseif(IDF_TARGET STREQUAL "esp32s2" OR IDF_TARGET STREQUAL "esp32s3")
-            # If both FSM and RISC-V are enabled in sdkconfig and a TYPE was
-            # provided by the caller, use TYPE to disambiguate which toolchain
-            # to select for this ULP external project.
-            if((CONFIG_ULP_COPROC_TYPE_RISCV STREQUAL "y") AND (CONFIG_ULP_COPROC_TYPE_FSM STREQUAL "y"))
-                message(STATUS "Both RISCV and FSM are enabled, using '${type}' toolchain for ${app_name} ULP project.")
-                string(TOLOWER "${type}" type_lower)
-                if(type_lower STREQUAL "riscv")
-                    set(TOOLCHAIN_FLAG ${ulp_subproject_dir}/components/ulp_riscv/toolchain-ulp-riscv.cmake)
-                elseif(type_lower STREQUAL "fsm")
-                    set(TOOLCHAIN_FLAG ${ulp_subproject_dir}/components/ulp_fsm/toolchain-${idf_target}-ulp.cmake)
-                else()
-                    message(FATAL_ERROR "Invalid ULP_TYPE '${type}'; expected 'fsm' or 'riscv'.")
-                endif()
+                set(problem "TYPE ${type} of the ULP project '${app_name}' is not enabled in the configuration.")
             else()
-                if(CONFIG_ULP_COPROC_TYPE_RISCV STREQUAL "y")
-                    set(TOOLCHAIN_FLAG ${ulp_subproject_dir}/components/ulp_riscv/toolchain-ulp-riscv.cmake)
-                else()
-                    set(TOOLCHAIN_FLAG ${ulp_subproject_dir}/components/ulp_fsm/toolchain-${idf_target}-ulp.cmake)
-                endif()
+                set(problem "No ULP type is enabled in the configuration for the ULP project '${app_name}'.")
             endif()
-        elseif(CONFIG_ULP_COPROC_TYPE_LP_CORE)
-                set(TOOLCHAIN_FLAG ${ulp_subproject_dir}/components/lp_core/toolchain-lp-core-riscv.cmake)
+            # Print a warning and continue, so that menuconfig can be opened to enable the type.
+            message(WARNING "${problem} Enable CONFIG_ULP_COPROC_ENABLED and the type of the ULP project in "
+                            "menuconfig. If TYPE is given in your CMakeLists.txt file, check that TYPE is correct.")
+        endif()
+
+        if(toolchain_type STREQUAL "riscv")
+            set(TOOLCHAIN_FLAG ${ulp_subproject_dir}/components/ulp_riscv/toolchain-ulp-riscv.cmake)
+        elseif(toolchain_type STREQUAL "fsm")
+            set(TOOLCHAIN_FLAG ${ulp_subproject_dir}/components/ulp_fsm/toolchain-${idf_target}-ulp.cmake)
+        elseif(toolchain_type STREQUAL "lp_core")
+            set(TOOLCHAIN_FLAG ${ulp_subproject_dir}/components/lp_core/toolchain-lp-core-riscv.cmake)
         endif()
 
         set(ulp_project_args)
@@ -203,8 +177,7 @@ function(__setup_ulp_project app_name project_path prefix prefix_append_bin_name
                         -DPYTHON=${python}
                         ${extra_cmake_args}
             BUILD_COMMAND ${CMAKE_COMMAND} --build ${ulp_binary_dir} --target build
-            BUILD_BYPRODUCTS ${ulp_artifacts} ${ulp_artifacts_extras} ${ulp_ps_sources}
-                            ${ulp_binary_dir}/${app_name}
+            BUILD_BYPRODUCTS ${ulp_artifacts} ${ulp_artifacts_extras} ${ulp_binary_dir}/${app_name}
             BUILD_ALWAYS 1
             )
 
@@ -260,28 +233,59 @@ function(validate_ulp_type ULP_TYPE)
         # require an explicit TYPE to decide which toolchain to use.
         if((CONFIG_ULP_COPROC_TYPE_RISCV STREQUAL "y") AND (CONFIG_ULP_COPROC_TYPE_FSM STREQUAL "y"))
             message(FATAL_ERROR "Both CONFIG_ULP_COPROC_TYPE_FSM and CONFIG_ULP_COPROC_TYPE_RISCV are enabled "
-                                "in menuconfig, but calling ulp_embed_binary without TYPE, so the toolchain to use "
-                                "is ambiguous. Call ulp_embed_binary(... TYPE fsm) or ulp_embed_binary(... TYPE riscv)"
-                                " to select the desired ULP type in your CMakeLists.txt file.")
+                                "in menuconfig, but TYPE is not given, so the toolchain to use is ambiguous. Add "
+                                "TYPE fsm or TYPE riscv to the ulp_embed_binary() or ulp_add_project() call in "
+                                "your CMakeLists.txt file to select the ULP type.")
         endif()
     endif()
 endfunction()
 
+# Resolve the ULP type passed to the ULP project as ULP_TYPE. It is TYPE in lower
+# case, or the type that the application's configuration enables if TYPE is not
+# given.
 function(__ulp_resolve_type out_var type)
-    # CMake v2 ULP subprojects receive an explicit ULP_TYPE argument because the
-    # child project uses it to choose the component graph. CMake v1 legacy builds
-    # keep the historical empty/uppercase TYPE handling in __setup_ulp_project.
-    if(type)
-        string(TOLOWER "${type}" resolved_type)
-    elseif(CONFIG_ULP_COPROC_TYPE_RISCV)
-        set(resolved_type "riscv")
-    elseif(CONFIG_ULP_COPROC_TYPE_LP_CORE)
-        set(resolved_type "lp_core")
-    elseif(CONFIG_ULP_COPROC_TYPE_FSM)
-        set(resolved_type "fsm")
+    string(TOLOWER "${type}" resolved_type)
+    if(NOT resolved_type)
+        if(CONFIG_ULP_COPROC_TYPE_RISCV)
+            set(resolved_type riscv)
+        elseif(CONFIG_ULP_COPROC_TYPE_LP_CORE)
+            set(resolved_type lp_core)
+        elseif(CONFIG_ULP_COPROC_TYPE_FSM)
+            set(resolved_type fsm)
+        endif()
     endif()
 
     set(${out_var} "${resolved_type}" PARENT_SCOPE)
+endfunction()
+
+# Resolve the ULP type that the toolchain is selected for. The type argument
+# selects the toolchain if both FSM and RISC-V are enabled in the application's
+# configuration. In all other cases, the target and the application's
+# configuration select the toolchain.
+function(__ulp_resolve_toolchain_type out_var type)
+    set(toolchain_type "")
+    if(IDF_TARGET STREQUAL "esp32")
+        if(type STREQUAL "riscv")
+            message(FATAL_ERROR "TYPE=riscv is not supported on ${IDF_TARGET}. "
+                                "Only FSM type is available for ULP on this target.")
+        endif()
+        set(toolchain_type fsm)
+    elseif(IDF_TARGET STREQUAL "esp32s2" OR IDF_TARGET STREQUAL "esp32s3")
+        if((CONFIG_ULP_COPROC_TYPE_RISCV STREQUAL "y") AND (CONFIG_ULP_COPROC_TYPE_FSM STREQUAL "y"))
+            if(NOT type STREQUAL "riscv" AND NOT type STREQUAL "fsm")
+                message(FATAL_ERROR "Invalid TYPE '${type}'. Use TYPE fsm or TYPE riscv.")
+            endif()
+            set(toolchain_type ${type})
+        elseif(CONFIG_ULP_COPROC_TYPE_RISCV STREQUAL "y")
+            set(toolchain_type riscv)
+        else()
+            set(toolchain_type fsm)
+        endif()
+    elseif(CONFIG_ULP_COPROC_TYPE_LP_CORE)
+        set(toolchain_type lp_core)
+    endif()
+
+    set(${out_var} "${toolchain_type}" PARENT_SCOPE)
 endfunction()
 
 # Resolve a user-supplied LINKER_LAYOUT for a ULP of the given (already resolved)
@@ -305,21 +309,21 @@ function(__resolve_lp_core_linker linker type out_var)
     set(${out_var} "${linker}" PARENT_SCOPE)
 endfunction()
 
-function(ulp_embed_binary app_name s_sources exp_dep_srcs)
-    cmake_parse_arguments(ULP "" "PREFIX;TYPE;LINKER_LAYOUT" "" ${ARGN})
+# Resolve the arguments that ulp_embed_binary and ulp_add_project share. The
+# macro sets ULP_PREFIX, ULP_TYPE and LP_CORE_LINKER in the calling function.
+macro(__ulp_resolve_common_arguments)
     if(NOT ULP_PREFIX)
         set(ULP_PREFIX "ulp_")
     endif()
 
     validate_ulp_type("${ULP_TYPE}")
-    # Resolve the effective ULP type (from TYPE or the project config) so the
-    # LINKER_LAYOUT guard is applied uniformly; the full-subproject child also
-    # consumes the resolved type.
-    __ulp_resolve_type(ulp_resolved_type "${ULP_TYPE}")
-    if(IDF_BUILD_V2)
-        set(ULP_TYPE "${ulp_resolved_type}")
-    endif()
-    __resolve_lp_core_linker("${ULP_LINKER_LAYOUT}" "${ulp_resolved_type}" LP_CORE_LINKER)
+    __ulp_resolve_type(ULP_TYPE "${ULP_TYPE}")
+    __resolve_lp_core_linker("${ULP_LINKER_LAYOUT}" "${ULP_TYPE}" LP_CORE_LINKER)
+endmacro()
+
+function(ulp_embed_binary app_name s_sources exp_dep_srcs)
+    cmake_parse_arguments(ULP "" "PREFIX;TYPE;LINKER_LAYOUT" "" ${ARGN})
+    __ulp_resolve_common_arguments()
     set(ulp_subproject_dir "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/subproject")
 
     __setup_ulp_project("${app_name}" "${ulp_subproject_dir}"
@@ -340,19 +344,7 @@ function(ulp_add_project app_name project_path)
         set(ULP_PREFIX_APPEND_BIN_NAME TRUE)
     endif()
 
-    if(NOT ULP_PREFIX)
-        set(ULP_PREFIX "ulp_")
-    endif()
-
-    validate_ulp_type("${ULP_TYPE}")
-    # Resolve the effective ULP type (from TYPE or the project config) so the
-    # LINKER_LAYOUT guard is applied uniformly; the full-subproject child also
-    # consumes the resolved type.
-    __ulp_resolve_type(ulp_resolved_type "${ULP_TYPE}")
-    if(IDF_BUILD_V2)
-        set(ULP_TYPE "${ulp_resolved_type}")
-    endif()
-    __resolve_lp_core_linker("${ULP_LINKER_LAYOUT}" "${ulp_resolved_type}" LP_CORE_LINKER)
+    __ulp_resolve_common_arguments()
 
     __setup_ulp_project("${app_name}" "${project_path}" "${ULP_PREFIX}"
                         "${ULP_PREFIX_APPEND_BIN_NAME}" "${ULP_TYPE}" "${ULP_BINARIES}" "" "" "${LP_CORE_LINKER}")
