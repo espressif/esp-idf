@@ -7,7 +7,9 @@
 #pragma once
 
 #include <stdint.h>
+#include <stdbool.h>
 #include <assert.h>
+#include "esp_attr.h"
 #include "soc/soc_caps.h"
 #include "esp_err.h"
 #include "esp_riscv_trace_snapshot.h"
@@ -23,6 +25,9 @@ extern "C" {
 /* ABI v2 structure sizes. */
 #define ESP_RISCV_TRACE_OCD_HDR_SIZE        20
 #define ESP_RISCV_TRACE_OCD_CORE_SIZE       40
+
+/* Ping-pong banks per core in stream mode. */
+#define ESP_RISCV_TRACE_OCD_BANK_COUNT      2
 
 /* Capture mode requested by OpenOCD. */
 typedef enum {
@@ -80,18 +85,18 @@ typedef enum {
  * Compare numbers with esp_riscv_trace_ocd_seq_after().
  */
 
-/* Per-core state. Firmware writes every field except ack_seq. */
+/* Per-core state. OpenOCD writes ack_seq. Firmware writes the other fields, and zeroes ack_seq at stream start. */
 typedef struct {
-    uint32_t bank_addr[2];  /*!< Target address of each ping-pong bank */
-    uint32_t bank_size;     /*!< Usable bytes per bank */
-    uint32_t bank_len[2];   /*!< Valid bytes of each bank's last completion */
-    uint32_t bank_seq[2];   /*!< seq when each bank last completed. 0 = never */
-    uint32_t seq;           /*!< Last completed seq */
-    uint32_t ack_seq;       /*!< Highest seq consumed by OpenOCD */
-    uint8_t  mode;          /*!< esp_riscv_trace_ocd_mode_t */
-    uint8_t  state;         /*!< esp_riscv_trace_ocd_state_t */
-    uint8_t  error;         /*!< esp_riscv_trace_ocd_error_t */
-    uint8_t  active_bank;   /*!< Bank the encoder writes now */
+    uint32_t bank_addr[ESP_RISCV_TRACE_OCD_BANK_COUNT];  /*!< Target address of each ping-pong bank */
+    uint32_t bank_size;                                  /*!< Bytes per bank. A full bank has 4 bytes less data */
+    uint32_t bank_len[ESP_RISCV_TRACE_OCD_BANK_COUNT];   /*!< Valid bytes of each bank's last completion */
+    uint32_t bank_seq[ESP_RISCV_TRACE_OCD_BANK_COUNT];   /*!< seq of each bank's last completion, 0 at start */
+    uint32_t seq;                                        /*!< Last completed seq */
+    uint32_t ack_seq;                                    /*!< Last seq read by OpenOCD */
+    uint8_t  mode;                                       /*!< esp_riscv_trace_ocd_mode_t */
+    uint8_t  state;                                      /*!< esp_riscv_trace_ocd_state_t */
+    uint8_t  error;                                      /*!< esp_riscv_trace_ocd_error_t */
+    uint8_t  active_bank;                                /*!< Bank the encoder writes now */
 } esp_riscv_trace_ocd_core_t;
 
 static_assert(sizeof(esp_riscv_trace_ocd_core_t) == ESP_RISCV_TRACE_OCD_CORE_SIZE,
@@ -118,6 +123,28 @@ typedef struct {
 } esp_riscv_trace_ocd_t;
 
 extern esp_riscv_trace_ocd_t g_esp_riscv_trace_ocd;
+
+/** @brief True when sequence number a comes after b modulo 2^32. */
+FORCE_INLINE_ATTR bool esp_riscv_trace_ocd_seq_after(uint32_t a, uint32_t b)
+{
+    return (int32_t)(a - b) > 0;
+}
+
+/** @brief Publishes len bytes of bank under the next sequence number. */
+FORCE_INLINE_ATTR void esp_riscv_trace_ocd_publish(esp_riscv_trace_ocd_core_t *ocd, uint8_t bank, uint32_t len)
+{
+    uint32_t seq = ocd->seq + 1;
+    ocd->bank_len[bank] = len;
+    /* OpenOCD trusts bank_len once it sees bank_seq, and both once it sees seq. */
+    __atomic_store_n(&ocd->bank_seq[bank], seq, __ATOMIC_RELEASE);
+    __atomic_store_n(&ocd->seq, seq, __ATOMIC_RELEASE);
+}
+
+/** @brief True when OpenOCD has acknowledged the last number published in bank. */
+FORCE_INLINE_ATTR bool esp_riscv_trace_ocd_bank_acked(esp_riscv_trace_ocd_core_t *ocd, uint8_t bank)
+{
+    return !esp_riscv_trace_ocd_seq_after(ocd->bank_seq[bank], __atomic_load_n(&ocd->ack_seq, __ATOMIC_ACQUIRE));
+}
 
 #ifdef __cplusplus
 }

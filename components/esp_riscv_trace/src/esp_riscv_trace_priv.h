@@ -52,6 +52,8 @@ struct esp_riscv_trace_context_t {
     uint32_t intr_mask;             /*!< Interrupt bits enabled while capturing (riscv_trace_intr_t flags). */
     /* OpenOCD capture, see esp_riscv_trace_ocd.c */
     volatile bool busy;             /*!< Set while lock is held. The OpenOCD stubs cannot take the lock and read this */
+    volatile bool stream_bank_switch_in_progress; /*!< Set while the stream switch interrupt runs */
+    volatile bool active_stream_bank_published; /*!< Set when the bank in use is published, cleared by a bank switch */
     esp_riscv_trace_capture_cfg_t saved_cfg; /*!< App settings, restored when OpenOCD releases the encoder */
 };
 
@@ -61,20 +63,50 @@ esp_riscv_trace_handle_t esp_riscv_trace_get_handle(int core_id);
 #if CONFIG_ESP_RISCV_TRACE_OPENOCD_CONTROL
 /* True while an OpenOCD capture runs on the core. The public API is refused then. */
 bool esp_riscv_trace_ocd_capture_active(int core_id);
+/* Switches the stream bank after memory-full, or returns false when the core is not streaming. */
+bool esp_riscv_trace_ocd_switch_bank(esp_riscv_trace_handle_t handle);
+/* Publishes the last bank of a stream at panic, false if the core was not streaming.
+ * Call it after the other cores are stalled, with the encoder off and its FIFO wait done. */
+bool esp_riscv_trace_ocd_panic_finalize(esp_riscv_trace_handle_t handle, bool fifo_empty, uint8_t *error);
+/* Shows OpenOCD the end of a stream after panic finalize. Call it after the frozen snapshot is written. */
+void esp_riscv_trace_ocd_panic_publish_stopped(int core_id, uint8_t error);
 #else
 static inline bool esp_riscv_trace_ocd_capture_active(int core_id)
 {
     (void)core_id;
     return false;
 }
+
+FORCE_INLINE_ATTR bool esp_riscv_trace_ocd_switch_bank(esp_riscv_trace_handle_t handle)
+{
+    (void)handle;
+    return false;
+}
+
+FORCE_INLINE_ATTR bool esp_riscv_trace_ocd_panic_finalize(esp_riscv_trace_handle_t handle, bool fifo_empty,
+                                                          uint8_t *error)
+{
+    (void)handle;
+    (void)fifo_empty;
+    (void)error;
+    return false;
+}
+
+FORCE_INLINE_ATTR void esp_riscv_trace_ocd_panic_publish_stopped(int core_id, uint8_t error)
+{
+    (void)core_id;
+    (void)error;
+}
 #endif
 
 #define ESP_RISCV_TRACE_FIFO_TIMEOUT_US   2000
 #define ESP_RISCV_TRACE_FIFO_POLL_STEP_US 10
 
-/* Waits for the encoder FIFO to empty. Returns false on timeout. Safe from the panic path and the OpenOCD stubs. */
-FORCE_INLINE_ATTR bool esp_riscv_trace_wait_fifo_empty(trace_dev_t *dev)
+/* Stops the encoder and returns false if its FIFO times out. */
+FORCE_INLINE_ATTR bool esp_riscv_trace_stop_and_wait_fifo_empty(trace_dev_t *dev)
 {
+    riscv_trace_ll_set_restart_ena(dev, false);
+    riscv_trace_ll_trigger_off(dev);
     /* Right after trigger off the status can still show the state before the stop */
     esp_rom_delay_us(ESP_RISCV_TRACE_FIFO_POLL_STEP_US);
     for (uint32_t waited_us = 0; !(riscv_trace_ll_get_fifo_status(dev) & TRACE_FIFO_EMPTY_M);

@@ -242,7 +242,14 @@ static void IRAM_ATTR trace_isr(void *arg)
     esp_riscv_trace_handle_t handle = (esp_riscv_trace_handle_t)arg;
     trace_dev_t *dev = (trace_dev_t *)handle->hal.dev;
 
-    uint32_t fired = riscv_trace_ll_get_intr_raw(dev) & handle->intr_mask;
+    uint32_t raw = riscv_trace_ll_get_intr_raw(dev);
+    if ((raw & RISCV_TRACE_INTR_MEM_FULL) && esp_riscv_trace_ocd_switch_bank(handle)) {
+        return;
+    }
+
+    /* A stream can enable the memory-full interrupt even when it is not in intr_mask.
+     * Mask it here if it fires after the stream ends. */
+    uint32_t fired = raw & (handle->intr_mask | RISCV_TRACE_INTR_MEM_FULL);
     if (fired == 0) {
         return;
     }
@@ -437,7 +444,7 @@ esp_err_t esp_riscv_trace_stop(esp_riscv_trace_core_t core_id, uint32_t timeout_
     return ret;
 }
 
-static uint16_t IRAM_ATTR snapshot_freeze_state(esp_riscv_trace_state_t state)
+static uint16_t snapshot_freeze_state(esp_riscv_trace_state_t state)
 {
     switch (state) {
     case ESP_RISCV_TRACE_STATE_STARTED: return ESP_RISCV_TRACE_SNAPSHOT_STATE_FROZEN;
@@ -473,9 +480,10 @@ void esp_riscv_trace_snapshot_finalize(void)
         return;
     }
 
-    /* Encoders were stopped at panic entry. Wait for each FIFO to empty and
-       record the final status. */
+    /* Wait for each FIFO to empty and record the final status. */
     esp_riscv_trace_snapshot_panic_core_t status[SOC_CPU_CORES_NUM] = {0};
+    bool streaming[SOC_CPU_CORES_NUM] = {0};
+    uint8_t stream_error[SOC_CPU_CORES_NUM] = {0};
     for (int core = 0; core < SOC_CPU_CORES_NUM; core++) {
         esp_riscv_trace_handle_t handle = s_handle[core];
         if (handle == NULL) {
@@ -483,7 +491,10 @@ void esp_riscv_trace_snapshot_finalize(void)
         }
 
         trace_dev_t *dev = handle->hal.dev;
-        esp_riscv_trace_wait_fifo_empty(dev);
+        /* Panic entry stopped the encoders, but a stream bank switch on a core stalled later may have restarted one. */
+        bool fifo_empty = esp_riscv_trace_stop_and_wait_fifo_empty(dev);
+        /* OpenOCD sees the final stream banks before the frozen snapshot. */
+        streaming[core] = esp_riscv_trace_ocd_panic_finalize(handle, fifo_empty, &stream_error[core]);
         uint32_t fifo_status = riscv_trace_ll_get_fifo_status(dev);
         uint32_t intr_status = riscv_trace_ll_get_intr_raw(dev);
         uint32_t head_offset;
@@ -499,6 +510,13 @@ void esp_riscv_trace_snapshot_finalize(void)
     }
 
     esp_riscv_trace_snapshot_panic_write(status, SOC_CPU_CORES_NUM);
+
+    /* A poll that sees a core STOPPED by the panic finds the snapshot frozen. */
+    for (int core = 0; core < SOC_CPU_CORES_NUM; core++) {
+        if (streaming[core]) {
+            esp_riscv_trace_ocd_panic_publish_stopped(core, stream_error[core]);
+        }
+    }
 }
 
 /* Records the final trace state on every panic, before the coredump and gdbstub handlers read it */

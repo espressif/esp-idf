@@ -201,7 +201,6 @@ def test_riscv_trace_openocd_start_stop(openocd_dut: 'OpenOCD', dut: IdfDut) -> 
 
         info = ocd.write_cmd('esp riscv_trace info', '(RVOC) ABI 2')
         assert '(RVTS) ABI 1.0' in info and 'start/stop available' in info, info
-        ocd.write_cmd(f'esp riscv_trace start stream {unused_file}', 'Stream mode is not supported yet')
         untraced_mask = mask | (1 << (max(cores) + 1))
         ocd.write_cmd(f'esp riscv_trace start loop {unused_file} 0 0x{untraced_mask:x}', 'cores that are not traced')
 

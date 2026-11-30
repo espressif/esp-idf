@@ -82,7 +82,8 @@ trace.
 |---|---|
 | `esp riscv_trace info` | Show the snapshot, the per-core buffers and the capture state |
 | `esp riscv_trace dump <file>` | Write the stopped buffers to an `.esptrace` file, also after a panic |
-| `esp riscv_trace start loop <file> [duration_ms] [core_mask]` | Start a loop capture on the traced cores |
+| `esp riscv_trace start loop <file> [-duration <ms>] [-cores <mask>]` | Start a loop capture on the traced cores |
+| `esp riscv_trace start stream <file> [-duration <ms>] [-cores <mask>] [-poll <ms>]` | Start a stream capture that OpenOCD reads while the application runs. `-poll` sets the bank poll period, 10 ms by default |
 | `esp riscv_trace stop` | Stop the capture and write its file |
 
 `start` replaces a running application capture and leaves the encoder stopped
@@ -90,6 +91,19 @@ after `stop`. The loop capture keeps periodic resynchronization on, using packet
 resync when the application disabled it, and enables auto-restart after a FIFO
 overflow. A wrapped buffer stays decodable and an overflow does not end the
 capture early.
+
+A stream capture splits the buffer of each core into two banks. When a bank is
+full, the trace memory-full interrupt publishes it and moves the encoder to the
+other bank. OpenOCD polls every 10 ms by default, reads each published bank, acknowledges
+it and appends it to the file. Each bank switch leaves a short gap in the trace.
+`stop` publishes the bank in use.
+
+A core that fills its other bank before OpenOCD has read it waits in the
+interrupt, with interrupts masked, until OpenOCD acknowledges that bank. Nothing
+else runs on that core meanwhile, so timing-dependent code can fail.
+Watchdogs must stay disabled. OpenOCD disables them when it halts the target to
+start the capture. A stream needs the trace interrupt of the core and a buffer
+in internal RAM of at least 16 bytes, so that each bank holds one word of data.
 
 With `CONFIG_ESP_RISCV_TRACE_AUTOSTART` only `info` and `dump` are available.
 An OpenOCD capture would replace the startup capture and leave the encoder
@@ -99,7 +113,9 @@ When the application panics with a debugger attached and
 `CONFIG_ESP_DEBUG_OCDAWARE` enabled, the driver finalizes the snapshot before the
 debugger halts. `dump` then writes the last instructions before the panic, and
 `stop` writes a running OpenOCD capture without running firmware code on the
-crashed CPU.
+crashed CPU. A stream publishes the bank in use before that halt, so OpenOCD
+writes it and ends the file with a `PANIC` status. A core that was waiting for
+OpenOCD keeps both banks unchanged, and OpenOCD reads them.
 
 OpenOCD calls the start and stop functions on a halted target. They run from
 flash, so `start` and `stop` fail while the flash cache is disabled. After a
