@@ -907,6 +907,10 @@ static void bta_av_api_reg_sep(tBTA_AV_DATA *p_data)
                     p_scb->seps[index].codec_type = codec_type;
                     p_scb->seps[index].tsep = cs.tsep;
                     p_scb->seps[index].p_app_data_cback = p_data->api_reg_sep.p_data_cback[p_scb->hdi];
+#if (BTA_AV_CODEC_VENDOR_INCLUDED == TRUE)
+                    memcpy(p_scb->seps[index].vendor_ids, cs.cfg.codec_info + A2D_VENDOR_ID_IDX,
+                           A2D_VENDOR_IDS_LEN);
+#endif
                     sep_reg.reg_state = BTA_AV_SUCCESS;
                 } else {
                     APPL_TRACE_WARNING("%s fail to create sep", __FUNCTION__);

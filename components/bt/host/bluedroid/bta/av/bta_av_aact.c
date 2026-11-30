@@ -222,6 +222,23 @@ tAVDT_CTRL_CBACK *const bta_av_dt_cback[] = {
     , bta_av_stream5_cback
 #endif
 };
+#if (BTA_AV_CODEC_VENDOR_INCLUDED == TRUE)
+/*******************************************************************************
+**
+** Function         bta_av_vendor_ids_match
+**
+** Description      Check the vendor ID and codec ID of a vendor codec element
+**
+** Returns          TRUE if the element holds the IDs and they equal p_ids
+**
+*******************************************************************************/
+static BOOLEAN bta_av_vendor_ids_match(const UINT8 *p_ids, const UINT8 *p_codec_info)
+{
+    return p_codec_info[0] >= A2D_VENDOR_VALUE_IDX - 1 &&
+           memcmp(p_ids, p_codec_info + A2D_VENDOR_ID_IDX, A2D_VENDOR_IDS_LEN) == 0;
+}
+#endif
+
 /***********************************************
 **
 ** Function         bta_get_scb_handle
@@ -237,6 +254,13 @@ static UINT8 bta_av_get_scb_handle(tBTA_AV_SCB *p_scb, UINT8 local_sep)
     for (xx = 0; xx < BTA_AV_MAX_SEPS; xx++) {
         if ((p_scb->seps[xx].tsep == local_sep) &&
                 (p_scb->seps[xx].codec_type == p_scb->codec_type)) {
+#if (BTA_AV_CODEC_VENDOR_INCLUDED == TRUE)
+            /* several vendor codecs share the codec type: the configured one is the SEP */
+            if (p_scb->codec_type == BTA_AV_CODEC_NON_A2DP &&
+                    !bta_av_vendor_ids_match(p_scb->seps[xx].vendor_ids, p_scb->cfg.codec_info)) {
+                continue;
+            }
+#endif
             return (p_scb->seps[xx].av_handle);
         }
     }
@@ -263,6 +287,34 @@ static UINT8 bta_av_get_scb_sep_type(tBTA_AV_SCB *p_scb, UINT8 tavdt_handle)
     }
     APPL_TRACE_DEBUG(" bta_av_get_scb_sep_type appropriate handle not found")
     return 3; /* return invalid sep type */
+}
+
+/***********************************************
+**
+** Function         bta_av_cfg_matches_sep_codec
+**
+** Description      AVDTP doesn't check that a configuration is for the codec
+**                  of the local SEP it addresses. A vendor codec is also
+**                  identified by its vendor ID and codec ID.
+**
+** Returns          TRUE if the configuration is for the SEP's codec
+***********************************************/
+static BOOLEAN bta_av_cfg_matches_sep_codec(tBTA_AV_SCB *p_scb, UINT8 tavdt_handle, const UINT8 *p_codec_info)
+{
+    for (UINT8 sep_idx = 0; sep_idx < BTA_AV_MAX_SEPS; sep_idx++) {
+        if (p_scb->seps[sep_idx].av_handle == tavdt_handle) {
+            if (p_scb->seps[sep_idx].codec_type != p_codec_info[BTA_AV_CODEC_TYPE_IDX]) {
+                return FALSE;
+            }
+#if (BTA_AV_CODEC_VENDOR_INCLUDED == TRUE)
+            if (p_scb->seps[sep_idx].codec_type == BTA_AV_CODEC_NON_A2DP) {
+                return bta_av_vendor_ids_match(p_scb->seps[sep_idx].vendor_ids, p_codec_info);
+            }
+#endif
+            return TRUE;
+        }
+    }
+    return FALSE;
 }
 
 /*******************************************************************************
@@ -1192,6 +1244,8 @@ void bta_av_config_ind (tBTA_AV_SCB *p_scb, tBTA_AV_DATA *p_data)
     }
 
     local_sep = bta_av_get_scb_sep_type(p_scb, p_msg->handle);
+    /* the answer, a reject too, goes to the SEP the peer configured */
+    p_scb->avdt_handle = p_msg->handle;
     p_scb->avdt_label = p_data->str_msg.msg.hdr.label;
     memcpy(p_scb->cfg.codec_info, p_evt_cfg->codec_info, AVDT_CODEC_SIZE);
     p_scb->codec_type = p_evt_cfg->codec_info[BTA_AV_CODEC_TYPE_IDX];
@@ -1205,7 +1259,9 @@ void bta_av_config_ind (tBTA_AV_SCB *p_scb, tBTA_AV_DATA *p_data)
     if ((p_evt_cfg->num_codec == 0) ||
             /* or the peer requests for a service we do not support */
             ((psc_mask != p_scb->cfg.psc_mask) &&
-             (psc_mask != (p_scb->cfg.psc_mask & ~AVDT_PSC_DELAY_RPT))) ) {
+             (psc_mask != (p_scb->cfg.psc_mask & ~AVDT_PSC_DELAY_RPT))) ||
+            /* or the configuration is for another codec than the SEP's */
+            !bta_av_cfg_matches_sep_codec(p_scb, p_msg->handle, p_evt_cfg->codec_info)) {
         setconfig.hndl      = p_scb->hndl; /* we may not need this */
         setconfig.err_code  = AVDT_ERR_UNSUP_CFG;
         bta_av_ssm_execute(p_scb, BTA_AV_CI_SETCONFIG_FAIL_EVT, (tBTA_AV_DATA *) &setconfig);
@@ -1383,6 +1439,11 @@ void bta_av_setconfig_rsp (tBTA_AV_SCB *p_scb, tBTA_AV_DATA *p_data)
 #if (BTA_AV_CODEC_AAC_INCLUDED == TRUE)
             || p_scb->codec_type == BTA_AV_CODEC_M24
 #endif
+#if (BTA_AV_CODEC_VENDOR_INCLUDED == TRUE)
+            /* a vendor config runs as the peer set it, so the caps of its SEP are enough; a
+             * discovery's answer would also be dropped once the peer has opened the stream */
+            || p_scb->codec_type == BTA_AV_CODEC_NON_A2DP
+#endif
             ) {
             /* if SBC/AAC is used by the SNK as INT, discover req is not sent in bta_av_config_ind.
                        * call cfg_res now */
@@ -1390,6 +1451,9 @@ void bta_av_setconfig_rsp (tBTA_AV_SCB *p_scb, tBTA_AV_DATA *p_data)
             if (local_sep == AVDT_TSEP_SRC) {
                 p_scb->p_cos->cfg_res(p_scb->hndl, num, num, 0, p_scb->peer_addr,
                                       UUID_SERVCLASS_AUDIO_SOURCE);
+                /* the sink SEPs are known without a discovery: a reconfigure that falls back
+                 * to close/open then reopens them with its config instead of discovering again */
+                p_scb->num_disc_snks = num;
             }
         } else {
             /* we do not know the peer device and it is using non-SBC/AAC codec
@@ -1965,7 +2029,9 @@ void bta_av_getcap_results (tBTA_AV_SCB *p_scb, tBTA_AV_DATA *p_data)
             (media_type == p_scb->media_type) &&
             (p_scb->p_cos->getcfg(p_scb->hndl, p_scb->p_cap->codec_info[BTA_AV_CODEC_TYPE_IDX],
                                   cfg.codec_info, &p_scb->sep_info_idx, p_info->seid,
-                                  &cfg.num_protect, cfg.protect_info) == 0)) {
+                                  &cfg.num_protect, cfg.protect_info) == 0) &&
+            /* the call-out may answer with an index that ends a capability search instead */
+            (p_scb->sep_info_idx < p_scb->num_seps)) {
 #if AVDT_MULTIPLEXING == TRUE
         cfg.mux_mask &= p_scb->p_cap->mux_mask;
         APPL_TRACE_DEBUG("mux_mask used x%x", cfg.mux_mask);
@@ -2289,7 +2355,8 @@ void bta_av_data_path (tBTA_AV_SCB *p_scb, tBTA_AV_DATA *p_data)
     UINT32  data_len;
     UINT32  timestamp;
     BOOLEAN new_buf = FALSE;
-    UINT8   m_pt = 0x60 | p_scb->codec_type;
+    /* dynamic RTP payload type; a vendor codec type (0xFF) must not leak into the marker bit */
+    UINT8   m_pt = (p_scb->codec_type == BTA_AV_CODEC_NON_A2DP) ? 0x60 : (0x60 | p_scb->codec_type);
     tAVDT_DATA_OPT_MASK     opt;
     UNUSED(p_data);
 

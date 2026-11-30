@@ -283,6 +283,21 @@ static void bta_av_co_audio_select_seid_if_unshared(UINT8 index)
 }
 #endif
 
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+/* A peer vendor SEP is kept only if a local SEP has its codec, so that SEPs of other vendor codecs
+ * don't fill the table before the one we need is queried. */
+static BOOLEAN bta_av_co_vendor_codec_registered(const UINT8 *p_codec_info)
+{
+    for (UINT8 index = 0; index < BTA_AV_MAX_SEPS; index++) {
+        if (bta_av_co_cb.codec_caps[index].id == BTC_AV_CODEC_NON_A2DP &&
+            btc_av_vendor_same_codec(bta_av_co_cb.codec_caps[index].info, p_codec_info)) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+#endif
+
 #if (BTC_AV_SRC_INCLUDED == TRUE)
 static void bta_av_co_fill_sep_mcc_from_sup_snk(const tBTA_AV_CO_SINK *p_snk, esp_a2d_sep_mcc_t *p_out)
 {
@@ -300,6 +315,11 @@ static void bta_av_co_fill_sep_mcc_from_sup_snk(const tBTA_AV_CO_SINK *p_snk, es
         p_out->mcc.type = ESP_A2D_MCT_M24;
         memcpy(&p_out->mcc.cie, (const UINT8 *)p_snk->codec_caps + A2D_M24_CIE_OFF,
                A2D_M24_CIE_LEN);
+        break;
+#endif
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    case BTA_AV_CODEC_NON_A2DP:
+        btc_av_vendor_info_to_mcc(p_snk->codec_caps, &p_out->mcc);
         break;
 #endif
     default:
@@ -675,6 +695,13 @@ void bta_av_build_src_cfg (UINT8 *p_pref_cfg, UINT8 *p_src_cap)
             }
 #endif
 
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+            case A2D_MEDIA_CT_NON_A2DP:
+                /* start from the registered capability; btc_av_vendor_select_cfg() fits it to each peer */
+                memset(p_pref_cfg, 0, AVDT_CODEC_SIZE);
+                memcpy(p_pref_cfg, p_src_cap, BTA_AV_CO_MIN(p_src_cap[0] + 1, AVDT_CODEC_SIZE));
+                break;
+#endif
             default:
                 APPL_TRACE_ERROR("bta_av_build_src_cfg unsup_codec type: %d", codec_type);
                 break;
@@ -992,6 +1019,15 @@ UINT8 bta_av_co_audio_getconfig(tBTA_AV_HNDL hndl, tBTA_AV_CODEC codec_type,
 #endif
         supported = TRUE;
         break;
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    case BTA_AV_CODEC_NON_A2DP:
+        supported = bta_av_co_vendor_codec_registered(p_codec_info);
+        if (!supported && !btc_av_vendor_info_len_ok(p_codec_info)) {
+            APPL_TRACE_WARNING("peer vendor codec info ignored: too short, or longer than "
+                               "BT_A2DP_CODEC_VENDOR_VALUE_LEN_MAX allows");
+        }
+        break;
+#endif
 
     default:
         break;
@@ -1026,8 +1062,31 @@ UINT8 bta_av_co_audio_getconfig(tBTA_AV_HNDL hndl, tBTA_AV_CODEC codec_type,
         /* Protect access to bta_av_co_cb.codec_cfg */
         osi_mutex_global_lock();
 
+        BOOLEAN keep_peer_cfg = FALSE;
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+        /* The vendor config the peer set runs as it is: keep it, and the peer SEP it runs on,
+         * rather than the config select_cfg would choose */
+        keep_peer_cfg = p_peer->acp && !p_peer->recfg_needed &&
+                        (p_peer->cur_codec_cfg.id == BTC_AV_CODEC_NON_A2DP);
+        if (keep_peer_cfg) {
+            /* num_seps ends the capability search of an acceptor (bta_av_save_caps()) */
+            *p_sep_info_idx = p_peer->num_seps;
+            p_peer->p_snk = NULL;
+            for (index = 0; index < p_peer->num_sup_snks; index++) {
+                if (p_peer->snks[index].seid == p_peer->setconfig_seid) {
+                    p_peer->p_snk = &p_peer->snks[index];
+                    break;
+                }
+            }
+            if (p_peer->p_snk != NULL) {
+                memcpy(p_codec_info, p_peer->cur_codec_cfg.info, AVDT_CODEC_SIZE);
+                result = A2D_SUCCESS;
+            }
+        }
+#endif
+
         /* Find a sink that matches the codec config */
-        if (bta_av_co_audio_peer_supports_codec(p_peer, &index)) {
+        if (!keep_peer_cfg && bta_av_co_audio_peer_supports_codec(p_peer, &index)) {
             /* stop fetching caps once we retrieved a supported codec */
             if (p_peer->acp) {
                 *p_sep_info_idx = p_peer->num_seps;
@@ -1107,7 +1166,9 @@ void bta_av_co_audio_setconfig(tBTA_AV_HNDL hndl, tBTA_AV_CODEC codec_type,
     UINT8 category = A2D_SUCCESS;
     BOOLEAN recfg_needed = FALSE;
     UINT8 codec_cfg_status = A2D_SUCCESS;
+#if (BTC_AV_CODEC_VENDOR_INCLUDED != TRUE)
     UNUSED(seid);
+#endif
     UNUSED(addr);
 
     FUNC_TRACE();
@@ -1236,6 +1297,29 @@ void bta_av_co_audio_setconfig(tBTA_AV_HNDL hndl, tBTA_AV_CODEC codec_type,
                 break;
 #endif
 
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+            case BTA_AV_CODEC_NON_A2DP:
+                /* The peer's config fits a local SEP (media_supports_config) and is used as it
+                 * is, unless a preferred config that differs is set. */
+                if ((bta_av_co_cb.codec_pref_cfg.id == BTC_AV_CODEC_NON_A2DP) &&
+                    memcmp(p_codec_info, bta_av_co_cb.codec_pref_cfg.info,
+                           BTA_AV_CO_MIN(bta_av_co_cb.codec_pref_cfg.info[0] + 1, AVDT_CODEC_SIZE))) {
+                    recfg_needed = TRUE;
+                } else if ((num_protect == 1) && (!bta_av_co_cb.cp.active)) {
+                    recfg_needed = TRUE;
+                }
+
+                /* only the element, zero-padded: it then compares equal to a config built for it */
+                p_peer->cur_codec_cfg.id = BTC_AV_CODEC_NON_A2DP;
+                memset(p_peer->cur_codec_cfg.info, 0, AVDT_CODEC_SIZE);
+                memcpy(p_peer->cur_codec_cfg.info, p_codec_info, BTA_AV_CO_MIN(p_codec_info[0] + 1, AVDT_CODEC_SIZE));
+                memcpy(p_peer->codec_cfg, p_peer->cur_codec_cfg.info, AVDT_CODEC_SIZE);
+                p_peer->setconfig_seid = seid;
+                if (update_shared) {
+                    bta_av_co_cb.codec_cfg_setconfig = p_peer->cur_codec_cfg;
+                }
+                break;
+#endif
             default:
                 APPL_TRACE_ERROR("bta_av_co_audio_setconfig unsupported cid %d", codec_type);
                 recfg_needed = TRUE;
@@ -1393,11 +1477,21 @@ void bta_av_co_audio_start(tBTA_AV_HNDL hndl, tBTA_AV_CODEC codec_type,
                            UINT8 *p_codec_info, BOOLEAN *p_no_rtp_hdr)
 {
     UNUSED(hndl);
+#if (BTC_AV_CODEC_VENDOR_INCLUDED != TRUE)
     UNUSED(codec_type);
     UNUSED(p_codec_info);
     UNUSED(p_no_rtp_hdr);
+#endif
 
     FUNC_TRACE();
+
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    /* With SCMS-T the RTP header stays, as other stacks do */
+    *p_no_rtp_hdr = (codec_type == BTA_AV_CODEC_NON_A2DP) && !bta_av_co_cp_is_active() &&
+                    btc_av_vendor_no_rtp_hdr(p_codec_info);
+    /* the audio data path reads it from the stream's snapshot */
+    btc_av_src_cfg_set_no_rtp_hdr(*p_no_rtp_hdr);
+#endif
 
     APPL_TRACE_DEBUG("bta_av_co_audio_start");
 
@@ -1458,12 +1552,17 @@ void *bta_av_co_audio_src_data_path(tBTA_AV_CODEC codec_type, UINT32 *p_len,
             bta_av_sbc_bld_hdr(p_buf, p_buf->layer_specific);
             break;
 
+#if (BTC_AV_CODEC_AAC_INCLUDED == TRUE) || (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
 #if (BTC_AV_CODEC_AAC_INCLUDED == TRUE)
         case BTA_AV_CODEC_M24:
+#endif
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+        case BTA_AV_CODEC_NON_A2DP:
+#endif
+            /* the application's payload already carries the codec header */
             *p_timestamp = *((UINT32 *)(p_buf + 1));
             break;
 #endif
-
 
         default:
             APPL_TRACE_ERROR("bta_av_co_audio_src_data_path Unsupported codec type (%d)", codec_type);
@@ -1580,6 +1679,16 @@ static BOOLEAN bta_av_co_audio_codec_build_config(const UINT8 *p_codec_caps, UIN
     }
 #endif
 
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    case BTC_AV_CODEC_NON_A2DP:
+        /* start from the current config; the application's select_cfg may refine it for these caps */
+        memcpy(p_codec_cfg, bta_av_co_cb.codec_cfg.info, AVDT_CODEC_SIZE);
+        if (!btc_av_vendor_select_cfg(bta_av_co_cb.codec_caps[bta_av_co_cb.cur_seid].info, p_codec_caps,
+                                      p_codec_cfg)) {
+            return FALSE;
+        }
+        break;
+#endif
     default:
         APPL_TRACE_ERROR("bta_av_co_audio_codec_build_config: unsupported codec id %d", bta_av_co_cb.codec_cfg.id);
         return FALSE;
@@ -1637,6 +1746,18 @@ static BOOLEAN bta_av_co_audio_codec_cfg_matches_caps(UINT8 codec_id, const UINT
     }
 #endif
 
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    case BTC_AV_CODEC_NON_A2DP: {
+        /* the peer SEP fits if a config for it can be chosen from the current one */
+        UINT8 cfg[AVDT_CODEC_SIZE];
+
+        memcpy(cfg, p_codec_cfg, AVDT_CODEC_SIZE);
+        if (!btc_av_vendor_select_cfg(bta_av_co_cb.codec_caps[bta_av_co_cb.cur_seid].info, p_codec_caps, cfg)) {
+            return FALSE;
+        }
+        break;
+    }
+#endif
     default:
         APPL_TRACE_ERROR("bta_av_co_audio_codec_cfg_matches_caps: unsupported codec id %d", codec_id);
         return FALSE;
@@ -1783,6 +1904,9 @@ static BOOLEAN bta_av_co_audio_peer_supports_codec(tBTA_AV_CO_PEER *p_peer, UINT
                 case BTC_AV_CODEC_SBC:
 #if (BTC_AV_CODEC_AAC_INCLUDED == TRUE)
                 case BTC_AV_CODEC_M24:
+#endif
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+                case BTC_AV_CODEC_NON_A2DP:  /* cfg_matches_caps also checks vendor/codec ID */
 #endif
                     if (p_snk_index) {
                         *p_snk_index = index;
@@ -2012,6 +2136,19 @@ static UINT8 bta_av_co_audio_media_supports_config(UINT8 codec_type, const UINT8
         status = A2D_NS_CODEC_TYPE;
 #endif
         break;
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    case BTA_AV_CODEC_NON_A2DP:
+        status = A2D_NS_CODEC_TYPE;
+        for (index = 0; index < BTA_AV_MAX_SEPS; index++) {
+            if (bta_av_co_cb.codec_caps[index].id == BTC_AV_CODEC_NON_A2DP &&
+                btc_av_vendor_cfg_in_caps(bta_av_co_cb.codec_caps[index].info, p_codec_cfg)) {
+                status = A2D_SUCCESS;
+                bta_av_co_audio_select_seid_if_unshared(index);
+                break;
+            }
+        }
+        break;
+#endif
     case BTA_AV_CODEC_M12:
     case BTA_AV_CODEC_ATRAC:
         status = A2D_NS_CODEC_TYPE;
@@ -2051,6 +2188,12 @@ static BOOLEAN bta_av_co_audio_src_supports_pref_cfg(void)
             case BTC_AV_CODEC_M24:
                 status = bta_av_m24_cfg_in_external_codec_cap((UINT8 *)&bta_av_co_cb.codec_pref_cfg.info,
                                                               (UINT8 *)&bta_av_co_cb.codec_caps[index].info);
+                break;
+#endif
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+            case BTC_AV_CODEC_NON_A2DP:
+                status = btc_av_vendor_cfg_in_caps(bta_av_co_cb.codec_caps[index].info,
+                                                   bta_av_co_cb.codec_pref_cfg.info) ? A2D_SUCCESS : A2D_FAIL;
                 break;
 #endif
 
@@ -2401,6 +2544,9 @@ void bta_av_co_audio_codec_reset(void)
 #if (BTC_AV_CODEC_AAC_INCLUDED == TRUE)
     case BTC_AV_CODEC_M24:
 #endif
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    case BTC_AV_CODEC_NON_A2DP:
+#endif
     case BTC_AV_CODEC_SBC: {
         if (bta_av_co_audio_src_supports_pref_cfg()) {
             pref_cfg_supported = TRUE;
@@ -2716,8 +2862,8 @@ BOOLEAN bta_av_co_peer_cp_supported(tBTA_AV_HNDL hndl)
 
 BOOLEAN bta_av_co_get_remote_bitpool_pref(UINT8 *min, UINT8 *max)
 {
-    /* check if remote peer did a set config */
-    if (bta_av_co_cb.codec_cfg_setconfig.id == BTC_AV_CODEC_NONE) {
+    /* check if remote peer did an SBC set config */
+    if (bta_av_co_cb.codec_cfg_setconfig.id != BTC_AV_CODEC_SBC) {
         return FALSE;
     }
 
