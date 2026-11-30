@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2024-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -20,6 +20,15 @@
  * context is saved.
  */
 #if SOC_CPU_HAS_PIE
+
+#if CONFIG_IDF_TARGET_ESP32S31
+#define TEST_PIE_CORE   1   // Only core 1 has the PIE on the ESP32-S31
+#else
+#define TEST_PIE_CORE   0
+#endif
+
+/* The test uses the PIE, so the build must run on the core that has it */
+#if TEST_PIE_CORE < CONFIG_FREERTOS_NUMBER_OF_CORES
 
 /**
  * @brief Performs the signed sum of two 4-word vectors using the PIE.
@@ -84,5 +93,7 @@ TEST_CASE("PIE: Context save does not affect stack watermark", "[freertos]")
      * than 50% of the former watermark. */
     TEST_ASSERT_TRUE(after_watermark > before_watermark / 2);
 }
+
+#endif // TEST_PIE_CORE < CONFIG_FREERTOS_NUMBER_OF_CORES
 
 #endif // SOC_CPU_HAS_PIE
