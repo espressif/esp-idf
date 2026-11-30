@@ -18,7 +18,7 @@ extern "C" {
  */
 typedef enum {
     ESP_CLK_TREE_SRC_FREQ_PRECISION_CACHED,   /*< Get value from the data cached by the driver; If the data is 0, then a calibration will be performed */
-    ESP_CLK_TREE_SRC_FREQ_PRECISION_APPROX,   /*< Get its approxiamte frequency value */
+    ESP_CLK_TREE_SRC_FREQ_PRECISION_APPROX,   /*< Get its approximate frequency value */
     ESP_CLK_TREE_SRC_FREQ_PRECISION_EXACT,    /*< Always perform a calibration */
     ESP_CLK_TREE_SRC_FREQ_PRECISION_INVALID,  /*< Invalid degree of precision */
 } esp_clk_tree_src_freq_precision_t;
