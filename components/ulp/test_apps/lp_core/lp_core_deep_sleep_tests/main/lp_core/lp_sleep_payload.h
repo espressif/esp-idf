@@ -9,6 +9,9 @@
 #include <stdint.h>
 
 #define LP_SLEEP_ADC_CHANNELS       8
+#define LP_SLEEP_TOUCH_CHANNEL      4
+#define LP_SLEEP_TOUCH_POLL_US      10000
+#define LP_SLEEP_TOUCH_TIMEOUT_MS   500
 #define LP_SLEEP_I2C_ADDR           0x28
 #define LP_SLEEP_I2C_LEN            8
 #define LP_SLEEP_SPI_LEN            8

@@ -46,6 +46,35 @@ def test_lp_adc_temperature_sensor_during_deep_sleep(case_tester: CaseTester) ->
     OneBoardSleep(case_tester, 'lp_adc_temperature_sleep').run_retained()
 
 
+@pytest.mark.generic
+@pytest.mark.parametrize('config', ['defaults'], indirect=True)
+@idf_parametrize(
+    'target',
+    soc_filtered_targets(
+        '(SOC_LP_CORE_SUPPORTED == 1) and (SOC_TOUCH_SENSOR_SUPPORTED == 1) and '
+        '(SOC_DEEP_SLEEP_SUPPORTED == 1) and (SOC_RTC_TIMER_SUPPORTED == 1)'
+    ),
+    indirect=['target'],
+)
+def test_lp_touch_during_deep_sleep(case_tester: CaseTester) -> None:
+    OneBoardSleep(case_tester, 'lp_touch_sleep').run_retained()
+
+
+@pytest.mark.generic
+@pytest.mark.parametrize('config', ['defaults'], indirect=True)
+@idf_parametrize(
+    'target',
+    soc_filtered_targets(
+        '(SOC_LP_CORE_SUPPORTED == 1) and (SOC_TOUCH_SENSOR_SUPPORTED == 1) and '
+        '(SOC_TOUCH_SUPPORT_SLEEP_WAKEUP == 1) and (SOC_DEEP_SLEEP_SUPPORTED == 1) and '
+        '(SOC_RTC_TIMER_SUPPORTED == 1)'
+    ),
+    indirect=['target'],
+)
+def test_lp_touch_wakeup_from_deep_sleep(case_tester: CaseTester) -> None:
+    OneBoardSleep(case_tester, 'lp_touch_wkup_sleep').run_retained()
+
+
 @pytest.mark.generic_multi_device
 @pytest.mark.parametrize('count', [2], indirect=True)
 @pytest.mark.parametrize('config', ['defaults'], indirect=True)
