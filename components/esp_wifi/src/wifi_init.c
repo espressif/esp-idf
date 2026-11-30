@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <string.h>
 #include <esp_event.h>
 #include <esp_wifi.h>
 #include "esp_log.h"
@@ -769,20 +770,60 @@ esp_err_t nan_dp_post_tx(void *p1, void *p2)
     return ESP_OK;
 }
 
-void nan_dp_delete_peer(void *p)
-{
-    /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
-}
-
 void *nan_dp_search_node(const uint8_t *p)
 {
     /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
     return NULL;
 }
 
-void nan_ndp_setup_timeout_process(void *p)
+void *nan_dp_get_ndl_by_bss(void *bss)
 {
     /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+    return NULL;
+}
+
+uint8_t *nan_dp_get_own_ndi(void)
+{
+    /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+    return NULL;
+}
+
+esp_err_t nan_datapath_send_req(wifi_nan_datapath_req_t *req, uint8_t *ndp_id, uint8_t ipv6_identifier[8])
+{
+    /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+    return ESP_OK;
+}
+
+esp_err_t nan_datapath_send_resp(wifi_nan_datapath_resp_t *resp, uint8_t ipv6_identifier[8])
+{
+    /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+    return ESP_OK;
+}
+
+esp_err_t nan_datapath_end(wifi_nan_datapath_end_req_t *req)
+{
+    /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+    return ESP_OK;
+}
+
+void nan_tx_action_frame(void *eb) /* esf_buf * in the lib; opaque on the IDF side */
+{
+    /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+}
+
+uint8_t *nan_get_clust_id(void)
+{
+    /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+    return NULL;
+}
+
+esp_err_t nan_get_config_local(wifi_nan_sync_config_t *nan_cfg)
+{
+    /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+    if (nan_cfg) {
+        memset(nan_cfg, 0, sizeof(*nan_cfg));
+    }
+    return ESP_OK;
 }
 #endif /* CONFIG_ESP_WIFI_NAN_SYNC_ENABLE */
 
