@@ -45,6 +45,10 @@ If you use your custom ADC calibration schemes, you could either modify this fun
     - :cpp:member:`adc_cali_line_fitting_config_t::atten`, ADC attenuation that your ADC raw results use.
     - :cpp:member:`adc_cali_line_fitting_config_t::bitwidth`, bit width of ADC raw result.
 
+    .. only:: esp32s2
+
+        ESP32-S2 oneshot conversions produce 13-bit raw results, whereas continuous conversions produce 12-bit raw results. Set :cpp:member:`adc_cali_line_fitting_config_t::bitwidth` to match the source of the raw result. The driver normalizes 12-bit continuous results internally before applying the calibration coefficients.
+
     .. only:: esp32
 
         There is also a configuration :cpp:member:`adc_cali_line_fitting_config_t::default_vref`. Normally this can be simply set to 0. Line Fitting scheme does not rely on this value. However, if the Line Fitting scheme required eFuse bits are not burned on your board, the driver will rely on this value to do the calibration.
