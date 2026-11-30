@@ -109,7 +109,7 @@ def test_esp_pm(dut: Dut) -> None:
 @idf_parametrize('target', ['supported_targets'], indirect=['target'])
 @pytest.mark.temp_skip_ci(
     targets=['esp32s2'],
-    reason='CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_AFTER_WAKEUP is not supported for esp32s2 with internal RC slow clock',
+    reason='CONFIG_ESP_SLEEP_RTC_OSC_CAL_AFTER_WAKEUP is not supported for esp32s2 with internal RC slow clock',
 )
 def test_esp_pm_rtc_slow_cali_after_wakeup(dut: Dut) -> None:
     _assert_strong_pm_hooks(dut)
