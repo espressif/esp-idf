@@ -279,6 +279,14 @@ bool rtc_clk_cpu_freq_mhz_to_config(uint32_t freq_mhz, rtc_cpu_freq_config_t *ou
         source_freq_mhz = xtal_freq;
         source = SOC_CPU_CLK_SRC_XTAL;
     } else if (freq_mhz == 240) {
+        /* 240MHz is not usable together with flash encryption on ESP32-C5: encrypted flash writes
+         * are not stable at this frequency (see the ESP32-C5 SoC Errata document). Reject the
+         * configuration here instead of only relying on the build-time default CPU frequency, so
+         * that runtime frequency changes (e.g. esp_pm_configure) are covered as well. */
+        if (efuse_hal_flash_encryption_enabled()) {
+            ESP_HW_LOGE(TAG, "240 MHz CPU frequency is not supported when flash encryption is enabled");
+            return false;
+        }
         real_freq_mhz = freq_mhz;
         source = SOC_CPU_CLK_SRC_PLL_F240M;
         source_freq_mhz = CLK_LL_PLL_240M_FREQ_MHZ;
