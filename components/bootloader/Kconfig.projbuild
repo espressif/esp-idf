@@ -486,8 +486,7 @@ menu "Security features"
     #     default y if IDF_TARGET_ESP32C5 && ESP32C5_REV_MIN_FULL < <fixed_rev>
     config SECURE_BOOT_V2_ECDSA_INSECURE
         bool
-        default y if IDF_TARGET_ESP32C5 || IDF_TARGET_ESP32C61 || IDF_TARGET_ESP32H2 || IDF_TARGET_ESP32H4 \
-            || IDF_TARGET_ESP32P4
+        default y if IDF_TARGET_ESP32C5 || IDF_TARGET_ESP32C61 || IDF_TARGET_ESP32H2 || IDF_TARGET_ESP32P4
 
     config SECURE_BOOT_V1_SUPPORTED
         bool

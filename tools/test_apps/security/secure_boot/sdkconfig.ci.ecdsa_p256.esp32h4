@@ -1,2 +1,0 @@
-# The signed ESP32-H4 bootloader (at 0x2000, with the ROM ECDSA verify patch) does not fit below 0xD000
-CONFIG_PARTITION_TABLE_OFFSET=0xE000
