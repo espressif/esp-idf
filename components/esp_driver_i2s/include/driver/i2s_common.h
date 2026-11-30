@@ -396,6 +396,22 @@ esp_err_t i2s_channel_enable_tx_fifo_sync(i2s_chan_handle_t tx_handle, bool enab
 #endif // SOC_I2S_SUPPORTS_TX_FIFO_SYNC
 #endif // SOC_I2S_SUPPORTS_TX_SYNC_CNT
 
+/**
+ * @brief Clear all data in the channel's internal DMA buffers and reset its software buffer queue state
+ * @note  Only allowed to be called when the channel state is READY (i.e., initialized, but not started).
+ * @note  Both TX and RX channels using the DMA memory data path are supported.
+ *        For TX channels, any data previously loaded via `i2s_channel_preload_data` or remaining from
+ *        a prior transmission is cleared to zero.
+ *
+ * @param[in]   handle  I2S channel handle
+ * @return
+ *      - ESP_OK                Clear data successfully
+ *      - ESP_ERR_INVALID_ARG   NULL handle
+ *      - ESP_ERR_INVALID_STATE The channel is not in READY state
+ *      - ESP_ERR_NOT_SUPPORTED The channel does not use the DMA memory data path
+ */
+esp_err_t i2s_channel_clear_data(i2s_chan_handle_t handle);
+
 #ifdef __cplusplus
 }
 #endif
