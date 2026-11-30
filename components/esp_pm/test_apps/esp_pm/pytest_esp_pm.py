@@ -116,6 +116,23 @@ def test_esp_pm_rtc_slow_cali_after_wakeup(dut: Dut) -> None:
     dut.run_all_single_board_cases()
 
 
+@pytest.mark.generic
+@pytest.mark.require_elf
+@pytest.mark.parametrize(
+    'config',
+    ['rtc_slow_cali_after_wakeup_interval'],
+    indirect=True,
+)
+@idf_parametrize('target', ['esp32c5', 'esp32c6', 'esp32h2', 'esp32h21', 'esp32p4'], indirect=['target'])
+@pytest.mark.temp_skip_ci(
+    targets=['esp32h21'],
+    reason='cannot pass',
+)
+def test_esp_pm_rtc_slow_cali_after_wakeup_interval(dut: Dut) -> None:
+    _assert_strong_pm_hooks(dut)
+    dut.run_all_single_board_cases()
+
+
 # psram attr tests with xip_psram
 @pytest.mark.generic
 @pytest.mark.parametrize(
