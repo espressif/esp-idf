@@ -957,6 +957,16 @@ int bt_le_iso_init(void)
     err = bt_le_nimble_iso_init();
 #endif
     if (err) {
+        /* Undo the above, or every later init fails with IsoCbRegExist. */
+#if CONFIG_BT_ISO_TX
+        r_ble_ll_isoal_tx_comp_cb_set(NULL);
+#endif /* CONFIG_BT_ISO_TX */
+
+        bt_le_host_lock();
+        bt_le_iso_cb_unregister(&iso_cb);
+        bt_le_host_unlock();
+
+        iso_features_unset();
         return err;
     }
 
