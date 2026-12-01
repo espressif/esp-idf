@@ -89,7 +89,7 @@ __esp_tee_sdkconfig_set(content "CONFIG_APP_PROJECT_VER_FROM_CONFIG" n)
 file(WRITE "${esp_tee_sdkconfig}" "${content}")
 
 set(secure_service_headers_dir "${CMAKE_CURRENT_BINARY_DIR}/secure_service_headers")
-make_directory(${secure_service_headers_dir})
+file(MAKE_DIRECTORY "${secure_service_headers_dir}")
 idf_build_set_property(SECURE_SERVICE_HEADERS_DIR "${secure_service_headers_dir}")
 include_directories("${secure_service_headers_dir}")
 
