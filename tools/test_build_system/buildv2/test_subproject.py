@@ -96,6 +96,14 @@ def _resolved() -> str:
     return Path('build/subprojects/sensor/config/sdkconfig.h').read_text()
 
 
+def _install_prefix() -> str:
+    cache = Path('build/subprojects/sensor/CMakeCache.txt').read_text()
+    for line in cache.splitlines():
+        if line.startswith('CMAKE_INSTALL_PREFIX:'):
+            return line.split('=', 1)[1]
+    raise AssertionError('the subproject cache has no CMAKE_INSTALL_PREFIX')
+
+
 def _log(result) -> str:  # type: ignore
     return ' '.join((result.stdout + result.stderr).split())
 
@@ -145,6 +153,24 @@ def test_subproject_imports_what_the_application_sets(idf_py: IdfPyFunc) -> None
     built = idf_py('build')
     assert REPLACED not in _log(built), 'a change in the application was reported as a change in the subproject'
     assert '#define CONFIG_SHARED_SENSOR_COUNT 9' in _resolved()
+
+
+def test_subproject_install_prefix(idf_py: IdfPyFunc, sensor: Path) -> None:
+    # The subproject's install prefix is <INSTALL_DIR>, which
+    # externalproject_add names <name>-prefix. A prefix the caller sets
+    # in CMAKE_ARGS replaces it.
+    idf_py('-DIDF_TARGET=esp32c6', '-DSDKCONFIG=build/sdkconfig', 'build')
+    assert Path(_install_prefix()).name == 'sensor-prefix'
+
+    caller = (sensor / 'caller-prefix').as_posix()
+    replace_in_file(
+        sensor / 'main/CMakeLists.txt',
+        '        SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/sensor")\n',
+        f'        SOURCE_DIR "${{CMAKE_CURRENT_LIST_DIR}}/sensor"\n'
+        f'        CMAKE_ARGS -DCMAKE_INSTALL_PREFIX={caller})\n',
+    )
+    idf_py('build')
+    assert _install_prefix() == caller
 
 
 def test_subproject_ignores_the_inherited_configuration_environment(

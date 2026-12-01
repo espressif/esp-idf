@@ -22,6 +22,8 @@ Adding a subproject
 - ``BUILD_ALWAYS`` is on, so the subproject's build tool runs on every build of the main project and rebuilds what has changed, for example after a change to the subproject's sources or to the main project's configuration. If it is off, the subproject is built only after its configure step runs again, and a change to its sources alone is not built.
 - ``INSTALL_COMMAND`` is empty, so the subproject has no install step. The install step runs after the build and usually copies the subproject's outputs to another directory, for example with ``cmake --install``. The main project usually takes the outputs from the subproject's build directory, so the step is not needed. Set ``INSTALL_COMMAND`` if the outputs must be copied somewhere else.
 
+The subproject's configure command receives ``-DCMAKE_INSTALL_PREFIX=<INSTALL_DIR>`` before the caller's ``CMAKE_ARGS``, so a prefix the caller sets replaces it. ``<INSTALL_DIR>`` is the install prefix ``externalproject_add`` reserves for the subproject. With the empty ``INSTALL_COMMAND``, nothing is installed at that prefix.
+
 The subproject builds no bootloader. The main project builds the bootloader that the application uses.
 
 Every subproject is built with a configuration, the values of the config options that its components use. The configuration comes from one of two places.
