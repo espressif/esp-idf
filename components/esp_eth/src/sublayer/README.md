@@ -312,7 +312,7 @@ See `examples/ethernet/sublayer` for a complete working example including static
 
 ## Integrated Switch
 
-Requires `CONFIG_ETH_SUBLAYER_SWITCH_SUPPORT`. A sublayer holds at most one switch. The mux/demux/init/deinit callbacks are implemented by the switch driver (e.g. KSZ8863 Tail Tag); the sublayer only invokes them.
+Requires `CONFIG_ETH_SUBLAYER_SWITCH_SUPPORT`. A sublayer holds at most one switch. The mux/demux/init/deinit callbacks are implemented by the switch driver (e.g. KSZ8863 Tail Tag); the sublayer only invokes them. The switch holds a reference on every port driver until it is removed, so `esp_eth_driver_uninstall()` on a port fails while the switch exists. `ports_count` above 32 and NULL port handles are rejected.
 
 ```c
 esp_eth_sublayer_switch_config_t sw_cfg = {
@@ -339,4 +339,5 @@ ESP_ERROR_CHECK(esp_eth_sublayer_switch_del(sw));
 * The sublayer's `vlan_children` list is not protected by a mutex; configure it only from a single task context (during initialization), as documented in the header.
 * The sublayer increases the driver's reference count on creation and decreases it on deletion to prevent the driver from being destroyed while still in use.
 * `ESP_ETH_SUBLAYER_UNTAGGED_VID` is `UINT16_MAX` (0xFFFF); it is never a valid 802.1Q VID (VIDs are 12-bit, 0..4094, with 4095 reserved).
+* `CONFIG_ETH_SUBLAYER_IRAM_OPTIMIZATION` places the per-packet RX/TX functions in IRAM (VLAN tag insert/strip, switch mux/demux, and the TX/RX wrappers). It defaults on when `CONFIG_ETH_IRAM_OPTIMIZATION` is enabled. Application TX/RX hooks are not moved.
 

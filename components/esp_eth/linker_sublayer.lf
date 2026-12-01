@@ -1,0 +1,25 @@
+[mapping:esp_eth_sublayer]
+archive: libesp_eth.a
+entries:
+  if ETH_SUBLAYER_IRAM_OPTIMIZATION = y:
+    esp_eth_sublayer:eth_sublayer_transmit (noflash_text)
+    esp_eth_sublayer:eth_sublayer_input (noflash_text)
+    esp_eth_sublayer:eth_sublayer_find_vlan_by_vid (noflash_text)
+    esp_eth_sublayer:eth_sublayer_buf_free (noflash_text)
+    esp_eth_sublayer_vlan_child:eth_vlan_get_ether_type (noflash_text)
+    esp_eth_sublayer_vlan_child:eth_vlan_input (noflash_text)
+    esp_eth_sublayer_vlan_child:eth_vlan_transmit_wrap (noflash_text)
+    esp_eth_sublayer_vlan_child:eth_vlan_transmit (noflash_text)
+    esp_eth_sublayer_vlan_child:eth_vlan_free_rx_buffer (noflash_text)
+    if ETH_SUBLAYER_IODRIVER_PROVIDER = y:
+      esp_eth_sublayer:eth_sublayer_ll_transmit_wrap (noflash_text)
+      esp_eth_sublayer:eth_sublayer_ll_transmit (noflash_text)
+      esp_eth_sublayer:eth_sublayer_ll_free (noflash_text)
+    if ETH_SUBLAYER_SWITCH_SUPPORT = y:
+      esp_eth_sublayer_switch:eth_switch_demux (noflash_text)
+      esp_eth_sublayer_switch:eth_switch_resolve_ingress_port (noflash_text)
+      esp_eth_sublayer_switch:eth_switch_mux (noflash_text)
+      if ETH_SUBLAYER_IODRIVER_PROVIDER = y:
+        esp_eth_sublayer_switch:eth_switch_transmit_wrap (noflash_text)
+        esp_eth_sublayer_switch:eth_switch_transmit (noflash_text)
+        esp_eth_sublayer_switch:eth_switch_free_rx_buffer (noflash_text)

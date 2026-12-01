@@ -315,7 +315,9 @@ esp_err_t esp_eth_sublayer_vlan_del(esp_eth_sublayer_handle_t sublayer, esp_eth_
  * A sublayer can hold at most one switch instance. The switch is attached to the sublayer similarly to a VLAN
  * child but it is a single instance rather than a list. The provided @p config callbacks (`tag_process_init`,
  * `demux`, `tag_process_deinit`) are implemented by the integrated switch driver (e.g. KSZ8863). `tag_process_init`
- * is invoked here to create the driver's switch context.
+ * is invoked here to create the driver's switch context. The switch holds a reference on every port driver until
+ * it is removed, so @c esp_eth_driver_uninstall() on a port fails while the switch exists. @c ports_count above 32
+ * and NULL port handles are rejected.
  *
  * @warning Management of the Ethernet-Netif sublayer is not thread-safe for performance reasons.
  *          Configure it only from a single task/context (for example during initialization).
