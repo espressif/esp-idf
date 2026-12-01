@@ -14,6 +14,16 @@ from rich_click import Context
 
 from idf_py_actions.tools import PropertyDict
 
+PROJECT_CMAKELISTS_V2 = """\
+# The following lines of boilerplate have to be in your project's
+# CMakeLists in this exact order for cmake to work correctly
+cmake_minimum_required(VERSION 3.22)
+
+include($ENV{IDF_PATH}/tools/cmakev2/idf.cmake)
+project(main C CXX ASM)
+idf_project_default()
+"""
+
 
 def get_type(action: str) -> str:
     return action.split('-')[1]
@@ -89,6 +99,9 @@ def create_project(target_path: str, name: str, *, use_cpp: bool = False) -> Non
         os.path.join(main_folder, '.'.join((name, main_ext))),
     )
     replace_in_file(os.path.join(main_folder, 'CMakeLists.txt'), 'main', name)
+    # The template has the v1 CMakeLists.txt for IDEs that copy it. Replace it with the v2 one.
+    with open(os.path.join(target_path, 'CMakeLists.txt'), 'w', encoding='utf-8') as f:
+        f.write(PROJECT_CMAKELISTS_V2)
     replace_in_file(os.path.join(target_path, 'CMakeLists.txt'), 'main', name)
 
 
