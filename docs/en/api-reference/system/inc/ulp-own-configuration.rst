@@ -18,7 +18,7 @@ A ULP project with a configuration of its own is an ESP-IDF project, built from 
 
     ulp_project_default()
 
-The sources of such a ULP project are in its ``main`` component, and a library it links is a component in its ``components`` directory.
+The sources of such a ULP project are in its ``main`` component, and a library it links is a component in its ``components`` directory. The :example:`lp_core_own_config example <system/ulp/lp_core/lp_core_own_config>` builds a ULP program this way.
 
 Its configuration is stored in an ``sdkconfig`` in the ULP project's directory. ``idf.py ULP_APP_NAME-menuconfig``, run in the application's directory, opens it. To keep the values set in the configuration, commit an ``sdkconfig.defaults`` in the ULP project's directory. ``idf.py ULP_APP_NAME-save-defconfig`` writes it. ``SDKCONFIG`` gives another path for the ``sdkconfig``. A relative path is relative to the ULP project's directory.
 

@@ -17,7 +17,7 @@ if(IDF_SUBPROJECT_OWN_CONFIG)
                         "  4. Move the sources into the main component, main/CMakeLists.txt with "
                         "idf_component_register(), and each library into a component in components/.\n"
                         "See 'ULP Project Configuration in Build System v2' in the LP core and ULP "
-                        "RISC-V documentation.")
+                        "RISC-V documentation, and examples/system/ulp/lp_core/lp_core_own_config.")
 endif()
 
 # Legacy ULP child projects are plain CMake projects, so the parent-provided

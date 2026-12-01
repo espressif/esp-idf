@@ -927,6 +927,28 @@ def test_ulp_subproject_add_refuses_sdkconfig_without_a_path(idf_py: IdfPyFunc, 
     assert 'ulp_subproject_add() is given SDKCONFIG without a path' in output, output
 
 
+@pytest.mark.test_app_copy('examples/system/ulp/lp_core/lp_core_own_config')
+def test_ulp_example_program_keeps_its_own_configuration(idf_py: IdfPyFunc, test_app_copy: Path) -> None:
+    # The lp_core_own_config example adds its ULP program with
+    # ulp_subproject_add(), so the ULP program keeps a configuration of its own
+    # in its project directory. Its option is set from its sdkconfig.defaults
+    # and is not in the application's.
+    idf_py('-DIDF_TARGET=esp32c6', 'build')
+
+    sensor_sdkconfig = test_app_copy / 'main/sensor/sdkconfig'
+    assert 'CONFIG_SENSOR_SAMPLE_RATE_HZ=100' in sensor_sdkconfig.read_text().splitlines()
+    sdkconfig_h = Path('build/subprojects/sensor/config/sdkconfig.h').read_text().splitlines()
+    assert '#define CONFIG_SENSOR_SAMPLE_RATE_HZ 100' in sdkconfig_h
+    assert 'CONFIG_SENSOR_SAMPLE_RATE_HZ' not in (test_app_copy / 'sdkconfig').read_text()
+    assert Path('build/subprojects/sensor/sensor.bin').exists()
+
+    description = json.loads(Path('build/project_description.json').read_text())
+    assert [s['name'] for s in description['subprojects']] == ['sensor'], description['subprojects']
+    assert Path(description['subprojects'][0]['config_file']) == sensor_sdkconfig.resolve()
+    idf_py('sensor-config-report')
+    assert Path('build/subprojects/sensor/config/kconfig_parse_report.json').exists()
+
+
 # Stands in for the menuconfig UI, which kconfgen imports from esp_menuconfig.
 # It sets the config option of the ULP project and saves, as a user would.
 MENUCONFIG_SETS_SCALE = """

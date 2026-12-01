@@ -1,0 +1,15 @@
+# Linker fragment of the sensor program, resolved by ldgen when the sensor
+# program is linked.
+
+[sections:sensor_samples_data]
+entries:
+    .sensor_samples+
+
+[scheme:sensor_samples]
+entries:
+    sensor_samples_data -> sensor_samples
+
+[mapping:sample_buffer]
+archive: libsample_buffer.a
+entries:
+    sample_buffer (sensor_samples)

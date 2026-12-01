@@ -153,3 +153,8 @@ Add ``SHARED_CONFIG`` to build the subproject with the main project's configurat
 - It suits a subproject whose components add no config options. A config option that only a component of the subproject declares is not in the main project's ``sdkconfig``, so it gets its default value.
 
 ``SDKCONFIG`` and ``CONFIG_OPTIONS`` apply to a subproject with a configuration of its own only.
+
+Example
+=======
+
+A ULP coprocessor program added with ``ulp_subproject_add`` is a subproject with a configuration of its own. The :example:`lp_core_own_config example <system/ulp/lp_core/lp_core_own_config>` builds the :example:`sensor program <system/ulp/lp_core/lp_core_own_config/main/sensor>` for the LP core this way. The sensor program has its own components, a config option, a linker fragment and a dependency from the ESP Component Registry.

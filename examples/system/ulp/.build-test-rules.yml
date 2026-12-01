@@ -60,6 +60,16 @@ examples/system/ulp/lp_core/lp_adc:
     - esp_hal_ana_conv
     - esp_hal_uart
 
+examples/system/ulp/lp_core/lp_core_own_config:
+  enable:
+    - if: IDF_TARGET == "esp32c6"
+      reason: One target with an LP core is enough to test the configuration of a ULP program
+  <<: *ulp_default_depends
+  depends_filepatterns:
+    - tools/cmakev2/idf.cmake
+    - tools/cmakev2/kconfig.cmake
+    - tools/cmakev2/subproject.cmake
+
 examples/system/ulp/lp_core/lp_i2c:
   enable:
     - if: SOC_LP_CORE_SUPPORT_I2C == 1 and (SOC_DEEP_SLEEP_SUPPORTED == 1 and SOC_LP_CORE_SUPPORTED == 1)
