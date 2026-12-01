@@ -1633,8 +1633,10 @@ esp_err_t SPI_MASTER_ISR_ATTR spi_device_polling_end(spi_device_handle_t handle,
             return ESP_ERR_TIMEOUT;
         }
     }
-    spicommon_dma_rx_mb(host->id, host->cur_trans_buf.buffer_to_rcv);
-    spi_trans_dma_error_check(host);
+    if (host->bus_attr->dma_enabled) {
+        spicommon_dma_rx_mb(host->id, host->cur_trans_buf.buffer_to_rcv);
+        spi_trans_dma_error_check(host);
+    }
     uint32_t trans_flags = host->cur_trans_buf.trans->flags;  // save the flags before bus_lock release
 
     ESP_LOGV(SPI_TAG, "polling trans done");

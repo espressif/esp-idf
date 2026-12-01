@@ -2184,6 +2184,53 @@ TEST_CASE("test_spi_master_auto_sleep_retention", "[spi]")
 #endif  //CONFIG_PM_ENABLE
 #endif  //SOC_LIGHT_SLEEP_SUPPORTED
 
+#if CONFIG_SPIRAM
+TEST_CASE("SPI_Master: PSRAM buffer transaction without DMA", "[spi]")
+{
+    spi_bus_config_t buscfg = SPI_BUS_TEST_DEFAULT_CONFIG();
+    buscfg.miso_io_num = buscfg.mosi_io_num;    // set spi "self-loopback"
+    TEST_ESP_OK(spi_bus_initialize(TEST_SPI_HOST, &buscfg, SPI_DMA_DISABLED));
+
+    spi_device_handle_t dev_handle = NULL;
+    spi_device_interface_config_t devcfg = SPI_DEVICE_TEST_DEFAULT_CONFIG();
+    TEST_ESP_OK(spi_bus_add_device(TEST_SPI_HOST, &devcfg, &dev_handle));
+
+    const size_t max_len = SOC_SPI_MAXIMUM_BUFFER_SIZE;
+    uint8_t *tx_buf = heap_caps_calloc(1, max_len, MALLOC_CAP_SPIRAM);
+    uint8_t *rx_buf = heap_caps_calloc(1, max_len, MALLOC_CAP_SPIRAM);
+    TEST_ASSERT_NOT_NULL(tx_buf);
+    TEST_ASSERT_NOT_NULL(rx_buf);
+    TEST_ASSERT(esp_ptr_external_ram(tx_buf) && esp_ptr_external_ram(rx_buf));
+    test_fill_random_to_buffers_dualboard(1002, tx_buf, tx_buf, max_len);
+
+    // The data is copied by the CPU, so the PSRAM DMA error checks must not apply
+    const size_t test_len[] = {1, max_len};
+    for (int i = 0; i < sizeof(test_len) / sizeof(test_len[0]); i++) {
+        spi_transaction_t trans_cfg = {
+            .length = test_len[i] * 8,
+            .tx_buffer = tx_buf,
+            .rx_buffer = rx_buf,
+        };
+        printf("polling trans, len %d\n", (int)test_len[i]);
+        memset(rx_buf, 0, max_len);
+        TEST_ESP_OK(spi_device_polling_transmit(dev_handle, &trans_cfg));
+        TEST_ASSERT_BITS_LOW(SPI_TRANS_DMA_RX_FAIL | SPI_TRANS_DMA_TX_FAIL, trans_cfg.flags);
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(tx_buf, rx_buf, test_len[i]);
+
+        printf("interrupt trans, len %d\n", (int)test_len[i]);
+        memset(rx_buf, 0, max_len);
+        TEST_ESP_OK(spi_device_transmit(dev_handle, &trans_cfg));
+        TEST_ASSERT_BITS_LOW(SPI_TRANS_DMA_RX_FAIL | SPI_TRANS_DMA_TX_FAIL, trans_cfg.flags);
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(tx_buf, rx_buf, test_len[i]);
+    }
+
+    free(tx_buf);
+    free(rx_buf);
+    TEST_ESP_OK(spi_bus_remove_device(dev_handle));
+    TEST_ESP_OK(spi_bus_free(TEST_SPI_HOST));
+}
+#endif // CONFIG_SPIRAM
+
 #if CONFIG_SPIRAM && SOC_PSRAM_DMA_CAPABLE
 #define TEST_EDMA_PSRAM_TRANS_NUM    5
 #define TEST_EDMA_TRANS_LEN          20480
