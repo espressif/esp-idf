@@ -378,6 +378,11 @@ esp_err_t esp_blufi_profile_init(void);
  *
  * @brief           This function is called to de-initialize blufi_profile
  *
+ * @note            BLE events must already have stopped before this call.
+ *                  For example, advertising must be stopped and any
+ *                  connection must already be disconnected. Deinit does not
+ *                  wait for in-progress advertising or GATT events.
+ *
  * @return          ESP_OK - success, other - failed
  *
  */
