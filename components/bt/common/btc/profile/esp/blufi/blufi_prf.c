@@ -1404,6 +1404,8 @@ void btc_blufi_call_handler(btc_msg_t *msg)
 
 void btc_blufi_set_callbacks(esp_blufi_callbacks_t *callbacks)
 {
+    /* Stored by pointer, not copied. profile init restores this pointer after
+     * memset, and profile deinit does not clear it. */
     btc_blufi_env_lock();
     blufi_env.cbs = callbacks;
     btc_blufi_env_unlock();
