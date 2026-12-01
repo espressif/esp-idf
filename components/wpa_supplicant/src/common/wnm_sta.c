@@ -154,7 +154,7 @@ static void wnm_parse_neighbor_report(struct wpa_supplicant *wpa_s,
 
 		id = *pos++;
 		elen = *pos++;
-		wpa_printf(MSG_DEBUG, "WNM: Subelement id=%u len=%u", id, elen);
+		wpa_printf(MSG_MSGDUMP, "WNM: Subelement id=%u len=%u", id, elen);
 		left -= 2;
 		if (elen > left) {
 			wpa_printf(MSG_DEBUG,
@@ -300,17 +300,17 @@ bool wpa_scan_res_match(struct wpa_supplicant *wpa_s,
 			struct wpa_bss *target_bss)
 {
 	if (current_bss->ssid_len != target_bss->ssid_len) {
-		wpa_printf(MSG_DEBUG, "WNM: ssid didn't match");
+		wpa_printf(MSG_MSGDUMP, "WNM: ssid didn't match");
 		return false;
 	}
 	if (os_memcmp(current_bss->ssid, target_bss->ssid, current_bss->ssid_len) != 0) {
-		wpa_printf(MSG_DEBUG, "WNM: ssid didn't match");
+		wpa_printf(MSG_MSGDUMP, "WNM: ssid didn't match");
 		return false;
 	}
 
 	/* Just check for Open/secure mode */
 	if ((current_bss->caps & WLAN_CAPABILITY_PRIVACY) != (target_bss->caps & WLAN_CAPABILITY_PRIVACY)) {
-		wpa_printf(MSG_DEBUG, "WNM: Security didn't match");
+		wpa_printf(MSG_MSGDUMP, "WNM: Security didn't match");
 		return false;
 	}
 
@@ -335,14 +335,14 @@ compare_scan_neighbor_results(struct wpa_supplicant *wpa_s, os_time_t age_secs,
 
 		nei = &wpa_s->wnm_neighbor_report_elements[i];
 		if (nei->preference_present && nei->preference == 0) {
-			wpa_printf(MSG_DEBUG, "Skip excluded BSS " MACSTR,
+			wpa_printf(MSG_MSGDUMP, "Skip excluded BSS " MACSTR,
 				   MAC2STR(nei->bssid));
 			continue;
 		}
 
 		target = wpa_bss_get_bssid(wpa_s, nei->bssid);
 		if (!target) {
-			wpa_printf(MSG_DEBUG, "Candidate BSS " MACSTR
+			wpa_printf(MSG_MSGDUMP, "Candidate BSS " MACSTR
 				   " (pref %d) not found in scan results",
 				   MAC2STR(nei->bssid),
 				   nei->preference_present ? nei->preference :
@@ -356,7 +356,7 @@ compare_scan_neighbor_results(struct wpa_supplicant *wpa_s, os_time_t age_secs,
 			if (os_get_reltime(&now) == 0 &&
 			    os_reltime_expired(&now, &target->last_update,
 					       age_secs)) {
-				wpa_printf(MSG_DEBUG,
+				wpa_printf(MSG_MSGDUMP,
 					   "Candidate BSS is more than %jd seconds old",
 					   (intmax_t)age_secs);
 				continue;
@@ -369,7 +369,7 @@ compare_scan_neighbor_results(struct wpa_supplicant *wpa_s, os_time_t age_secs,
 			 * TODO: Could consider allowing transition to another
 			 * ESS if PMF was enabled for the association.
 			 */
-			wpa_printf(MSG_DEBUG, "Candidate BSS " MACSTR
+			wpa_printf(MSG_MSGDUMP, "Candidate BSS " MACSTR
 				   " (pref %d) in different ESS",
 				   MAC2STR(nei->bssid),
 				   nei->preference_present ? nei->preference :
@@ -379,7 +379,7 @@ compare_scan_neighbor_results(struct wpa_supplicant *wpa_s, os_time_t age_secs,
 
 		if (wpa_s->current_bss &&
 		    !wpa_scan_res_match(wpa_s, wpa_s->current_bss, target)) {
-			wpa_printf(MSG_DEBUG, "Candidate BSS " MACSTR
+			wpa_printf(MSG_MSGDUMP, "Candidate BSS " MACSTR
 				   " (pref %d) does not match the current network profile",
 				   MAC2STR(nei->bssid),
 				   nei->preference_present ? nei->preference :
@@ -388,7 +388,7 @@ compare_scan_neighbor_results(struct wpa_supplicant *wpa_s, os_time_t age_secs,
 		}
 
 		if (target->level < bss->level && target->level < -80) {
-			wpa_printf(MSG_DEBUG, "Candidate BSS " MACSTR
+			wpa_printf(MSG_MSGDUMP, "Candidate BSS " MACSTR
 				   " (pref %d) does not have sufficient signal level (%d)",
 				   MAC2STR(nei->bssid),
 				   nei->preference_present ? nei->preference :
@@ -410,7 +410,7 @@ compare_scan_neighbor_results(struct wpa_supplicant *wpa_s, os_time_t age_secs,
 #endif /* CONFIG_MBO */
 
 	if (target) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_MSGDUMP,
 			   "WNM: Found an acceptable preferred transition candidate BSS "
 			   MACSTR " (RSSI %d)",
 			   MAC2STR(target->bssid), target->level);
@@ -549,7 +549,7 @@ static void wnm_add_cand_list(struct wpa_supplicant *wpa_s, struct wpabuf **buf)
 	if (os_reltime_expired(&now, &wpa_s->last_scan, 10))
 		return;
 
-	wpa_printf(MSG_DEBUG,
+	wpa_printf(MSG_MSGDUMP,
 		   "WNM: Add candidate list to BSS Transition Management Response frame");
 	for (i = 0; i < wpa_s->last_scan_res_used && pref; i++) {
 		struct wpa_bss *bss = wpa_s->last_scan_res[i];
@@ -566,7 +566,7 @@ static void wnm_add_cand_list(struct wpa_supplicant *wpa_s, struct wpabuf **buf)
 		}
 	}
 
-	wpa_hexdump_buf(MSG_DEBUG,
+	wpa_hexdump_buf(MSG_MSGDUMP,
 			"WNM: BSS Transition Management Response candidate list",
 			*buf);
 }
@@ -588,7 +588,7 @@ static void wnm_send_bss_transition_mgmt_resp(
 			   "WNM: Current BSS not known - drop response");
 		return;
 	}
-	wpa_printf(MSG_DEBUG,
+	wpa_printf(MSG_MSGDUMP,
 		   "WNM: Send BSS Transition Management Response to " MACSTR
 		   " dialog_token=%u status=%u reason=%u delay=%d",
 		   MAC2STR(wpa_s->current_bss->bssid), dialog_token, status, reason, delay);
@@ -654,7 +654,7 @@ void wnm_bss_tm_connect(struct wpa_supplicant *wpa_s,
 			struct wpa_bss *bss, char *ssid,
 			int after_new_scan)
 {
-	wpa_printf(MSG_DEBUG,
+	wpa_printf(MSG_MSGDUMP,
 		"WNM: Transition to BSS " MACSTR
 		" based on BSS Transition Management Request after_new_scan=%d)",
 		MAC2STR(bss->bssid), after_new_scan);
@@ -662,7 +662,7 @@ void wnm_bss_tm_connect(struct wpa_supplicant *wpa_s,
 	/* Send the BSS Management Response - Accept */
 	if (wpa_s->wnm_reply) {
 		wpa_s->wnm_reply = 0;
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_MSGDUMP,
 			   "WNM: Sending successful BSS Transition Management Response");
 		wnm_send_bss_transition_mgmt_resp(
 			wpa_s, wpa_s->wnm_dialog_token, WNM_BSS_TM_ACCEPT,
@@ -671,7 +671,7 @@ void wnm_bss_tm_connect(struct wpa_supplicant *wpa_s,
 	}
 
 	if (bss == wpa_s->current_bss) {
-		wpa_printf(MSG_DEBUG,
+		wpa_printf(MSG_MSGDUMP,
 			   "WNM: Already associated with the preferred candidate");
 		wnm_deallocate_memory(wpa_s);
 		return;
@@ -692,11 +692,11 @@ int wnm_scan_process(struct wpa_supplicant *wpa_s, int reply_on_fail)
 		MBO_TRANSITION_REJECT_REASON_UNSPECIFIED;
 
 	if (!wpa_s->wnm_neighbor_report_elements) {
-		wpa_printf(MSG_INFO, "WNM: Neighbor report not available");
+		wpa_printf(MSG_DEBUG, "WNM: Neighbor report not available");
 		return 0;
         }
 
-	wpa_dbg(wpa_s, MSG_DEBUG,
+	wpa_dbg(wpa_s, MSG_MSGDUMP,
 		"WNM: Process scan results for BSS Transition Management");
 	if (os_reltime_before(&wpa_s->wnm_cand_valid_until,
 			      &wpa_s->scan_trigger_time)) {
@@ -708,7 +708,7 @@ int wnm_scan_process(struct wpa_supplicant *wpa_s, int reply_on_fail)
 	/* Compare the Neighbor Report and scan results */
 	bss = compare_scan_neighbor_results(wpa_s, 0, &reason);
 	if (!bss) {
-		wpa_printf(MSG_INFO, "WNM: No BSS transition candidate match found");
+		wpa_printf(MSG_DEBUG, "WNM: No BSS transition candidate match found");
 		status = WNM_BSS_TM_REJECT_NO_SUITABLE_CANDIDATES;
 		goto send_bss_resp_fail;
 	}
@@ -769,14 +769,14 @@ static void wnm_dump_cand_list(struct wpa_supplicant *wpa_s)
 #ifdef DEBUG_PRINT
 	unsigned int i;
 
-	wpa_printf(MSG_DEBUG, "WNM: BSS Transition Candidate List");
+	wpa_printf(MSG_MSGDUMP, "WNM: BSS Transition Candidate List");
 	if (!wpa_s->wnm_neighbor_report_elements)
 		return;
 	for (i = 0; i < wpa_s->wnm_num_neighbor_report; i++) {
 		struct neighbor_report *nei;
 
 		nei = &wpa_s->wnm_neighbor_report_elements[i];
-		wpa_printf(MSG_DEBUG, "%u: " MACSTR
+		wpa_printf(MSG_MSGDUMP, "%u: " MACSTR
 			   " info=0x%x op_class=%u chan=%u phy=%u pref=%d",
 			   i, MAC2STR(nei->bssid), nei->bssid_info,
 			   nei->regulatory_class,
@@ -862,7 +862,7 @@ static void ieee802_11_rx_bss_trans_mgmt_req(struct wpa_supplicant *wpa_s,
 	valid_int = pos[4];
 	wpa_s->wnm_reply = reply;
 
-	wpa_printf(MSG_DEBUG, "WNM: BSS Transition Management Request: "
+	wpa_printf(MSG_MSGDUMP, "WNM: BSS Transition Management Request: "
 		   "dialog_token=%u request_mode=0x%x "
 		   "disassoc_timer=%u validity_interval=%u",
 		   wpa_s->wnm_dialog_token, wpa_s->wnm_mode,
@@ -948,7 +948,7 @@ static void ieee802_11_rx_bss_trans_mgmt_req(struct wpa_supplicant *wpa_s,
 			u8 tag = *pos++;
 			u8 len = *pos++;
 
-			wpa_printf(MSG_DEBUG, "WNM: Neighbor report tag %u",
+			wpa_printf(MSG_MSGDUMP, "WNM: Neighbor report tag %u",
 				   tag);
 			if (len > end - pos) {
 				wpa_printf(MSG_DEBUG, "WNM: Truncated request");
@@ -988,7 +988,7 @@ static void ieee802_11_rx_bss_trans_mgmt_req(struct wpa_supplicant *wpa_s,
 		wnm_sort_cand_list(wpa_s);
 		wnm_dump_cand_list(wpa_s);
 		valid_ms = valid_int * beacon_int * 128 / 125;
-		wpa_printf(MSG_DEBUG, "WNM: Candidate list valid for %u ms",
+		wpa_printf(MSG_MSGDUMP, "WNM: Candidate list valid for %u ms",
 			   valid_ms);
 		os_get_reltime(&wpa_s->wnm_cand_valid_until);
 		wpa_s->wnm_cand_valid_until.sec += valid_ms / 1000;
@@ -1016,7 +1016,7 @@ static void ieee802_11_rx_bss_trans_mgmt_req(struct wpa_supplicant *wpa_s,
 
 			os_get_reltime(&now);
 			if (!os_reltime_expired(&now, &wpa_s->last_scan, 10)) {
-				wpa_printf(MSG_DEBUG,
+				wpa_printf(MSG_MSGDUMP,
 					   "WNM: Try to use recent scan results");
 				if (wnm_scan_process(wpa_s, 0) > 0)
 					return;
@@ -1066,7 +1066,7 @@ int wnm_send_bss_transition_mgmt_query(struct wpa_supplicant *wpa_s,
 	struct wpabuf *buf;
 	int ret;
 
-	wpa_printf(MSG_DEBUG, "WNM: Send BSS Transition Management Query to "
+	wpa_printf(MSG_MSGDUMP, "WNM: Send BSS Transition Management Query to "
 		   MACSTR " query_reason=%u%s",
 		   MAC2STR(wpa_s->current_bss->bssid), query_reason,
 		   cand_list ? " candidate list" : "");
@@ -1123,7 +1123,7 @@ void ieee802_11_rx_wnm_action(struct wpa_supplicant *wpa_s,
 	act = *pos++;
 	end = payload + len;
 
-	wpa_printf(MSG_DEBUG, "WNM: RX action %u from " MACSTR,
+	wpa_printf(MSG_MSGDUMP, "WNM: RX action %u from " MACSTR,
 		   act, MAC2STR(sender));
 
 	switch (act) {
