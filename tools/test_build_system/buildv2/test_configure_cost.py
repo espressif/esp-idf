@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Espressif Systems (Shanghai) CO LTD
 # SPDX-License-Identifier: Apache-2.0
+import json
 import logging
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -9,9 +11,11 @@ import pytest
 from test_build_system_helpers import EnvDict
 
 # The configure time depends on the CI runner and its load, so the test counts the work of a reconfigure instead:
-# - CMake commands, from the CMake JSON trace.
+# - CMake commands, from the CMake JSON trace. CMake 4.3 and newer also trace the commands that close a block, such as
+#   endif(). They are not counted, so that the counts of all CMake versions can be compared with the measured ones.
 # - Processes: execute_process() calls. A process is one command, but it takes 2-400 ms. A typical command takes
-#   about 2 us.
+#   about 2 us. Calls from CMake's compiler modules are not counted, because they depend on the CMake version:
+#   before 4.0, the GNU compiler module runs `ninja --version` on every configure.
 # The counts do not depend on the machine. The project is the test app with COUNT generated components.
 #
 # If the test fails, measure the reconfigure time with and without the change, for example in
@@ -25,6 +29,9 @@ MEASURED_COMMANDS = 2217628
 MEASURED_PROCESSES = 16
 MAX_COMMANDS = int(MEASURED_COMMANDS * 1.1)
 MAX_PROCESSES = MEASURED_PROCESSES
+CMD_RE = re.compile(rb'"cmd":"([^"]*)"')
+# CMake command names are case-insensitive.
+CLOSING_COMMANDS = {b'endblock', b'endforeach', b'endfunction', b'endif', b'endmacro', b'endwhile'}
 
 
 def count_reconfigure(app_path: Path, build_dir: Path, env: EnvDict) -> tuple[int, int]:
@@ -54,12 +61,17 @@ def count_reconfigure(app_path: Path, build_dir: Path, env: EnvDict) -> tuple[in
     ) as proc:
         assert proc.stderr is not None
         for line in proc.stderr:
-            if b'"cmd":"' not in line:
+            match = CMD_RE.search(line)
+            if match is None:
                 errors.append(line.decode(errors='replace'))
                 continue
+            name = match.group(1).lower()
+            if name in CLOSING_COMMANDS:
+                continue
             commands += 1
-            if b'"cmd":"execute_process"' in line:
-                processes += 1
+            if name == b'execute_process':
+                caller = Path(json.loads(line)['file'])
+                processes += caller.parent.parts[-2:] != ('Modules', 'Compiler')
     assert proc.returncode == 0, ''.join(errors)
     return commands, processes
 
