@@ -70,7 +70,12 @@ include(ExternalProject)
     project's build directory, it has no install step, ``INSTALL_COMMAND ""``,
     and it is built on every build of the main project, ``BUILD_ALWAYS 1``, so
     that it is configured again after the main project's configuration
-    changes.
+    changes. The configure command also receives
+    ``-DCMAKE_INSTALL_PREFIX=<INSTALL_DIR>`` before the caller's
+    ``CMAKE_ARGS``, so a prefix the caller sets replaces it.
+    ``<INSTALL_DIR>`` is the prefix ExternalProject reserves for the
+    subproject. Nothing is installed at that prefix while
+    ``INSTALL_COMMAND`` is empty.
 
     Each config option in ``CONFIG_OPTIONS``, and only these, gets the main
     project's value in the subproject. Every other config option keeps the value
@@ -167,6 +172,8 @@ function(idf_subproject_add name)
     if(NOT "BUILD_ALWAYS" IN_LIST options)
         list(APPEND options BUILD_ALWAYS 1)
     endif()
+    # Before the caller's CMAKE_ARGS, so a prefix the caller sets replaces it.
+    list(PREPEND options CMAKE_ARGS -DCMAKE_INSTALL_PREFIX=<INSTALL_DIR>)
 
     # PARSE_ARGV escapes a semicolon inside one argument, so a list given as one
     # quoted argument is split here. A config option name has no semicolon.
