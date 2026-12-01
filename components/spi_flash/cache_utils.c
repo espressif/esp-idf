@@ -487,7 +487,7 @@ IRAM_ATTR void esp_config_data_cache_mode(void)
     Cache_Invalidate_DCache_All();
 }
 
-static IRAM_ATTR void esp_enable_cache_flash_wrap(bool icache, bool dcache)
+static IRAM_ATTR NOINLINE_ATTR void esp_enable_cache_flash_wrap(bool icache, bool dcache)
 {
     uint32_t i_autoload, d_autoload;
     if (icache) {
@@ -506,7 +506,7 @@ static IRAM_ATTR void esp_enable_cache_flash_wrap(bool icache, bool dcache)
 }
 
 #if (CONFIG_IDF_TARGET_ESP32S2 && CONFIG_SPIRAM)
-static IRAM_ATTR void esp_enable_cache_spiram_wrap(bool icache, bool dcache)
+static IRAM_ATTR NOINLINE_ATTR void esp_enable_cache_spiram_wrap(bool icache, bool dcache)
 {
     uint32_t i_autoload, d_autoload;
     if (icache) {
@@ -735,7 +735,7 @@ IRAM_ATTR void esp_config_data_cache_mode(void)
     Cache_Invalidate_DCache_All();
 }
 
-static IRAM_ATTR void esp_enable_cache_flash_wrap(bool icache, bool dcache)
+static IRAM_ATTR NOINLINE_ATTR void esp_enable_cache_flash_wrap(bool icache, bool dcache)
 {
     uint32_t i_autoload, d_autoload;
     if (icache) {
@@ -754,7 +754,7 @@ static IRAM_ATTR void esp_enable_cache_flash_wrap(bool icache, bool dcache)
 }
 
 #if (CONFIG_IDF_TARGET_ESP32S3 && CONFIG_SPIRAM)
-static IRAM_ATTR void esp_enable_cache_spiram_wrap(bool icache, bool dcache)
+static IRAM_ATTR NOINLINE_ATTR void esp_enable_cache_spiram_wrap(bool icache, bool dcache)
 {
     uint32_t i_autoload, d_autoload;
     if (icache) {
@@ -923,7 +923,7 @@ esp_err_t esp_enable_cache_wrap(bool icache_wrap_enable, bool dcache_wrap_enable
 
 #if CONFIG_IDF_TARGET_ESP32C3 || CONFIG_IDF_TARGET_ESP32C2
 
-static IRAM_ATTR void esp_enable_cache_flash_wrap(bool icache)
+static IRAM_ATTR NOINLINE_ATTR void esp_enable_cache_flash_wrap(bool icache)
 {
     uint32_t i_autoload;
     if (icache) {
