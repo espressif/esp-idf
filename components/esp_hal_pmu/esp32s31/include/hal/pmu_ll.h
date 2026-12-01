@@ -145,6 +145,20 @@ FORCE_INLINE_ATTR void pmu_ll_hp_set_cpu_stall(pmu_dev_t *hw, pmu_hp_mode_t mode
 }
 
 /**
+ * @brief Set the CPU power domain power down flag of an HP mode
+ *
+ * Only the hp_cpu_pd_en bit is modified, other digital power domain bits are preserved.
+ *
+ * @param hw    PMU hardware instance
+ * @param mode  The pmu mode
+ * @param pd_en True to power down the CPU power domain in this mode
+ */
+FORCE_INLINE_ATTR void pmu_ll_hp_set_cpu_pd_en(pmu_dev_t *hw, pmu_hp_mode_t mode, bool pd_en)
+{
+    hw->hp_sys[mode].dig_power.hp_cpu_pd_en = pd_en;
+}
+
+/**
  * @brief Set the power domain that needs to be powered down in the clock power
  *
  * @param hw Beginning address of the peripheral registers.
