@@ -16,22 +16,32 @@ This command compiles the application and all ESP-IDF components, then it genera
 .. code-block:: none
 
     $ idf.py build
+    Executing action: all (aliases: build)
     Running cmake in directory /path/to/hello_world/build
-    Executing "cmake -G Ninja --warn-uninitialized /path/to/hello_world"...
-    Warn about uninitialized values.
-    -- Found Git: /usr/bin/git (found version "2.17.0")
-    -- Building empty aws_iot component due to configuration
-    -- Component names: ...
-    -- Component paths: ...
+    Executing "cmake -G Ninja -DPYTHON_DEPS_CHECKED=1 -DPYTHON=/home/user/.espressif/python_env/idf5.3_py3.12_env/bin/python -DESP_PLATFORM=1 -DCCACHE_ENABLE=0 /path/to/hello_world"...
+    -- IDF_TARGET not set, using default target: esp32
+    -- Found Git: /usr/bin/git (found version "2.56.1")
+    -- Minimal build - ON
 
     ... (more lines of build system output)
 
-    [527/527] Generating hello_world.bin
-    esptool.py v2.3.1
+    [381/382] Generating binary image from built executable
+    esptool.py v4.14.0
+    Creating esp32 image...
+    Merged 3 ELF sections
+    Successfully created esp32 image.
+    Generated /path/to/hello_world/build/hello_world.bin
+    [382/382] cd /path/to/hello_world/build && /home/user/.espressif/python_env/idf5.3_py3.12_env/bin/python /path/to/esp-idf/components/partition_table/check_sizes.py --offset 0x8000 partition --type app /path/to/hello_world/build/partition_table/partition-table.bin /path/to/hello_world/build/hello_world.bin
+    hello_world.bin binary size 0x1e6c0 bytes. Smallest app partition is 0x100000 bytes. 0xe1940 bytes (88%) free.
 
-    Project build complete. To flash, run this command:
-    ../../../components/esptool_py/esptool/esptool.py -p (PORT) -b 921600 write_flash --flash_mode dio --flash_size detect --flash_freq 40m 0x10000 build/hello_world.bin  build 0x1000 build/bootloader/bootloader.bin 0x8000 build/partition_table/partition-table.bin
-    or run 'idf.py -p PORT flash'
+    Project build complete. To flash, run:
+     idf.py flash
+    or
+     idf.py -p PORT flash
+    or
+     python -m esptool --chip esp32 -b 460800 --before default_reset --after hard_reset write_flash --flash_mode dio --flash_size 2MB --flash_freq 40m 0x1000 build/bootloader/bootloader.bin 0x8000 build/partition_table/partition-table.bin 0x10000 build/hello_world.bin
+    or from the "/path/to/hello_world/build" directory
+     python -m esptool --chip esp32 -b 460800 --before default_reset --after hard_reset write_flash "@flash_args"
 
 If there are no errors, the build finishes by generating the firmware binary .bin files.
 
