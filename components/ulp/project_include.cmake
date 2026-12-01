@@ -61,7 +61,9 @@ function(__setup_ulp_project app_name project_path prefix s_sources exp_dep_srcs
                 SOURCE_DIR ${project_path}
                 BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR}/${app_name}
                 INSTALL_COMMAND ""
-                CMAKE_ARGS  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+                # <INSTALL_DIR> is the prefix ExternalProject reserves. The install step is empty.
+                CMAKE_ARGS  -DCMAKE_INSTALL_PREFIX=<INSTALL_DIR>
+                            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
                             -DCMAKE_GENERATOR=${CMAKE_GENERATOR}
                             -DCMAKE_TOOLCHAIN_FILE=${TOOLCHAIN_FLAG}
                             -DULP_S_SOURCES=$<TARGET_PROPERTY:${app_name},ULP_SOURCES>
