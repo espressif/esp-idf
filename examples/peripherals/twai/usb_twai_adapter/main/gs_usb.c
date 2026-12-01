@@ -4,10 +4,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include "candlelight_internal.h"
+#include <stdio.h>
+#include "usb_twai_adapter.h"
 #include "esp_clk_tree.h"
-#include "esp_check.h"
+#include "esp_err.h"
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "esp_timer.h"
 #include "tinyusb.h"
 #include "tinyusb_default_config.h"
@@ -26,7 +28,7 @@ static const struct gs_device_config s_device_config = {
     .hw_version = GS_DEVICE_HW_VERSION,
 };
 
-// Fixed VID/PID (openmoko candleLight) so Linux loads the in-tree gs_usb driver.
+/* CONFIG_USB_TWAI_ADAPTER_VID / PID come from menuconfig (hex). */
 static const tusb_desc_device_t s_device_desc = {
     .bLength = sizeof(s_device_desc),
     .bDescriptorType = TUSB_DESC_DEVICE,
@@ -35,8 +37,8 @@ static const tusb_desc_device_t s_device_desc = {
     .bDeviceSubClass = 0x00,
     .bDeviceProtocol = 0x00,
     .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
-    .idVendor = 0x1D50,
-    .idProduct = 0x606F,
+    .idVendor = CONFIG_USB_TWAI_ADAPTER_VID,
+    .idProduct = CONFIG_USB_TWAI_ADAPTER_PID,
     .bcdDevice = 0x0100,
     .iManufacturer = 0x01,
     .iProduct = 0x02,
@@ -44,11 +46,14 @@ static const tusb_desc_device_t s_device_desc = {
     .bNumConfigurations = 0x01,
 };
 
+/* USB serial picks from the base MAC, 12 hex digits. Same chip keeps the same string. */
+static char s_serial_string[13];
+
 static const char *s_string_desc[] = {
-    (const char[]){ 0x09, 0x04 },           // 0: English (0x0409)
-    "Espressif System (SH).",               // 1: Manufacturer
-    "TWAI based CandleLight CANFD",         // 2: Product
-    "260715",                               // 3: Serial
+    (const char[]){ 0x09, 0x04 },           // English (0x0409)
+    "Espressif Systems",                    // Manufacturer
+    "USB-TWAI Adapter",                     // Product
+    s_serial_string,                        // Serial
 };
 
 static const uint8_t s_vendor_fs_config_desc[] = {
@@ -98,7 +103,8 @@ static void timing_const_twai_to_gs(struct can_bt_const *bt_const, const twai_ti
 }
 
 /*
- * gs_usb vendor control path. Each bRequest has SETUP then ACK stages.
+ * gs_usb vendor control path. Apply MODE in DATA so a failed start can stall
+ * the status stage and report the failure to the host.
  * Typical host sequence: HOST_FORMAT -> GET_BT_CONST[_EXT] -> SET_BITTIMING
  * [-> SET_DATA_BITTIMING] -> MODE(start) ... MODE(stop).
  */
@@ -109,7 +115,7 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
         return false;
     }
 
-    ESP_LOGD(CANDLELIGHT_TAG, "tud_vendor_control_xfer_cb: request->bRequest = %d, stage = %d", request->bRequest, stage);
+    ESP_LOGD(USB_TWAI_TAG, "tud_vendor_control_xfer_cb: request->bRequest = %d, stage = %d", request->bRequest, stage);
     switch ((enum gs_usb_breq)request->bRequest) {
     case GS_USB_BREQ_HOST_FORMAT:           /* endianness probe */
         if (stage == CONTROL_STAGE_SETUP) {
@@ -148,32 +154,44 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
         }
         return true;
 
-    case GS_USB_BREQ_MODE:                  /* start/stop channel; create/delete TWAI node */
+    case GS_USB_BREQ_MODE: {                /* start/stop channel; create/delete TWAI node */
         if (stage == CONTROL_STAGE_SETUP) {
-            return tud_control_xfer(rhport, request, &g_ctx.requested_mode, sizeof(g_ctx.requested_mode));
-        } else if (stage == CONTROL_STAGE_ACK) {
-            if (g_ctx.requested_mode.mode == GS_CAN_MODE_START) {
-                // host request start, save configs and create twai node
-                g_ctx.tud_rx_pending = 0;
-                bool is_fd = g_ctx.requested_mode.flags & GS_CAN_MODE_FD;
-                bool hw_ts = g_ctx.requested_mode.flags & GS_CAN_MODE_HW_TIMESTAMP;
-                g_ctx.usb_rx_frame_size = is_fd ? GS_HOST_FRAME_FD_SIZE : GS_HOST_FRAME_CLASSIC_SIZE;
-                g_ctx.usb_tx_frame_size = g_ctx.usb_rx_frame_size +
-                                          (hw_ts ? GS_HOST_FRAME_TIMESTAMP_SIZE : 0);
-                if (candlelight_twai_init_and_start() != ESP_OK) {
-                    g_ctx.requested_mode.mode = GS_CAN_MODE_RESET;
-                    g_ctx.usb_rx_frame_size = 0;
-                    g_ctx.usb_tx_frame_size = 0;
-                    return false;
-                }
-            } else {
-                // host request stop, stop twai node and reset configs
-                candlelight_twai_stop_and_delete();
-                g_ctx.usb_rx_frame_size = 0;
-                g_ctx.usb_tx_frame_size = 0;
+            if (request->bmRequestType_bit.direction != TUSB_DIR_OUT ||
+                    request->wLength != sizeof(g_ctx.requested_mode)) {
+                return false;
             }
+            return tud_control_xfer(rhport, request, &g_ctx.requested_mode, sizeof(g_ctx.requested_mode));
         }
+        if (stage != CONTROL_STAGE_DATA) {
+            return true;
+        }
+
+        // Stop the old writers before dropping any bytes from their session.
+        usb_twai_node_stop();
+        g_ctx.usb_rx_frame_size = 0;
+        g_ctx.tud_rx_pending = 0;
+        if (g_ctx.requested_mode.mode == GS_CAN_MODE_RESET) {
+            return true;
+        }
+        if (g_ctx.requested_mode.mode != GS_CAN_MODE_START ||
+                ((g_ctx.requested_mode.flags & GS_CAN_MODE_FD) &&
+                 !(g_ctx.gsdev_bt_const.feature & GS_CAN_FEATURE_FD))) {
+            g_ctx.requested_mode.mode = GS_CAN_MODE_RESET;
+            return false;
+        }
+
+        // Clear the software FIFOs; an IN packet already armed can still reach the host.
+        tud_vendor_n_write_clear(ITF_NUM_VENDOR);
+        tud_vendor_n_read_flush(ITF_NUM_VENDOR);
+        g_ctx.hw_timestamp = (g_ctx.requested_mode.flags & GS_CAN_MODE_HW_TIMESTAMP) != 0;
+        if (usb_twai_node_start() != ESP_OK) {
+            g_ctx.requested_mode.mode = GS_CAN_MODE_RESET;
+            return false;
+        }
+        g_ctx.usb_rx_frame_size = (g_ctx.requested_mode.flags & GS_CAN_MODE_FD) ?
+                                  GS_HOST_FRAME_FD_SIZE : GS_HOST_FRAME_CLASSIC_SIZE;
         return true;
+    }
 
     case GS_USB_BREQ_GET_STATE:             /* error state + TEC/REC */
         if (stage == CONTROL_STAGE_SETUP) {
@@ -194,7 +212,7 @@ bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_requ
     case GS_USB_BREQ_TIMESTAMP:             /* µs clock for host HW timestamp sync */
         if (stage == CONTROL_STAGE_SETUP) {
             g_ctx.device_timestamp_us = (uint32_t)esp_timer_get_time();
-            ESP_LOGI(CANDLELIGHT_TAG, "ts_sync: %u", g_ctx.device_timestamp_us);
+            ESP_LOGI(USB_TWAI_TAG, "ts_sync: %u", g_ctx.device_timestamp_us);
             return tud_control_xfer(rhport, request, &g_ctx.device_timestamp_us, sizeof(g_ctx.device_timestamp_us));
         }
         return true;
@@ -216,6 +234,7 @@ void tud_vendor_rx_cb(uint8_t itf, uint8_t const *buffer, uint16_t bufsize)
     adapter_frame_pool_t *tx_pool = &g_ctx.tx_pool;
 
     if (g_ctx.usb_rx_frame_size == 0) {
+        tud_vendor_n_read_flush(itf);
         return;
     }
 
@@ -231,17 +250,43 @@ void tud_vendor_rx_cb(uint8_t itf, uint8_t const *buffer, uint16_t bufsize)
 
         // The input stream writes directly into the next slot; keep that slot free until a full frame arrives.
         if (frame_pool_full_with_reserved(tx_pool, 1)) {
-            ESP_LOGW(CANDLELIGHT_TAG, "No mem, drop usb frame");
-            break;
+            ESP_LOGW(USB_TWAI_TAG, "No mem, drop usb frame");
+            continue;
         }
 
-        // as `tud_vendor_rx_cb` is task context, we can send frame here
-        candlelight_twai_send_frame(frame_pool_slot(tx_pool, tx_pool->in_idx));
+        // Publish the slot before transmit. TX done can run before this call returns,
+        // and the echo task keys off in_idx/out_idx.
+        adapter_frame_t *tx_frame = frame_pool_slot(tx_pool, tx_pool->in_idx);
+        tx_frame->bus_tx_result = BUS_TX_PENDING;
         tx_pool->in_idx++;
+        esp_err_t tx_ret;
+        if (g_ctx.usb_rx_frame_size == GS_HOST_FRAME_CLASSIC_SIZE &&
+                (tx_frame->gs_frame.flags & GS_CAN_FLAG_FD)) {
+            // OUT supplied only a Classic payload. Don't interpret unreceived
+            // bytes as FD data; return the failed echo in the Classic layout.
+            tx_frame->gs_frame.flags &= ~(GS_CAN_FLAG_FD | GS_CAN_FLAG_BRS | GS_CAN_FLAG_ESI);
+            tx_ret = ESP_ERR_INVALID_ARG;
+        } else if ((tx_frame->gs_frame.flags & GS_CAN_FLAG_FD) &&
+                   (tx_frame->gs_frame.can_id & CAN_RTR_FLAG)) {
+            tx_ret = ESP_ERR_INVALID_ARG;
+        } else {
+            tx_ret = usb_twai_node_send(tx_frame);
+        }
+        if (tx_ret != ESP_OK) {
+            ESP_LOGW(USB_TWAI_TAG, "TX frame rejected: %s", esp_err_to_name(tx_ret));
+            // Rejection has no completion timestamp; use the current clock.
+            if (g_ctx.hw_timestamp) {
+                gs_host_frame_set_timestamp(&tx_frame->gs_frame, (uint32_t)esp_timer_get_time());
+            }
+            atomic_store_explicit(&tx_frame->bus_tx_result, BUS_TX_FAILED, memory_order_release);
+            if (g_ctx.tx_done_sem) {
+                xSemaphoreGive(g_ctx.tx_done_sem);
+            }
+        }
     }
 }
 
-void candlelight_fetch_hw_caps(void)
+void usb_twai_fetch_hw_caps(void)
 {
     twai_timing_limits_t timing_limits = {};
     twai_node_onchip_get_timing_limits(false, &timing_limits);
@@ -253,7 +298,7 @@ void candlelight_fetch_hw_caps(void)
     g_ctx.gsdev_bt_const.feature = GS_CAN_FEATURE_LISTEN_ONLY | GS_CAN_FEATURE_LOOP_BACK |
                                    GS_CAN_FEATURE_ONE_SHOT | GS_CAN_FEATURE_GET_STATE |
                                    GS_CAN_FEATURE_TRIPLE_SAMPLE | GS_CAN_FEATURE_BERR_REPORTING |
-                                   GS_CAN_FEATURE_HW_TIMESTAMP;
+                                   GS_CAN_FEATURE_HW_TIMESTAMP | GS_CAN_FEATURE_PRESUME_ACK;
 
 #if SOC_HAS(TWAI_FD)
     twai_node_onchip_get_timing_limits(true, &timing_limits);
@@ -262,9 +307,22 @@ void candlelight_fetch_hw_caps(void)
 #endif
 }
 
-esp_err_t candlelight_init_usb(void)
+static void usb_device_event_cb(tinyusb_event_t *event, void *arg)
 {
-    tinyusb_config_t tusb_cfg = TINYUSB_DEFAULT_CONFIG();
+    (void)arg;
+    if (event->id == TINYUSB_EVENT_DETACHED && g_ctx.usb_in_done_sem) {
+        xSemaphoreGive(g_ctx.usb_in_done_sem);
+    }
+}
+
+void usb_twai_init_usb(void)
+{
+    uint8_t mac[6] = {};
+    ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_BASE));
+    snprintf(s_serial_string, sizeof(s_serial_string), "%02X%02X%02X%02X%02X%02X",
+             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+
+    tinyusb_config_t tusb_cfg = TINYUSB_DEFAULT_CONFIG(usb_device_event_cb);
     tusb_cfg.phy.skip_setup = false;
     tusb_cfg.phy.self_powered = false;
     tusb_cfg.descriptor.device = &s_device_desc;
@@ -276,7 +334,6 @@ esp_err_t candlelight_init_usb(void)
     tusb_cfg.descriptor.qualifier = NULL;
 #endif // TUD_OPT_HIGH_SPEED
 
-    ESP_RETURN_ON_ERROR(tinyusb_driver_install(&tusb_cfg), CANDLELIGHT_TAG, "tinyusb_driver_install failed");
-    ESP_LOGI(CANDLELIGHT_TAG, "tinyusb_driver_install success");
-    return ESP_OK;
+    ESP_ERROR_CHECK(tinyusb_driver_install(&tusb_cfg));
+    ESP_LOGI(USB_TWAI_TAG, "tinyusb_driver_install success, serial %s", s_serial_string);
 }

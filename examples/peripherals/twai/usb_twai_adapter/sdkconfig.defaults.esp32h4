@@ -1,0 +1,2 @@
+# Stage an entire 80-byte CAN FD frame before starting a full-speed IN transfer.
+CONFIG_TINYUSB_VENDOR_TX_BUFSIZE=128

@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include "candlelight_internal.h"
+#include "usb_twai_adapter.h"
 #include "esp_log.h"
 #include <string.h>
 
@@ -23,10 +23,10 @@ void app_main(void)
         g_ctx.rx_pool.frame[i].twai_frame.buffer = g_ctx.rx_pool.frame[i].gs_frame.data;
         g_ctx.rx_pool.frame[i].twai_frame.buffer_len = 64;
     }
-    ESP_LOGI(CANDLELIGHT_TAG, "Buffer initialized: %d slots for burst data", FRAME_POOL_DEPTH);
+    ESP_LOGI(USB_TWAI_TAG, "Buffer initialized: %d slots for burst data", FRAME_POOL_DEPTH);
 
     // populate the hardware capabilities and initialize the USB stack
-    candlelight_fetch_hw_caps();
-    candlelight_init_usb();
+    usb_twai_fetch_hw_caps();
+    usb_twai_init_usb();
     // just return the main task, the tinyusb task already there handling.
 }
