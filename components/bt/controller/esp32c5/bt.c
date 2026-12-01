@@ -72,7 +72,7 @@
 #define OSI_COEX_VERSION              0x00010007
 #define OSI_COEX_MAGIC_VALUE          0xFADEBEAD
 
-#define EXT_FUNC_VERSION             0x20250825
+#define EXT_FUNC_VERSION             0x20261023
 #define EXT_FUNC_MAGIC_VALUE         0xA5A5A5A5
 
 #define BT_ASSERT_PRINT              ets_printf
@@ -106,6 +106,7 @@ struct ext_funcs_t {
     void (* _esp_reset_modem)(uint8_t mdl_opts, uint8_t start);
     int (* _ecc_gen_dh_key)(const uint8_t *remote_pub_key_x, const uint8_t *remote_pub_key_y,
                             const uint8_t *local_priv_key, uint8_t *dhkey);
+    void (* _esp_bt_modem_clock_set)(bool enable);
     uint32_t magic;
 };
 
@@ -232,6 +233,7 @@ static bool esp_bt_check_wakeup_by_bt(void);
 #include "tinycrypt/ecc.h"
 static int ecc_rand_func(uint8_t *dst, unsigned int len);
 #endif // (CONFIG_BT_CONTROLLER_ONLY) && (CONFIG_BT_LE_SM_SC) && (!CONFIG_BT_SMP_CRYPTO_STACK_MBEDTLS)
+static void esp_bt_modem_clock_set(bool enable);
 /* Local variable definition
  ***************************************************************************
  */
@@ -539,6 +541,7 @@ struct ext_funcs_t ext_funcs_ro = {
     ._ecc_gen_key_pair = esp_ecc_gen_key_pair,
     ._esp_reset_modem = esp_reset_modem,
     ._ecc_gen_dh_key = esp_ecc_gen_dh_key,
+    ._esp_bt_modem_clock_set = esp_bt_modem_clock_set,
     .magic = EXT_FUNC_MAGIC_VALUE,
 };
 
@@ -726,6 +729,11 @@ void esp_bt_set_lpclk_freq(uint32_t clk_freq)
     s_bt_lpclk_freq = clk_freq;
 }
 
+static void IRAM_ATTR esp_bt_modem_clock_set(bool enable)
+{
+    // Supported from v6.1
+}
+
 IRAM_ATTR void controller_sleep_cb(uint32_t enable_tick, void *arg)
 {
     if (!s_ble_active) {
@@ -802,7 +810,6 @@ static void sleep_modem_ble_mac_modem_state_deinit(void)
     esp_err_t err = sleep_retention_module_free(SLEEP_RETENTION_MODULE_BLE_MAC);
     if (err == ESP_OK) {
         err = sleep_retention_module_deinit(SLEEP_RETENTION_MODULE_BLE_MAC);
-        assert(err == ESP_OK);
     }
 }
 
