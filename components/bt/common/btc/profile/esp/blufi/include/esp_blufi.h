@@ -105,7 +105,9 @@ void bleprph_advertise(void);
 /* send notifications */
 void esp_blufi_send_notify(void *arg);
 
-/* Deinitialise blufi */
+/* Deinitialise blufi.
+ * Caller must ensure BLE events have already stopped, for example advertising
+ * is stopped and the connection is disconnected. */
 void esp_blufi_deinit(void);
 /* disconnect */
 void esp_blufi_disconnect(void);
