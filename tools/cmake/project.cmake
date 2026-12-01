@@ -152,7 +152,15 @@ endif()
 #
 # It's not possible to tell if CMake was called with --warn-uninitialized, so to also
 # have these warnings in sub-projects we set a cache variable as well and then check that.
-if(WARN_UNINITIALIZED)
+# CMake 4.4 deprecated --warn-uninitialized and keeps the -Wuninitialized setting in the
+# sub-project's cache, so only -Wno-uninitialized turns the warnings off again.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.4)
+    if(WARN_UNINITIALIZED)
+        idf_build_set_property(EXTRA_CMAKE_ARGS -Wuninitialized)
+    else()
+        idf_build_set_property(EXTRA_CMAKE_ARGS -Wno-uninitialized)
+    endif()
+elseif(WARN_UNINITIALIZED)
     idf_build_set_property(EXTRA_CMAKE_ARGS --warn-uninitialized)
 else()
     idf_build_set_property(EXTRA_CMAKE_ARGS "")

@@ -840,7 +840,9 @@ Warning On Undefined Variables
 
 By default, the function of warnings on undefined variables is disabled.
 
-To enable this function, we can pass the ``--warn-uninitialized`` flag to CMake_ or pass the ``--cmake-warn-uninitialized`` flag to ``idf.py`` so it will print a warning if an undefined variable is referenced in the build. This can be very useful to find buggy CMake files.
+To enable this function, pass the ``--warn-uninitialized`` flag (``-Wuninitialized`` on CMake 4.4 or newer) to CMake_ or pass the ``--cmake-warn-uninitialized`` flag to ``idf.py`` so it will print a warning if an undefined variable is referenced in the build. This can be very useful to find buggy CMake files.
+
+On CMake 4.4 or newer, the setting stays in the build directory's CMake cache, and later CMake runs in that directory keep printing the warnings. Pass ``-Wno-uninitialized`` to CMake_ to turn them off again. ``idf.py`` passes this flag whenever it runs CMake without ``--cmake-warn-uninitialized``, for example for ``idf.py reconfigure``. CMake runs initiated by the build process retain this setting.
 
 Browse the :idf_file:`/tools/cmake/project.cmake` file and supporting functions in :idf:`/tools/cmake/` for more details.
 

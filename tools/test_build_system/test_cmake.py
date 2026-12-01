@@ -503,3 +503,85 @@ def test_cmake_preset_sdkconfig_defaults_integration(test_app_copy: Path) -> Non
     sdkconfig_content = sdkconfig_path.read_text()
     assert 'CONFIG_LWIP_IPV6=y' in sdkconfig_content
     assert 'CONFIG_ESP_TASK_WDT_TIMEOUT_S=15' in sdkconfig_content
+
+
+@pytest.mark.skipif(shutil.which('cmake') is None, reason='CMake is not in PATH')
+def test_cmake_version_of_default_idf_env_matches_caller(default_idf_env: EnvDict) -> None:
+    logging.info('The environment for the tests keeps the CMake first in the PATH of pytest')
+    caller_cmake = shutil.which('cmake')
+    assert caller_cmake is not None
+    # Resolve the executable explicitly: on Windows, subprocess searches the PATH of
+    # the parent process, not the one in env.
+    env_cmake = shutil.which('cmake', path=default_idf_env['PATH'])
+    assert env_cmake is not None, 'CMake is not in the PATH of default_idf_env'
+    caller_version = subprocess.check_output([caller_cmake, '--version'], text=True).splitlines()[0]
+    env_version = subprocess.check_output([env_cmake, '--version'], env=default_idf_env, text=True).splitlines()[0]
+    assert env_version == caller_version, f'{env_cmake} is used instead of {caller_cmake}'
+
+
+def _cmake_version(env: EnvDict) -> tuple[int, ...]:
+    cmake = shutil.which('cmake', path=env['PATH'])
+    assert cmake is not None, 'CMake is not in the PATH of the test environment'
+    output = subprocess.check_output([cmake, '--version'], env=env, text=True)
+    match = re.search(r'cmake version (\d+)\.(\d+)', output)
+    assert match, f'Cannot parse the output of "cmake --version": {output}'
+    return tuple(int(part) for part in match.groups())
+
+
+def test_build_with_cmake_intermediate_dir_strategy_short(
+    idf_py: IdfPyFunc, test_app_copy: Path, default_idf_env: EnvDict
+) -> None:
+    if _cmake_version(default_idf_env) < (4, 2):
+        pytest.skip('CMAKE_INTERMEDIATE_DIR_STRATEGY requires CMake 4.2 or newer')
+    logging.info('The build ignores CMAKE_INTERMEDIATE_DIR_STRATEGY=SHORT from the environment and the command line')
+    # The SHORT strategy hashes object file names, which breaks ldgen and the
+    # linker fragments, so the build system pins the strategy to FULL.
+    default_idf_env['CMAKE_INTERMEDIATE_DIR_STRATEGY'] = 'SHORT'
+    idf_py('-DCMAKE_INTERMEDIATE_DIR_STRATEGY=SHORT', 'build')
+    build_dir = test_app_copy / 'build'
+    for project_build_dir in (build_dir, build_dir / 'bootloader'):
+        assert not (project_build_dir / '.o').exists(), f'SHORT object directory found in {project_build_dir}'
+    assert list(build_dir.rglob('build_test_app.c.obj')), 'Object file of the main component has no FULL name'
+
+
+@pytest.mark.buildv2_skip('Build system v2 does not pass EXTRA_CMAKE_ARGS to subprojects')
+def test_warn_uninitialized_passed_to_bootloader(
+    idf_py: IdfPyFunc, test_app_copy: Path, default_idf_env: EnvDict
+) -> None:
+    logging.info('WARN_UNINITIALIZED turns the uninitialized-variable warnings of the bootloader on and off')
+    # CMake 4.4 keeps -Wuninitialized in the subproject's cache, so the warnings
+    # are only turned off by passing -Wno-uninitialized.
+    if _cmake_version(default_idf_env) >= (4, 4):
+        enabled, disabled = ['-Wuninitialized'], ['-Wno-uninitialized']
+    else:
+        enabled, disabled = ['--warn-uninitialized'], []
+    options = {'-Wuninitialized', '-Wno-uninitialized', '--warn-uninitialized'}
+    cfgcmd = test_app_copy / 'build' / 'bootloader-prefix' / 'tmp' / 'bootloader-cfgcmd.txt'
+    for value, expected in (('1', enabled), ('0', disabled)):
+        idf_py(f'-DWARN_UNINITIALIZED={value}', 'reconfigure')
+        args = cfgcmd.read_text().strip().removeprefix("cmd='").removesuffix("'").split(';')
+        assert [arg for arg in args if arg in options] == expected, args
+
+
+@pytest.mark.buildv2_skip('Build system v2 does not expand requirements in script mode')
+def test_backslash_in_component_register_arguments(
+    idf_py: IdfPyFunc, test_app_copy: Path, default_idf_env: EnvDict
+) -> None:
+    if (4, 0) <= _cmake_version(default_idf_env) < (4, 4):
+        pytest.skip('CMake 4.0 to 4.3 cannot expand requirements of components with backslashes in their arguments')
+    logging.info('Backslashes in idf_component_register() arguments do not break the expansion of requirements')
+    replace_in_file(
+        test_app_copy / 'main' / 'CMakeLists.txt',
+        '# placeholder_inside_idf_component_register',
+        'EXCLUDE_SRCS "a\\\\b.c"',
+    )
+    # cmake_minimum_required() in the component resets the policies of the
+    # requirement-expansion script.
+    idf_py('create-component', '-C', 'components', 'foo')
+    (test_app_copy / 'components' / 'foo' / 'CMakeLists.txt').write_text(
+        'cmake_minimum_required(VERSION 3.22)\n'
+        'idf_component_register(SRCS "foo.c" EXCLUDE_SRCS "a\\\\b.c" INCLUDE_DIRS "include" REQUIRES esp_timer)\n'
+    )
+    idf_py('reconfigure')
+    data = json.loads((test_app_copy / 'build' / 'project_description.json').read_text())
+    assert 'esp_timer' in data['build_component_info']['foo']['reqs']
