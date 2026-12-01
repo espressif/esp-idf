@@ -8,6 +8,9 @@ endif()
 
 function(__setup_ulp_project app_name project_path prefix prefix_append_bin_name type binary_names
                              s_sources exp_dep_srcs linker_script)
+    # OWN_CONFIG gives the ULP program a configuration of its own. Without it,
+    # the ULP program is built with the application's configuration.
+    cmake_parse_arguments(ARG "OWN_CONFIG" "" "" ${ARGN})
 
     if(NOT CMAKE_BUILD_EARLY_EXPANSION)
         set(ulp_subproject_dir "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/subproject")
@@ -21,30 +24,10 @@ function(__setup_ulp_project app_name project_path prefix prefix_append_bin_name
         # In cmakev2, anchor the ULP sub-project's binary dir to the parent's
         # BUILD_DIR so it is not nested under the component that happened to
         # register it, and so that wiping the parent build dir removes the ULP
-        # artifacts together with any child-owned sdkconfig.
+        # artifacts.
         if(IDF_BUILD_V2)
             idf_build_get_property(build_dir BUILD_DIR)
             set(ulp_binary_dir "${build_dir}/subprojects/${app_name}")
-
-            # Safety net for cases where the build directory is not wiped
-            # before changing target (e.g. someone reconfigures directly via
-            # `cmake -B build -DIDF_TARGET=...` instead of `idf.py set-target`,
-            # which would normally pull in `fullclean` and remove the whole
-            # build tree). When `_IDF_PY_SET_TARGET_ACTION=1` is set, mirror
-            # what the parent does to its own sdkconfig (cmakev1 renames it,
-            # cmakev2 relaxes the consistency check) and move the sub-project's
-            # sdkconfig aside. The ULP's externalproject_add configure is lazy
-            # and runs after the parent's configure exits, so by then
-            # _IDF_PY_SET_TARGET_ACTION is no longer in the environment.
-            # Without this, a stale sub-project sdkconfig from a previous
-            # target would trip the cross-check inside the ULP's
-            # __init_idf_target.
-            set(ulp_sdkconfig "${ulp_binary_dir}/sdkconfig")
-            if("$ENV{_IDF_PY_SET_TARGET_ACTION}" STREQUAL "1" AND EXISTS "${ulp_sdkconfig}")
-                file(RENAME "${ulp_sdkconfig}" "${ulp_sdkconfig}.old")
-                message(STATUS "Existing sub-project sdkconfig '${ulp_sdkconfig}' "
-                               "renamed to '${ulp_sdkconfig}.old'.")
-            endif()
         else()
             set(ulp_binary_dir "${CMAKE_CURRENT_BINARY_DIR}/${app_name}")
         endif()
@@ -66,7 +49,6 @@ function(__setup_ulp_project app_name project_path prefix prefix_append_bin_name
                 ${ulp_binary_dir}/${binary_name}.elf)
         endforeach()
 
-        idf_build_get_property(sdkconfig SDKCONFIG)
         idf_build_get_property(idf_path IDF_PATH)
         idf_build_get_property(idf_target IDF_TARGET)
         idf_build_get_property(python PYTHON)
@@ -98,40 +80,21 @@ function(__setup_ulp_project app_name project_path prefix prefix_append_bin_name
 
         set(ulp_project_args)
         if(IDF_BUILD_V2)
-            # CMake 4.4 deprecated --no-warn-unused-cli and older versions ignore
-            # -Wno-unused-cli. The ULP child runs the same CMake as this project.
-            if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.4)
-                set(no_warn_unused_cli -Wno-unused-cli)
-            else()
-                set(no_warn_unused_cli --no-warn-unused-cli)
-            endif()
             set(ulp_project_args
-                # The parent passes a superset of variables that different ULP
-                # subproject styles consume (e.g. ULP_VAR_PREFIX only by
-                # ulp_project_default, COMPONENT_INCLUDES only by hand-written
-                # subprojects). Do not warn about the ones a given child ignores.
-                ${no_warn_unused_cli}
                 -DIDF_DEFAULT_PROJECT_NAME=${app_name}
                 -DULP_APP_NAME=${app_name}
-                -DIDF_BUILD_V2=y
                 -DCMAKE_MODULE_PATH=${ulp_subproject_dir}
                 # Internal marker for ULP child component graphs. Only the
                 # IDF_BUILD_V2 path sets it for now.
                 -D__ULP_BUILDV2=1
-                -DIDF_PARENT_BUILD_DIR=${build_dir}
                 -DULP_PREFIX_APPEND_BIN_NAME=${prefix_append_bin_name}
-                -DULP_PARENT_SDKCONFIG_HEADER=${SDKCONFIG_HEADER}
-                -DSDKCONFIG=${sdkconfig}
-                -DSDKCONFIG_HEADER=${SDKCONFIG_HEADER}
-                -DSDKCONFIG_CMAKE=${SDKCONFIG_CMAKE}
-                -DSDKCONFIG_DEFAULTS=
-                -DGENERATE_SDKCONFIG=0
-                -DDEPENDENCIES_LOCK=${ulp_binary_dir}/dependencies.lock
                 # All ULP child builds use ULP-specific toolchain files today.
                 # LP core and ULP RISC-V are GCC-based and could eventually
                 # share more of the normal IDF app toolchain response-file
                 # setup, but keep them under IDF_CUSTOM_TOOLCHAIN for now.
-                -DIDF_CUSTOM_TOOLCHAIN=1)
+                -DIDF_CUSTOM_TOOLCHAIN=1
+                -DIDF_PARENT_BUILD_DIR=${build_dir}
+                -DDEPENDENCIES_LOCK=${ulp_binary_dir}/dependencies.lock)
             if(s_sources)
                 list(APPEND ulp_project_args
                     -DULP_S_SOURCES=$<TARGET_PROPERTY:${app_name},ULP_SOURCES>)
@@ -165,26 +128,147 @@ function(__setup_ulp_project app_name project_path prefix prefix_append_bin_name
             list(APPEND extra_cmake_args -DCCACHE_ENABLE=${CCACHE_ENABLE})
         endif()
 
-        externalproject_add(${app_name}
+        # A ULP program with a configuration of its own imports the
+        # application's value of the config options below. The ULP program
+        # compiles sources that the application also compiles, lays out memory
+        # that the application reserves or shares with the ULP program, and
+        # uses the clock source, console UART and C library of the application.
+        # A config option that kconfgen derives from others cannot be imported, so the
+        # ones it is derived from are listed, with every config option of a
+        # choice. A program built with the application's configuration reads
+        # them from it.
+        if(ARG_OWN_CONFIG)
+            set(ulp_main_app_options CONFIG_ULP_COPROC_ENABLED
+                                     CONFIG_ULP_COPROC_TYPE_FSM
+                                     CONFIG_ULP_COPROC_TYPE_RISCV
+                                     CONFIG_ULP_COPROC_TYPE_LP_CORE
+                                     CONFIG_ULP_COPROC_RESERVE_MEM
+                                     CONFIG_ULP_COPROC_RUN_FROM_HP_MEM
+                                     CONFIG_ULP_COPROC_RESERVE_HP_MEM_BYTES
+                                     # The application and the ULP RISC-V program use
+                                     # the same I2C timeout.
+                                     CONFIG_ULP_RISCV_I2C_RW_TIMEOUT
+                                     # The RTC memory the bootloader reserves.
+                                     CONFIG_BOOTLOADER_FACTORY_RESET
+                                     CONFIG_BOOTLOADER_SKIP_VALIDATE_IN_DEEP_SLEEP
+                                     CONFIG_BOOTLOADER_CUSTOM_RESERVE_RTC
+                                     CONFIG_BOOTLOADER_CUSTOM_RESERVE_RTC_SIZE
+                                     # CONFIG_BOOTLOADER_SKIP_VALIDATE_IN_DEEP_SLEEP
+                                     # depends on these.
+                                     CONFIG_SECURE_BOOT
+                                     CONFIG_SECURE_BOOT_INSECURE
+                                     # The spinlock shared in RTC memory is laid out
+                                     # for the number of cores.
+                                     CONFIG_FREERTOS_UNICORE
+                                     # ESP-TEE hides
+                                     # CONFIG_ULP_COPROC_RUN_FROM_HP_MEM.
+                                     CONFIG_SECURE_ENABLE_TEE
+                                     # The ESP32-P4 revision decides where HP memory
+                                     # ends and how much RTC memory is reserved.
+                                     CONFIG_ESP32P4_SELECTS_REV_LESS_V3
+                                     CONFIG_ESP32P4_REV_MIN_0
+                                     CONFIG_ESP32P4_REV_MIN_1
+                                     CONFIG_ESP32P4_REV_MIN_100
+                                     CONFIG_ESP32P4_REV_MIN_300
+                                     CONFIG_ESP32P4_REV_MIN_301
+                                     # The LP core delays are computed from this clock
+                                     # source.
+                                     CONFIG_RTC_FAST_CLK_SRC_RC_FAST
+                                     CONFIG_RTC_FAST_CLK_SRC_XTAL
+                                     # With CONFIG_ULP_HP_UART_CONSOLE_PRINT, the LP
+                                     # core print functions write to the console UART.
+                                     CONFIG_ESP_CONSOLE_UART_DEFAULT
+                                     CONFIG_ESP_CONSOLE_USB_CDC
+                                     CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+                                     CONFIG_ESP_CONSOLE_UART_CUSTOM
+                                     CONFIG_ESP_CONSOLE_NONE
+                                     CONFIG_ESP_CONSOLE_UART_CUSTOM_NUM_0
+                                     CONFIG_ESP_CONSOLE_UART_CUSTOM_NUM_1
+                                     # ADD_PICOLIBC_SPECS below selects the C library
+                                     # that the application uses.
+                                     CONFIG_LIBC_NEWLIB
+                                     CONFIG_LIBC_PICOLIBC)
+            # The RTC memory the ROM keeps for a secure boot fast wake up.
+            if(CONFIG_ESP_ROM_SUPPORT_SECURE_BOOT_FAST_WAKEUP)
+                list(APPEND ulp_main_app_options CONFIG_SECURE_BOOT_V1_ENABLED
+                                                 CONFIG_SECURE_BOOT_V2_ENABLED
+                                                 CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT
+                                                 CONFIG_SECURE_SIGNED_APPS_ECDSA_SCHEME
+                                                 CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME
+                                                 CONFIG_SECURE_SIGNED_APPS_ECDSA_V2_SCHEME
+                                                 CONFIG_SECURE_BOOT_ECDSA_KEY_LEN_256_BITS
+                                                 CONFIG_SECURE_BOOT_ECDSA_KEY_LEN_384_BITS
+                                                 CONFIG_SECURE_BOOT_V2_FORCE_ENABLE_ECDSA)
+            endif()
+            # These config options are declared by the ULP components in
+            # subproject/components. They are kept in the application's
+            # configuration and imported, so that existing projects keep working.
+            list(APPEND ulp_main_app_options CONFIG_ULP_ROM_PRINT_ENABLE
+                                             CONFIG_ULP_LP_CORE_MEMPROT
+                                             CONFIG_ULP_PANIC_OUTPUT_ENABLE
+                                             CONFIG_ULP_HP_UART_CONSOLE_PRINT
+                                             CONFIG_ULP_RISCV_INTERRUPT_ENABLE
+                                             CONFIG_ULP_RISCV_UART_BAUDRATE)
+            # The derived config options the ULP program reads. They are not
+            # imported but checked, so the build stops if the ULP program
+            # derives another value, for example because an option they depend
+            # on is missing above.
+            list(APPEND ulp_main_app_options CONFIG_ULP_SHARED_MEM
+                                             CONFIG_BOOTLOADER_RESERVE_RTC_MEM
+                                             CONFIG_BOOTLOADER_RESERVE_RTC_SIZE
+                                             CONFIG_SECURE_BOOT_ROM_FAST_WAKE_RESERVE_SIZE
+                                             CONFIG_FREERTOS_NUMBER_OF_CORES
+                                             CONFIG_P4_REV3_MSPI_CRASH_AFTER_POWER_UP_WORKAROUND
+                                             CONFIG_P4_REV3_MSPI_WORKAROUND_SIZE
+                                             CONFIG_ESP_CONSOLE_UART_NUM)
+            # The list covers every target. A config option the application
+            # does not have is left out.
+            set(ulp_imported_options)
+            foreach(option IN LISTS ulp_main_app_options)
+                if(DEFINED ${option})
+                    list(APPEND ulp_imported_options ${option})
+                endif()
+            endforeach()
+            set(add_project idf_subproject_add)
+            set(add_project_options CONFIG_OPTIONS ${ulp_imported_options} EXTERNALPROJECT_OPTIONS)
+        elseif(IDF_BUILD_V2)
+            # Build the ULP program with the application's configuration. A ULP
+            # project that includes IDFULPProject reads SDKCONFIG_HEADER and
+            # SDKCONFIG_CMAKE given here. The ULP program of ulp_embed_binary
+            # reads ULP_PARENT_SDKCONFIG_HEADER.
+            set(add_project idf_subproject_add)
+            set(add_project_options SHARED_CONFIG EXTERNALPROJECT_OPTIONS)
+            list(APPEND ulp_project_args -DSDKCONFIG_HEADER=${SDKCONFIG_HEADER}
+                                         -DSDKCONFIG_CMAKE=${SDKCONFIG_CMAKE}
+                                         -DULP_PARENT_SDKCONFIG_HEADER=${SDKCONFIG_HEADER})
+        else()
+            set(add_project externalproject_add)
+            set(add_project_options)
+            list(APPEND ulp_project_args -DIDF_TARGET=${idf_target} -DIDF_PATH=${idf_path} -DPYTHON=${python})
+        endif()
+
+        # idf_subproject_add() gives the subproject its configuration, and lists
+        # a ULP program with a configuration of its own in the application's
+        # project_description.json, so that 'idf.py <name>-menuconfig' opens it.
+        # idf_subproject_add() sets BINARY_DIR, INSTALL_COMMAND and BUILD_ALWAYS
+        # to these values by default. They are given for externalproject_add.
+        # LP_CORE_LINKER_SCRIPT is read by the LP-core child to swap in a custom
+        # layout, and ignored when empty.
+        cmake_language(CALL ${add_project} ${app_name} ${add_project_options}
             SOURCE_DIR ${project_path}
             BINARY_DIR ${ulp_binary_dir}
             INSTALL_COMMAND ""
             # <INSTALL_DIR> is the prefix ExternalProject reserves. The install step is empty.
-            CMAKE_ARGS  -DCMAKE_INSTALL_PREFIX=<INSTALL_DIR>
-                        -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-                        -DCMAKE_GENERATOR=${CMAKE_GENERATOR}
-                        -DCMAKE_TOOLCHAIN_FILE=${TOOLCHAIN_FLAG}
-                        -DADD_PICOLIBC_SPECS=${CONFIG_LIBC_PICOLIBC}
-                        -DULP_VAR_PREFIX=${prefix}
-                        -DULP_TYPE=${type}
-                        # Read by the LP-core child to swap in a custom layout;
-                        # empty and ignored otherwise.
-                        -DLP_CORE_LINKER_SCRIPT=${linker_script}
-                        ${ulp_project_args}
-                        -DIDF_TARGET=${idf_target}
-                        -DIDF_PATH=${idf_path}
-                        -DPYTHON=${python}
-                        ${extra_cmake_args}
+            CMAKE_ARGS -DCMAKE_INSTALL_PREFIX=<INSTALL_DIR>
+                       -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+                       -DADD_PICOLIBC_SPECS=${CONFIG_LIBC_PICOLIBC}
+                       -DULP_VAR_PREFIX=${prefix}
+                       -DULP_TYPE=${type}
+                       -DLP_CORE_LINKER_SCRIPT=${linker_script}
+                       ${ulp_project_args}
+                       -DCMAKE_GENERATOR=${CMAKE_GENERATOR}
+                       -DCMAKE_TOOLCHAIN_FILE=${TOOLCHAIN_FLAG}
+                       ${extra_cmake_args}
             BUILD_COMMAND ${CMAKE_COMMAND} --build ${ulp_binary_dir} --target build
             BUILD_BYPRODUCTS ${ulp_artifacts} ${ulp_artifacts_extras} ${ulp_binary_dir}/${app_name}
             BUILD_ALWAYS 1
@@ -243,8 +327,8 @@ function(validate_ulp_type ULP_TYPE)
         if((CONFIG_ULP_COPROC_TYPE_RISCV STREQUAL "y") AND (CONFIG_ULP_COPROC_TYPE_FSM STREQUAL "y"))
             message(FATAL_ERROR "Both CONFIG_ULP_COPROC_TYPE_FSM and CONFIG_ULP_COPROC_TYPE_RISCV are enabled "
                                 "in menuconfig, but TYPE is not given, so the toolchain to use is ambiguous. Add "
-                                "TYPE fsm or TYPE riscv to the ulp_embed_binary() or ulp_add_project() call in "
-                                "your CMakeLists.txt file to select the ULP type.")
+                                "TYPE fsm or TYPE riscv to the ulp_embed_binary(), ulp_add_project() or "
+                                "ulp_subproject_add() call in your CMakeLists.txt file to select the ULP type.")
         endif()
     endif()
 endfunction()
@@ -318,8 +402,9 @@ function(__resolve_lp_core_linker linker type out_var)
     set(${out_var} "${linker}" PARENT_SCOPE)
 endfunction()
 
-# Resolve the arguments that ulp_embed_binary and ulp_add_project share. The
-# macro sets ULP_PREFIX, ULP_TYPE and LP_CORE_LINKER in the calling function.
+# Resolve the arguments that ulp_embed_binary, ulp_add_project and
+# ulp_subproject_add share. The macro sets ULP_PREFIX, ULP_TYPE and
+# LP_CORE_LINKER in the calling function.
 macro(__ulp_resolve_common_arguments)
     if(NOT ULP_PREFIX)
         set(ULP_PREFIX "ulp_")
@@ -328,6 +413,22 @@ macro(__ulp_resolve_common_arguments)
     validate_ulp_type("${ULP_TYPE}")
     __ulp_resolve_type(ULP_TYPE "${ULP_TYPE}")
     __resolve_lp_core_linker("${ULP_LINKER_LAYOUT}" "${ULP_TYPE}" LP_CORE_LINKER)
+endmacro()
+
+# Resolve the BINARIES argument that ulp_add_project and ulp_subproject_add
+# share. Without BINARIES, the ULP project builds one binary named after it.
+# The macro sets ULP_BINARIES, ULP_BINARY_COUNT and ULP_PREFIX_APPEND_BIN_NAME
+# in the calling function.
+macro(__ulp_resolve_binaries ulp_app_name)
+    if(NOT ULP_BINARIES)
+        set(ULP_BINARIES "${ulp_app_name}")
+    endif()
+
+    list(LENGTH ULP_BINARIES ULP_BINARY_COUNT)
+    set(ULP_PREFIX_APPEND_BIN_NAME FALSE)
+    if(IDF_BUILD_V2 AND ULP_BINARY_COUNT GREATER 1)
+        set(ULP_PREFIX_APPEND_BIN_NAME TRUE)
+    endif()
 endmacro()
 
 function(ulp_embed_binary app_name s_sources exp_dep_srcs)
@@ -343,18 +444,42 @@ endfunction()
 
 function(ulp_add_project app_name project_path)
     cmake_parse_arguments(ULP "" "PREFIX;TYPE;LINKER_LAYOUT" "BINARIES" ${ARGN})
-    if(NOT ULP_BINARIES)
-        set(ULP_BINARIES "${app_name}")
-    endif()
-
-    list(LENGTH ULP_BINARIES ULP_BINARY_COUNT)
-    set(ULP_PREFIX_APPEND_BIN_NAME FALSE)
-    if(IDF_BUILD_V2 AND ULP_BINARY_COUNT GREATER 1)
-        set(ULP_PREFIX_APPEND_BIN_NAME TRUE)
-    endif()
-
+    __ulp_resolve_binaries("${app_name}")
     __ulp_resolve_common_arguments()
 
     __setup_ulp_project("${app_name}" "${project_path}" "${ULP_PREFIX}"
                         "${ULP_PREFIX_APPEND_BIN_NAME}" "${ULP_TYPE}" "${ULP_BINARIES}" "" "" "${LP_CORE_LINKER}")
+endfunction()
+
+# ulp_subproject_add
+#
+# Add a ULP project as a subproject of the application under build system v2.
+# The ULP program has a configuration of its own, or the application's
+# configuration if SHARED_CONFIG is given.
+function(ulp_subproject_add app_name project_path)
+    if(NOT IDF_BUILD_V2)
+        message(FATAL_ERROR "ulp_subproject_add() adds the ULP project '${app_name}' as a subproject, which "
+                            "requires build system v2. Build the application with build system v2, or add "
+                            "the ULP project with ulp_add_project() to build it with the application's "
+                            "configuration.")
+    endif()
+
+    cmake_parse_arguments(ULP "SHARED_CONFIG" "PREFIX;TYPE;LINKER_LAYOUT" "BINARIES" ${ARGN})
+    if(ULP_UNPARSED_ARGUMENTS)
+        list(JOIN ULP_UNPARSED_ARGUMENTS " " unknown)
+        message(FATAL_ERROR "ulp_subproject_add() is given the unknown arguments '${unknown}' for the ULP project "
+                            "'${app_name}'. Correct the spelling of the keywords, or remove the arguments.")
+    endif()
+
+    __ulp_resolve_binaries("${app_name}")
+    __ulp_resolve_common_arguments()
+
+    set(own_config OWN_CONFIG)
+    if(ULP_SHARED_CONFIG)
+        set(own_config "")
+    endif()
+
+    __setup_ulp_project("${app_name}" "${project_path}" "${ULP_PREFIX}"
+                        "${ULP_PREFIX_APPEND_BIN_NAME}" "${ULP_TYPE}" "${ULP_BINARIES}" "" ""
+                        "${LP_CORE_LINKER}" ${own_config})
 endfunction()

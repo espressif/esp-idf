@@ -6,6 +6,16 @@
 # ulp_project_default, the ULP analogs of idf_project_init,
 # idf_build_executable, idf_build_binary and idf_project_default.
 
+# Only an application built with build system v2 passes __ULP_BUILDV2. Stop
+# with the steps to fix the ULP project in any other application.
+if(NOT __ULP_BUILDV2)
+    message(FATAL_ERROR "This ULP project includes ulp_project, the build system v2 entry point, so the "
+                        "application that builds it must use build system v2 too. Build the application "
+                        "with build system v2, or write the ULP project's "
+                        "CMakeLists.txt with include(IDFULPProject), as 'Using a Custom CMake Project' in "
+                        "the LP core and ULP RISC-V documentation shows.")
+endif()
+
 # The components a ULP program is built against live inside this subproject, so
 # an application build does not discover them. Added before components are
 # searched for.
@@ -14,13 +24,10 @@ list(APPEND EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/components")
 include(${IDF_PATH}/tools/cmakev2/idf.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/IDFULPProjectCommon.cmake)
 
-# __ULP_BUILDV2 is only set by the IDF_BUILD_V2 ULP child path for now.
-if(__ULP_BUILDV2)
-    set(NON_OS_BUILD 1)
-    # Clearing common components below only prevents automatic app-component closure.
-    # Explicitly included ULP dependencies still read NON_OS_BUILD to select their no-OS shape.
-    idf_build_set_property(NON_OS_BUILD 1)
-endif()
+set(NON_OS_BUILD 1)
+# Clearing common components below only prevents automatic app-component closure.
+# Explicitly included ULP dependencies still read NON_OS_BUILD to select their no-OS shape.
+idf_build_set_property(NON_OS_BUILD 1)
 
 # The component a ULP program of the detected architecture is built against.
 function(__ulp_arch_component out_var)
@@ -88,11 +95,10 @@ endfunction()
         ulp_project_init()
 
     Initialize a ULP full-subproject build. Calls :cmakev2:ref:`idf_project_init`
-    and then applies the ULP-specific setup: it detects the ULP type (RISC-V, LP
-    core or FSM) from the ``ULP_TYPE`` variable or the project configuration and
-    resets the compile and link options inherited from the parent application
-    build, so the ULP executable uses only its own toolchain and
-    component-provided options.
+    and then sets up the build for the ULP type that the application passes in
+    ``ULP_TYPE`` and resets the compile and link options inherited from the
+    parent application build, so the ULP executable uses only its own toolchain
+    and component-provided options.
 
     This is the ULP analog of :cmakev2:ref:`idf_project_init` and is the entry
     point for projects that build more than one ULP executable, followed by
@@ -106,6 +112,29 @@ macro(ulp_project_init)
     ulp_apply_build_type_options()
     __ulp_prepare_build()
 endmacro()
+
+#[[
+    __ulp_create_config_targets(executable)
+
+    Create the configuration targets for a ULP project that has a
+    configuration of its own. The <name>-menuconfig target and the other
+    configuration targets of the application run them.
+
+    Created for the first executable rather than in ulp_project_init(), because
+    the menu is built from what an executable links and none exists yet at that
+    point. A ULP project has one configuration however many executables it
+    builds.
+#]]
+function(__ulp_create_config_targets executable)
+    if(NOT IDF_SUBPROJECT_OWN_CONFIG OR TARGET menuconfig)
+        return()
+    endif()
+
+    idf_create_menuconfig("${executable}" TARGET menuconfig)
+    idf_create_confserver("${executable}" TARGET confserver)
+    idf_create_save_defconfig()
+    idf_create_config_report("${executable}" TARGET config-report)
+endfunction()
 
 #[[api
 .. cmakev2:function:: ulp_build_executable
@@ -124,6 +153,10 @@ endmacro()
     :cmakev2:ref:`idf_build_executable` and forwards its arguments to
     :cmakev2:ref:`idf_build_executable`. Call :cmakev2:ref:`ulp_build_binary`
     for each executable that should produce embeddable ULP artifacts.
+
+    In a ULP project with a configuration of its own, the first call also
+    creates the ``menuconfig``, ``confserver``, ``save-defconfig`` and
+    ``config-report`` targets.
 #]]
 function(ulp_build_executable executable)
     if("PREFIX" IN_LIST ARGN)
@@ -131,6 +164,8 @@ function(ulp_build_executable executable)
     endif()
 
     idf_build_executable(${executable} ${ARGN})
+
+    __ulp_create_config_targets("${executable}")
 endfunction()
 
 #[[api

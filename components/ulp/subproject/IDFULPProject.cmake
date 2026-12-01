@@ -1,10 +1,28 @@
-# This is the CMake v1 (legacy) ULP child entry point, used by ulp_embed_binary.
-# CMake v2 full-subproject builds include components/ulp/subproject/ulp_project.cmake
-# instead.
-#
+# Entry point of a ULP project that uses the application's configuration. The
+# application passes the path of the configuration in SDKCONFIG_CMAKE. Such a
+# ULP project is added with ulp_add_project(), or with ulp_subproject_add() and
+# SHARED_CONFIG. A ULP project with a configuration of its own includes
+# ulp_project instead.
+if(IDF_SUBPROJECT_OWN_CONFIG)
+    message(FATAL_ERROR "This ULP project includes IDFULPProject, which uses the application's "
+                        "configuration, but ulp_subproject_add() gives it a configuration of its own. "
+                        "To build it with the application's configuration, add SHARED_CONFIG to the "
+                        "ulp_subproject_add() call, or add the ULP project with ulp_add_project(). To "
+                        "keep a configuration of its own, convert the ULP project:\n"
+                        "  1. include(ulp_project) before project(), instead of include(IDFULPProject).\n"
+                        "  2. project(\${IDF_DEFAULT_PROJECT_NAME} C CXX ASM) instead of project(\${ULP_APP_NAME}). "
+                        "For ULP FSM, the language is ASM only.\n"
+                        "  3. ulp_project_default() instead of add_executable() and the ulp_apply_* and "
+                        "ulp_add_build_binary_targets() calls.\n"
+                        "  4. Move the sources into the main component, main/CMakeLists.txt with "
+                        "idf_component_register(), and each library into a component in components/.\n"
+                        "See 'ULP Project Configuration in Build System v2' in the LP core and ULP "
+                        "RISC-V documentation.")
+endif()
+
 # Legacy ULP child projects are plain CMake projects, so the parent-provided
 # sdkconfig.cmake has to be loaded here before the common ULP helpers inspect
-# CONFIG_* values. CMake v1 callers pass this path explicitly.
+# CONFIG_* values.
 include(${SDKCONFIG_CMAKE})
 include(${CMAKE_CURRENT_LIST_DIR}/IDFULPProjectCommon.cmake)
 enable_language(C ASM)
