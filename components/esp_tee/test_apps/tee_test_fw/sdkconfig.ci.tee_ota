@@ -17,9 +17,11 @@ CONFIG_SECURE_TEE_ATT_KEY_STR_ID="tee_att_keyN"
 # Enabling flash protection over SPI1
 CONFIG_SECURE_TEE_EXT_FLASH_MEMPROT_SPI1=y
 
-# Increasing TEE IRAM size
-# 38KB
-CONFIG_SECURE_TEE_IRAM_SIZE=0x9800
+# Increasing TEE I/DRAM sizes
+# 39KB
+CONFIG_SECURE_TEE_IRAM_SIZE=0x9C00
+# 23.5KB
+CONFIG_SECURE_TEE_DRAM_SIZE=0x5E00
 
 # TEE anti-rollback with emulated eFuses (emul_efuse partition)
 CONFIG_SECURE_TEE_ANTI_ROLLBACK=y

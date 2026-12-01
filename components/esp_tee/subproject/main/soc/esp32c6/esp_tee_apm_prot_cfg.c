@@ -16,8 +16,10 @@
 #include "hal/apm_hal.h"
 
 #include "esp_log.h"
+#include "esp_macros.h"
 #include "esp_tee.h"
 #include "esp_tee_intr.h"
+#include "rom/rom_layout.h"
 
 extern void tee_apm_violation_isr(void *arg);
 
@@ -122,44 +124,58 @@ static apm_hal_ctrl_region_cfg_t hp_apm_regn_cfg_ree0[] = {
     /* Region 1: CPU peripherals (RW) */
     APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M0, 1, DR_REG_TRACE_BASE, 0x600D0000, APM_PERM_R | APM_PERM_W),
 
-    /* NOTE: Without this entry, the REE SRAM region becomes inaccessible to
-     * the MODEM master, resulting in an APM violation during Wi-Fi initialization.
-     */
-    /* Region 2: REE SRAM region (RW) - for all other masters except LP_CORE */
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M1, 2, SOC_NS_IRAM_START, SOC_IRAM_HIGH, APM_PERM_R | APM_PERM_W),
-    /* Region 2: REE SRAM region (RW) - for all LP_CORE */
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M2, 2, SOC_NS_IRAM_START, SOC_IRAM_HIGH, APM_PERM_R | APM_PERM_W),
-
-    /* Region 3: Peripherals [Start - MMU] (RW) */
+    /* Region 2: Peripherals [Start - MMU] (RW) */
     /* Protected: MMU */
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 3, SOC_PERIPHERAL_LOW, SPI_MEM_MMU_ITEM_CONTENT_REG(0), APM_PERM_R | APM_PERM_W),
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 2, SOC_PERIPHERAL_LOW, SPI_MEM_MMU_ITEM_CONTENT_REG(0), APM_PERM_R | APM_PERM_W),
 
-    /* Region 4: Peripherals [MMU - SPI1] (RW) */
+    /* Region 3: Peripherals [MMU - SPI1] (RW) */
     /* Protected: SPI1 */
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 4, SPI_MEM_MMU_POWER_CTRL_REG(0), HP_APM_SPI1_REG_START, APM_PERM_R | APM_PERM_W),
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 3, SPI_MEM_MMU_POWER_CTRL_REG(0), HP_APM_SPI1_REG_START, APM_PERM_R | APM_PERM_W),
 
-    /* Region 5: Peripherals [SPI1 - Interrupt Matrix] (RW) */
+    /* Region 4: Peripherals [SPI1 - Interrupt Matrix] (RW) */
     /* Protected: Interrupt Matrix */
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 5, HP_APM_SPI1_REG_END, DR_REG_INTMTX_BASE, APM_PERM_R | APM_PERM_W),
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 4, HP_APM_SPI1_REG_END, DR_REG_INTMTX_BASE, APM_PERM_R | APM_PERM_W),
 
-    /* Region 6/7/8: Peripherals [H/W Lock - HMAC] (RW) */
+    /* Region 5/6/7: Peripherals [H/W Lock - HMAC] (RW) */
     /* Protected: AES, SHA, ECC, HMAC */
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 6, DR_REG_ATOMIC_BASE, DR_REG_AES_BASE, APM_PERM_R | APM_PERM_W),
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 7, DR_REG_RSA_BASE, DR_REG_ECC_MULT_BASE, APM_PERM_R | APM_PERM_W),
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 8, DR_REG_DS_BASE, DR_REG_HMAC_BASE, APM_PERM_R | APM_PERM_W),
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 5, DR_REG_ATOMIC_BASE, DR_REG_AES_BASE, APM_PERM_R | APM_PERM_W),
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 6, DR_REG_RSA_BASE, DR_REG_ECC_MULT_BASE, APM_PERM_R | APM_PERM_W),
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 7, DR_REG_DS_BASE, DR_REG_HMAC_BASE, APM_PERM_R | APM_PERM_W),
 
-    /* Region 9/10: Peripherals [IO_MUX - TEE Controller & APM] (RW) */
+    /* Region 8/9: Peripherals [IO_MUX - TEE Controller & APM] (RW) */
     /* Protected: the whole crypto PCR block - plus APM, TEE Controller */
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 9, DR_REG_IO_MUX_BASE, PCR_AES_CONF_REG, APM_PERM_R | APM_PERM_W),
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 10, PCR_IOMUX_CONF_REG, DR_REG_TEE_BASE, APM_PERM_R | APM_PERM_W),
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 8, DR_REG_IO_MUX_BASE, PCR_AES_CONF_REG, APM_PERM_R | APM_PERM_W),
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 9, PCR_IOMUX_CONF_REG, DR_REG_TEE_BASE, APM_PERM_R | APM_PERM_W),
 
-    /* Region 11: Peripherals [Miscellaneous - PMU] (RW) */
-    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 11, DR_REG_MISC_BASE, DR_REG_PMU_BASE, APM_PERM_R | APM_PERM_W),
+    /* Region 10: Peripherals [Miscellaneous - PMU] (RW) */
+    APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M3, 10, DR_REG_MISC_BASE, DR_REG_PMU_BASE, APM_PERM_R | APM_PERM_W),
+
+    /* Region 11/12: REE SRAM (RW) / ROM .data/.bss (R) - configured at runtime */
 };
 
 /* HP_APM: REE0 mode masters' configuration */
 static apm_hal_ctrl_sec_mode_cfg_t hp_apm_ctrl_sec_mode_cfg_ree0 =
     APM_HAL_SEC_MODE_CFG(APM_CTRL_HP_APM, APM_SEC_MODE_REE0, hp_apm_regn_cfg_ree0);
+
+/* NOTE: The ROM .data/.bss start differs per ROM revision; overlapping APM regions OR their permissions */
+static void configure_ree_sram_regions(void)
+{
+    const uint32_t rom_data_start = ESP_ALIGN_DOWN((uint32_t)ets_rom_layout_p->dram0_rtos_reserved_start, sizeof(uint32_t));
+    assert(rom_data_start > SOC_NS_IRAM_START && rom_data_start < SOC_IRAM_HIGH);
+
+    /* NOTE: Without the REE SRAM region, the MODEM master hits an APM violation during Wi-Fi init */
+    apm_hal_ctrl_region_cfg_t regns[] = {
+        /* Region 11: REE SRAM region (RW) - for all other masters except LP_CORE */
+        APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M1, 11, SOC_NS_IRAM_START, rom_data_start, APM_PERM_R | APM_PERM_W),
+        /* Region 11: REE SRAM region (RW) - for LP_CORE */
+        APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M2, 11, SOC_NS_IRAM_START, rom_data_start, APM_PERM_R | APM_PERM_W),
+        /* Region 12: ROM .data/.bss (R) */
+        APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M1, 12, rom_data_start, SOC_IRAM_HIGH, APM_PERM_R),
+        APM_HAL_REGION_ENTRY(APM_CTRL_ACCESS_PATH_M2, 12, rom_data_start, SOC_IRAM_HIGH, APM_PERM_R),
+    };
+    apm_hal_ctrl_sec_mode_cfg_t cfg = APM_HAL_SEC_MODE_CFG(APM_CTRL_HP_APM, APM_SEC_MODE_REE0, regns);
+    apm_hal_set_ctrl_sec_mode_cfg(&cfg);
+}
 
 /*----------------------- LP_APM configuration -----------------------*/
 
@@ -230,6 +246,7 @@ void esp_tee_configure_apm_protection(void)
 
     /* HP_APM REE0 configuration. */
     apm_hal_set_ctrl_sec_mode_cfg(&hp_apm_ctrl_sec_mode_cfg_ree0);
+    configure_ree_sram_regions();
     /* HP_APM interrupt configuration. */
     enable_apm_intr(APM_CTRL_HP_APM, APM_CTRL_HP_APM_PATH_NUM);
     ESP_LOGD(TAG, "[HP_APM] Configured for REE0");
