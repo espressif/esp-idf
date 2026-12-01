@@ -528,6 +528,7 @@ esp_err_t ledc_fade_stop(ledc_mode_t speed_mode, ledc_channel_t channel);
 /**
  * @brief A thread-safe API to set duty for LEDC channel and update it.
  *
+ * @note  Call ledc_fade_func_install() once, before calling this function.
  * @note  The new duty takes effect from the next PWM cycle, see ledc_update_duty().
  * @note  For ESP32, hardware does not support any duty change while a fade operation is running in progress on that channel.
  *        Other duty operations will have to wait until the fade operation has finished.
