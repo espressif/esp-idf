@@ -1143,6 +1143,14 @@ static void set_active_task(size_t index)
          */
         TaskHandle_t handle = NULL;
         get_task_handle(index, &handle);
+#ifdef CONFIG_ESP_SYSTEM_GDBSTUB_RUNTIME
+        /* The per-core lookup preserves the debug interrupt level. */
+        if (handle != NULL && handle == xTaskGetCurrentTaskHandleForCore(xPortGetCoreID())) {
+            /* The stack pointer saved in the TCB of the interrupted task is stale, use the frame it stopped with */
+            selected_task_frame = running_task_frame;
+            esp_gdbstub_frame_to_regfile((esp_gdbstub_frame_t *)running_task_frame, &s_scratch.regfile);
+        } else
+#endif // CONFIG_ESP_SYSTEM_GDBSTUB_RUNTIME
         if (handle != NULL) {
             selected_task_frame = ((StaticTask_t *)handle)->pxDummy1 /* pxTopOfStack */;
             esp_gdbstub_tcb_to_regfile(handle, &s_scratch.regfile);

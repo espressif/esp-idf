@@ -311,6 +311,40 @@ def test_coproc_registers(dut: PanicTestDut) -> None:
 @pytest.mark.generic
 @idf_parametrize('target', ['supported_targets'], indirect=['target'])
 @pytest.mark.temp_skip_ci(targets=['esp32h4'], reason='cannot pass')  # TODO: IDF-15607
+def test_select_interrupted_task(dut: PanicTestDut) -> None:
+    start_gdb(dut)
+
+    dut_enable_test(dut)
+
+    cmd = '-break-insert foo'
+    response = dut.find_gdb_response('done', 'result', dut.gdb_write(cmd))
+    assert response is not None
+    payload = run_and_break(dut, '-exec-continue')
+    assert payload['reason'] == 'breakpoint-hit'
+    assert payload['frame']['func'] == 'foo'
+
+    # Select another task, then return to the main task that runs foo.
+    response = dut.find_gdb_response('done', 'result', dut.gdb_write('-thread-info'))
+    assert response is not None
+    threads = response['payload']['threads']
+    main = next(t['id'] for t in threads if t.get('details', '').startswith('Name: main '))
+    other = next(t['id'] for t in threads if t['id'] != main)
+    assert dut.find_gdb_response('done', 'result', dut.gdb_write(f'-thread-select {other}')) is not None
+    assert dut.find_gdb_response('done', 'result', dut.gdb_write(f'-thread-select {main}')) is not None
+
+    # Make GDB read the registers of the interrupted task from the target again
+    cmd = '-interpreter-exec console "maint flush register-cache"'
+    assert dut.find_gdb_response('done', 'result', dut.gdb_write(cmd)) is not None
+    response = dut.find_gdb_response('done', 'result', dut.gdb_write('-stack-list-frames'))
+    assert response is not None
+    frame = response['payload']['stack'][0]
+    assert frame['func'] == 'foo'
+    assert frame['addr'] == payload['frame']['addr']
+
+
+@pytest.mark.generic
+@idf_parametrize('target', ['supported_targets'], indirect=['target'])
+@pytest.mark.temp_skip_ci(targets=['esp32h4'], reason='cannot pass')  # TODO: IDF-15607
 def test_gdbstub_runtime(dut: PanicTestDut) -> None:
     start_gdb(dut)
 
