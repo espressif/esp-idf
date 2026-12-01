@@ -108,7 +108,7 @@ def test_cmake(default_idf_env):
         subprocess.run(['cmake', '-B', build_dir, '.'], env=default_idf_env, check=True)
 ```
 
-Note, `default_idf_env` sets up the environment based on the `IDF_PATH` environment variable set before launching `pytest`.
+Note, `default_idf_env` sets up the environment based on the `IDF_PATH` environment variable set before launching `pytest`. It preserves the CMake executable found first in `PATH` when `pytest` starts, so the tests can run with a CMake version other than the one the `export` script selects.
 
 ### `idf_copy` fixture
 
