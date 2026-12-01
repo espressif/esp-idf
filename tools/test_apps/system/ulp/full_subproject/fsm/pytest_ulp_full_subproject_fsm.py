@@ -7,6 +7,7 @@ from pytest_embedded_idf.utils import idf_parametrize
 
 
 @pytest.mark.generic
+@idf_parametrize('config', ['default', 'own_config'], indirect=['config'])
 @idf_parametrize('target', ['esp32', 'esp32s2', 'esp32s3'], indirect=['target'])
 def test_ulp_full_subproject_fsm(dut: Dut) -> None:
     dut.expect_exact('Not ULP wakeup, initializing ULP')

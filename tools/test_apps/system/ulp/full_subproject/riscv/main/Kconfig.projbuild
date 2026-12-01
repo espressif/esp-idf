@@ -1,0 +1,11 @@
+menu "Test app configuration"
+
+    config TEST_ULP_OWN_CONFIG
+        bool "Give the ULP program a configuration of its own"
+        default n
+        help
+            Add the ULP program with ulp_subproject_add(), which gives it a configuration of its own in
+            sdkconfig.ulp in the build directory. Without this option, the ULP program is added with
+            ulp_add_project() and is built with the application's configuration.
+
+endmenu

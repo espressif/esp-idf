@@ -11,6 +11,8 @@ At runtime, the application running inside the main CPU loads ULP program into t
 
 On each timer iteration, the ULP program increments `iteration_count`. Once this counter reaches `wakeup_iteration` (set by the main program), the ULP sends a wakeup signal to the main CPU. Upon wakeup, the main program stops the ULP timer, prints the final counter value, and exits the example.
 
+The test app option `CONFIG_TEST_ULP_OWN_CONFIG`, set in `sdkconfig.ci.own_config`, adds the ULP project with `ulp_subproject_add()` instead of `ulp_add_project()`, so that it is built with a configuration of its own.
+
 ## Example output
 
 ```

@@ -11,6 +11,10 @@
     - esp_hw_support
     - esp_sleep
     - esp_hal_pmu
+  depends_filepatterns:
+    - tools/cmakev2/idf.cmake
+    - tools/cmakev2/kconfig.cmake
+    - tools/cmakev2/subproject.cmake
 
 
 tools/test_apps/system/bootloader_sections:
