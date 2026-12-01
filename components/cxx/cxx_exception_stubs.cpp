@@ -193,8 +193,6 @@ extern "C" void __wrap___cxa_throw(void)
     abort();
 }
 
-ESP_COMPILER_DIAGNOSTIC_POP("-Wattribute-alias")
-
 // std::__throw_* build the exception object before calling __cxa_throw, so wrap them too.
 // Weak, so an application that defines its own wrappers for these keeps linking. Its wrappers are
 // used when their object is already in the link (e.g. a source file in main).
@@ -240,5 +238,7 @@ extern "C" void __wrap__ZSt25__throw_bad_function_callv(void)
 __attribute__((weak, alias("__wrap___cxa_throw")));
 extern "C" void __wrap__ZSt28__throw_bad_array_new_lengthv(void)
 __attribute__((weak, alias("__wrap___cxa_throw")));
+
+ESP_COMPILER_DIAGNOSTIC_POP("-Wattribute-alias")
 
 #endif // CONFIG_COMPILER_CXX_EXCEPTIONS
