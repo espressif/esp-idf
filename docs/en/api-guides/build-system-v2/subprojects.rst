@@ -61,6 +61,8 @@ Set the path with ``SDKCONFIG`` of :cmakev2:ref:`idf_subproject_add` only. The b
 
 Subprojects built from the same directory use the same ``sdkconfig``, as the executables of a multi-binary application do. The build configures and builds them one at a time, so that only one of them writes the file at a time. Each of them writes the config options of the components it discovers, so they should discover the same components. To keep their configurations apart, give each of them its own path with ``SDKCONFIG``.
 
+.. _subproject-main-project-config:
+
 Importing a config option of the main project
 ---------------------------------------------
 
