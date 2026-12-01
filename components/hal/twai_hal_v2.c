@@ -33,7 +33,7 @@ bool twai_hal_init(twai_hal_context_t *hal_ctx, const twai_hal_config_t *config)
     twaifd_ll_enable_intr(hal_ctx->dev, config->intr_mask);
     if (config->timer_freq) {
         twaifd_ll_timer_set_clkdiv(hal_ctx->dev, config->clock_source_hz / config->timer_freq);
-        twaifd_ll_timer_enable_intr(hal_ctx->dev, 1, true);
+        twaifd_ll_timer_enable_intr(hal_ctx->dev, TWAIFD_LL_INTR_TIMER_OVERFLOW, true);
     }
     return true;
 }
@@ -127,6 +127,7 @@ void twai_hal_stop(twai_hal_context_t *hal_ctx)
 void twai_hal_timer_start_with(twai_hal_context_t *hal_ctx, uint64_t preload_value)
 {
     hal_ctx->timer_overflow_cnt = preload_value >> 32;
+    hal_ctx->last_timebase = preload_value;
     twaifd_ll_timer_set_preload_value(hal_ctx->dev, preload_value);
     twaifd_ll_timer_apply_preload_value(hal_ctx->dev);
     twaifd_ll_timer_set_preload_value(hal_ctx->dev, 0); // set load value back to 0
@@ -203,6 +204,39 @@ bool twai_hal_read_rx_fifo(twai_hal_context_t *hal_ctx, twai_hal_frame_t *rx_fra
     twaifd_ll_get_rx_frame(hal_ctx->dev, rx_frame);
     // 'not_empty' interrupt can only be cleared after reading the frame
     twaifd_ll_clr_intr_status(hal_ctx->dev, TWAIFD_LL_INTR_RX_NOT_EMPTY);
+    return true;
+}
+
+bool twai_hal_get_timebase(twai_hal_context_t *hal_ctx, uint64_t *timestamp)
+{
+    /* Live timer, not the value latched into an RX frame. The high half matches
+     * the overflow count twai_hal_parse_frame writes over a received frame.
+     * Check the pending timer overflow flag around the read so a 32-bit wrap
+     * between twai_hal_get_events() and here keeps low and high in the same epoch
+     * without clearing the timer interrupt.
+     *
+     * Premise: hardware sets timer_overflow_int_st no later than the wrapped
+     * 32-bit count becomes visible. Also keep samples monotonic against
+     * last_timebase in case status visibility lags after an earlier sample,
+     * without mutating timer_overflow_cnt (still updated by twai_hal_get_events()). */
+    uint64_t high = hal_ctx->timer_overflow_cnt;
+    uint32_t overflow_before;
+    uint32_t overflow_after;
+    uint32_t low;
+    do {
+        overflow_before = twaifd_ll_timer_get_intr_status(hal_ctx->dev, TWAIFD_LL_INTR_TIMER_OVERFLOW);
+        low = (uint32_t)twaifd_ll_timer_get_count(hal_ctx->dev);
+        overflow_after = twaifd_ll_timer_get_intr_status(hal_ctx->dev, TWAIFD_LL_INTR_TIMER_OVERFLOW);
+    } while (overflow_before != overflow_after);
+    if (overflow_before) {
+        high++;
+    }
+    uint64_t ts = (high << 32) | low;
+    if (!overflow_before && ts < hal_ctx->last_timebase) {
+        ts += (1ULL << 32);
+    }
+    hal_ctx->last_timebase = ts;
+    *timestamp = ts;
     return true;
 }
 

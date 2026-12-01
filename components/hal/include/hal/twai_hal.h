@@ -86,6 +86,7 @@ typedef struct {
     uint32_t state_flags;
     uint32_t clock_source_hz;
     uint32_t timer_overflow_cnt;
+    uint64_t last_timebase;
     twai_error_flags_t errors;
     uint8_t sja1000_filter_id_type;    // hardware don't check id type, check in software, 0:no_filter, 1: std_id_only, 2: ext_id_only
     uint8_t tx_buffer_num;
@@ -292,6 +293,19 @@ bool twai_hal_check_state_flags(twai_hal_context_t *hal_ctx, uint32_t check_flag
  * @return Bit mask of events that have occurred
  */
 uint32_t twai_hal_get_events(twai_hal_context_t *hal_ctx);
+
+/**
+ * @brief Read the live timestamp timebase
+ *
+ * The low 32 bits are the controller timer at the moment of the call. The high
+ * 32 bits are the software overflow count, the same count RX frames use for
+ * their high half. This is not a timestamp latched into a frame.
+ *
+ * @param hal_ctx Context of the HAL layer
+ * @param[out] timestamp Timebase count. Unchanged when the controller has no timestamp timer
+ * @return true when the controller has a timestamp timer, including when the count is 0
+ */
+bool twai_hal_get_timebase(twai_hal_context_t *hal_ctx, uint64_t *timestamp);
 
 /**
  * @brief Get the hardware error fsm state (active/passive/bus_off)

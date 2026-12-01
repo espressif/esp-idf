@@ -239,6 +239,31 @@ static inline bool _node_is_tx_all_done(twai_onchip_ctx_t *node)
     return true;
 }
 
+/* Convert microseconds to timestamp units. */
+__attribute__((always_inline))
+static inline uint64_t _time_us_to_timestamp(uint64_t time_us, uint32_t resolution)
+{
+    if (resolution == 1000000) {
+        return time_us;
+    }
+    // Scale before rounding, without overflowing the intermediate product at long uptimes.
+    return (time_us / 1000000) * resolution +
+           (time_us % 1000000) * resolution / 1000000;
+}
+
+/* Sample the node timebase if timestamping is enabled; returns 0 when disabled. */
+__attribute__((always_inline))
+static inline uint64_t _node_get_timestamp(twai_onchip_ctx_t *twai_ctx)
+{
+    uint64_t timestamp = 0;
+    if (twai_ctx->timestamp_freq_hz) {
+        if (!twai_hal_get_timebase(twai_ctx->hal, &timestamp)) {
+            timestamp = _time_us_to_timestamp(esp_timer_get_time(), twai_ctx->timestamp_freq_hz);
+        }
+    }
+    return timestamp;
+}
+
 static void _node_isr_main(void *arg)
 {
     BaseType_t do_yield = pdFALSE;
@@ -277,6 +302,7 @@ static void _node_isr_main(void *arg)
         };
         atomic_store(&twai_ctx->state, e_data.new_sta);
         if (twai_ctx->cbs.on_state_change) {
+            e_data.timestamp = _node_get_timestamp(twai_ctx);
             do_yield |= twai_ctx->cbs.on_state_change(&twai_ctx->api_base, &e_data, twai_ctx->user_data);
         }
         // node recover from busoff, restart remain tx transaction
@@ -326,6 +352,7 @@ static void _node_isr_main(void *arg)
                 twai_tx_done_event_data_t tx_ev = {
                     .is_tx_success = (events & TWAI_HAL_EVENT_TX_SUCC_SLOT(tx_idx)),  // find 'on_error_cb' if not success
                     .done_tx_frame = twai_ctx->p_curr_tx[tx_idx],
+                    .timestamp = _node_get_timestamp(twai_ctx),
                 };
                 do_yield |= twai_ctx->cbs.on_tx_done(&twai_ctx->api_base, &tx_ev, twai_ctx->user_data);
             }
@@ -495,18 +522,6 @@ static esp_err_t _node_calc_set_bit_timing(twai_node_handle_t node, const twai_t
 #endif
     ESP_RETURN_ON_ERROR(_node_set_bit_timing(node, &timing_adv, timing_fd_ptr), TAG, "invalid timing param, bitrate can't achieve!");
     return ESP_OK;
-}
-
-//convert microseconds to timestamp units
-__attribute__((always_inline))
-static inline uint64_t _time_us_to_timestamp(uint64_t time_us, uint32_t resolution)
-{
-    if (resolution > 1000000) {
-        return time_us * (resolution / 1000000);
-    } else if (resolution > 0) {
-        return time_us / (1000000 / resolution);
-    }
-    return 0;
 }
 
 /* -------------------------------------------------- Node Control -------------------------------------------------- */

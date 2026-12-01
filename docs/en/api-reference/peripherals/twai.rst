@@ -173,7 +173,7 @@ Similarly, since the driver uses pointers for message passing, you must configur
 Frame Timestamp
 ---------------
 
-The TWAI driver supports creating a 64-bit timestamp for each successfully received frame, enabling this feature by configuring the :cpp:member:`twai_onchip_node_config_t::timestamp_resolution_hz` field when creating the node. The timestamp is stored in the :cpp:member:`twai_frame_t::header::timestamp` field of the received frame.
+The TWAI driver supports creating a 64-bit timestamp for each successfully received frame, enabling this feature by configuring the :cpp:member:`twai_onchip_node_config_t::timestamp_resolution_hz` field when creating the node. The timestamp is stored in the :cpp:member:`twai_frame_t::header::timestamp` field of the received frame. When :cpp:member:`twai_event_callbacks_t::on_tx_done` or :cpp:member:`twai_event_callbacks_t::on_state_change` callbacks are registered, the driver samples the same timebase while handling those events and reports it in :cpp:member:`twai_tx_done_event_data_t::timestamp` and :cpp:member:`twai_state_change_event_data_t::timestamp`. For TX completion, that sample is not written into the submitted frame; on a TX frame :cpp:member:`twai_frame_t::header::timestamp` is the same storage as :cpp:member:`twai_frame_t::header::trigger_time`.
 
 The node time inherits from the system time, i.e. the time starts from the power-on of the chip, and is not affected by the stop/restart/BUS_OFF state during the node's lifetime.
 
