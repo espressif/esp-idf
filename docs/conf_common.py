@@ -290,6 +290,8 @@ PPA_DOCS = ['api-reference/peripherals/ppa.rst']
 
 QEMU_DOCS = ['api-guides/tools/qemu.rst']
 
+ESP_EMU_DOCS = ['api-guides/tools/esp-emu.rst']
+
 ESP_TEE_DOCS = [
     'security/tee/index.rst',
     'security/tee/tee.rst',
@@ -470,6 +472,12 @@ conditional_include_dict = {
     'esp32p4': ESP32P4_DOCS,
 }
 
+# The emulator supports a different set of chips than QEMU, so its documentation page is managed
+# separately and added to its own target set.
+ESP_EMU_TARGETS = ['esp32c3', 'esp32c5', 'esp32c6', 'esp32h2', 'esp32p4', 'esp32s3', 'esp32s31']
+for _esp_emu_target in ESP_EMU_TARGETS:
+    conditional_include_dict[_esp_emu_target] = conditional_include_dict[_esp_emu_target] + ESP_EMU_DOCS
+
 extensions += [  # noqa: F405
     'sphinxcontrib.mermaid',
     'sphinx_copybutton',
@@ -585,6 +593,9 @@ def conf_setup(app, config):
 
     if config.idf_target in QEMU_TARGETS:
         app.tags.add('TARGET_SUPPORT_QEMU')
+
+    if config.idf_target in ESP_EMU_TARGETS:
+        app.tags.add('TARGET_SUPPORT_ESP_EMU')
 
     if config.idf_target in ESP_TEE_TARGETS:
         app.tags.add('TARGET_SUPPORT_ESP_TEE')
