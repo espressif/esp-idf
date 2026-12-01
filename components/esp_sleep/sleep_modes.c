@@ -1761,7 +1761,10 @@ esp_err_t esp_light_sleep_start(void)
         esp_set_time_from_rtc();
 #if CONFIG_ESP_SLEEP_RTC_OSC_CAL_AFTER_WAKEUP
         if (s_lightsleep_cnt % CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_INTERVAL == 0) {
-            rtc_clk_cal_period_after_wakeup = rtc_clk_cal(CLK_CAL_RTC_SLOW, RTC_CLK_SRC_CAL_CYCLES);
+            uint32_t new_rtc_clk_cal_period = rtc_clk_cal(CLK_CAL_RTC_SLOW, RTC_CLK_SRC_CAL_CYCLES);
+            if (new_rtc_clk_cal_period != 0) {
+                rtc_clk_cal_period_after_wakeup = new_rtc_clk_cal_period;
+            }
         }
 #endif
     } else {
