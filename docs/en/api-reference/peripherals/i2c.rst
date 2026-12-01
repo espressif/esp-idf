@@ -694,6 +694,8 @@ Application Examples
 
 - :example:`peripherals/i2c/i2c_u8g2` demonstrates how to use the I2C master mode to interface with U8G2 library for controlling OLED displays.
 
+- :example:`peripherals/i2c/i2c_tps55288` demonstrates how to control a TPS55288 buck-boost converter from the I2C master, using a console to set the voltage, current limit, and output enable.
+
 API Reference
 -------------
 
