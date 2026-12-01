@@ -807,7 +807,9 @@ CMake 调试
 
 默认情况下，警告未定义的变量这一功能是关闭的。
 
-可通过将 ``--warn-uninitialized`` 标志传递给 CMake_ 或通过将 ``--cmake-warn-uninitialized`` 传递给 ``idf.py`` 来使能这一功能。这样，如果在构建的过程中引用了未定义的变量，CMake_ 会打印警告。这对查找有错误的 CMake 文件非常有用。
+要启用此功能，可以向 CMake_ 传递 ``--warn-uninitialized`` 标志（CMake 4.4 或更高版本中使用 ``-Wuninitialized``），或者向 ``idf.py`` 传递 ``--cmake-warn-uninitialized`` 标志。这样，在构建过程中，如果引用了未定义的变量，就会打印警告信息。这对于发现有问题的 CMake 文件非常有帮助。
+
+在 CMake 4.4 或更高版本中，此设置会保留在构建目录的 CMake 缓存中，因此后续在该目录下运行 CMake 时仍会打印这些警告。若要关闭警告，可以向 CMake_ 传递 ``-Wno-uninitialized``。当 ``idf.py`` 运行 CMake 时，如果未指定 ``--cmake-warn-uninitialized``，就会传递此标志，例如执行 ``idf.py reconfigure`` 时，由构建过程自行启动的 CMake 运行则会保留该设置。
 
 更多信息，请参考文件 :idf_file:`/tools/cmake/project.cmake` 以及 :idf:`/tools/cmake/` 中支持的函数。
 
