@@ -458,7 +458,7 @@ ESP-IDF 支持 `CMake presets`_ 以简化多个构建配置的管理。此功能
     注意，某些旧版本 CCache_ 在某些平台上存在 bug，因此如果文件没有按预期重新构建，可禁用 CCache_ 并重新构建。可以通过将环境变量 ``IDF_CCACHE_ENABLE`` 设置为非零值来默认启用 CCache_。
 
 - ``-v`` 会使 ``idf.py`` 和构建系统生成详细的构建输出，有助于调试构建错误。
-- ``--cmake-warn-uninitialized`` （或 ``-w``）将使 CMake 只显示在工程目录中发现的变量未初始化的警告，该选项仅控制 CMake 内部的 CMake 变量警告，不控制其他类型的构建警告。将环境变量 ``IDF_CMAKE_WARN_UNINITIALIZED`` 设置为非零值，可永久启用该选项。
+- ``--cmake-warn-uninitialized`` （或 ``-w``）将使 CMake 只显示在工程目录中发现的变量未初始化的警告，该选项仅控制 CMake 内部的 CMake 变量警告，不控制其他类型的构建警告。该选项在 ``idf.py`` 运行 CMake 时生效，例如执行 ``idf.py -w reconfigure`` 时。使用低于 4.4 版本的 CMake 时，该选项仅对当次 CMake 运行有效。使用 CMake 4.4 或更高版本时，该设置会保存在构建目录的 CMake 缓存中，之后构建过程自动运行 CMake 时也会打印这些警告。如果 ``PATH`` 中的 CMake 为 4.4 或更高版本，下次不带 ``-w`` 运行会配置或构建工程的 ``idf.py`` 命令（例如 ``idf.py build``）时，``idf.py`` 会重新运行 CMake 以关闭这些警告。如果配置预设将 ``warnings.uninitialized`` 设置为 ``true``，其效果与 ``-w`` 相同。将环境变量 ``IDF_CMAKE_WARN_UNINITIALIZED`` 设置为非零值，可永久启用该选项。
 - ``--no-hints`` 用于禁用有关错误处理的提示并禁用捕获输出。
 
 通过 ``@file`` 传递参数
