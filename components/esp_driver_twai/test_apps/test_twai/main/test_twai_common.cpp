@@ -931,6 +931,80 @@ TEST_CASE("twai rx timestamp", "[twai]")
     }
 }
 
+typedef struct {
+    uint64_t timestamp;
+    atomic_bool done;
+} tx_done_ts_ctx_t;
+
+static IRAM_ATTR bool test_tx_done_timestamp_cb(twai_node_handle_t handle, const twai_tx_done_event_data_t *edata, void *user_ctx)
+{
+    (void)handle;
+    tx_done_ts_ctx_t *ctx = (tx_done_ts_ctx_t *)user_ctx;
+    ctx->timestamp = edata->timestamp;
+    atomic_store_explicit(&ctx->done, true, memory_order_release);
+    return false;
+}
+
+TEST_CASE("twai tx done timestamp", "[twai]")
+{
+    twai_onchip_node_config_t node_config = {};
+    node_config.io_cfg.tx = TEST_TX_GPIO;
+    node_config.io_cfg.rx = TEST_TX_GPIO;
+    node_config.io_cfg.quanta_clk_out = GPIO_NUM_NC;
+    node_config.io_cfg.bus_off_indicator = GPIO_NUM_NC;
+    node_config.bit_timing.bitrate = 500000;
+    node_config.tx_queue_depth = 1;
+    node_config.flags.enable_loopback = true;
+    node_config.flags.enable_self_test = true;
+
+    twai_frame_t tx_frame = {};
+    tx_frame.buffer = (uint8_t *)"tx ts";
+    tx_frame.buffer_len = 5;
+
+    const uint32_t resolutions[] = {
+        0, 1000000,
+#if !SOC_HAS(TWAI_FD)
+        600000, // A valid Classic timebase that does not divide 1 MHz.
+#endif
+    };
+    twai_event_callbacks_t user_cbs = {};
+    user_cbs.on_tx_done = test_tx_done_timestamp_cb;
+
+    for (uint32_t resolution : resolutions) {
+        twai_node_handle_t node_hdl;
+        tx_done_ts_ctx_t ctx = {};
+        node_config.timestamp_resolution_hz = resolution;
+        TEST_ESP_OK(twai_new_node_onchip(&node_config, &node_hdl));
+        TEST_ESP_OK(twai_node_register_event_callbacks(node_hdl, &user_cbs, &ctx));
+        TEST_ESP_OK(twai_node_enable(node_hdl));
+
+        const uint64_t trigger_sentinel = 0x1111222233334444ULL;
+        tx_frame.header.trigger_time = trigger_sentinel;
+        uint64_t before_us = esp_timer_get_time();
+        TEST_ESP_OK(twai_node_transmit(node_hdl, &tx_frame, 100));
+        TEST_ESP_OK(twai_node_transmit_wait_all_done(node_hdl, 100));
+        uint64_t after_us = esp_timer_get_time();
+        TEST_ASSERT_TRUE(atomic_load_explicit(&ctx.done, memory_order_acquire));
+        TEST_ASSERT_EQUAL_UINT64(trigger_sentinel, tx_frame.header.trigger_time);
+        if (resolution == 0) {
+            TEST_ASSERT_EQUAL_UINT64(0, ctx.timestamp);
+        } else {
+            uint64_t before_ticks = before_us * resolution / 1000000;
+            uint64_t after_ticks = after_us * resolution / 1000000;
+#if SOC_HAS(TWAI_FD)
+            // The FD timer starts from the system clock but runs independently.
+            const uint64_t tolerance = resolution / 100;
+#else
+            const uint64_t tolerance = 0;
+#endif
+            TEST_ASSERT_TRUE(ctx.timestamp + tolerance >= before_ticks);
+            TEST_ASSERT_TRUE(ctx.timestamp <= after_ticks + tolerance);
+        }
+        TEST_ESP_OK(twai_node_disable(node_hdl));
+        TEST_ESP_OK(twai_node_delete(node_hdl));
+    }
+}
+
 TEST_CASE("twai schedule transmit", "[twai]")
 {
     twai_node_handle_t node_hdl;
