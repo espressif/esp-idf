@@ -71,7 +71,7 @@
 #define OSI_COEX_VERSION              0x00010007
 #define OSI_COEX_MAGIC_VALUE          0xFADEBEAD
 
-#define EXT_FUNC_VERSION             0x20250825
+#define EXT_FUNC_VERSION             0x20261023
 #define EXT_FUNC_MAGIC_VALUE         0xA5A5A5A5
 
 #define BT_ASSERT_PRINT              ets_printf
@@ -105,6 +105,7 @@ struct ext_funcs_t {
     int (* _ecc_gen_dh_key)(const uint8_t *remote_pub_key_x, const uint8_t *remote_pub_key_y,
                             const uint8_t *local_priv_key, uint8_t *dhkey);
     void (* _esp_reset_modem)(uint8_t mdl_opts, uint8_t start);
+    void (* _esp_bt_modem_clock_set)(bool enable);
     uint32_t magic;
 };
 
@@ -233,6 +234,7 @@ static bool esp_bt_check_wakeup_by_bt(void);
 #include "tinycrypt/ecc.h"
 static int ecc_rand_func(uint8_t *dst, unsigned int len);
 #endif // (CONFIG_BT_CONTROLLER_ONLY) && (CONFIG_BT_LE_SM_SC) && (!CONFIG_BT_SMP_CRYPTO_STACK_MBEDTLS)
+static void esp_bt_modem_clock_set(bool enable);
 /* Local variable definition
  ***************************************************************************
  */
@@ -514,7 +516,11 @@ uint32_t get_ble_controller_free_heap_size(void)
     return heap_caps_get_free_size(BLE_CONTROLLER_MALLOC_CAPS);
 }
 
+#if CONFIG_IDF_TARGET_ESP32H2
 #define BLE_RTC_DELAY_US_LIGHT_SLEEP                    (5100)
+#elif CONFIG_IDF_TARGET_ESP32H21
+#define BLE_RTC_DELAY_US_LIGHT_SLEEP                    (1800)
+#endif // CONFIG_IDF_TARGET_ESP32H2
 #define BLE_RTC_DELAY_US_MODEM_SLEEP                    (1500)
 
 static const struct osi_coex_funcs_t s_osi_coex_funcs_ro = {
@@ -541,6 +547,7 @@ struct ext_funcs_t ext_funcs_ro = {
     ._ecc_gen_key_pair = esp_ecc_gen_key_pair,
     ._ecc_gen_dh_key = esp_ecc_gen_dh_key,
     ._esp_reset_modem = esp_reset_modem,
+    ._esp_bt_modem_clock_set = esp_bt_modem_clock_set,
     .magic = EXT_FUNC_MAGIC_VALUE,
 };
 
@@ -728,6 +735,11 @@ void esp_bt_set_lpclk_freq(uint32_t clk_freq)
     s_bt_lpclk_freq = clk_freq;
 }
 
+static void IRAM_ATTR esp_bt_modem_clock_set(bool enable)
+{
+    // Supported from v6.1
+}
+
 static IRAM_ATTR uint32_t esp_bt_get_int_rc_freq(void)
 {
     uint32_t rtc_freq = 0;
@@ -825,7 +837,6 @@ static void sleep_modem_ble_mac_modem_state_deinit(void)
     esp_err_t err = sleep_retention_module_free(SLEEP_RETENTION_MODULE_BLE_MAC);
     if (err == ESP_OK) {
         err = sleep_retention_module_deinit(SLEEP_RETENTION_MODULE_BLE_MAC);
-        assert(err == ESP_OK);
     }
 }
 
@@ -852,7 +863,7 @@ esp_err_t controller_sleep_init(void)
 #endif // CONFIG_BT_LE_SLEEP_ENABLE
 
 #ifdef CONFIG_PM_ENABLE
-    rc = esp_pm_lock_create(ESP_PM_APB_FREQ_MAX, 0, "bt", &s_pm_lock);
+    rc = esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "bt", &s_pm_lock);
     if (rc != ESP_OK) {
         goto error;
     }

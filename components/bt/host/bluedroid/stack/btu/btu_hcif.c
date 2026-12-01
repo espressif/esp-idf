@@ -211,14 +211,14 @@ static void btu_ble_periodic_adv_sync_trans_recv(UINT8 *p);
 #if (BLE_FEAT_ISO_EN == TRUE)
 
 #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
-void btu_ble_create_big_cmd_status(UINT8 status);
+void btu_ble_create_big_cmd_status(UINT8 status, UINT8 big_handle);
 static void btu_ble_big_create_complete_evt(UINT8 *p, UINT8 evt_len);
-void btu_ble_big_terminate_cmd_status(UINT8 status);
+void btu_ble_big_terminate_cmd_status(UINT8 status, UINT8 big_handle);
 static void btu_ble_big_terminate_complete_evt(UINT8 *p);
 #endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
 
 #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
-static void btu_ble_create_big_sync_cmd_status(UINT8 status);
+static void btu_ble_create_big_sync_cmd_status(UINT8 status, UINT8 big_handle);
 static void btu_ble_big_sync_establish_evt(UINT8 *p, UINT8 evt_len);
 static void btu_ble_big_sync_lost_evt(UINT8 *p);
 static void btu_ble_biginfo_adv_report_evt(UINT8 *p);
@@ -340,7 +340,12 @@ void btu_hcif_process_event (UNUSED_ATTR UINT8 controller_id, BT_HDR *p_msg)
         break;
 #endif // #if (CLASSIC_BT_INCLUDED == TRUE)
     case HCI_ENCRYPTION_CHANGE_EVT:
+    case HCI_ENCRYPTION_CHANGE_V2_EVT:
 #if (SMP_INCLUDED == TRUE)
+        if (hci_evt_len < 4) {
+            HCI_TRACE_ERROR("HCI evt 0x%02x param len %u invalid (need >= 4), dropping", hci_evt_code, hci_evt_len);
+            break;
+        }
         btu_hcif_encryption_change_evt (p);
 #endif  ///SMP_INCLUDED == TRUE
         break;
@@ -1098,7 +1103,11 @@ static void btu_hcif_rmt_name_request_comp_evt (UINT8 *p, UINT16 evt_len)
 **
 ** Function         btu_hcif_encryption_change_evt
 **
-** Description      Process event HCI_ENCRYPTION_CHANGE_EVT
+** Description      Process event HCI_ENCRYPTION_CHANGE_EVT and
+**                  HCI_ENCRYPTION_CHANGE_V2_EVT. The Encryption_Key_Size
+**                  parameter added by v2 is not used by BLE (the spec requires
+**                  it to be ignored for LE connections), so it is ignored for
+**                  now.
 **
 ** Returns          void
 **
@@ -1710,15 +1719,15 @@ static void btu_hcif_hdl_command_status (UINT16 opcode, UINT8 status, UINT8 *p_c
 #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
     case HCI_BLE_CREATE_BIG:
     case HCI_BLE_CREATE_BIG_TEST:
-        btu_ble_create_big_cmd_status(status);
+        btu_ble_create_big_cmd_status(status, p_cmd[1]);
         break;
     case HCI_BLE_TERMINATE_BIG:
-        btu_ble_big_terminate_cmd_status(status);
+        btu_ble_big_terminate_cmd_status(status, p_cmd[1]);
         break;
 #endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
 #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
     case HCI_BLE_BIG_CREATE_SYNC:
-        btu_ble_create_big_sync_cmd_status(status);
+        btu_ble_create_big_sync_cmd_status(status, p_cmd[1]);
         break;
 #endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
 #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
@@ -3123,11 +3132,12 @@ static void btu_ble_cis_request_evt(UINT8 *p)
 #endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
 
 #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
-void btu_ble_create_big_cmd_status(UINT8 status)
+void btu_ble_create_big_cmd_status(UINT8 status, UINT8 big_handle)
 {
     if (status != HCI_SUCCESS) {
         tBTM_BLE_BIG_CREATE_CMPL big_cmpl = {0};
         big_cmpl.status = status;
+        big_cmpl.big_handle = big_handle;
         btm_ble_big_create_cmpl_evt(&big_cmpl);
     }
 }
@@ -3185,11 +3195,12 @@ static void btu_ble_big_create_complete_evt(UINT8 *p, UINT8 evt_len)
     btm_ble_big_create_cmpl_evt(&big_cmpl);
 }
 
-void btu_ble_big_terminate_cmd_status(UINT8 status)
+void btu_ble_big_terminate_cmd_status(UINT8 status, UINT8 big_handle)
 {
     if (status != HCI_SUCCESS) {
         tBTM_BLE_BIG_TERMINATE_CMPL big_term = {0};
         big_term.status = (status | BTM_HCI_ERROR);
+        big_term.big_handle = big_handle;
         btm_ble_big_terminate_cmpl_evt(&big_term);
     }
 }
@@ -3212,11 +3223,12 @@ static void btu_ble_big_terminate_complete_evt(UINT8 *p)
 #endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
 
 #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
-void btu_ble_create_big_sync_cmd_status(UINT8 status)
+void btu_ble_create_big_sync_cmd_status(UINT8 status, UINT8 big_handle)
 {
     if (status != HCI_SUCCESS) {
         tBTM_BLE_BIG_SYNC_ESTAB_CMPL big_estb = {0};
         big_estb.status = status;
+        big_estb.big_handle = big_handle;
         btm_ble_big_sync_estab_evt(&big_estb);
     }
 }

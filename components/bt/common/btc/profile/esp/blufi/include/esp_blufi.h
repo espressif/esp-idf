@@ -1,11 +1,13 @@
 /*
- * SPDX-FileCopyrightText: 2015-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2015-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #ifndef __ESP_BLUFI_H__
 #define __ESP_BLUFI_H__
+
+#include <stdbool.h>
 
 #include "esp_blufi_api.h"
 #include "esp_err.h"
@@ -46,7 +48,19 @@ void esp_blufi_gatt_svr_register_cb(struct ble_gatt_register_ctxt *ctxt, void *a
 /* Initialise gatt server */
 int esp_blufi_gatt_svr_init(void);
 int esp_blufi_gatt_svr_deinit(void);
-void esp_blufi_btc_init(void);
+
+/**
+ * @brief Initialize the BTC task used by NimBLE BluFi.
+ *
+ * On failure the BTC task is not left running. The caller can retry or
+ * report the error.
+ *
+ * @return
+ *     - ESP_OK on success
+ *     - ESP_ERR_NO_MEM if BTC could not allocate its task or memory
+ *     - ESP_FAIL on any other BTC init failure
+ */
+esp_err_t esp_blufi_btc_init(void);
 void esp_blufi_btc_deinit(void);
 #endif
 
@@ -89,7 +103,8 @@ void esp_blufi_adv_start(void);
 /* Start advertisement with specified name. if the name is NULL just start advertisement */
 void esp_blufi_adv_start_with_name(const char *name);
 
-void esp_blufi_send_encap(void *arg);
+bool esp_blufi_can_send(void);
+bool esp_blufi_send_encap(void *arg);
 
 /*
  * @brief Initiate BLE security request with the connected peer device.
