@@ -8,9 +8,20 @@ endif()
 
 function(__setup_ulp_project app_name project_path prefix prefix_append_bin_name type binary_names
                              s_sources exp_dep_srcs linker_script)
-    # OWN_CONFIG gives the ULP program a configuration of its own. Without it,
-    # the ULP program is built with the application's configuration.
-    cmake_parse_arguments(ARG "OWN_CONFIG" "" "" ${ARGN})
+    # ulp_subproject_add() gives more arguments. The first is TRUE to give
+    # the ULP program a configuration of its own, or FALSE to build it with the
+    # application's configuration. The second is the path given to SDKCONFIG, and
+    # the others are the config options given to CONFIG_OPTIONS. The arguments are
+    # positional, so that a path equal to a keyword is kept as a path.
+    set(ARG_OWN_CONFIG FALSE)
+    set(ARG_SDKCONFIG "")
+    set(ARG_CONFIG_OPTIONS "")
+    if(ARGC GREATER 9)
+        set(ARG_OWN_CONFIG "${ARGV9}")
+        set(ARG_SDKCONFIG "${ARGV10}")
+        set(ARG_CONFIG_OPTIONS "${ARGN}")
+        list(REMOVE_AT ARG_CONFIG_OPTIONS 0 1)
+    endif()
 
     if(NOT CMAKE_BUILD_EARLY_EXPANSION)
         set(ulp_subproject_dir "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/subproject")
@@ -229,8 +240,16 @@ function(__setup_ulp_project app_name project_path prefix prefix_append_bin_name
                     list(APPEND ulp_imported_options ${option})
                 endif()
             endforeach()
+            # The application's own config options that the ULP program uses,
+            # given to ulp_subproject_add().
+            list(APPEND ulp_imported_options ${ARG_CONFIG_OPTIONS})
+            list(REMOVE_DUPLICATES ulp_imported_options)
             set(add_project idf_subproject_add)
-            set(add_project_options CONFIG_OPTIONS ${ulp_imported_options} EXTERNALPROJECT_OPTIONS)
+            set(add_project_options CONFIG_OPTIONS ${ulp_imported_options})
+            if(NOT "${ARG_SDKCONFIG}" STREQUAL "")
+                list(APPEND add_project_options SDKCONFIG "${ARG_SDKCONFIG}")
+            endif()
+            list(APPEND add_project_options EXTERNALPROJECT_OPTIONS)
         elseif(IDF_BUILD_V2)
             # Build the ULP program with the application's configuration. A ULP
             # project that includes IDFULPProject reads SDKCONFIG_HEADER and
@@ -464,22 +483,32 @@ function(ulp_subproject_add app_name project_path)
                             "configuration.")
     endif()
 
-    cmake_parse_arguments(ULP "SHARED_CONFIG" "PREFIX;TYPE;LINKER_LAYOUT" "BINARIES" ${ARGN})
+    cmake_parse_arguments(ULP "SHARED_CONFIG" "PREFIX;TYPE;LINKER_LAYOUT;SDKCONFIG" "BINARIES;CONFIG_OPTIONS" ${ARGN})
     if(ULP_UNPARSED_ARGUMENTS)
         list(JOIN ULP_UNPARSED_ARGUMENTS " " unknown)
         message(FATAL_ERROR "ulp_subproject_add() is given the unknown arguments '${unknown}' for the ULP project "
                             "'${app_name}'. Correct the spelling of the keywords, or remove the arguments.")
     endif()
+    if("SDKCONFIG" IN_LIST ULP_KEYWORDS_MISSING_VALUES)
+        message(FATAL_ERROR "ulp_subproject_add() is given SDKCONFIG without a path for the ULP project "
+                            "'${app_name}'. Give the path of the ULP program's sdkconfig, or remove SDKCONFIG to "
+                            "keep the sdkconfig in the ULP project's directory.")
+    endif()
+    if(ULP_SHARED_CONFIG AND (ULP_CONFIG_OPTIONS OR NOT "${ULP_SDKCONFIG}" STREQUAL ""))
+        message(FATAL_ERROR "ulp_subproject_add() is given CONFIG_OPTIONS or SDKCONFIG with SHARED_CONFIG for "
+                            "the ULP project '${app_name}'. CONFIG_OPTIONS and SDKCONFIG apply to a ULP project "
+                            "with a configuration of its own. Remove them, or remove SHARED_CONFIG.")
+    endif()
 
     __ulp_resolve_binaries("${app_name}")
     __ulp_resolve_common_arguments()
 
-    set(own_config OWN_CONFIG)
+    set(own_config TRUE)
     if(ULP_SHARED_CONFIG)
-        set(own_config "")
+        set(own_config FALSE)
     endif()
 
     __setup_ulp_project("${app_name}" "${project_path}" "${ULP_PREFIX}"
                         "${ULP_PREFIX_APPEND_BIN_NAME}" "${ULP_TYPE}" "${ULP_BINARIES}" "" ""
-                        "${LP_CORE_LINKER}" ${own_config})
+                        "${LP_CORE_LINKER}" ${own_config} "${ULP_SDKCONFIG}" ${ULP_CONFIG_OPTIONS})
 endfunction()
