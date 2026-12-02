@@ -111,6 +111,11 @@
 #include "esp_private/eco3_livelock_workaround.h"
 #endif
 
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+#include "esp_private/cache_arbiter_livelock_workaround.h"
+#include "esp_private/debug_assist.h"
+#endif
+
 #include "hal/rtc_timer_hal.h"
 
 #if SOC_VBAT_SUPPORTED
@@ -740,6 +745,9 @@ static SLEEP_FN_ATTR void misc_modules_wake_prepare(uint32_t sleep_flags)
         rng_ll_reset();
         rng_ll_enable();
     }
+#endif
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+    esp_debug_assist_dram0_monitor_restore();
 #endif
 }
 
@@ -1475,6 +1483,10 @@ static SLEEP_FN_ATTR esp_err_t sleep_smp_cpu_sleep_prepare(void)
     // which naturally avoids cache livelock, so the 20ms livelock workaround timeout is not needed.
     esp_int_wdt_livelock_workaround(false);
 #endif
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+    // Switch L1 D-cache arbiter to strategy 0 before stalling the other core to avoid livelock
+    esp_cache_arbiter_sleep_prepare();
+#endif
 #if CONFIG_FREERTOS_PORT_THREAD_SAFE_CLAIM
     esp_err_t ipc_isr_err = ESP_OK;
     esp_ipc_isr_stall_other_cpu();
@@ -1500,6 +1512,9 @@ static SLEEP_FN_ATTR esp_err_t sleep_smp_cpu_sleep_prepare(void)
         // Configure WDT to use livelock workaround timeout after releasing other CPU
         esp_int_wdt_livelock_workaround(true);
 #endif
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+        esp_cache_arbiter_sleep_restore();
+#endif
         return ESP_ERR_SLEEP_REJECT;
     }
     return ESP_OK;
@@ -1515,6 +1530,9 @@ static SLEEP_FN_ATTR void sleep_smp_cpu_wakeup_prepare(void)
 #if CONFIG_ESP_INT_WDT && CONFIG_ESP32_ECO3_CACHE_LOCK_FIX
     // Configure WDT to use livelock workaround timeout after releasing other CPU
     esp_int_wdt_livelock_workaround(true);
+#endif
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+    esp_cache_arbiter_sleep_restore();
 #endif
 }
 #endif  // !CONFIG_FREERTOS_UNICORE
