@@ -1,5 +1,6 @@
-# SPDX-FileCopyrightText: 2023 Espressif Systems (Shanghai) CO LTD
+# SPDX-FileCopyrightText: 2023-2026 Espressif Systems (Shanghai) CO LTD
 # SPDX-License-Identifier: Apache-2.0
+import json
 import logging
 import os
 import re
@@ -61,3 +62,11 @@ def test_empty_idf_init_version(idf_py: IdfPyFunc, test_app_copy: Path) -> None:
     idf_py('reconfigure')
     version = idf_version_from_cmake()
     assert file_contains((test_app_copy / 'sdkconfig'), f'CONFIG_IDF_INIT_VERSION="{version}"')
+
+
+def test_confserver_keeps_idf_init_version(idf_py: IdfPyFunc, test_app_copy: Path) -> None:
+    logging.info('confserver should keep initial IDF version when saving sdkconfig')
+    sdkconfig = test_app_copy / 'sdkconfig'
+    sdkconfig.write_text('CONFIG_IDF_INIT_VERSION="1.2.3"')
+    idf_py('confserver', input_str=json.dumps({'version': 2, 'save': str(sdkconfig)}))
+    assert file_contains(sdkconfig, 'CONFIG_IDF_INIT_VERSION="1.2.3"')
