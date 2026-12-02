@@ -80,6 +80,20 @@ def test_console_repl(dut: Dut) -> None:
 
 @idf_parametrize(
     'target,config,embedded_services,markers',
+    [('linux', 'defaults', 'idf', ())],
+    indirect=['target', 'config', 'embedded_services'],
+)
+def test_console_linenoise_cursor_position(dut: Dut) -> None:
+    dut.expect_exact('Press ENTER to see the list of tests')
+    dut.confirm_write(
+        '"console linenoise cursor position"',
+        expect_str='Running console linenoise cursor position...',
+    )
+    dut.expect_exact('console linenoise cursor position:PASS')
+
+
+@idf_parametrize(
+    'target,config,embedded_services,markers',
     [
         ('linux', 'defaults', 'idf', ()),
         ('esp32', 'defaults', 'esp,idf', (pytest.mark.generic,)),
