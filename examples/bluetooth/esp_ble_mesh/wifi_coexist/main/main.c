@@ -19,8 +19,6 @@
 #include "nvs_flash.h"
 
 #include "esp_console.h"
-#include "esp_vfs_dev.h"
-#include "driver/uart.h"
 #include "linenoise/linenoise.h"
 #include "argtable3/argtable3.h"
 #include "cmd_decl.h"
@@ -763,9 +761,8 @@ static void wifi_console_init(void)
 
     esp_console_repl_t *repl = NULL;
     esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
-    esp_console_dev_uart_config_t uart_config = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
     // init console REPL environment
-    ESP_ERROR_CHECK(esp_console_new_repl_uart(&uart_config, &repl_config, &repl));
+    ESP_ERROR_CHECK(esp_console_new_repl_stdio(&repl_config, &repl));
 
     /* Register commands */
     register_wifi();

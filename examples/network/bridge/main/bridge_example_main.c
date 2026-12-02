@@ -213,8 +213,7 @@ void app_main(void)
     repl_config.prompt = "bridge>";
 
     // install console REPL environment
-    esp_console_dev_uart_config_t uart_config = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_console_new_repl_uart(&uart_config, &repl_config, &repl));
+    ESP_ERROR_CHECK(esp_console_new_repl_stdio(&repl_config, &repl));
     example_register_br_config_commands(br_netif, br_ports);
     // start console REPL
     ESP_ERROR_CHECK(esp_console_start_repl(repl));
