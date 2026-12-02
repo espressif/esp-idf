@@ -1,0 +1,2 @@
+# -Og (the ESP-IDF default optimization level)
+CONFIG_COMPILER_OPTIMIZATION_DEBUG=y
