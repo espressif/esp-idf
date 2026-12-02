@@ -345,6 +345,49 @@ static void httpd_process_ctrl_msg(struct httpd_data *hd)
     httpd_ctrl_slot_release(hd);
 }
 
+/* Bounds what httpd_discard_pending() reads in one pass: 1 KB */
+#define HTTPD_DISCARD_BUF_LEN   128
+#define HTTPD_DISCARD_READS     8
+
+/* Read and drop what waits on @p fd, at most HTTPD_DISCARD_READS times per pass. Reads
+ * the raw socket, not recv_fn: a TLS read could wait for the rest of a record.
+ * Returns false once the peer is gone (EOF or a hard error). */
+static bool httpd_discard_pending(int fd)
+{
+    char buf[HTTPD_DISCARD_BUF_LEN];
+    for (int i = 0; i < HTTPD_DISCARD_READS; i++) {
+        int ret = recv(fd, buf, sizeof(buf), MSG_DONTWAIT);
+        if (ret > 0) {
+            continue;
+        }
+        if (ret < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+            return true;
+        }
+        ESP_LOGD(TAG, LOG_FMT("peer of fd %d left (errno %d) while its close was pending"),
+                 fd, ret < 0 ? errno : 0);
+        return false;
+    }
+    return true;
+}
+
+/* Drop the input of a readable session whose close was requested, so that select() does
+ * not spin, and delete it once its peer left, as a served session is. */
+static void httpd_discard_closing_input(struct httpd_data *hd, struct sock_db *session)
+{
+    if (httpd_discard_pending(session->fd)) {
+        return;
+    }
+#ifdef CONFIG_HTTPD_WS_SUPPORT
+    /* A WebSocket session is kept until its close runs: the work queued before the close
+     * may still send by fd. Its EOF would make select() spin, so it leaves the set. */
+    if (session->ws_handshake_done || session->ws_close) {
+        session->close_peer_gone = true;
+        return;
+    }
+#endif
+    httpd_sess_delete(hd, session);
+}
+
 // Called for each session from httpd_server
 static int httpd_process_session(struct sock_db *session, void *context)
 {
@@ -372,6 +415,9 @@ static int httpd_process_session(struct sock_db *session, void *context)
     /* Not served while its requested close is pending. Checked after close_deferred, so a
      * deferred session whose request completed is deleted above instead of waiting for its close. */
     if (session->close_requested) {
+        if (FD_ISSET(session->fd, ctx->fdset)) {
+            httpd_discard_closing_input(ctx->hd, session);
+        }
         return 1;
     }
 

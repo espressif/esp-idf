@@ -89,8 +89,10 @@ static int enum_function(struct sock_db *session, void *context)
     case HTTPD_TASK_FIND_FD:
         found = (session->fd == ctx->fd);
         break;
+    // Set descriptor. A session with a requested close is watched too, to drop its input,
+    // but not once its WebSocket peer left (close_peer_gone): its EOF would make select() spin.
     case HTTPD_TASK_SET_DESCRIPTOR:
-        if (session->fd != -1 && !session->for_async_req && !session->close_requested) {
+        if (session->fd != -1 && !session->for_async_req && !session->close_peer_gone) {
             FD_SET(session->fd, ctx->fdset);
             if (session->fd > ctx->max_fd) {
                 ctx->max_fd = session->fd;
@@ -463,6 +465,7 @@ void httpd_sess_delete(struct httpd_data *hd, struct sock_db *session)
     session->fd = -1;
     session->close_requested = false;
     session->close_queued = false;
+    session->close_peer_gone = false;
 
     // decrement number of sessions
     hd->hd_sd_active_count--;

@@ -89,6 +89,7 @@ struct sock_db {
     bool close_deferred;                    /*!< Server task only: close once the async request ends */
     bool close_requested;                   /*!< Server task only: close asked; not served until it runs */
     bool close_queued;                      /*!< Server task only: own close message in flight */
+    bool close_peer_gone;                   /*!< Server task only: WS peer left; out of select() */
     uint32_t close_sent_at;                 /*!< Server task only: ctrl_consumed when close was sent */
     void *ctx;                              /*!< A custom context for this socket */
     bool ignore_sess_ctx_changes;           /*!< Flag indicating if session context changes should be ignored */
