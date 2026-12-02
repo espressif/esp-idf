@@ -425,8 +425,8 @@ generate_coprocessor_routine pie, PIE_COPROC_IDX, pie_enable, pie_save_regs, pie
  */
 .macro dsp_disable reg
     csrrw \reg, CSR_ESP_DSP_STATE, zero
-    /* Only keep the lowest two bits, if register is 0, DSP was off */
-    andi  \reg, \reg, 0b11
+    /* Only keep the state bits, if register is 0, DSP was off */
+    andi  \reg, \reg, CSR_ESP_DSP_STATE_MASK
     beqz  \reg, 1f
     /* It was ON, return the enable bit in \reg */
     li    \reg, 1 << DSP_COPROC_IDX

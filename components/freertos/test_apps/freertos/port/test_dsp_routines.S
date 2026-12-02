@@ -59,4 +59,40 @@ dsp_id_mul:
     ret
 
 
+#if SOC_CPU_HAS_FPU
+    /**
+     * @brief FPU registers have their own numbering, used by DSP instructions that write FPU registers
+     */
+    .set fregnum_fa0, 10
+
+    /**
+     * @brief DSP load instruction writing an FPU register: rd_f = *rs1; rs1 += rs2
+     */
+    .macro esp_flw_xp  _rd, _rs1, _rs2
+        .word ( 0b0010100<<25 | ( regnum_\_rs2 << 20) | ( regnum_\_rs1 << 15 ) | 0b011<<12 | ( fregnum_\_rd << 7 ) | 0b1111011 )
+    .endm
+
+    /**
+     * @brief Load a float with `esp.flw.xp`, optionally executing a DSP-only instruction first so that the DSP
+     * coprocessor is already enabled (while the FPU is still disabled) when `esp.flw.xp` traps.
+     *
+     * Parameters:
+     *  a0: source address
+     *  a1: post-increment, in bytes
+     *  a2: output, out[0] = loaded value, out[1] = source address after the post-increment
+     *  a3: if not 0, enable the DSP coprocessor before `esp.flw.xp`
+     */
+    .globl dsp_flw_xp
+dsp_flw_xp:
+    beqz a3, 1f
+    /* DSP-only instruction: traps once and leaves the DSP enabled, the result is unused */
+    macs32 a3, a3
+1:
+    esp_flw_xp fa0, a0, a1
+    fsw  fa0, 0(a2)
+    sw   a0, 4(a2)
+    ret
+#endif // SOC_CPU_HAS_FPU
+
+
 #endif // SOC_CPU_HAS_DSP

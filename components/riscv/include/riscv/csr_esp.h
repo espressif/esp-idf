@@ -96,4 +96,5 @@
 #define CSR_ESP_DSP_STATUS       0x80A
 /* Bits 1 and 0 hold the state, which is 0 for off, 1 for initial, 2 for clean and 3 for dirty */
 #define CSR_ESP_DSP_STATE        0x7F3
+#define CSR_ESP_DSP_STATE_MASK   0x3
 #endif /* SOC_CPU_HAS_DSP */
