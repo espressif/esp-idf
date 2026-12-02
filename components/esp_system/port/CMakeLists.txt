@@ -12,6 +12,12 @@ endif()
 
 set(srcs "cpu_start.c" "panic_handler.c" "esp_system_chip.c")
 
+# Keep this condition in sync with the call in components/freertos/app_startup.c.
+if(CONFIG_CACHE_ARBITER_LIVELOCK_FIX OR
+   (CONFIG_SOC_CACHE_HAS_ARBITER_LIVELOCK_BUG AND CONFIG_ESP_SYSTEM_SINGLE_CORE_MODE))
+    list(APPEND srcs "cache_arbiter_livelock_workaround.c")
+endif()
+
 if(NOT CONFIG_APP_BUILD_TYPE_PURE_RAM_APP)
     list(APPEND srcs "image_process.c")
 endif()

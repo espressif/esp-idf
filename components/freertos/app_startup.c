@@ -56,6 +56,13 @@ CONFIG_FREERTOS_UNICORE and CONFIG_ESP_SYSTEM_SINGLE_CORE_MODE should be identic
 static void main_task(void* args);
 ESP_LOG_ATTR_TAG(APP_START_TAG, "app_start");
 
+/* Keep this condition and the call in main_task in sync with
+ * components/esp_system/port/CMakeLists.txt, which includes the implementation. */
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX || \
+    (CONFIG_SOC_CACHE_HAS_ARBITER_LIVELOCK_BUG && CONFIG_ESP_SYSTEM_SINGLE_CORE_MODE)
+extern void esp_cache_arbiter_livelock_workaround_init(void);
+#endif
+
 // ------------------ CPU0 App Startup ---------------------
 
 void esp_startup_start_app(void)
@@ -178,6 +185,11 @@ static void main_task(void* args)
     ESP_LOGI(MAIN_TAG, "Started on CPU%d", (int)xPortGetCoreID());
 
     reclaim_startup_stack_memory_for_heap();
+
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX || \
+    (CONFIG_SOC_CACHE_HAS_ARBITER_LIVELOCK_BUG && CONFIG_ESP_SYSTEM_SINGLE_CORE_MODE)
+    esp_cache_arbiter_livelock_workaround_init();
+#endif
 
     // Initialize TWDT if configured to do so
 #if CONFIG_ESP_TASK_WDT_INIT

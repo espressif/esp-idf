@@ -155,6 +155,9 @@ FORCE_INLINE_ATTR void assist_debug_ll_enable_bus_clock(uint32_t core_id, bool e
     } else {
         HP_SYS_CLKRST.busmon_ctrl0.reg_busmon_core0_clk_en = enable;
     }
+    if (enable) {
+        BUS_MONITOR.clock_gate.clk_en = 1;
+    }
 }
 
 FORCE_INLINE_ATTR void assist_debug_ll_reset_register(uint32_t core_id)
@@ -171,6 +174,56 @@ FORCE_INLINE_ATTR void assist_debug_ll_reset_register(uint32_t core_id)
 FORCE_INLINE_ATTR bool assist_debug_ll_is_debugger_active(void)
 {
     return BUS_MONITOR.core_0_debug_mode.core_0_debug_module_active;
+}
+
+FORCE_INLINE_ATTR void assist_debug_ll_dram0_exception_monitor_enable(uint32_t core_id)
+{
+    if (core_id) {
+        BUS_MONITOR.core_1_montr_ena.core_1_dram0_exception_monitor_ena = 1;
+    } else {
+        BUS_MONITOR.core_0_montr_ena.core_0_dram0_exception_monitor_ena = 1;
+    }
+}
+
+FORCE_INLINE_ATTR void assist_debug_ll_dram0_exception_monitor_disable(uint32_t core_id)
+{
+    if (core_id) {
+        BUS_MONITOR.core_1_montr_ena.core_1_dram0_exception_monitor_ena = 0;
+    } else {
+        BUS_MONITOR.core_0_montr_ena.core_0_dram0_exception_monitor_ena = 0;
+    }
+}
+
+FORCE_INLINE_ATTR void assist_debug_ll_dram0_exception_monitor_interrupt_enable(uint32_t core_id)
+{
+    if (core_id) {
+        BUS_MONITOR.core_1_intr_ena.core_1_dram0_exception_monitor_intr_ena = 1;
+    } else {
+        BUS_MONITOR.core_0_intr_ena.core_0_dram0_exception_monitor_intr_ena = 1;
+    }
+}
+
+FORCE_INLINE_ATTR void assist_debug_ll_dram0_exception_monitor_interrupt_disable(uint32_t core_id)
+{
+    if (core_id) {
+        BUS_MONITOR.core_1_intr_ena.core_1_dram0_exception_monitor_intr_ena = 0;
+    } else {
+        BUS_MONITOR.core_0_intr_ena.core_0_dram0_exception_monitor_intr_ena = 0;
+    }
+}
+
+FORCE_INLINE_ATTR void assist_debug_ll_dram0_exception_monitor_interrupt_clear(uint32_t core_id)
+{
+    if (core_id) {
+        BUS_MONITOR.core_1_intr_clr.core_1_dram0_exception_monitor_clr = 1;
+    } else {
+        BUS_MONITOR.core_0_intr_clr.core_0_dram0_exception_monitor_clr = 1;
+    }
+}
+
+FORCE_INLINE_ATTR void assist_debug_ll_dram0_exception_monitor_set_limit_cycle(uint32_t limit_cycle)
+{
+    BUS_MONITOR.core_x_iram0_dram0_exception_monitor_0.core_x_iram0_dram0_limit_cycle_0 = limit_cycle;
 }
 
 FORCE_INLINE_ATTR void assist_debug_ll_lockup_monitor_enable(uint32_t core_id, bool enable)
