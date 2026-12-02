@@ -96,7 +96,7 @@ Example
 Naming Conventions
 ^^^^^^^^^^^^^^^^^^
 
-A BDL stack spans several ownership levels, and each level has exactly one verb pair. Use these consistently in code, logs, and documentation; the synonyms ``acquire``, ``obtain``, ``build``, ``assemble``, and ``tear down`` should not be used for these operations.
+A BDL stack spans several ownership levels, and each level has exactly one verb pair. Use these consistently in code, logs, and documentation; the synonyms ``acquire``, ``obtain``, ``build``, ``construct``, ``assemble``, and ``tear down`` should not be used for these operations.
 
 .. list-table::
    :header-rows: 1

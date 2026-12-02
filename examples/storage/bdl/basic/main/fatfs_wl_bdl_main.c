@@ -5,23 +5,10 @@
  */
 
 /*
- * FatFS on a wear-levelled SPI flash partition, created from BDL handles:
- *
- *     FAT volume       esp_vfs_fat_bdl_mount()       BDL consumer, the top of the stack
- *         |
- *     WL BDL           wl_get_blockdev()             middleware BDL, required on NOR flash
- *         |
- *     partition BDL    esp_partition_get_blockdev()  BDL provider, the bottom of the stack
- *         |
- *     'storage' partition of the internal SPI flash
- *
- * Only bdl_stack_create() and bdl_stack_destroy() name the components, the
- * file operations in between are plain POSIX calls.
- *
- * A BDL instance can take part in several stacks, so a handle carries no link
- * to the layer below it. Modelling the stack you create is therefore the
- * recommended practice: keep its layers in your own type (bdl_stack_t here)
- * and pair the creation with a destruction that mirrors it in reverse.
+ * BDL provider (partition) -> BDL middleware (wear levelling) -> BDL consumer (VFS FatFS).
+ * The consumer takes the wear-levelling handle and exposes no block device.
+ * bdl_stack_t records the handles this example owns: a handle does not point
+ * at the layer below it. Create the stack bottom-up and destroy it top-down.
  */
 
 #include <stdio.h>
@@ -49,17 +36,13 @@ static void log_geometry(const char *component_name, esp_blockdev_handle_t dev)
              (unsigned)dev->geometry.write_size, (unsigned)dev->geometry.erase_size);
 }
 
-/* Model of the BDL stack this example creates, one field per layer.
- * Keeping such a model is the recommended way of managing any BDL stack consistently.
- * FatFS, the topmost layer and the BDL consumer, is intentionally left out.
- */
+/* Handles this example owns. The BDL consumer is the VFS mount, not a handle. */
 typedef struct {
-    esp_blockdev_handle_t partition_dev;    //bottom layer, the raw 'storage' partition (internal SPI NOR flash access)
-    esp_blockdev_handle_t wl_dev;           //Wear-Levelling (middleware BDL)
+    esp_blockdev_handle_t partition_dev; /* BDL provider: the 'storage' partition */
+    esp_blockdev_handle_t wl_dev;        /* BDL middleware: wear levelling */
 } bdl_stack_t;
 
-/* Release the BDL handles top-down and forget them, tolerating a partially created stack.
- * Returns the first release error and still attempts every remaining handle. */
+/* Release both handles top-down. Continue after a failure and return the first error. */
 static esp_err_t bdl_stack_release_handles(bdl_stack_t *stack)
 {
     esp_err_t ret = ESP_OK;
@@ -80,24 +63,24 @@ static esp_err_t bdl_stack_release_handles(bdl_stack_t *stack)
     return ret;
 }
 
-/* Create the stack bottom-up, from the raw partition to the mounted FAT volume */
+/* Create the stack bottom-up. On failure, release whatever was already created. */
 static esp_err_t bdl_stack_create(bdl_stack_t *stack)
 {
     esp_err_t ret = ESP_OK;
     *stack = (bdl_stack_t) {};
 
-    //1. the 'storage' partition in the SPI NOR flash address space
+    /* BDL provider: the 'storage' partition. */
     ret = esp_partition_get_blockdev(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_FAT,
                                      "storage", &stack->partition_dev);
     ESP_RETURN_ON_ERROR(ret, TAG, "failed to get the partition BDL");
     log_geometry("Partition BDL", stack->partition_dev);
 
-    //2. the wear-levelling layer (middleware BDL)
+    /* BDL middleware: wear levelling on the partition handle. */
     ret = wl_get_blockdev(stack->partition_dev, &stack->wl_dev);
     ESP_GOTO_ON_ERROR(ret, unwind, TAG, "failed to get the wear-levelling BDL");
     log_geometry("WL BDL", stack->wl_dev);
 
-    //3. the FatFS instance (sector and cluster size are derived from the geometry of the BDL device below)
+    /* BDL consumer: mount FatFS on the wear-levelling handle. */
     const esp_vfs_fat_mount_config_t mount_config = {
         .format_if_mount_failed = true,
         .max_files = 4,
@@ -105,19 +88,16 @@ static esp_err_t bdl_stack_create(bdl_stack_t *stack)
     ret = esp_vfs_fat_bdl_mount(BASE_PATH, stack->wl_dev, &mount_config);
     ESP_GOTO_ON_ERROR(ret, unwind, TAG, "failed to mount the FAT volume");
     ESP_LOGI(TAG, "FAT volume mounted at %s", BASE_PATH);
-
-    //4. the stack is complete, the rest of the code follows the standard file API - VFS - FatFS path
     return ESP_OK;
 
-    //the FAT volume is never mounted at this point, only the BDL handles need to go
+    /* The volume was not mounted. Release the handles created so far. */
 unwind:
     (void)bdl_stack_release_handles(stack);
 
     return ret;
 }
 
-/* Destroy the stack top-down, mirroring bdl_stack_create().
- * Returns the first error. A failed unmount still releases the BDL handles. */
+/* Unmount, then release the handles. Return the first error. */
 static esp_err_t bdl_stack_destroy(bdl_stack_t *stack)
 {
     esp_err_t ret = esp_vfs_fat_bdl_unmount(BASE_PATH, stack->wl_dev);
@@ -131,6 +111,7 @@ static esp_err_t bdl_stack_destroy(bdl_stack_t *stack)
     return ESP_OK;
 }
 
+/* Write FILE_TEXT to FILE_PATH. */
 static esp_err_t file_write(void)
 {
     ESP_LOGI(TAG, "Writing %s", FILE_PATH);
@@ -146,7 +127,7 @@ static esp_err_t file_write(void)
     return ESP_OK;
 }
 
-/* Read the file back and compare it with what was written */
+/* Read FILE_PATH back and compare it with FILE_TEXT. */
 static esp_err_t file_verify(void)
 {
     struct stat st = {};

@@ -148,7 +148,7 @@ size_t wl_sector_size(wl_handle_t handle);
   *       reports a disk_size exceeding UINT32_MAX the function fails immediately with
   *       ESP_ERR_INVALID_SIZE to prevent silent truncation (fail-fast).
   *
-  * @warning This call always constructs a new, standalone engine. It does not consult
+  * @warning This call always creates a new, standalone engine. It does not consult
   *          the legacy wl_handle_t table used by wl_mount(), nor detect another live
   *          BDL wear-levelling instance on the same bottom device. Do not call it twice
   *          for the same medium, and do not mix it with wl_mount() on that medium.

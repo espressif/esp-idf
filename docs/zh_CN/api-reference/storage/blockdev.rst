@@ -96,7 +96,7 @@
 命名约定
 ^^^^^^^^
 
-一个 BDL 协议栈跨越多个所有权层级，每个层级都只使用一组固定的动词。请在代码、日志和文档中保持一致；不要使用 ``acquire``、 ``obtain``、 ``build``、 ``assemble`` 和 ``tear down`` 等同义词来描述这些操作。
+一个 BDL 协议栈跨越多个所有权层级，每个层级都只使用一组固定的动词。请在代码、日志和文档中保持一致；不要使用 ``acquire``、 ``obtain``、 ``build``、 ``construct``、 ``assemble`` 和 ``tear down`` 等同义词来描述这些操作。
 
 .. list-table::
    :header-rows: 1

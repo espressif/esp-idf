@@ -50,7 +50,7 @@
 块设备层（BDL）支持
 --------------------------------
 
-磨损均衡也可通过 ``wl_get_blockdev()`` 接入 :doc:`块设备层 </api-reference/storage/blockdev>` 协议栈。该调用会在底层 BDL 句柄（例如 ``esp_partition`` BDL）之上构建一个 **独立的** 磨损均衡引擎。返回的句柄通过 ``dev->ops->release(dev)`` 释放，同时销毁该引擎。BDL 路径不使用 ``wl_handle_t``，与 ``wl_mount()`` / ``wl_unmount()`` 彼此独立。
+磨损均衡也可通过 ``wl_get_blockdev()`` 接入 :doc:`块设备层 </api-reference/storage/blockdev>` 协议栈。该调用会在底层 BDL 句柄（例如 ``esp_partition`` BDL）之上创建一个 **独立的** 磨损均衡引擎。返回的句柄通过 ``dev->ops->release(dev)`` 释放，同时销毁该引擎。BDL 路径不使用 ``wl_handle_t``，与 ``wl_mount()`` / ``wl_unmount()`` 彼此独立。
 
 上述单所有者规则同样适用：``wl_get_blockdev()`` 不会查阅传统的 ``wl_handle_t`` 表，也不会检测同一底层设备上另一个存活的 BDL WL 实例。请勿对同一介质调用两次，也请勿在该介质上与 ``wl_mount()`` 混用。目前尚未实现多个 BDL 句柄共享同一磨损均衡实例并对其串行化访问。
 

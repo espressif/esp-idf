@@ -259,9 +259,9 @@ TEST_CASE("(BDL) VFS mount and unmount argument and state checks", "[fatfs][bdl]
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, esp_vfs_fat_bdl_unmount("/bdltest", s_test_bdl));
 
     TEST_ESP_OK(esp_vfs_fat_bdl_mount("/bdltest", s_test_bdl, &mount_config));
-    /* the same device cannot be mounted twice */
+    /* The same device cannot be mounted twice. */
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, esp_vfs_fat_bdl_mount("/bdltest2", s_test_bdl, &mount_config));
-    /* a path that was never mounted is refused */
+    /* A path that was never mounted is refused. */
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, esp_vfs_fat_bdl_unmount(NULL, s_test_bdl));
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
                       esp_vfs_fat_bdl_unmount("/bdltest", ESP_BLOCKDEV_HANDLE_INVALID));
@@ -270,7 +270,7 @@ TEST_CASE("(BDL) VFS mount and unmount argument and state checks", "[fatfs][bdl]
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, esp_vfs_fat_bdl_unmount("/bdltest", &other_dev));
     TEST_ESP_OK(esp_vfs_fat_bdl_unmount("/bdltest", s_test_bdl));
 
-    /* unmount released everything, so the device can be mounted again */
+    /* Unmount released the device, so it can be mounted again. */
     TEST_ESP_OK(esp_vfs_fat_bdl_mount("/bdltest", s_test_bdl, &mount_config));
     TEST_ESP_OK(esp_vfs_fat_bdl_unmount("/bdltest", s_test_bdl));
 
@@ -285,7 +285,7 @@ TEST_CASE("(BDL) failed VFS mount releases all resources", "[fatfs][bdl]")
 {
     test_setup_partition_bdl("storage");
 
-    /* drop the boot sector, so that mounting fails with 'no filesystem' */
+    /* Erase the boot sector so mounting fails with no filesystem. */
     TEST_ESP_OK(s_test_bdl->ops->erase(s_test_bdl, 0, s_test_bdl->geometry.erase_size));
 
     esp_vfs_fat_mount_config_t no_format = {
@@ -295,7 +295,7 @@ TEST_CASE("(BDL) failed VFS mount releases all resources", "[fatfs][bdl]")
     TEST_ASSERT_EQUAL(ESP_FAIL, esp_vfs_fat_bdl_mount("/bdltest", s_test_bdl, &no_format));
     TEST_ASSERT_EQUAL_HEX8(0xff, ff_diskio_get_pdrv_bdl(s_test_bdl));
 
-    /* the drive, the VFS path and the mount context are all free again */
+    /* The drive and the VFS path are free again. */
     esp_vfs_fat_mount_config_t with_format = {
         .format_if_mount_failed = true,
         .max_files = 5,
