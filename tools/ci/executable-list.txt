@@ -8,6 +8,7 @@ components/esp_wifi/test_md5/test_md5.sh
 components/espcoredump/espcoredump.py
 components/fatfs/fatfsgen.py
 components/fatfs/fatfsparse.py
+components/fatfs/test_fatfsgen/fixtures/gen_mkfs_fixture.sh
 components/fatfs/test_fatfsgen/test_fatfsgen.py
 components/fatfs/test_fatfsgen/test_fatfsparse.py
 components/fatfs/test_fatfsgen/test_wl_fatfsgen.py
