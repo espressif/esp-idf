@@ -45,6 +45,7 @@
 #include "ecc_impl.h"
 #endif
 #include "esp_efuse.h"
+#include "psa/crypto.h"
 #include "psa/initial_attestation.h"
 #include "esp_attestation.h"
 #include "esp_tee_ota_ops.h"
@@ -382,30 +383,14 @@ int _ss_esp_aes_crypt_ofb(esp_aes_context *ctx,
 /* ---------------------------------------------- SHA ------------------------------------------------- */
 
 #if SOC_SHA_SUPPORTED
-static size_t get_sha_digest_size(esp_sha_type sha_type)
+FORCE_INLINE_ATTR size_t get_sha_size(esp_sha_type sha_type, bool state)
 {
     switch (sha_type) {
     case SHA1: return 20;
-    case SHA2_224: return 28;
+    case SHA2_224: return state ? 32 : 28;
     case SHA2_256: return 32;
 #if SOC_SHA_SUPPORT_SHA384
-    case SHA2_384: return 48;
-#endif
-#if SOC_SHA_SUPPORT_SHA512
-    case SHA2_512: return 64;
-#endif
-    default: return 0;
-    }
-}
-
-static size_t get_sha_state_size(esp_sha_type sha_type)
-{
-    switch (sha_type) {
-    case SHA1: return 20;
-    case SHA2_224:
-    case SHA2_256: return 32;
-#if SOC_SHA_SUPPORT_SHA384
-    case SHA2_384: return 64;
+    case SHA2_384: return state ? 64 : 48;
 #endif
 #if SOC_SHA_SUPPORT_SHA512
     case SHA2_512: return 64;
@@ -416,7 +401,7 @@ static size_t get_sha_state_size(esp_sha_type sha_type)
 
 void _ss_esp_sha_read_digest_state(esp_sha_type sha_type, void *digest_state)
 {
-    size_t state_sz = get_sha_state_size(sha_type);
+    size_t state_sz = get_sha_size(sha_type, true);
     if (state_sz == 0) {
         return;
     }
@@ -433,7 +418,7 @@ void _ss_esp_sha_read_digest_state(esp_sha_type sha_type, void *digest_state)
 
 void _ss_esp_sha_write_digest_state(esp_sha_type sha_type, void *digest_state)
 {
-    size_t state_sz = get_sha_state_size(sha_type);
+    size_t state_sz = get_sha_size(sha_type, true);
     if (state_sz == 0) {
         return;
     }
@@ -466,7 +451,7 @@ static size_t get_sha_block_size(esp_sha_type sha_type)
 
 void _ss_esp_sha(esp_sha_type sha_type, const unsigned char *input, size_t ilen, unsigned char *output)
 {
-    size_t digest_size = get_sha_digest_size(sha_type);
+    size_t digest_size = get_sha_size(sha_type, false);
     if (digest_size == 0) {
         return;
     }
@@ -519,7 +504,7 @@ void _ss_esp_sha_block(esp_sha_type sha_type, const void *data_block, bool is_fi
 
 #if SOC_HMAC_SUPPORTED || SOC_DIG_SIGN_SUPPORTED
 /* Keys reserved for the TEE (secure storage, PBKDF2) cannot be used through these services */
-static bool hmac_key_id_allowed(uint32_t key_id)
+FORCE_INLINE_ATTR bool hmac_key_id_allowed(uint32_t key_id)
 {
 #if CONFIG_SECURE_TEE_SEC_STG_MODE_RELEASE
     if (key_id == (uint32_t)CONFIG_SECURE_TEE_SEC_STG_EFUSE_HMAC_KEY_ID) {
@@ -534,13 +519,13 @@ static bool hmac_key_id_allowed(uint32_t key_id)
 esp_err_t _ss_esp_hmac_calculate(hmac_key_id_t key_id, const void *message, size_t message_len, uint8_t *hmac)
 {
     bool valid_addr = (esp_tee_buf_in_ree(message, message_len) &&
-                       esp_tee_buf_in_ree(hmac, 32) &&
+                       esp_tee_buf_in_ree(hmac, PSA_HASH_LENGTH(PSA_ALG_SHA_256)) &&
                        hmac_key_id_allowed(key_id));
     if (!valid_addr) {
         return ESP_ERR_INVALID_ARG;
     }
     ESP_FAULT_ASSERT(esp_tee_buf_in_ree(message, message_len) &&
-                     esp_tee_buf_in_ree(hmac, 32) &&
+                     esp_tee_buf_in_ree(hmac, PSA_HASH_LENGTH(PSA_ALG_SHA_256)) &&
                      hmac_key_id_allowed(key_id));
 
     return esp_hmac_calculate(key_id, message, message_len, hmac);
@@ -548,12 +533,12 @@ esp_err_t _ss_esp_hmac_calculate(hmac_key_id_t key_id, const void *message, size
 
 esp_err_t _ss_esp_hmac_jtag_enable(hmac_key_id_t key_id, const uint8_t *token)
 {
-    bool valid_addr = (esp_tee_buf_in_ree((void *)token, 32) &&
+    bool valid_addr = (esp_tee_buf_in_ree((void *)token, PSA_HASH_LENGTH(PSA_ALG_SHA_256)) &&
                        hmac_key_id_allowed(key_id));
     if (!valid_addr) {
         return ESP_ERR_INVALID_ARG;
     }
-    ESP_FAULT_ASSERT(esp_tee_buf_in_ree((void *)token, 32) &&
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree((void *)token, PSA_HASH_LENGTH(PSA_ALG_SHA_256)) &&
                      hmac_key_id_allowed(key_id));
 
     return esp_hmac_jtag_enable(key_id, token);
@@ -625,17 +610,13 @@ esp_err_t _ss_esp_tee_sec_storage_clear_key(const char *key_id)
         return ESP_ERR_INVALID_ARG;
     }
 
-    if (key_id == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
     /* esp_tee_sec_storage_is_key_tee_owned() reads secure storage, so evaluate it once; volatile keeps
      * its real result in memory for the assert below */
     volatile bool key_tee_owned = esp_tee_sec_storage_is_key_tee_owned(key_id);
     if (key_tee_owned) {
         return ESP_ERR_INVALID_ARG;
     }
-    ESP_FAULT_ASSERT(key_id != NULL && !key_tee_owned);
+    ESP_FAULT_ASSERT(!key_tee_owned);
 
     return esp_tee_sec_storage_clear_key(key_id);
 }

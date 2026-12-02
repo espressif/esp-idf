@@ -17,25 +17,40 @@
 extern "C" {
 #endif
 
+#define ESP_TEE_BUF_OK   0x5A5AA5A5U
+
+#if __has_attribute(noipa)
+#define ESP_TEE_NOIPA_ATTR   __attribute__((noipa, unused))
+#else
+#define ESP_TEE_NOIPA_ATTR   __attribute__((noinline, unused))
+#endif
+
 /* TODO: Revisit these bounds for high-performance RISC-V SoCs (e.g. ESP32-P4,
  * ESP32-S31) with different memory maps than current ESP-TEE targets.
  */
-FORCE_INLINE_ATTR bool esp_tee_buf_in_ree(const void *p, size_t len)
+/* NOTE: Out-of-line (noipa) so each call, incl. ESP_FAULT_ASSERT re-checks, runs the check */
+static ESP_TEE_NOIPA_ATTR uint32_t esp_tee_buf_in_ree_chk(const void *p, size_t len)
 {
     uintptr_t start = (uintptr_t)p;
 
     /* Reject zero-length and overflow */
     if (len == 0 || len > (SIZE_MAX - start)) {
-        return false;
+        return 0;
     }
 
     uintptr_t end = start + len;
-    return ((start >= SOC_NS_IDRAM_START && end <= SOC_NS_IDRAM_END) ||
-            (start >= SOC_S_DROM_HIGH && end <= SOC_S_MMU_MMAP_RESV_START_VADDR)
+    bool in_ree = ((start >= SOC_NS_IDRAM_START && end <= SOC_NS_IDRAM_END) ||
+                   (start >= SOC_S_DROM_HIGH && end <= SOC_S_MMU_MMAP_RESV_START_VADDR)
 #if SOC_RTC_MEM_SUPPORTED
-            || (start >= SOC_RTC_DATA_LOW && end <= SOC_RTC_DATA_HIGH)
+                   || (start >= SOC_RTC_DATA_LOW && end <= SOC_RTC_DATA_HIGH)
 #endif
-           );
+                  );
+    return in_ree ? ESP_TEE_BUF_OK : 0;
+}
+
+FORCE_INLINE_ATTR bool esp_tee_buf_in_ree(const void *p, size_t len)
+{
+    return esp_tee_buf_in_ree_chk(p, len) == ESP_TEE_BUF_OK;
 }
 
 FORCE_INLINE_ATTR bool esp_tee_ptr_in_ree(const void *p)

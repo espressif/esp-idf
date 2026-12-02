@@ -290,24 +290,31 @@ static esp_err_t secure_storage_read(const char *key_id, void *data, size_t *len
 bool esp_tee_sec_storage_is_key_tee_owned(const char *key_id)
 {
     if (key_id == NULL) {
-        return false;
+        return true;
     }
 
-    bool is_att_key = false, is_tee_only = false;
-    esp_err_t err = ESP_FAIL;
-
 #if CONFIG_SECURE_TEE_ATTESTATION
-    is_att_key = (strncmp(key_id, CONFIG_SECURE_TEE_ATT_KEY_STR_ID, NVS_KEY_NAME_MAX_SIZE) == 0);
+    if (strncmp(key_id, CONFIG_SECURE_TEE_ATT_KEY_STR_ID, NVS_KEY_NAME_MAX_SIZE) == 0) {
+        return true;
+    }
+    ESP_FAULT_ASSERT(strncmp(key_id, CONFIG_SECURE_TEE_ATT_KEY_STR_ID, NVS_KEY_NAME_MAX_SIZE) != 0);
 #endif
 
     sec_stg_key_t keyctx = {};
     size_t keyctx_len = sizeof(keyctx);
+    volatile bool tee_owned = true;
 
-    err = secure_storage_read(key_id, (void *)&keyctx, &keyctx_len);
-    is_tee_only = (err == ESP_OK) && ((keyctx.flags & SEC_STORAGE_FLAG_TEE_ONLY) != 0);
+    esp_err_t err = secure_storage_read(key_id, (void *)&keyctx, &keyctx_len);
+    if (err == ESP_OK) {
+        tee_owned = ((keyctx.flags & SEC_STORAGE_FLAG_TEE_ONLY) != 0);
+    } else if (err == ESP_ERR_NVS_NOT_FOUND) {
+        tee_owned = false;
+    }
+    ESP_FAULT_ASSERT(tee_owned || err == ESP_ERR_NVS_NOT_FOUND ||
+                     (err == ESP_OK && (keyctx.flags & SEC_STORAGE_FLAG_TEE_ONLY) == 0));
     mbedtls_platform_zeroize(&keyctx, sizeof(keyctx));
 
-    return (is_att_key || is_tee_only);
+    return tee_owned;
 }
 
 /* ---------------------------------------------- Interface APIs ------------------------------------------------- */
