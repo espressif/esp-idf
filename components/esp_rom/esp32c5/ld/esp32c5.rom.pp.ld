@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2025-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -121,10 +121,10 @@ pm_is_waked = 0x40000d74;
 pm_on_data_rx = 0x40000d80;
 pm_on_data_tx = 0x40000d84;
 pm_on_tbtt = 0x40000d88;
-pm_on_isr_sleep = 0x40000d8c;
+//pm_on_isr_sleep = 0x40000d8c;
 pm_on_isr = 0x40000d90;
-pm_on_isr_set_twt_target = 0x40000d94;
-pm_on_isr_twt_wake = 0x40000d98;
+//pm_on_isr_set_twt_target = 0x40000d94;
+//pm_on_isr_twt_wake = 0x40000d98;
 pm_on_tsf_timer = 0x40000d9c;
 pm_on_twt_force_tx = 0x40000da0;
 //pm_parse_beacon = 0x40000da4;
@@ -142,8 +142,8 @@ pm_parse_mbssid_element = 0x40000dd0;
 pm_disconnected_wake = 0x40000dd4;
 /*pm_tx_data_process = 0x40000dd8;*/
 pm_is_twt_awake = 0x40000ddc;
-pm_enable_twt_keep_alive = 0x40000de0;
-pm_twt_on_tsf_timer = 0x40000de4;
+//pm_enable_twt_keep_alive = 0x40000de0;
+//pm_twt_on_tsf_timer = 0x40000de4;
 /*pm_twt_process = 0x40000de8;*/
 pm_is_twt_start = 0x40000dec;
 pm_twt_set_target_wdev_time = 0x40000df0;
@@ -195,7 +195,7 @@ ppTask = 0x40000ea4;
 //ppTxPkt = 0x40000ea8;
 ppTxProtoProc = 0x40000eac;
 ppTxqUpdateBitmap = 0x40000eb0;
-pp_coex_tx_request = 0x40000eb4;
+//pp_coex_tx_request = 0x40000eb4;
 pp_hdrsize = 0x40000eb8;
 //pp_post = 0x40000ebc;
 pp_process_hmac_waiting_txq = 0x40000ec0;
@@ -216,7 +216,7 @@ ppCheckTxHEAMPDUlength = 0x40000ef8;
 ppCertSetRate = 0x40000efc;
 //ppSelectTxFormat = 0x40000f00;
 ppCalTxHEAMPDULength = 0x40000f04;
-pp_coex_tx_release = 0x40000f08;
+//pp_coex_tx_release = 0x40000f08;
 ppAdd2AMPDUTail = 0x40000f0c;
 ppDirectRecycleAmpdu = 0x40000f10;
 ppRegressAmpdu = 0x40000f14;
@@ -360,7 +360,7 @@ rc11ASchedTbl_ptr = 0x4085ff20;
 rc11BSchedTbl_ptr = 0x4085ff1c;
 rc11NSchedTbl_ptr = 0x4085ff18;
 rcLoRaSchedTbl_ptr = 0x4085ff14;
-BasicOFDMSched_ptr = 0x4085ff10;
+Basic11BGSched_ptr = 0x4085ff10;
 trc_ctl_ptr = 0x4085ff0c;
 g_wifi_menuconfig_ptr = 0x4085ff08;
 g_pm_cnt_ptr = 0x4085ff04;
