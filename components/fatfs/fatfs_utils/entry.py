@@ -1,27 +1,45 @@
-# SPDX-FileCopyrightText: 2021-2022 Espressif Systems (Shanghai) CO LTD
+# SPDX-FileCopyrightText: 2021-2026 Espressif Systems (Shanghai) CO LTD
 # SPDX-License-Identifier: Apache-2.0
 
-from typing import List, Optional, Union
 
-from construct import Const, Int8ul, Int16ul, Int32ul, PaddedString, Struct
+from construct import Const
+from construct import Default
+from construct import Int8ul
+from construct import Int16ul
+from construct import Int32ul
+from construct import PaddedString
+from construct import Struct
 
-from .exceptions import LowerCaseException, TooLongNameException
+from .exceptions import LowerCaseException
+from .exceptions import TooLongNameException
 from .fatfs_state import FATFSState
-from .utils import (DATETIME, EMPTY_BYTE, FATFS_INCEPTION, MAX_EXT_SIZE, MAX_NAME_SIZE, SHORT_NAMES_ENCODING,
-                    FATDefaults, build_date_entry, build_time_entry, is_valid_fatfs_name, pad_string)
+from .utils import DATETIME
+from .utils import EMPTY_BYTE
+from .utils import FATFS_INCEPTION
+from .utils import MAX_EXT_SIZE
+from .utils import MAX_NAME_SIZE
+from .utils import SHORT_NAMES_ENCODING
+from .utils import FATDefaults
+from .utils import build_date_entry
+from .utils import build_time_entry
+from .utils import is_valid_fatfs_name
+from .utils import pad_string
 
 
 class Entry:
     """
     The class Entry represents entry of the directory.
     """
+
     ATTR_READ_ONLY: int = 0x01
     ATTR_HIDDEN: int = 0x02
     ATTR_SYSTEM: int = 0x04
     ATTR_VOLUME_ID: int = 0x08
     ATTR_DIRECTORY: int = 0x10  # directory
-    ATTR_ARCHIVE: int = 0x20  # file
+    ATTR_ARCHIVE: int = 0x20  # modified since last backup, does not mark a file
     ATTR_LONG_NAME: int = ATTR_READ_ONLY | ATTR_HIDDEN | ATTR_SYSTEM | ATTR_VOLUME_ID
+    DIR_ATTR_IDX: int = 11
+    DELETED_ENTRY_MARKER: int = 0xE5
 
     # indexes in the entry structure and sizes in bytes, not in characters (encoded using 2 bytes for lfn)
     LDIR_Name1_IDX: int = 1
@@ -51,7 +69,7 @@ class Entry:
         'DIR_Name_ext' / PaddedString(MAX_EXT_SIZE, SHORT_NAMES_ENCODING),
         'DIR_Attr' / Int8ul,
         'DIR_NTRes' / Int8ul,  # this tagged for lfn (0x00 for short entry in lfn, 0x18 for short name)
-        'DIR_CrtTimeTenth' / Const(EMPTY_BYTE),  # ignored by esp-idf fatfs library
+        'DIR_CrtTimeTenth' / Default(Int8ul, 0),  # ignored by esp-idf fatfs library, non-zero from other tools
         'DIR_CrtTime' / Int16ul,  # ignored by esp-idf fatfs library
         'DIR_CrtDate' / Int16ul,  # ignored by esp-idf fatfs library
         'DIR_LstAccDate' / Int16ul,  # must be same as DIR_WrtDate
@@ -62,10 +80,7 @@ class Entry:
         'DIR_FileSize' / Int32ul,
     )
 
-    def __init__(self,
-                 entry_id: int,
-                 parent_dir_entries_address: int,
-                 fatfs_state: FATFSState) -> None:
+    def __init__(self, entry_id: int, parent_dir_entries_address: int, fatfs_state: FATFSState) -> None:
         self.fatfs_state: FATFSState = fatfs_state
         self.id: int = entry_id
         self.entry_address: int = parent_dir_entries_address + self.id * FATDefaults.ENTRY_SIZE
@@ -82,7 +97,7 @@ class Entry:
         return self._is_empty
 
     @staticmethod
-    def _parse_entry(entry_bytearray: Union[bytearray, bytes]) -> dict:
+    def _parse_entry(entry_bytearray: bytearray | bytes) -> dict:
         entry_: dict = Entry.ENTRY_FORMAT_SHORT_NAME.parse(entry_bytearray)
         return entry_
 
@@ -92,7 +107,7 @@ class Entry:
         return entry_
 
     @staticmethod
-    def _build_entry_long(names: List[bytes], checksum: int, order: int, is_last: bool) -> bytes:
+    def _build_entry_long(names: list[bytes], checksum: int, order: int, is_last: bool) -> bytes:
         """
         Long entry starts with 1 bytes of the order, if the entry is the last in the chain it is or-masked with 0x40,
         otherwise is without change (or masked with 0x00). The following example shows 3 entries:
@@ -106,22 +121,28 @@ class Entry:
         00002040: 54 48 49 53 49 53 7E 31 54 58 54 20 00 00 00 00    THISIS~1TXT.....
         00002050: 21 00 00 00 00 00 00 00 21 00 02 00 15 00 00 00    !.......!.......
         """
-        order |= (Entry.LAST_RECORD_LFN_ENTRY if is_last else 0x00)
-        long_entry: bytes = (Int8ul.build(order) +  # order of the long name entry (possibly masked with 0x40)
-                             names[0] +  # first 5 characters (10 bytes) of the name part
-                             Int8ul.build(Entry.ATTR_LONG_NAME) +  # one byte entity type ATTR_LONG_NAME
-                             Int8ul.build(0) +  # one byte of zeros
-                             Int8ul.build(checksum) +  # lfn_checksum defined in utils.py
-                             names[1] +  # next 6 characters (12 bytes) of the name part
-                             Int16ul.build(0) +  # 2 bytes of zeros
-                             names[2])  # last 2 characters (4 bytes) of the name part
+        order |= Entry.LAST_RECORD_LFN_ENTRY if is_last else 0x00
+        long_entry: bytes = (
+            Int8ul.build(order)  # order of the long name entry (possibly masked with 0x40)
+            + names[0]  # first 5 characters (10 bytes) of the name part
+            + Int8ul.build(Entry.ATTR_LONG_NAME)  # one byte entity type ATTR_LONG_NAME
+            + Int8ul.build(0)  # one byte of zeros
+            + Int8ul.build(checksum)  # lfn_checksum defined in utils.py
+            + names[1]  # next 6 characters (12 bytes) of the name part
+            + Int16ul.build(0)  # 2 bytes of zeros
+            + names[2]
+        )  # last 2 characters (4 bytes) of the name part
         return long_entry
 
     @staticmethod
     def parse_entry_long(entry_bytes_: bytes, my_check: int) -> dict:
         order_ = Int8ul.parse(entry_bytes_[0:1])
         names0 = entry_bytes_[1:11]
-        if Int8ul.parse(entry_bytes_[12:13]) != 0 or Int16ul.parse(entry_bytes_[26:28]) != 0 or Int8ul.parse(entry_bytes_[11:12]) != 15:
+        if (
+            Int8ul.parse(entry_bytes_[12:13]) != 0
+            or Int16ul.parse(entry_bytes_[26:28]) != 0
+            or Int8ul.parse(entry_bytes_[11:12]) != 15
+        ):
             return {}
         if Int8ul.parse(entry_bytes_[13:14]) != my_check:
             return {}
@@ -132,7 +153,7 @@ class Entry:
             'name1': names0,
             'name2': names1,
             'name3': names2,
-            'is_last': bool(order_ & Entry.LAST_RECORD_LFN_ENTRY == Entry.LAST_RECORD_LFN_ENTRY)
+            'is_last': bool(order_ & Entry.LAST_RECORD_LFN_ENTRY == Entry.LAST_RECORD_LFN_ENTRY),
         }
 
     @property
@@ -141,7 +162,7 @@ class Entry:
         :returns: Bytes defining the entry belonging to the given instance.
         """
         start_: int = self.entry_address
-        entry_: bytes = self.fatfs_state.binary_image[start_: start_ + FATDefaults.ENTRY_SIZE]
+        entry_: bytes = self.fatfs_state.binary_image[start_ : start_ + FATDefaults.ENTRY_SIZE]
         return entry_
 
     @entry_bytes.setter
@@ -152,24 +173,26 @@ class Entry:
 
         The setter sets the content of the entry in bytes.
         """
-        self.fatfs_state.binary_image[self.entry_address: self.entry_address + FATDefaults.ENTRY_SIZE] = value
+        self.fatfs_state.binary_image[self.entry_address : self.entry_address + FATDefaults.ENTRY_SIZE] = value
 
     def _clean_entry(self) -> None:
         self.entry_bytes: bytes = FATDefaults.ENTRY_SIZE * EMPTY_BYTE
 
-    def allocate_entry(self,
-                       first_cluster_id: int,
-                       entity_name: str,
-                       entity_type: int,
-                       entity_extension: str = '',
-                       size: int = 0,
-                       date: DATETIME = DEFAULT_DATE,
-                       time: DATETIME = DEFAULT_TIME,
-                       lfn_order: int = SHORT_ENTRY,
-                       lfn_names: Optional[List[bytes]] = None,
-                       lfn_checksum_: int = 0,
-                       fits_short: bool = False,
-                       lfn_is_last: bool = False) -> None:
+    def allocate_entry(
+        self,
+        first_cluster_id: int,
+        entity_name: str,
+        entity_type: int,
+        entity_extension: str = '',
+        size: int = 0,
+        date: DATETIME = DEFAULT_DATE,
+        time: DATETIME = DEFAULT_TIME,
+        lfn_order: int = SHORT_ENTRY,
+        lfn_names: list[bytes] | None = None,
+        lfn_checksum_: int = 0,
+        fits_short: bool = False,
+        lfn_is_last: bool = False,
+    ) -> None:
         """
         :param first_cluster_id: id of the first data cluster for given entry
         :param entity_name: name recorded in the entry
@@ -210,9 +233,8 @@ class Entry:
         exceeds_short_name: bool = len(object_name) > MAX_NAME_SIZE or len(object_extension) > MAX_EXT_SIZE
         if not self.fatfs_state.long_names_enabled and exceeds_short_name:
             raise TooLongNameException(
-                'Maximal length of the object name is {} characters and {} characters for extension!'.format(
-                    MAX_NAME_SIZE, MAX_EXT_SIZE
-                )
+                f'Maximal length of the object name is {MAX_NAME_SIZE} characters '
+                f'and {MAX_EXT_SIZE} characters for extension!'
             )
 
         start_address = self.entry_address
@@ -220,7 +242,7 @@ class Entry:
         if lfn_order in (self.SHORT_ENTRY, self.SHORT_ENTRY_LN):
             date_entry_: int = build_date_entry(*date)
             time_entry: int = build_time_entry(*time)
-            self.fatfs_state.binary_image[start_address: end_address] = self._build_entry(
+            self.fatfs_state.binary_image[start_address:end_address] = self._build_entry(
                 DIR_Name=pad_string(object_name, size=MAX_NAME_SIZE),
                 DIR_Name_ext=pad_string(object_extension, size=MAX_EXT_SIZE),
                 DIR_Attr=entity_type,
@@ -231,14 +253,13 @@ class Entry:
                 DIR_LstAccDate=date_entry_,  # must be same as DIR_WrtDate
                 DIR_WrtDate=date_entry_,
                 DIR_CrtTime=time_entry,  # ignored by esp-idf fatfs library
-                DIR_WrtTime=time_entry
+                DIR_WrtTime=time_entry,
             )
         else:
             assert lfn_names is not None
-            self.fatfs_state.binary_image[start_address: end_address] = self._build_entry_long(lfn_names,
-                                                                                               lfn_checksum_,
-                                                                                               lfn_order,
-                                                                                               lfn_is_last)
+            self.fatfs_state.binary_image[start_address:end_address] = self._build_entry_long(
+                lfn_names, lfn_checksum_, lfn_order, lfn_is_last
+            )
 
     def update_content_size(self, content_size: int) -> None:
         """
