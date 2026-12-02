@@ -86,6 +86,7 @@
 #define SOC_LIGHT_SLEEP_SUPPORTED       1
 #define SOC_DEEP_SLEEP_SUPPORTED        1
 #define SOC_MODEM_CLOCK_SUPPORTED       1
+#define SOC_MODEM_DOMAIN_RESET_WITH_CHIP_RESET  1
 #define SOC_REGI2C_SUPPORTED            1
 #define SOC_PM_SUPPORTED                1
 #define SOC_SPI_EXTERNAL_NOR_FLASH_SUPPORTED    1
@@ -468,6 +469,7 @@
 
 #define SOC_PM_SUPPORT_PMU_CLK_ICG          (1)
 #define SOC_PM_SUPPORT_MODEM_CLOCK_DOMAIN_ICG      (1)
+#define SOC_MODEM_DOMAIN_ICG_ACTIVE_PREINIT_SUPPORTED (1)
 
 #define SOC_PM_SUPPORT_DEEPSLEEP_CHECK_STUB_ONLY   (1) /*!<Supports CRC only the stub code in RTC memory */
 
