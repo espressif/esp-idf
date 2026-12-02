@@ -966,15 +966,7 @@ esp_pm_lock_type_t i2s_select_pm_lock_type(bool dma_buf_in_psram, i2s_clock_src_
         clk_src = I2S_LL_DEFAULT_CLK_SRC;
     }
 #endif
-    if (i2s_clk_src_requires_apb_lock(clk_src)) {
-        /* Keep APB fixed for target-specific clock sources that cannot tolerate
-         * APB frequency scaling. An APB frequency change can cause timing issues
-         * because the DMA and I2S operate in different clock domains. */
-        return ESP_PM_APB_FREQ_MAX;
-    }
-    /* DFS-safe clock sources only require the peripheral and its source clock
-     * to remain active while the channel is enabled. */
-    return ESP_PM_NO_LIGHT_SLEEP;
+    return i2s_clk_src_select_pm_lock(clk_src);
 }
 #endif
 
