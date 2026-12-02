@@ -4,8 +4,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "sdkconfig.h"
+#include "esp_attr.h"
 #include "hal/assist_debug_hal.h"
 #include "hal/assist_debug_ll.h"
+#include "esp_private/debug_assist.h"
 #include "esp_private/hw_stack_guard.h"
 #include "esp_private/periph_ctrl.h"
 #include "esp_private/startup_internal.h"
@@ -24,6 +26,31 @@ static void esp_hw_debug_assist_enable_module(uint32_t core_id)
         assist_debug_ll_reset_register(core_id);
     }
 }
+
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+static void IRAM_ATTR esp_debug_assist_dram0_monitor_config_core(uint32_t core_id)
+{
+    /* Configure DRAM0 exception monitor to fire on DBUS stall before DBUS timeout. */
+    assist_debug_hal_dram0_set_limit_cycle(CONFIG_CACHE_LIVELOCK_BUS_MONITOR_LIMIT_CYCLES);
+    assist_debug_hal_dram0_int_clear(core_id);
+    assist_debug_hal_dram0_mon_enable(core_id);
+    assist_debug_hal_dram0_int_enable(core_id);
+}
+
+void IRAM_ATTR esp_debug_assist_dram0_monitor_restore(void)
+{
+    /* Called from light sleep wake path with interrupts disabled and the other
+     * core stalled, while flash may not yet be ready. Avoid PERIPH_RCC_ATOMIC()
+     * so we do not call periph_rcc_enter/exit from flash. */
+    int __DECLARE_RCC_ATOMIC_ENV __attribute__((unused));
+    for (uint32_t core_id = 0; core_id < SOC_CPU_CORES_NUM; core_id++) {
+        assist_debug_ll_enable_bus_clock(core_id, true);
+    }
+    for (uint32_t core_id = 0; core_id < SOC_CPU_CORES_NUM; core_id++) {
+        esp_debug_assist_dram0_monitor_config_core(core_id);
+    }
+}
+#endif
 
 #if CONFIG_ESP_SYSTEM_HW_STACK_GUARD || CONFIG_CACHE_ARBITER_LIVELOCK_FIX
 static void esp_hw_debug_assist_intr_init(uint32_t core_id)
@@ -50,11 +77,7 @@ static void esp_hw_debug_assist_intr_init(uint32_t core_id)
 #endif
 
 #if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
-    /* Configure DRAM0 exception monitor to fire on DBUS stall before DBUS timeout. */
-    assist_debug_hal_dram0_set_limit_cycle(CONFIG_CACHE_LIVELOCK_BUS_MONITOR_LIMIT_CYCLES);
-    assist_debug_hal_dram0_int_clear(core_id);
-    assist_debug_hal_dram0_mon_enable(core_id);
-    assist_debug_hal_dram0_int_enable(core_id);
+    esp_debug_assist_dram0_monitor_config_core(core_id);
 #endif
 
     ESP_INTR_ENABLE(ETS_ASSIST_DEBUG_INUM);
