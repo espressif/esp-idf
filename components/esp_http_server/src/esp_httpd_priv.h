@@ -705,10 +705,16 @@ esp_err_t httpd_sess_trigger_close_(httpd_handle_t handle, struct sock_db *sessi
 
 /**
  * @brief   Server task only. Request the close of @p session, after the work already
- *          queued; it is no longer served. Never waits: the server task queues the
- *          close message itself.
+ *          queued; it is no longer served. Never waits: the close message is sent now
+ *          if a slot is free, else as soon as one frees up.
  */
-void httpd_sess_request_close(struct sock_db *session);
+void httpd_sess_request_close(struct httpd_data *hd, struct sock_db *session);
+
+/**
+ * @brief   Server task only. Record the result @p err of sending the close
+ *          message of @p session; on failure the close stays requested.
+ */
+void httpd_ctrl_close_sent(struct httpd_data *hd, struct sock_db *session, esp_err_t err);
 
 /**
  * @brief   Server task only. A session whose requested close has no message

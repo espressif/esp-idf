@@ -63,6 +63,13 @@ static int fd_is_valid(int fd)
     return fcntl(fd, F_GETFD) != -1 || errno != EBADF;
 }
 
+/* True if the requested close of @p session has no message queued yet. Async sessions
+ * count too: they stay connected until a close reaches them. */
+static bool httpd_sess_needs_close_msg(const struct sock_db *session)
+{
+    return session->fd != -1 && session->close_requested && !session->close_queued;
+}
+
 static int enum_function(struct sock_db *session, void *context)
 {
     if ((!session) || (!context)) {
@@ -128,7 +135,7 @@ static int enum_function(struct sock_db *session, void *context)
         }
         break;
     case HTTPD_TASK_GET_CLOSE_REQUESTED:
-        found = (session->fd != -1 && session->close_requested && !session->close_queued);
+        found = httpd_sess_needs_close_msg(session);
         break;
     // So that the LRU purge picks no second victim. Not an async session: its request
     // may never complete, and counting it would stall accepts.
@@ -575,7 +582,7 @@ esp_err_t httpd_sess_close_lru(struct httpd_data *hd)
         return ESP_OK;
     }
     ESP_LOGD(TAG, LOG_FMT("Closing session with fd %d"), context.session->fd);
-    httpd_sess_request_close(context.session);
+    httpd_sess_request_close(hd, context.session);
     return ESP_OK;
 }
 
@@ -589,7 +596,7 @@ esp_err_t httpd_sess_trigger_close_(httpd_handle_t handle, struct sock_db *sessi
     }
     /* The server task must not wait for a slot that only it can free */
     if (httpd_is_server_task(handle)) {
-        httpd_sess_request_close(session);
+        httpd_sess_request_close(handle, session);
         return ESP_OK;
     }
     /* From another task, the slot can be reused during this call by a connection
@@ -602,12 +609,19 @@ esp_err_t httpd_sess_trigger_close_(httpd_handle_t handle, struct sock_db *sessi
     return ESP_OK;
 }
 
-void httpd_sess_request_close(struct sock_db *session)
+void httpd_sess_request_close(struct httpd_data *hd, struct sock_db *session)
 {
-    if (session && session->fd != -1) {
-        ESP_LOGD(TAG, LOG_FMT("close requested for fd %d"), session->fd);
-        session->close_requested = true;
+    if (!session || session->fd == -1) {
+        return;
     }
+    ESP_LOGD(TAG, LOG_FMT("close requested for fd %d"), session->fd);
+    session->close_requested = true;
+    /* Not while stopping: the server closes every session on its way out */
+    if (!httpd_sess_needs_close_msg(session) || hd->hd_td.status == THREAD_STOPPING) {
+        return;
+    }
+    struct httpd_ctrl_data msg = httpd_sess_close_msg(session, session->fd);
+    httpd_ctrl_close_sent(hd, session, httpd_ctrl_send(hd, &msg, 0));
 }
 
 struct sock_db *httpd_sess_get_close_requested(struct httpd_data *hd)

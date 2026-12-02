@@ -804,7 +804,7 @@ static void httpd_req_cleanup(httpd_req_t *r)
     /* Close the socket when a WebSocket Close request is received */
     if (ra->sd->ws_close) {
         ESP_LOGD(TAG, LOG_FMT("Try closing WS connection at FD: %d"), ra->sd->fd);
-        httpd_sess_request_close(ra->sd);
+        httpd_sess_request_close((struct httpd_data *) r->handle, ra->sd);
     }
 #endif
 

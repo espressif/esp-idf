@@ -158,7 +158,7 @@ esp_err_t httpd_ctrl_send(struct httpd_data *hd, struct httpd_ctrl_data *msg, Ti
     return httpd_ctrl_send_held(hd, msg);
 }
 
-static void httpd_ctrl_close_sent(struct httpd_data *hd, struct sock_db *session, esp_err_t err)
+void httpd_ctrl_close_sent(struct httpd_data *hd, struct sock_db *session, esp_err_t err)
 {
     if (err == ESP_OK) {
         session->close_queued = true;
