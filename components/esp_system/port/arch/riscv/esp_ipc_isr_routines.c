@@ -4,7 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include "sdkconfig.h"
 #include "stdint.h"
+#include "freertos/FreeRTOS.h"
 #include "soc/interrupt_reg.h"
 #include "soc/soc_caps.h"
 #include "esp_cpu.h"
@@ -62,6 +64,10 @@ void ESP_SYSTEM_IRAM_ATTR esp_ipc_isr_waiting_for_finish_cmd(void* arg)
             esp_ipc_isr_stall_args.func(esp_ipc_isr_stall_args.arg);
             esp_ipc_isr_stall_args.func = NULL;
         }
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+        portNOP();
+        portNOP();
+#endif
     }
 #if SOC_BRANCH_PREDICTOR_SUPPORTED
     esp_cpu_branch_prediction_enable();

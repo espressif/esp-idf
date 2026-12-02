@@ -77,7 +77,15 @@ void ESP_SYSTEM_IRAM_ATTR esp_ipc_isr_call(esp_ipc_isr_func_t func, void* arg)
     if (s_other_cpu_stalled) {
         /* If the other CPU is already stalled, wait for a previous call
            to finish and initiate a new call */
-        while (esp_ipc_isr_stall_args.func != NULL) {}
+        while (esp_ipc_isr_stall_args.func != NULL) {
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+            /* Interrupts are masked in this critical section, so the level-4 ASSIST_DEBUG/BUS_MONITOR
+             * workaround cannot preempt this loop. Insert NOPs to break up the tight
+             * load/store spin loop and avoid triggering an L1 D-cache arbiter livelock. */
+            portNOP();
+            portNOP();
+#endif
+        }
         esp_ipc_isr_stall_args.arg = arg;
         esp_ipc_isr_stall_args.func = (void*)func;
         // do not wait for the user's callback function to finish
@@ -92,7 +100,12 @@ void ESP_SYSTEM_IRAM_ATTR esp_ipc_isr_call_blocking(esp_ipc_isr_func_t func, voi
     IPC_ISR_ENTER_CRITICAL();
     if (s_other_cpu_stalled) {
         // If the other CPU is already stalled, wait for a previous call to finish and initiate a new call
-        while (esp_ipc_isr_stall_args.func != NULL) {}
+        while (esp_ipc_isr_stall_args.func != NULL) {
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+            portNOP();
+            portNOP();
+#endif
+        }
         esp_ipc_isr_stall_args.arg = arg;
         esp_ipc_isr_stall_args.func = (void*)func;
         /* Wait for the user's callback function to complete.
@@ -100,7 +113,12 @@ void ESP_SYSTEM_IRAM_ATTR esp_ipc_isr_call_blocking(esp_ipc_isr_func_t func, voi
            the func field in esp_ipc_isr_stall_args once the callback
            has finished, indicating that the other CPU is ready to accept
            new callbacks. */
-        while (esp_ipc_isr_stall_args.func != NULL) {}
+        while (esp_ipc_isr_stall_args.func != NULL) {
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+            portNOP();
+            portNOP();
+#endif
+        }
     } else {
         ipc_isr_call_and_wait(func, arg, IPC_ISR_WAIT_FOR_END);
     }
@@ -159,7 +177,12 @@ static esp_err_t ESP_SYSTEM_IRAM_ATTR ipc_isr_stall_other_cpu(esp_ipc_isr_wait_t
                 esp_ipc_isr_release_other_cpu();
             } else {
                 // Publish the stalled state only after the other CPU enters the stall loop.
-                while (!esp_ipc_isr_stall_fl) {};
+                while (!esp_ipc_isr_stall_fl) {
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+                    portNOP();
+                    portNOP();
+#endif
+                }
                 s_other_cpu_stalled = true;
             }
             return error;
@@ -184,7 +207,12 @@ void ESP_SYSTEM_IRAM_ATTR esp_ipc_isr_release_other_cpu(void)
             s_other_cpu_stalled = false;
             esp_ipc_isr_stall_args.cmd = ESP_IPC_ISR_CMD_FINISH;
             // Make sure end flag is set and esp_ipc_isr_waiting_for_finish_cmd is done.
-            while (!esp_ipc_isr_end_fl) {};
+            while (!esp_ipc_isr_end_fl) {
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+                portNOP();
+                portNOP();
+#endif
+            }
             esp_ipc_isr_stall_fl = 0;
             IPC_ISR_EXIT_CRITICAL();
 #if CONFIG_FREERTOS_SMP
@@ -227,7 +255,12 @@ static esp_err_t ESP_SYSTEM_IRAM_ATTR ipc_isr_call_and_wait(esp_ipc_isr_func_t f
     const uint32_t cpu_id = xPortGetCoreID();
 
     // waiting for the end of the previous call
-    while (!esp_ipc_isr_end_fl) {};
+    while (!esp_ipc_isr_end_fl) {
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+        portNOP();
+        portNOP();
+#endif
+    }
 
     esp_ipc_func = func;
     esp_ipc_func_arg = arg;
@@ -240,7 +273,12 @@ static esp_err_t ESP_SYSTEM_IRAM_ATTR ipc_isr_call_and_wait(esp_ipc_isr_func_t f
     // IPC_ISR handler will be called and `...isr_start` and `...isr_end` will be updated there
 
     if (wait_for & IPC_ISR_WAIT_FOR_START) {
-        while (!esp_ipc_isr_start_fl) {};
+        while (!esp_ipc_isr_start_fl) {
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+            portNOP();
+            portNOP();
+#endif
+        }
     }
 
     if (wait_for & IPC_ISR_SAFE_STALL) {
@@ -265,7 +303,12 @@ static esp_err_t ESP_SYSTEM_IRAM_ATTR ipc_isr_call_and_wait(esp_ipc_isr_func_t f
         return ESP_OK;
     } else if (wait_for & IPC_ISR_WAIT_FOR_END) {
         // Blocking callers wait until the IPC ISR handler finishes the callback.
-        while (!esp_ipc_isr_end_fl) {};
+        while (!esp_ipc_isr_end_fl) {
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+            portNOP();
+            portNOP();
+#endif
+        }
     }
     return ESP_OK;
 }

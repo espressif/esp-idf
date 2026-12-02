@@ -7,7 +7,6 @@
 #include "soc/soc.h"
 #if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
 #include "soc/assist_debug_reg.h"
-#include "esp_private/privilege_trap.h"
 #endif
 
 /* If memory protection interrupts are meant to trigger a panic, attach them to panic handler,
@@ -140,9 +139,6 @@ _mtvt_table:
     .type _assist_debug_handler, @function
     .balign 4
 _assist_debug_handler:
-#if CONFIG_RISCV_USER_MODE_TRAPS
-    rv_user_trap_enter
-#endif /* CONFIG_RISCV_USER_MODE_TRAPS */
     addi    sp, sp, -16
     sw      t0, 0(sp)
     sw      t1, 4(sp)
@@ -184,10 +180,6 @@ _assist_debug_handler:
     lw      t2, 8(sp)
     lw      t3, 12(sp)
     addi    sp, sp, 16
-#if CONFIG_RISCV_USER_MODE_TRAPS
-    /* Restore user sp (and save M-mode sp back to mscratch) if returning to U-mode */
-    rv_user_trap_enter
-#endif /* CONFIG_RISCV_USER_MODE_TRAPS */
     mret
 
 #if CONFIG_ESP_SYSTEM_HW_STACK_GUARD
@@ -197,10 +189,6 @@ _assist_debug_handler:
     lw      t2, 8(sp)
     lw      t3, 12(sp)
     addi    sp, sp, 16
-#if CONFIG_RISCV_USER_MODE_TRAPS
-    /* Restore user sp so _panic_handler's rv_user_trap_enter sees the original state */
-    rv_user_trap_enter
-#endif /* CONFIG_RISCV_USER_MODE_TRAPS */
     j       _panic_handler
 #endif /* CONFIG_ESP_SYSTEM_HW_STACK_GUARD */
 
