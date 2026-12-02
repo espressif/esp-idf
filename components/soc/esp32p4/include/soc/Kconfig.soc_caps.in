@@ -523,6 +523,10 @@ config SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE
     bool
     default y
 
+config SOC_CACHE_HAS_ARBITER_LIVELOCK_BUG
+    bool
+    default y
+
 config SOC_CPU_CORES_NUM
     int
     default 2

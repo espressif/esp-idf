@@ -183,6 +183,9 @@ PRE_SCHEDULER: 130: init_gdbstub in components/esp_gdbstub/src/gdbstub.c on BIT(
 
 ########### PRE_APP_MAIN startup stage ###########
 
+# Configure the shared D-cache arbiter after every core has completed FreeRTOS startup.
+PRE_APP_MAIN:   0: configure_dcache_arbiter_strategy in components/esp_system/port/cache_arbiter_livelock_workaround.c on MAIN_TASK
+
 # Reclaim startup stacks only after every core has completed FreeRTOS initialization.
 PRE_APP_MAIN: 100: enable_nonos_stack_heaps in components/heap/heap_caps_init.c on MAIN_TASK
 

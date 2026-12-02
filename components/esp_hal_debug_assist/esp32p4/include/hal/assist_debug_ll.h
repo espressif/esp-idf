@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2024-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2024-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -165,6 +165,55 @@ __attribute__((always_inline))
 static inline bool assist_debug_ll_is_debugger_active(void)
 {
     return REG_GET_BIT(ASSIST_DEBUG_CORE_0_DEBUG_MODE_REG, ASSIST_DEBUG_CORE_0_DEBUG_MODULE_ACTIVE);
+}
+
+__attribute__((always_inline))
+static inline void assist_debug_ll_dram0_exception_monitor_enable(uint32_t core_id)
+{
+    REG_SET_BIT(core_id ? ASSIST_DEBUG_CORE_1_INTR_ENA_REG : ASSIST_DEBUG_CORE_0_INTR_ENA_REG,
+                core_id ? ASSIST_DEBUG_CORE_1_DRAM0_EXCEPTION_MONITOR_ENA : ASSIST_DEBUG_CORE_0_DRAM0_EXCEPTION_MONITOR_ENA);
+}
+
+__attribute__((always_inline))
+static inline void assist_debug_ll_dram0_exception_monitor_disable(uint32_t core_id)
+{
+    REG_CLR_BIT(core_id ? ASSIST_DEBUG_CORE_1_INTR_ENA_REG : ASSIST_DEBUG_CORE_0_INTR_ENA_REG,
+                core_id ? ASSIST_DEBUG_CORE_1_DRAM0_EXCEPTION_MONITOR_ENA : ASSIST_DEBUG_CORE_0_DRAM0_EXCEPTION_MONITOR_ENA);
+}
+
+__attribute__((always_inline))
+static inline void assist_debug_ll_dram0_exception_monitor_interrupt_enable(uint32_t core_id)
+{
+    REG_SET_BIT(core_id ? ASSIST_DEBUG_CORE_1_INTR_RLS_REG : ASSIST_DEBUG_CORE_0_INTR_RLS_REG,
+                core_id ? ASSIST_DEBUG_CORE_1_DRAM0_EXCEPTION_MONITOR_RLS : ASSIST_DEBUG_CORE_0_DRAM0_EXCEPTION_MONITOR_RLS);
+}
+
+__attribute__((always_inline))
+static inline void assist_debug_ll_dram0_exception_monitor_interrupt_disable(uint32_t core_id)
+{
+    REG_CLR_BIT(core_id ? ASSIST_DEBUG_CORE_1_INTR_RLS_REG : ASSIST_DEBUG_CORE_0_INTR_RLS_REG,
+                core_id ? ASSIST_DEBUG_CORE_1_DRAM0_EXCEPTION_MONITOR_RLS : ASSIST_DEBUG_CORE_0_DRAM0_EXCEPTION_MONITOR_RLS);
+}
+
+__attribute__((always_inline))
+static inline void assist_debug_ll_dram0_exception_monitor_interrupt_clear(uint32_t core_id)
+{
+    REG_WRITE(core_id ? ASSIST_DEBUG_CORE_1_INTR_CLR_REG : ASSIST_DEBUG_CORE_0_INTR_CLR_REG,
+              core_id ? ASSIST_DEBUG_CORE_1_DRAM0_EXCEPTION_MONITOR_CLR : ASSIST_DEBUG_CORE_0_DRAM0_EXCEPTION_MONITOR_CLR);
+}
+
+__attribute__((always_inline))
+static inline void assist_debug_ll_dram0_exception_monitor_set_limit_cycle(uint32_t limit_cycle)
+{
+    /*
+     * LIMIT_CYCLE_0 sets the continuous bus-active observation window (in cycles).
+     * LIMIT_CYCLE_1 sets the max completed accesses allowed within that window before firing.
+     * Setting LIMIT_CYCLE_1 to 0 triggers only when 0 accesses complete over the full window.
+     */
+    REG_SET_FIELD(ASSIST_DEBUG_CORE_X_IRAM0_DRAM0_EXCEPTION_MONITOR_0_REG,
+                  ASSIST_DEBUG_CORE_X_IRAM0_DRAM0_LIMIT_CYCLE_0, limit_cycle);
+    REG_SET_FIELD(ASSIST_DEBUG_CORE_X_IRAM0_DRAM0_EXCEPTION_MONITOR_1_REG,
+                  ASSIST_DEBUG_CORE_X_IRAM0_DRAM0_LIMIT_CYCLE_1, 0);
 }
 
 #ifdef __cplusplus

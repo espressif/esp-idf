@@ -177,6 +177,7 @@
 #define SOC_CACHE_FREEZE_SUPPORTED              1
 #define SOC_CACHE_CNT_SUPPORTED                 1
 #define SOC_CACHE_CNT_UNITS_NUM                 4   //Number of cache profile counter units
+#define SOC_CACHE_HAS_ARBITER_LIVELOCK_BUG      1
 
 /*-------------------------- CPU CAPS ----------------------------------------*/
 #define SOC_CPU_CORES_NUM               (2U)

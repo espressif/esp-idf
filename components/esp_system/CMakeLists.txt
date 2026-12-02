@@ -120,10 +120,6 @@ else()
         list(APPEND srcs "systick_etm.c")
     endif()
 
-    if(CONFIG_ESP_SYSTEM_HW_STACK_GUARD OR CONFIG_ESP_SYSTEM_HW_PC_RECORD OR CONFIG_SOC_CPU_LOCKUP_DEBUG_SUPPORTED)
-        list(APPEND srcs "debug_assist.c")
-    endif()
-
     set(priv_requires esp_mspi esp_timer esp_mm
                       esp_hal_clock esp_hal_mspi esp_hal_wdt esp_hal_debug_assist
                       esp_hal_uart esp_hal_dma esp_hal_security esp_hal_sd
@@ -174,6 +170,14 @@ else()
 
     if(NOT CONFIG_ESP_SYSTEM_SINGLE_CORE_MODE)
         target_link_libraries(${COMPONENT_LIB} INTERFACE "-u start_app_other_cores")
+    endif()
+
+    if(CONFIG_ESP_SYSTEM_HW_STACK_GUARD OR CONFIG_ESP_SYSTEM_HW_PC_RECORD OR
+       CONFIG_SOC_CPU_LOCKUP_DEBUG_SUPPORTED OR CONFIG_CACHE_ARBITER_LIVELOCK_FIX)
+        target_sources(${COMPONENT_LIB} PRIVATE "debug_assist.c")
+        # Force the linker to pull debug_assist.c (and its ESP_SYSTEM_INIT_FN registration)
+        # from the archive even when HW_STACK_GUARD is disabled.
+        target_link_libraries(${COMPONENT_LIB} INTERFACE "-u esp_hw_debug_assist_include")
     endif()
 
     set_source_files_properties(

@@ -784,15 +784,39 @@ static inline void cache_ll_preload_set_strategy(uint32_t cache_level, cache_typ
             CACHE.l1_icache_ctrl.l1_icache_undef_op = strategy;
             break;
         case CACHE_TYPE_DATA:
-            CACHE.l1_dcache_ctrl.l1_dcache_undef_op = strategy;
+            /* Force L1 D-cache undef_op to strategy 0 to avoid cache arbiter livelock. */
+            CACHE.l1_dcache_ctrl.l1_dcache_undef_op = CACHE_LL_PRELOAD_UNTIL_FETCH_DONE;
             break;
         case CACHE_TYPE_ALL:
         default:
             CACHE.l1_icache_ctrl.l1_icache_undef_op = strategy;
-            CACHE.l1_dcache_ctrl.l1_dcache_undef_op = strategy;
+            /* Force L1 D-cache undef_op to strategy 0 to avoid cache arbiter livelock. */
+            CACHE.l1_dcache_ctrl.l1_dcache_undef_op = CACHE_LL_PRELOAD_UNTIL_FETCH_DONE;
             break;
         }
     }
+}
+
+/**
+ * @brief Set D-cache undef_op for dual-core arbiter livelock workaround
+ *
+ * @param strategy preload strategy to set for the L1 D-cache arbiter
+ */
+__attribute__((always_inline))
+static inline void cache_ll_dcache_arbiter_set_strategy(cache_ll_preload_strategy_t strategy)
+{
+    CACHE.l1_dcache_ctrl.l1_dcache_undef_op = strategy;
+}
+
+/**
+ * @brief Get D-cache undef_op for dual-core arbiter livelock workaround
+ *
+ * @return current preload strategy set for the L1 D-cache arbiter
+ */
+__attribute__((always_inline))
+static inline cache_ll_preload_strategy_t cache_ll_dcache_arbiter_get_strategy(void)
+{
+    return (cache_ll_preload_strategy_t)CACHE.l1_dcache_ctrl.l1_dcache_undef_op;
 }
 
 /**
