@@ -6,8 +6,10 @@
 
 #include "i2s_private.h"
 
-bool i2s_clk_src_requires_apb_lock(i2s_clock_src_t clk_src)
+esp_pm_lock_type_t i2s_clk_src_select_pm_lock(i2s_clock_src_t clk_src)
 {
     (void)clk_src;
-    return false;
+    /* DFS-safe clock sources only require the peripheral and its source clock
+     * to remain active while the channel is enabled. */
+    return ESP_PM_NO_LIGHT_SLEEP;
 }
