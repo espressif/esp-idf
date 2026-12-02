@@ -73,6 +73,9 @@
 
 #include "esp_private/cache_utils.h"
 #include "esp_private/rtc_clk.h"
+#if SOC_MODEM_CLOCK_SUPPORTED
+#include "esp_private/modem_init.h"
+#endif
 
 #if SOC_INT_CLIC_SUPPORTED
 #include "hal/interrupt_clic_ll.h"
@@ -558,6 +561,12 @@ void IRAM_ATTR call_start_cpu0(void)
     // For Octal flash, it's hard to implement a read_id function in OPI mode for all vendors.
     // So we have to read it here in SPI mode, before entering the OPI mode.
     bootloader_flash_update_id();
+
+#if SOC_MODEM_CLOCK_SUPPORTED
+    /* Reset the modem domain before esp_rtc_init()/pmu_init() so any leftover
+     * CPU-/CORE-level state is cleared before power/clock bring-up. */
+    esp_modem_domain_init_late();
+#endif
 
     // Configure the power related stuff. After this the MSPI timing tuning can be done.
     esp_rtc_init();
