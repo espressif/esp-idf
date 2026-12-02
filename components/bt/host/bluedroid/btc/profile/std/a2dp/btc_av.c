@@ -4050,7 +4050,7 @@ bt_status_t btc_a2d_src_audio_data_send(esp_a2d_conn_hdl_t conn_hdl, esp_a2d_aud
         return BT_STATUS_FAIL;
     }
     BT_HDR *p_buf = (BT_HDR *)audio_buf;
-    uint8_t buf_offset = BTC_AUDIO_BUFF_OFFSET;
+    uint16_t buf_offset = BTC_AUDIO_BUFF_OFFSET;
     uint16_t data_len = 0;
     tBTC_AV_CODEC_INFO cur_codec_info;
 
@@ -4071,20 +4071,26 @@ bt_status_t btc_a2d_src_audio_data_send(esp_a2d_conn_hdl_t conn_hdl, esp_a2d_aud
             uintptr_t data_addr = (uintptr_t)audio_buf->data;
             uintptr_t latm_addr = (uintptr_t)p_latm_buf;
             uint16_t latm_hdr_cap;
+            uint16_t latm_hdr_len;
+            uint8_t *p_latm_hdr;
 
             if (data_addr <= latm_addr || (data_addr - latm_addr) > UINT16_MAX) {
                 return BT_STATUS_FAIL;
             }
-            latm_hdr_cap = (uint16_t)(data_addr - latm_addr);
-
             data_len = audio_buf->data_len;
-            if (data_len + latm_hdr_cap > btc_av_cb.mtu) {
+            /* Right-align LATM prefix against AAC when the alloc gap is larger than
+             * this frame's header so unused reserved bytes stay before offset. */
+            latm_hdr_cap = (uint16_t)(data_addr - latm_addr);
+            latm_hdr_len = btc_a2dp_latm_au_prefix_bytes(cur_codec_info.info, data_len);
+            if (latm_hdr_len == 0U || latm_hdr_len > latm_hdr_cap || data_len + latm_hdr_len > btc_av_cb.mtu) {
                 return BT_STATUS_FAIL;
             }
-            if (!btc_a2dp_latm_build_hdr(cur_codec_info.info, data_len, p_latm_buf, latm_hdr_cap)) {
+            p_latm_hdr = audio_buf->data - latm_hdr_len;
+            buf_offset = (uint16_t)(p_latm_hdr - (uint8_t *)(p_buf + 1));
+            if (!btc_a2dp_latm_build_hdr(cur_codec_info.info, data_len, p_latm_hdr, latm_hdr_len)) {
                 return BT_STATUS_FAIL;
             }
-            data_len += latm_hdr_cap;
+            data_len += latm_hdr_len;
             break;
         }
 #endif
