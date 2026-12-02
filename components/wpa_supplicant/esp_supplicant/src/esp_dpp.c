@@ -239,7 +239,8 @@ static void esp_dpp_auth_resp_retry_timeout(void *eloop_ctx, void *timeout_ctx)
     }
     auth = s_dpp_ctx.dpp_auth;
 
-    if (s_dpp_ctx.dpp_deinit_pending || !auth || !auth->resp_msg) {
+    /* Auth Confirm already received: no more Auth Response retransmissions */
+    if (s_dpp_ctx.dpp_deinit_pending || !auth || !auth->resp_msg || !auth->waiting_auth_conf) {
         dpp_api_unlock();
         return;
     }
@@ -1049,7 +1050,8 @@ static void esp_dpp_auth_resp_retry(void *eloop_ctx, void *timeout_ctx)
         return;
     }
     auth = s_dpp_ctx.dpp_auth;
-    if (s_dpp_ctx.dpp_deinit_pending || !auth || !auth->resp_msg) {
+    /* Auth Confirm already received: no more Auth Response retransmissions */
+    if (s_dpp_ctx.dpp_deinit_pending || !auth || !auth->resp_msg || !auth->waiting_auth_conf) {
         dpp_api_unlock();
         return;
     }
@@ -1131,11 +1133,16 @@ static void tx_status_eloop_handler(void *eloop_ctx, void *event_data)
                 }
             }
         } else if (type == DPP_TX_GAS_CONFIG_REQ) {
-            if (evt->status == WIFI_ACTION_TX_FAILED) {
-                wpa_printf(MSG_WARNING, "DPP: failed to send GAS query frame");
-                os_free(evt);
-                dpp_abort_failure_locked(ESP_ERR_DPP_TX_FAILURE);
-                return;
+            if (auth->num_conf_obj > 0) {
+                /* TX status can be processed after the configurator's GAS
+                 * response (e.g. MAC retries of the request). Re-arming the
+                 * timeout here would abort an already completed exchange. */
+                wpa_printf(MSG_DEBUG, "DPP: GAS response already received, ignore GAS TX status");
+            } else if (evt->status == WIFI_ACTION_TX_FAILED) {
+                /* TX_FAILED only means the ACK was missed; the configurator may
+                 * still have received the request. gas_query_timeout armed in
+                 * gas_query_req_tx() handles the case where no response comes. */
+                wpa_printf(MSG_WARNING, "DPP: GAS query frame not acked, waiting for GAS response");
             } else if (evt->status == WIFI_ACTION_TX_DONE) {
                 eloop_cancel_timeout(gas_query_timeout, NULL, auth);
                 if (eloop_register_timeout(ESP_GAS_TIMEOUT_SECS, 0, gas_query_timeout, NULL, auth) != 0) {
@@ -1147,14 +1154,11 @@ static void tx_status_eloop_handler(void *eloop_ctx, void *event_data)
             }
         } else if (type == DPP_TX_PEER_DISCOVERY_REQ) {
             if (evt->status == WIFI_ACTION_TX_FAILED) {
-                if (!s_dpp_ctx.peer_disc_resp_received) {
-                    wpa_printf(MSG_WARNING, "DPP: failed to send Peer Discovery frame");
-                    os_free(evt);
-                    dpp_abort_failure_locked(ESP_ERR_DPP_TX_FAILURE);
-                    return;
-                } else {
-                    wpa_printf(MSG_MSGDUMP, "Peer Discovery frame failed, but Peer Discovery Response already received. Ignore");
-                }
+                /* TX_FAILED only means the ACK was missed; the AP may still
+                 * have received the request. gas_query_timeout armed in
+                 * esp_dpp_start_net_intro_protocol() handles the case where
+                 * no response comes. */
+                wpa_printf(MSG_WARNING, "DPP: Peer Discovery frame not acked, waiting for response");
             } else if (evt->status == WIFI_ACTION_TX_DONE) {
                 eloop_cancel_timeout(gas_query_timeout, NULL, auth);
                 if (!s_dpp_ctx.peer_disc_resp_received) {
@@ -1765,6 +1769,16 @@ esp_err_t esp_dpp_start_net_intro_protocol(uint8_t *bssid)
         }
 
         wpabuf_free(buf);
+    }
+
+    /* Safety net: if the TX status for the Peer Discovery Request is never
+     * delivered (or is reported under another op_id), don't wait forever.
+     * tx_status_eloop_handler re-arms it from the actual send time on TX_DONE,
+     * and the Peer Discovery Response cancels it. */
+    if (eloop_register_timeout(ESP_GAS_TIMEOUT_SECS + 2, 0, gas_query_timeout, NULL, auth) != 0) {
+        wpa_printf(MSG_ERROR, "DPP: Failed to register Peer Discovery response timeout");
+        dpp_abort_failure_locked(ESP_ERR_DPP_FAILURE);
+        return ESP_FAIL;
     }
 
     dpp_api_unlock();
