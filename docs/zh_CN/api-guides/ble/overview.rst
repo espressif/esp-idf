@@ -19,7 +19,7 @@
 
 ESP-IDF 中的低功耗蓝牙协议栈是一个分层架构，可在 {IDF_TARGET_NAME} 系列芯片上实现低功耗蓝牙功能，详见下图。
 
-.. only:: esp32 or esp32s3 or esp32c3 or esp32c6 or esp32c5 or esp32c61
+.. only:: esp32 or esp32s3 or esp32s31 or esp32c3 or esp32c6 or esp32c5 or esp32c61
 
     .. figure:: ../../../_static/bluetooth-architecture.png
         :align: center
@@ -76,6 +76,14 @@ ESP-IDF 中的低功耗蓝牙协议栈是一个分层架构，可在 {IDF_TARGET
       - Y
       - \–
       - \–
+      - Y
+    * - ESP32-S31
+      - Y
+      - Y
+      - Y
+      - Y
+      - Y
+      - Y
       - Y
     * - ESP32-C2
       - Y
@@ -153,7 +161,7 @@ ESP 蓝牙主机
 
 - 虽然两者都支持低功耗蓝牙，但 ESP-NimBLE 需要的堆和 flash 空间更少。
 
-.. only:: esp32
+.. only:: SOC_BT_CLASSIC_SUPPORTED
 
   - ESP-Bluedroid 支持经典蓝牙和低功耗蓝牙，而 ESP-NimBLE 仅支持低功耗蓝牙。
 
@@ -163,11 +171,11 @@ ESP-Bluedroid
 
 ESP-Bluedroid 是原生 Android 蓝牙协议栈 Bluedroid 的修改版，由两层组成：蓝牙上层 (BTU) 和蓝牙传输控制器层 (BTC)。BTU 层负责处理 L2CAP、GATT/ATT、SMP、GAP 等底层蓝牙协议以及其他配置文件，提供以 "bta" 为前缀的接口。BTC 层主要负责向应用层提供以 "esp" 为前缀的支持接口，并处理基于 GATT 的配置文件以及其他任务。所有的 API 都位于 ESP_API 层，开发者应使用以 "esp" 为前缀的低功耗蓝牙 API。
 
-.. only:: esp32
+.. only:: SOC_BT_CLASSIC_SUPPORTED
 
   {IDF_TARGET_NAME} 的 ESP-Bluedroid 支持经典蓝牙和低功耗蓝牙。
 
-.. only:: not esp32
+.. only:: not SOC_BT_CLASSIC_SUPPORTED
 
   {IDF_TARGET_NAME} 的 ESP-Bluedroid 仅支持低功耗蓝牙，不支持经典蓝牙。
 
