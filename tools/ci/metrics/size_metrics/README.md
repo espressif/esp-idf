@@ -9,8 +9,8 @@ esp-metrics database once per CI pipeline.
    calls `collect_build_metrics.build_raw_metrics_for_build_dir()` in
    `_post_build()`, while the map files still exist. For apps listed in
    `size_metrics_config.yml` it runs `esp-idf-size --archives --format json2`
-   on the app map file and adds best-effort bootloader size JSON and `.bin`
-   size for apps that explicitly opt in. The raw
+   on the app map file and adds best-effort bootloader and ESP-TEE size JSON,
+   bootloader `.bin` size and ESP-TEE free IRAM/DRAM for apps that explicitly opt in. The raw
    `build*/build_size_metrics.json` artifact is written in `_finalize()`, after
    build-dir cleanup, and collected via `**/build*/build_size_metrics.json` in
    `.dynamic_jobs.yml`.
@@ -35,6 +35,7 @@ apps are ignored.
 | `app_size` | Total flash/DRAM/IRAM usage | every listed app |
 | `library_size` | Per-`.a`-archive (= per-component) breakdown | listed apps with a `libs` key |
 | `bootloader_size` | `bootloader.bin` size | listed apps with `bootloader: true` |
+| `tee_size` | ESP-TEE flash/DRAM/IRAM totals and free IRAM/DRAM | listed apps with `tee: true` |
 
 ## Config (`size_metrics_config.yml`)
 
@@ -51,11 +52,13 @@ examples/wifi/getting_started/station:
     - libnet80211.a
   targets:                               # only these targets (omit -> all)
     - esp32c6
+components/esp_tee/test_apps/size_metrics:
+  tee: true                              # include ESP-TEE image sizes
 ```
 
 By default every built target/config of a listed app publishes metrics. The
 optional `configs` and `targets` lists restrict publishing to specific build
-configs/targets; `libs`/`bootloader` apply to every matching build.
+configs/targets; `libs`/`bootloader`/`tee` apply to every matching build.
 
 ## Aggregating Fragments
 

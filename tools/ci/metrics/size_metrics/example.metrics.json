@@ -35,5 +35,19 @@
         "bin_size": 22064
       }
     ]
+  },
+  "tee_size": {
+    "data": [
+      {
+        "app": "components/esp_tee/test_apps/size_metrics",
+        "target": "esp32c5",
+        "config": "pl3",
+        "flash_total": 112333,
+        "dram_total": 6950,
+        "iram_total": 35202,
+        "free_iram": 2160,
+        "free_dram": 2400
+      }
+    ]
   }
 }

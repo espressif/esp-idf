@@ -1,5 +1,14 @@
 # Documentation: .gitlab/ci/README.md#manifest-file-to-control-the-buildtest-apps
 
+components/esp_tee/test_apps/size_metrics:
+  enable:
+    - if: IDF_TARGET == "esp32c5" and CONFIG_NAME == "pl3"
+      reason: ESP-TEE size metrics tracked on esp32c5 for the protection-level 3 configuration
+    - if: IDF_TARGET == "esp32c6" and CONFIG_NAME == "pl2"
+      reason: ESP-TEE size metrics tracked on esp32c6 for the protection-level 2 configuration
+  depends_components:
+    - esp_tee
+
 components/esp_tee/test_apps/tee_cli_app:
   enable:
     - if: CONFIG_NAME in ["default", "minimal_tee"] and IDF_TARGET in ["esp32c6", "esp32h2", "esp32c5", "esp32c61"]

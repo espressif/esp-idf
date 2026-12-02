@@ -18,7 +18,8 @@ Design:
   raw artifacts, every other built app is ignored
 - For a listed app: the artifact carries esp-idf-size --archives JSON generated
   here from the app map file, plus best-effort bootloader esp-idf-size JSON and
-  binary size when explicitly enabled and present. The size_*.json written by
+  binary size when explicitly enabled and present (ESP-TEE: esp-idf-size JSON and
+  free IRAM/DRAM, as esp_tee.bin is padded). The size_*.json written by
   idf-build-apps is left untouched (other CI consumers depend on its default format).
   The downstream aggregator decides which schema entries to emit.
 - No upload / esp-metrics-cli / DB credentials needed here
@@ -41,6 +42,7 @@ except ImportError:
 class SizeMetricsConfig(TypedDict):
     libs: list[str] | bool
     bootloader: bool
+    tee: bool
     configs: list[str] | None
     targets: list[str] | None
 
@@ -60,6 +62,7 @@ def load_size_metrics_config(config_file: Path) -> dict[str, SizeMetricsConfig]:
         libs=True         -> app_size + every library
         libs=list[str]    -> app_size + only the named archives
         bootloader=True   -> include bootloader_size when available
+        tee=True          -> include tee_size when available
         configs=None      -> every built config of the app
         configs=list[str] -> only builds whose config matches one of these
         targets=None      -> every built target of the app
@@ -86,6 +89,7 @@ def load_size_metrics_config(config_file: Path) -> dict[str, SizeMetricsConfig]:
     for app_path, entry in data.items():
         libs: list[str] | bool = False
         bootloader = False
+        tee = False
         configs: list[str] | None = None
         targets: list[str] | None = None
         if isinstance(entry, dict):
@@ -97,11 +101,13 @@ def load_size_metrics_config(config_file: Path) -> dict[str, SizeMetricsConfig]:
                     # null, the literal `all`, or any truthy scalar -> all libraries
                     libs = True
             bootloader = bool(entry.get('bootloader', False))
+            tee = bool(entry.get('tee', False))
             configs = _opt_str_list(entry.get('configs'))
             targets = _opt_str_list(entry.get('targets'))
         result[str(app_path)] = {
             'libs': libs,
             'bootloader': bootloader,
+            'tee': tee,
             'configs': configs,
             'targets': targets,
         }
@@ -285,6 +291,33 @@ def extract_total_sizes(size_data: dict[str, Any]) -> dict[str, int]:
     }
 
 
+def read_tee_free_sram(build_dir: Path) -> dict[str, int]:
+    """
+    Return the free ESP-TEE IRAM/DRAM against CONFIG_SECURE_TEE_IRAM_SIZE/DRAM_SIZE.
+
+    Mirrors the TEE IRAM/DRAM overflow checks in esp_tee_common.ld.in: IRAM counts from
+    the vector table, DRAM excludes both stacks and reserves the minimum heap.
+    """
+    from elftools.elf.elffile import ELFFile
+
+    with open(build_dir / 'config' / 'sdkconfig.json') as f:
+        sdkconfig = json.load(f)
+    with open(build_dir / 'esp_tee' / 'esp_tee.elf', 'rb') as f:
+        symtab = ELFFile(f).get_section_by_name('.symtab')
+        sym = {
+            name: symtab.get_symbol_by_name(name)[0]['st_value']
+            for name in ('_tee_vec_start', '_tee_iram_end', '_tee_dram_start', '_tee_heap_start', '_tee_heap_min_size')
+        }
+
+    dram_size = (
+        sdkconfig['SECURE_TEE_DRAM_SIZE'] - sdkconfig['SECURE_TEE_STACK_SIZE'] - sdkconfig['SECURE_TEE_INTR_STACK_SIZE']
+    )
+    return {
+        'free_iram': sdkconfig['SECURE_TEE_IRAM_SIZE'] - (sym['_tee_iram_end'] - sym['_tee_vec_start']),
+        'free_dram': dram_size - (sym['_tee_heap_start'] + sym['_tee_heap_min_size'] - sym['_tee_dram_start']),
+    }
+
+
 def build_raw_metrics_for_build_dir(
     build_dir: Path,
     app_path: str,
@@ -349,6 +382,16 @@ def build_raw_metrics_for_build_dir(
         if boot_bin.is_file():
             boot_entry['bin_size'] = boot_bin.stat().st_size
         artifact['binaries'].append(boot_entry)
+
+    tee_map = build_dir / 'esp_tee' / 'esp_tee.map'
+    if size_config[app_path]['tee'] and tee_map.is_file():
+        tee_entry: dict[str, Any] = {
+            'kind': 'tee',
+            'name': 'esp_tee',
+            'size_json': run_size_json(tee_map),
+            **read_tee_free_sram(build_dir),
+        }
+        artifact['binaries'].append(tee_entry)
 
     return artifact
 
