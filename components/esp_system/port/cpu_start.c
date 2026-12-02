@@ -68,6 +68,9 @@
 
 #include "esp_private/cache_utils.h"
 #include "esp_private/rtc_clk.h"
+#if SOC_MODEM_CLOCK_SUPPORTED
+#include "esp_private/modem_init.h"
+#endif
 #include "esp_rtc_time.h"
 #include "rom/rtc.h"
 
@@ -563,6 +566,12 @@ MSPI_INIT_ATTR void sys_rtc_init(const soc_reset_reason_t *rst_reas)
         wdt_hal_disable(&rtc_wdt_ctx);
         wdt_hal_write_protect_enable(&rtc_wdt_ctx);
     }
+#endif
+
+#if SOC_MODEM_CLOCK_SUPPORTED
+    /* Reset the modem domain before esp_rtc_init()/pmu_init() so any leftover
+     * CPU-/CORE-level state is cleared before power/clock bring-up. */
+    esp_modem_domain_init_late();
 #endif
 
     // Configure the power related stuff. After this the MSPI timing tuning can be done.

@@ -250,6 +250,11 @@ config SOC_MODEM_CLOCK_SUPPORTED
 config SOC_MODEM_DOMAIN_ICG_ACTIVE_PREINIT_SUPPORTED
     bool
     default y
+
+config SOC_MODEM_DOMAIN_RESET_WITH_CHIP_RESET
+    bool
+    default y
+
 config SOC_PM_SUPPORTED
     bool
     default y
