@@ -648,6 +648,27 @@ static void ble_ams_advertise(void)
 }
 #endif
 
+#if CONFIG_EXAMPLE_EXTENDED_ADV && NIMBLE_BLE_CONNECT
+static int
+ble_ams_count_conn(uint16_t conn_handle, void *arg)
+{
+    (*(int *)arg)++;
+    return 0;
+}
+
+/**
+ * Returns the number of connections currently held by the host.
+ */
+static int
+ble_ams_active_conn_count(void)
+{
+    int count = 0;
+
+    ble_gap_conn_foreach_handle(ble_ams_count_conn, &count);
+    return count;
+}
+#endif
+
 static int ble_ams_gap_event(struct ble_gap_event *event, void *arg)
 {
 #if NIMBLE_BLE_CONNECT
@@ -711,6 +732,11 @@ static int ble_ams_gap_event(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_ADV_COMPLETE:
         MODLOG_DFLT(INFO, "advertise complete; reason=%d", event->adv_complete.reason);
 #if CONFIG_EXAMPLE_EXTENDED_ADV
+        if (ble_ams_active_conn_count() >= MYNEWT_VAL(BLE_MAX_CONNECTIONS)) {
+            /* All connections are in use; advertising is resumed on disconnect. */
+            MODLOG_DFLT(INFO, "max connections reached; advertising not started\n");
+            return 0;
+        }
         ext_ble_ams_advertise();
 #else
         ble_ams_advertise();
