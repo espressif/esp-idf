@@ -202,6 +202,7 @@ static void main_task(void* args)
     start-of-application marker.
     */
     ESP_LOGI(MAIN_TAG, "Calling app_main()");
+    heap_caps_mark_startup_complete();
     extern void app_main(void);
     app_main();
     ESP_LOGI(MAIN_TAG, "Returned from app_main()");

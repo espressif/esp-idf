@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2017-2022 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2017-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -29,6 +29,14 @@ void heap_caps_init(void);
  * be enabled.
  */
 void heap_caps_enable_nonos_stack_heaps(void);
+
+/**
+ * @brief Mark heap initialization as complete.
+ *
+ * Heaps registered after this call are not included in the minimum free size.
+ * Call this immediately before transferring control to the application.
+ */
+void heap_caps_mark_startup_complete(void);
 
 /**
  * @brief Add a region of memory to the collection of heaps at runtime.

@@ -91,10 +91,10 @@ void heap_caps_enable_nonos_stack_heaps(void)
             }
         }
     }
+}
 
-    /* heap_caps_enable_nonos_stack_heaps is called from main_task right before
-     * app_main is called so setting this variable here is as close as we can get
-     * within the heap component to the actual start of the application */
+void heap_caps_mark_startup_complete(void)
+{
     s_in_startup = false;
 }
 
