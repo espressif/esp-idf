@@ -60,6 +60,7 @@ static void dpp_cancel_auth_gas_eloop_timeouts(void);
 static void esp_dpp_auth_resp_retry(void *eloop_ctx, void *timeout_ctx);
 static void esp_dpp_peer_disc_retry(void *eloop_ctx, void *timeout_ctx);
 static void esp_dpp_gas_query_req_retry(void *eloop_ctx, void *timeout_ctx);
+static void esp_dpp_gas_comeback_req_retry(void *eloop_ctx, void *timeout_ctx);
 static esp_err_t esp_dpp_start_net_intro_protocol_internal(uint8_t *bssid);
 static void dpp_stop_internal(void);
 static esp_err_t gas_query_req_tx(struct dpp_authentication *auth);
@@ -78,6 +79,30 @@ static void dpp_gas_cleanup_locked(void)
     s_dpp_ctx.gas_resp_buf = NULL;
     s_dpp_ctx.gas_wait_comeback = false;
     s_dpp_ctx.gas_frag_id = 0;
+    eloop_cancel_timeout(esp_dpp_gas_comeback_req_retry, NULL, NULL);
+}
+
+/* The Configurator answered our GAS Request (type DPP_TX_GAS_CONFIG_REQ) or
+ * GAS Comeback Request (type DPP_TX_GAS_COMEBACK), so it received it. Its TX
+ * status may still arrive afterwards: the status is processed in the eloop
+ * after the response, or the request needed MAC retries, or our radio did not
+ * credit the ACK (TX_FAILED). Drop the pending TX op so such a stale status is
+ * ignored instead of re-arming gas_query_timeout (which would later abort the
+ * completed exchange) or scheduling a retransmission. Also cancel a
+ * retransmission already scheduled by an earlier TX_FAILED: a new request
+ * would replace the one being answered. Only the op of the answered request
+ * type is dropped, so a response cannot clear a later request's op. */
+static void dpp_gas_req_answered_locked(enum dpp_tx_frame_type type)
+{
+    if (type == DPP_TX_GAS_CONFIG_REQ) {
+        eloop_cancel_timeout(esp_dpp_gas_query_req_retry, NULL, NULL);
+    } else {
+        eloop_cancel_timeout(esp_dpp_gas_comeback_req_retry, NULL, NULL);
+    }
+    if (s_dpp_ctx.pending_tx_op_in_progress &&
+            s_dpp_ctx.pending_tx_op.type == type) {
+        s_dpp_ctx.pending_tx_op_in_progress = false;
+    }
 }
 
 static esp_err_t dpp_api_lock(void)
@@ -242,7 +267,8 @@ static void esp_dpp_auth_resp_retry_timeout(void *eloop_ctx, void *timeout_ctx)
 
     auth = s_dpp_ctx.dpp_auth;
 
-    if (!auth || !auth->resp_msg) {
+    /* Auth Confirm already received: the peer got our Auth Response */
+    if (!auth || !auth->resp_msg || !auth->waiting_auth_conf) {
         dpp_api_unlock();
         return;
     }
@@ -1064,6 +1090,8 @@ static esp_err_t gas_query_resp_rx(struct action_rx_param *rx_param)
         return ESP_OK;
     }
 
+    dpp_gas_req_answered_locked(DPP_TX_GAS_CONFIG_REQ);
+
     if (auth->num_conf_obj > 0) {
         wpa_printf(MSG_DEBUG, "DPP: Already received configuration, ignoring retransmitted GAS Initial Response");
         return ESP_OK;
@@ -1093,6 +1121,9 @@ static esp_err_t gas_query_resp_rx(struct action_rx_param *rx_param)
 
         s_dpp_ctx.gas_wait_comeback = true;
         s_dpp_ctx.gas_frag_id = 0;
+        /* Fresh retry budget for the Comeback phase: retries spent on the
+         * GAS Initial Request must not count against the first fragment. */
+        s_dpp_ctx.gas_query_tries = 0;
         s_dpp_ctx.gas_dialog_token =
             rx_param->action_frm->u.public_action.v.pa_gas_resp.diag_token;
 
@@ -1204,6 +1235,7 @@ static esp_err_t gas_comeback_resp_rx(struct action_rx_param *rx_param)
                        "non-zero frag_id and comeback_delay");
             goto gas_fail;
         }
+        dpp_gas_req_answered_locked(DPP_TX_GAS_COMEBACK);
         if (comeback_delay > DPP_MAX_COMEBACK_DELAY_TU) {
             wpa_printf(MSG_WARNING, "DPP: GAS comeback delay %u TU too large, capping to %u",
                        comeback_delay, DPP_MAX_COMEBACK_DELAY_TU);
@@ -1234,6 +1266,11 @@ static esp_err_t gas_comeback_resp_rx(struct action_rx_param *rx_param)
         }
     }
     s_dpp_ctx.gas_frag_id = (s_dpp_ctx.gas_frag_id + 1) & 0x7f;
+    /* Expected fragment received: this answers our last Comeback Request.
+     * Done after the duplicate-fragment check so a retransmitted previous
+     * fragment cannot clear the op of the next Comeback Request. */
+    dpp_gas_req_answered_locked(DPP_TX_GAS_COMEBACK);
+    s_dpp_ctx.gas_query_tries = 0;
 
     left = frame_len - (size_t)(pos - frame_start);
     if (left < 2 || pos[0] != WLAN_EID_ADV_PROTO || left < (size_t)(2 + pos[1])) {
@@ -1677,7 +1714,8 @@ static void esp_dpp_auth_resp_retry(void *eloop_ctx, void *timeout_ctx)
     }
 
     auth = s_dpp_ctx.dpp_auth;
-    if (!auth || !auth->resp_msg) {
+    /* Auth Confirm already received: the peer got our Auth Response */
+    if (!auth || !auth->resp_msg || !auth->waiting_auth_conf) {
         dpp_api_unlock();
         return;
     }
@@ -1713,7 +1751,8 @@ static void esp_dpp_peer_disc_retry(void *eloop_ctx, void *timeout_ctx)
 
     auth = s_dpp_ctx.dpp_auth;
     config_store = s_dpp_ctx.dpp_config_store;
-    if (!auth || !config_store) {
+    /* Peer Discovery Response already handled: nothing to retransmit */
+    if (!auth || !config_store || s_dpp_ctx.peer_disc_resp_received) {
         dpp_api_unlock();
         return;
     }
@@ -1782,6 +1821,43 @@ static void esp_dpp_gas_query_req_retry(void *eloop_ctx, void *timeout_ctx)
     dpp_api_unlock();
 }
 
+static void esp_dpp_gas_comeback_req_retry(void *eloop_ctx, void *timeout_ctx)
+{
+    struct dpp_authentication *auth;
+    unsigned int max_tries = 5;
+
+    /* Prerequisite confirmed via lifecycle (timers cancelled on deinit), lock acquisition will not fail. */
+    dpp_api_lock();
+
+    if (atomic_load(&dpp_shutting_down)) {
+        dpp_api_unlock();
+        return;
+    }
+
+    auth = s_dpp_ctx.dpp_auth;
+    if (!auth || !auth->auth_success || !s_dpp_ctx.gas_wait_comeback ||
+            auth->num_conf_obj > 0) {
+        dpp_api_unlock();
+        return;
+    }
+
+    s_dpp_ctx.gas_query_tries++;
+    if (s_dpp_ctx.gas_query_tries >= max_tries) {
+        wpa_printf(MSG_INFO, "DPP: No GAS Comeback Response received - stopping exchange");
+        dpp_abort_failure_locked(ESP_ERR_DPP_TX_FAILURE);
+        return;
+    }
+
+    /* Same dialog token; a duplicate of an already answered fragment is
+     * dropped by gas_comeback_resp_rx(). */
+    wpa_printf(MSG_INFO, "DPP: Retransmitting GAS Comeback Request frame");
+    if (gas_comeback_req_tx(auth) != ESP_OK) {
+        dpp_abort_failure_locked(ESP_ERR_DPP_TX_FAILURE);
+        return;
+    }
+    dpp_api_unlock();
+}
+
 static void tx_status_eloop_handler(void *eloop_ctx, void *event_data)
 {
     struct dpp_authentication *auth;
@@ -1836,7 +1912,12 @@ static void tx_status_eloop_handler(void *eloop_ctx, void *event_data)
             }
         }
     } else if (type == DPP_TX_PEER_DISCOVERY_REQ) {
-        if (evt->status == WIFI_ACTION_TX_FAILED) {
+        if (s_dpp_ctx.peer_disc_resp_received) {
+            /* TX status processed after the Peer Discovery Response (e.g.
+             * MAC retries or a missed ACK): the AP got the request, so
+             * neither retransmit nor re-arm peer_disc_timeout. */
+            wpa_printf(MSG_DEBUG, "DPP: Peer Discovery Response already received, ignore TX status");
+        } else if (evt->status == WIFI_ACTION_TX_FAILED) {
             /* failed to send Peer Discovery frame, retry */
             wpa_printf(MSG_WARNING, "DPP: failed to send Peer Discovery frame, retrying");
             eloop_cancel_timeout(peer_disc_timeout, NULL, auth);
@@ -1849,15 +1930,11 @@ static void tx_status_eloop_handler(void *eloop_ctx, void *event_data)
         } else if (evt->status == WIFI_ACTION_TX_DONE) {
             /* Peer discovery sent, wait for response. */
             eloop_cancel_timeout(peer_disc_timeout, NULL, auth);
-            if (!s_dpp_ctx.peer_disc_resp_received) {
-                if (eloop_register_timeout(ESP_GAS_TIMEOUT_SECS, 0, peer_disc_timeout, NULL, auth) < 0) {
-                    wpa_printf(MSG_ERROR, "DPP: Failed to register peer_disc_timeout after disc TX");
-                    dpp_abort_failure_locked(ESP_ERR_DPP_FAILURE);
-                    os_free(evt);
-                    return;
-                }
-            } else {
-                wpa_printf(MSG_DEBUG, "DPP: Peer Discovery Response already received, skip registering peer_disc_timeout");
+            if (eloop_register_timeout(ESP_GAS_TIMEOUT_SECS, 0, peer_disc_timeout, NULL, auth) < 0) {
+                wpa_printf(MSG_ERROR, "DPP: Failed to register peer_disc_timeout after disc TX");
+                dpp_abort_failure_locked(ESP_ERR_DPP_FAILURE);
+                os_free(evt);
+                return;
             }
         }
     } else if (type == DPP_TX_AUTHENTICATION_CONF) {
@@ -1871,8 +1948,11 @@ static void tx_status_eloop_handler(void *eloop_ctx, void *event_data)
         }
     } else if (type == DPP_TX_GAS_CONFIG_REQ) {
         if (evt->status == WIFI_ACTION_TX_FAILED) {
-            /* failed to send gas query frame, retry */
-            wpa_printf(MSG_WARNING, "DPP: failed to send GAS query frame");
+            /* TX_FAILED only means our radio did not credit an ACK; the
+             * Configurator may still have received the request. Retransmit
+             * after 1 s in case it was really lost; a GAS response arriving
+             * before then cancels the retransmission. */
+            wpa_printf(MSG_WARNING, "DPP: GAS query frame not acked, retry if no response");
             eloop_cancel_timeout(gas_query_timeout, NULL, auth);
             if (eloop_register_timeout(1, 0, esp_dpp_gas_query_req_retry, NULL, NULL) < 0) {
                 wpa_printf(MSG_ERROR, "DPP: Failed to register gas_query_req_retry");
@@ -1892,10 +1972,18 @@ static void tx_status_eloop_handler(void *eloop_ctx, void *event_data)
     } else if (type == DPP_TX_GAS_COMEBACK) {
         if (auth->auth_success) {
             if (evt->status == WIFI_ACTION_TX_FAILED) {
-                wpa_printf(MSG_WARNING, "DPP: Failed to send GAS Comeback Request");
-                dpp_abort_failure_locked(ESP_ERR_DPP_TX_FAILURE);
-                os_free(evt);
-                return;
+                /* TX_FAILED only means our radio did not credit an ACK; the
+                 * Configurator may still answer. Retransmit after 1 s in case
+                 * it was really lost; the expected fragment arriving before
+                 * then cancels the retransmission. */
+                wpa_printf(MSG_WARNING, "DPP: GAS Comeback Request not acked, retry if no response");
+                eloop_cancel_timeout(gas_query_timeout, NULL, auth);
+                if (eloop_register_timeout(1, 0, esp_dpp_gas_comeback_req_retry, NULL, NULL) < 0) {
+                    wpa_printf(MSG_ERROR, "DPP: Failed to register gas_comeback_req_retry");
+                    dpp_abort_failure_locked(ESP_ERR_DPP_FAILURE);
+                    os_free(evt);
+                    return;
+                }
             } else if (evt->status == WIFI_ACTION_TX_DONE) {
                 /* Re-arm response timeout from actual send time (more precise
                  * than the timeout armed at queue time in gas_comeback_req_tx). */
@@ -2213,6 +2301,7 @@ static void dpp_cancel_auth_gas_eloop_timeouts(void)
     eloop_cancel_timeout(esp_dpp_peer_disc_retry, NULL, NULL);
     eloop_cancel_timeout(peer_disc_timeout, ELOOP_ALL_CTX, ELOOP_ALL_CTX);
     eloop_cancel_timeout(esp_dpp_gas_query_req_retry, NULL, NULL);
+    eloop_cancel_timeout(esp_dpp_gas_comeback_req_retry, NULL, NULL);
 }
 
 static void esp_dpp_cancel_timeouts(void)
@@ -2546,10 +2635,16 @@ esp_err_t esp_dpp_start_net_intro_protocol(uint8_t *bssid)
         return ret;
     }
 
-    /* If esp_dpp_start_net_intro_protocol_internal returns ESP_OK, the frame was
-     * successfully queued to the Wi-Fi driver. The driver is guaranteed to generate
-     * a TX status event (WIFI_EVENT_ACTION_TX_STATUS). The timeout for the peer's
-     * response will be registered in tx_status_eloop_handler once the frame is sent. */
+    /* Safety net, as in esp_dpp_peer_disc_retry(): if the TX status for this
+     * frame is never delivered (or is reported under another op_id), don't
+     * wait forever. tx_status_eloop_handler cancels and re-registers it with
+     * the correct deadline when the TX status arrives. */
+    if (eloop_register_timeout(ESP_GAS_TIMEOUT_SECS + 2, 0, peer_disc_timeout,
+                               NULL, s_dpp_ctx.dpp_auth) < 0) {
+        wpa_printf(MSG_ERROR, "DPP: Failed to register peer_disc_timeout for intro");
+        dpp_abort_failure_locked(ESP_ERR_DPP_FAILURE);
+        return ESP_ERR_DPP_FAILURE;
+    }
     dpp_api_unlock();
     return ret;
 }
