@@ -1,5 +1,5 @@
 /**
- * SPDX-FileCopyrightText: 2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2025-2026 Espressif Systems (Shanghai) CO LTD
  *
  *  SPDX-License-Identifier: Apache-2.0 OR MIT
  */
@@ -56,7 +56,17 @@ typedef union {
          *  Core0 stackpoint overflow monitor enable
          */
         uint32_t core_0_sp_spill_max_ena:1;
-        uint32_t reserved_10:22;
+        /** core_0_iram0_exception_monitor_ena : R/W; bitpos: [10]; default: 0;
+         *  IBUS busy monitor enable
+         *  This field is only for internal debugging purposes. Do not use it in applications.
+         */
+        uint32_t core_0_iram0_exception_monitor_ena:1;
+        /** core_0_dram0_exception_monitor_ena : R/W; bitpos: [11]; default: 0;
+         *  DBUS busy monitor enable
+         *  This field is only for internal debugging purposes. Do not use it in applications.
+         */
+        uint32_t core_0_dram0_exception_monitor_ena:1;
+        uint32_t reserved_12:20;
     };
     uint32_t val;
 } assist_debug_core_0_intr_ena_reg_t;
@@ -275,7 +285,17 @@ typedef union {
          *  Core1 stackpoint overflow monitor enable
          */
         uint32_t core_1_sp_spill_max_ena:1;
-        uint32_t reserved_10:22;
+        /** core_1_iram0_exception_monitor_ena : R/W; bitpos: [10]; default: 0;
+         *  IBUS busy monitor enable
+         *  This field is only for internal debugging purposes. Do not use it in applications.
+         */
+        uint32_t core_1_iram0_exception_monitor_ena:1;
+        /** core_1_dram0_exception_monitor_ena : R/W; bitpos: [11]; default: 0;
+         *  DBUS busy monitor enable
+         *  This field is only for internal debugging purposes. Do not use it in applications.
+         */
+        uint32_t core_1_dram0_exception_monitor_ena:1;
+        uint32_t reserved_12:20;
     };
     uint32_t val;
 } assist_debug_core_1_intr_ena_reg_t;
@@ -496,7 +516,17 @@ typedef union {
          *  Core0 stackpoint overflow monitor interrupt status
          */
         uint32_t core_0_sp_spill_max_raw:1;
-        uint32_t reserved_10:22;
+        /** core_0_iram0_exception_monitor_raw : RO; bitpos: [10]; default: 0;
+         *  IBUS busy monitor interrupt status
+         *  This field is only for internal debugging purposes. Do not use it in applications.
+         */
+        uint32_t core_0_iram0_exception_monitor_raw:1;
+        /** core_0_dram0_exception_monitor_raw : RO; bitpos: [11]; default: 0;
+         *  DBUS busy monitor interrupt status
+         *  This field is only for internal debugging purposes. Do not use it in applications.
+         */
+        uint32_t core_0_dram0_exception_monitor_raw:1;
+        uint32_t reserved_12:20;
     };
     uint32_t val;
 } assist_debug_core_0_intr_raw_reg_t;
@@ -546,7 +576,17 @@ typedef union {
          *  Core0 stackpoint overflow monitor interrupt enable
          */
         uint32_t core_0_sp_spill_max_rls:1;
-        uint32_t reserved_10:22;
+        /** core_0_iram0_exception_monitor_rls : R/W; bitpos: [10]; default: 0;
+         *  IBUS busy monitor interrupt enable
+         *  This field is only for internal debugging purposes. Do not use it in applications.
+         */
+        uint32_t core_0_iram0_exception_monitor_rls:1;
+        /** core_0_dram0_exception_monitor_rls : R/W; bitpos: [11]; default: 0;
+         *  DBUS busy monitor interrupt enable
+         *  This field is only for internal debugging purposes. Do not use it in applications.
+         */
+        uint32_t core_0_dram0_exception_monitor_rls:1;
+        uint32_t reserved_12:20;
     };
     uint32_t val;
 } assist_debug_core_0_intr_rls_reg_t;
@@ -596,7 +636,17 @@ typedef union {
          *  Core0 stackpoint overflow monitor interrupt clr
          */
         uint32_t core_0_sp_spill_max_clr:1;
-        uint32_t reserved_10:22;
+        /** core_0_iram0_exception_monitor_clr : WT; bitpos: [10]; default: 0;
+         *  IBUS busy monitor interrupt clear
+         *  This field is only for internal debugging purposes. Do not use it in applications.
+         */
+        uint32_t core_0_iram0_exception_monitor_clr:1;
+        /** core_0_dram0_exception_monitor_clr : WT; bitpos: [11]; default: 0;
+         *  DBUS busy monitor interrupt clear
+         *  This field is only for internal debugging purposes. Do not use it in applications.
+         */
+        uint32_t core_0_dram0_exception_monitor_clr:1;
+        uint32_t reserved_12:20;
     };
     uint32_t val;
 } assist_debug_core_0_intr_clr_reg_t;
@@ -646,7 +696,17 @@ typedef union {
          *  Core1 stackpoint overflow monitor interrupt status
          */
         uint32_t core_1_sp_spill_max_raw:1;
-        uint32_t reserved_10:22;
+        /** core_1_iram0_exception_monitor_raw : RO; bitpos: [10]; default: 0;
+         *  IBUS busy monitor interrupt status
+         *  This field is only for internal debugging purposes. Do not use it in applications.
+         */
+        uint32_t core_1_iram0_exception_monitor_raw:1;
+        /** core_1_dram0_exception_monitor_raw : RO; bitpos: [11]; default: 0;
+         *  DBUS busy monitor interrupt status
+         *  This field is only for internal debugging purposes. Do not use it in applications.
+         */
+        uint32_t core_1_dram0_exception_monitor_raw:1;
+        uint32_t reserved_12:20;
     };
     uint32_t val;
 } assist_debug_core_1_intr_raw_reg_t;
@@ -696,7 +756,17 @@ typedef union {
          *  Core1 stackpoint overflow monitor interrupt enable
          */
         uint32_t core_1_sp_spill_max_rls:1;
-        uint32_t reserved_10:22;
+        /** core_1_iram0_exception_monitor_rls : R/W; bitpos: [10]; default: 0;
+         *  IBUS busy monitor interrupt enable
+         *  This field is only for internal debugging purposes. Do not use it in applications.
+         */
+        uint32_t core_1_iram0_exception_monitor_rls:1;
+        /** core_1_dram0_exception_monitor_rls : R/W; bitpos: [11]; default: 0;
+         *  DBUS busy monitor interrupt enable
+         *  This field is only for internal debugging purposes. Do not use it in applications.
+         */
+        uint32_t core_1_dram0_exception_monitor_rls:1;
+        uint32_t reserved_12:20;
     };
     uint32_t val;
 } assist_debug_core_1_intr_rls_reg_t;
@@ -746,7 +816,17 @@ typedef union {
          *  Core1 stackpoint overflow monitor interrupt clr
          */
         uint32_t core_1_sp_spill_max_clr:1;
-        uint32_t reserved_10:22;
+        /** core_1_iram0_exception_monitor_clr : WT; bitpos: [10]; default: 0;
+         *  IBUS busy monitor interrupt clear
+         *  This field is only for internal debugging purposes. Do not use it in applications.
+         */
+        uint32_t core_1_iram0_exception_monitor_clr:1;
+        /** core_1_dram0_exception_monitor_clr : WT; bitpos: [11]; default: 0;
+         *  DBUS busy monitor interrupt clear
+         *  This field is only for internal debugging purposes. Do not use it in applications.
+         */
+        uint32_t core_1_dram0_exception_monitor_clr:1;
+        uint32_t reserved_12:20;
     };
     uint32_t val;
 } assist_debug_core_1_intr_clr_reg_t;
