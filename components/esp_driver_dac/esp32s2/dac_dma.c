@@ -164,6 +164,11 @@ esp_err_t dac_dma_periph_deinit(void)
     }
     ESP_RETURN_ON_FALSE(spicommon_periph_free(DAC_DMA_PERIPH_SPI_HOST), ESP_FAIL, TAG, "Failed to release DAC DMA peripheral");
     spi_ll_disable_intr(s_ddp->periph_dev, SPI_LL_INTR_OUT_EOF | SPI_LL_INTR_OUT_TOTAL_EOF);
+    /**
+     * Some clock muxes require the previous clock source to remain active during switching.
+     * So we switch back to APB clock source before releasing APLL.
+     */
+    adc_ll_digi_clk_sel(ADC_DIGI_CLK_SRC_APB);
     adc_apb_periph_free();
     if (s_ddp) {
         if (s_ddp->use_apll) {
