@@ -3,24 +3,26 @@ Bluetooth\ :sup:`®` Classic
 
 :link_to_translation:`zh_CN:[中文]`
 
-**Bluetooth Classic** provides APIs for implementing traditional Bluetooth functionalities, including audio streaming, device communication, and data exchange over the Serial Port Profile. It supports multiple Bluetooth profiles, allowing ESP devices to act as source or sink in scenarios like wireless audio, remote control, and data transmission.
+**Bluetooth Classic** provides APIs for audio streaming, device communication, and data exchange over the Serial Port Profile. It supports multiple Bluetooth profiles for use cases such as wireless audio, remote control, and data transmission.
+
+For usage concepts, configuration guidance, and application examples, see :doc:`Bluetooth Classic API Guide <../../api-guides/classic-bt/index>`.
 
 The Bluetooth Classic API provides the following main features:
 
-- Core protocol support (**GAP**, **L2CAP**, and **SDP**)
+- Device discovery, data transport, and service discovery (**GAP**, **L2CAP**, and **SDP**)
 - Serial data communication (**SPP**)
 - Object push (**OPP**)
 - High-quality audio streaming (**A2DP**)
 - Media playback control (**AVRCP**)
 - Hands-free calling support (**HFP**)
-- Input device connectivity (**HID** host and device roles)
-- Personal Area Networking (**PAN**)
+- Input device connectivity (**HID Host** and **HID Device** roles)
+- Personal area networking (**PAN**)
 
 ----
 
 The Bluetooth Classic API in ESP-IDF is organized into the following parts:
 
-**Core Protocols**
+**Core Profile and Protocols**
 
 - :doc:`Bluetooth GAP <esp_gap_bt>`
 
@@ -52,7 +54,7 @@ The Bluetooth Classic API in ESP-IDF is organized into the following parts:
 
 - :doc:`Bluetooth AVRCP <esp_avrc>`
 
-  **Audio/Video Remote Control Profile (AVRCP):** Media playback control (play, pause, volume)
+  **Audio/Video Remote Control Profile (AVRCP):** Media playback control, including passthrough commands, volume control, media metadata, and cover art
 
 **Hands-Free Profile (HFP)**
 
@@ -62,8 +64,8 @@ The Bluetooth Classic API in ESP-IDF is organized into the following parts:
 
 **Human Interface Device (HID)**
 
-- :doc:`Bluetooth HID Device <esp_hidd>`: Implements peripheral roles such as keyboard, mouse, or game controller
-- :doc:`Bluetooth HID Host <esp_hidh>`: Implements the host role for connecting to remote HID devices
+- :doc:`Bluetooth HID Device <esp_hidd>`: Implements the Device role for keyboards, mice, and game controllers
+- :doc:`Bluetooth HID Host <esp_hidh>`: Implements the Host role for connecting to remote HID devices
 
 **Personal Area Networking (PAN)**
 
