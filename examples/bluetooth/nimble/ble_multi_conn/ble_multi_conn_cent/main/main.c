@@ -361,14 +361,22 @@ ble_cent_connect(void *disc)
         return;
     }
 
-#if !(MYNEWT_VAL(BLE_HOST_ALLOW_CONNECT_WITH_SCAN))
-    /* Scanning must be stopped before a connection can be initiated. */
+    /* A connection attempt is already in progress. With BLE_HOST_ALLOW_CONNECT_WITH_SCAN,
+     * advertising reports queued before scanning was stopped may still be delivered here.
+     */
+    if (ble_gap_conn_active()) {
+        return;
+    }
+
+    /* The controller rejects LE Set Random Address while scanning or initiating is enabled,
+     * so scanning must be stopped before the random address is changed below, even when
+     * BLE_HOST_ALLOW_CONNECT_WITH_SCAN is enabled. Scanning resumes on BLE_GAP_EVENT_CONNECT.
+     */
     rc = ble_gap_disc_cancel();
     if (rc != 0) {
         ESP_LOGE(TAG, "Failed to cancel scan; rc=%d\n", rc);
         return;
     }
-#endif
 
     /* We won't connect to the same device. Change our static random address to simulate
      * multi-connection with only one central and one peripheral.
@@ -418,6 +426,8 @@ ble_cent_connect(void *disc)
     if (rc) {
         ESP_LOGE(TAG, "Error: Failed to connect to device; addr_type=%d addr=%s; rc=%d\n",
                     peer_addr->type, addr_str(peer_addr->val), rc);
+        /* Scanning was stopped above; resume it since no connect event will follow. */
+        ble_cent_scan();
     } else {
         ESP_LOGI(TAG, "Create connection. -> peer addr %s",  addr_str(peer_addr->val));
     }
