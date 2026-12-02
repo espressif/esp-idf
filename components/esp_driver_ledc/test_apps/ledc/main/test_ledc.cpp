@@ -540,8 +540,10 @@ static void frequency_set_get(ledc_mode_t speed_mode, ledc_timer_t timer, uint32
     TEST_ESP_OK(ledc_set_freq(speed_mode, timer, desired_freq));
     vTaskDelay(10 / portTICK_PERIOD_MS);
     uint32_t cnt_duration_ms = (theoretical_freq > 5000) ? 50 : ((theoretical_freq > 2000) ? 100 : 200);
-    int pulse_cnt = wave_count(cnt_duration_ms);
-    int real_freq = pulse_cnt * 1000 / cnt_duration_ms;
+    int64_t window_us = 0;
+    int pulse_cnt = wave_count(cnt_duration_ms, &window_us);
+    // The counting window is shorter than cnt_duration_ms, so use the measured window
+    int real_freq = pulse_cnt * 1000000LL / window_us;
     TEST_ASSERT_INT16_WITHIN(error, theoretical_freq, real_freq);
     TEST_ASSERT_EQUAL_INT32(theoretical_freq, ledc_get_freq(speed_mode, timer));
 }
