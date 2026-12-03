@@ -1002,10 +1002,11 @@ void bta_av_rc_close (tBTA_AV_CB *p_cb, tBTA_AV_DATA *p_data)
             if (p_rcb->shdl) {
                 p_scb = bta_av_cb.p_scb[p_rcb->shdl - 1];
                 if (p_scb) {
-                    /* just in case the RC timer is active
-                    if(bta_av_cb.features & BTA_AV_FEAT_RCCT &&
-                       p_scb->chnl == BTA_AV_CHNL_AUDIO) */
-                    bta_sys_stop_timer(&p_scb->timer);
+                    /* Keep AVDTP close-request fallback; only stop RC timers. */
+                    if (!(bta_sys_timer_is_active(&p_scb->timer) &&
+                            p_scb->timer.event == BTA_AV_API_CLOSE_EVT)) {
+                        bta_sys_stop_timer(&p_scb->timer);
+                    }
                 }
             }
 
