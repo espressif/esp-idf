@@ -477,7 +477,6 @@ void rtc_clk_cpu_freq_set_xtal_for_sleep(void)
 #ifndef BOOTLOADER_BUILD
 void rtc_clk_cpu_freq_to_pll_and_pll_lock_release(int cpu_freq_mhz)
 {
-    //                          IDF-11064
     if (cpu_freq_mhz == 240) {
         esp_clk_tree_enable_src(SOC_MOD_CLK_PLL_F240M, true);
         rtc_clk_cpu_freq_to_pll_240_mhz(cpu_freq_mhz);

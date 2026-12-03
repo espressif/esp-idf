@@ -9,6 +9,7 @@
 #include <sys/lock.h>
 #include <sys/param.h>
 #include <inttypes.h>
+#include <assert.h>
 
 #include "esp_attr.h"
 #include "esp_rom_caps.h"
@@ -54,10 +55,6 @@
 #if SOC_SLEEP_TGWDT_STOP_WORKAROUND
 #include "hal/mwdt_ll.h"
 #include "hal/timer_ll.h"
-#endif
-
-#if SOC_PM_SUPPORT_PMU_MODEM_STATE
-#include "esp_private/pm_impl.h"
 #endif
 
 #if !SOC_PMU_SUPPORTED
@@ -1157,7 +1154,17 @@ static esp_err_t SLEEP_FN_ATTR esp_sleep_start(uint32_t sleep_flags, esp_sleep_m
     // Restore CPU frequency
 #if SOC_PM_SUPPORT_PMU_MODEM_STATE && !SOC_PM_BBPLL_PD_IN_MODEM_STATE
     if (pmu_sleep_pll_already_enabled()) {
-        rtc_clk_cpu_freq_to_pll_and_pll_lock_release(esp_pm_impl_get_cpu_freq(PM_MODE_CPU_MAX));
+#if SOC_PM_MODEM_STATE_USE_XTAL
+        /* The digital system runs from XTAL in modem state on this target: there
+         * is no PLL to program, only the mux has to be handed back. */
+        rtc_clk_modem_pll_lock_release();
+#else
+        /* Program the PLL while the PMU owns the mux, so the CPU is already at
+         * the maximum frequency when the mux is handed back to software. */
+        const int max_freq_mhz = sleep_modem_get_max_freq_mhz();
+        assert(max_freq_mhz > 0);
+        rtc_clk_cpu_freq_to_pll_and_pll_lock_release(max_freq_mhz);
+#endif
     } else
 #endif
     {

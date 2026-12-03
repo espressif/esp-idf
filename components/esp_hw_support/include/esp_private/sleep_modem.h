@@ -159,6 +159,33 @@ uint32_t sleep_modem_reject_triggers(void);
 esp_err_t sleep_modem_configure(int max_freq_mhz, int min_freq_mhz, bool light_sleep_enable);
 
 /**
+ * @brief Maximum CPU frequency configured through esp_pm_configure(), in MHz,
+ *        or 0 when esp_pm has not been configured.
+ *
+ * Reflects the frequency currently allowed for PM_MODE_CPU_MAX, so it also
+ * follows the temporary limits applied by esp_pm_impl_cpu_max_freq_force().
+ *
+ * @note IRAM-safe: esp_sleep_start() calls this while the flash may be powered
+ *       down during light sleep (CONFIG_PM_SLP_IRAM_OPT).
+ * @note No locking; callers must not race with esp_pm_configure().
+ */
+int sleep_modem_get_max_freq_mhz(void);
+
+/**
+ * @brief Update the cached maximum CPU frequency.
+ *
+ * Used by esp_pm when the frequency allowed for PM_MODE_CPU_MAX changes
+ * without a new esp_pm_configure() call, e.g. when the encrypted-flash write
+ * limit is applied or lifted.
+ *
+ * @note IRAM-safe: esp_pm calls this from the flash frequency limit callback,
+ *       where the cache may be disabled.
+ *
+ * @param max_freq_mhz Maximum CPU frequency currently allowed, in MHz
+ */
+void sleep_modem_set_max_freq_mhz(int max_freq_mhz);
+
+/**
  * @brief Callback function type for peripherals to know light sleep wakeup overhead.
  *
  */
