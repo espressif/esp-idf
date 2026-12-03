@@ -18,7 +18,7 @@ extern "C" {
  ***************************************************************************************************
  */
 #define ESP_BREDR_CTRL_CONFIG_MAGIC_VAL    (0x5A5AA5A5)
-#define ESP_BREDR_CTRL_CONFIG_VERSION      (0x20261019)
+#define ESP_BREDR_CTRL_CONFIG_VERSION      (0x20261203)
 
 #if UC_BT_CTRL_BR_EDR_IS_ENABLE
 #define _BT_CTRL_BREDR_INIT_CONFIG_DEFAULT()                                                       \
@@ -42,6 +42,7 @@ extern "C" {
         .apb_tx_pwr = UC_BR_EDR_TX_PWR_APB,                                                        \
         .page_tx_pwr = CONFIG_BT_CTRL_BR_EDR_TX_PWR_PAGE,                                          \
         .pscan_tx_pwr = CONFIG_BT_CTRL_BR_EDR_TX_PWR_PSCAN,                                        \
+        .inq_tx_pwr = CONFIG_BT_CTRL_BR_EDR_TX_PWR_INQ,                                            \
         .iscan_tx_pwr = CONFIG_BT_CTRL_BR_EDR_TX_PWR_ISCAN,                                        \
         .cpb_tx_pwr = UC_BR_EDR_TX_PWR_CPB,                                                        \
         .strain_tx_pwr = UC_BR_EDR_TX_PWR_STRAIN,                                                  \
@@ -132,6 +133,7 @@ typedef struct {
     int8_t apb_tx_pwr;              /*!< Default transmit power for APB */
     int8_t page_tx_pwr;             /*!< Default transmit power for Page */
     int8_t pscan_tx_pwr;            /*!< Default transmit power for Page Scan */
+    int8_t inq_tx_pwr;              /*!< Default transmit power for Inquiry */
     int8_t iscan_tx_pwr;            /*!< Default transmit power for Inquiry Scan */
     int8_t cpb_tx_pwr;              /*!< Default transmit power for CPB TX */
     int8_t strain_tx_pwr;           /*!< Default transmit power for Synchronization Train */

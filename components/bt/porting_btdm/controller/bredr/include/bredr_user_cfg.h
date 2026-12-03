@@ -222,6 +222,12 @@ extern "C" {
 #define UC_BR_EDR_TX_PWR_PSCAN (0)
 #endif
 
+#if defined(CONFIG_BT_CTRL_BR_EDR_TX_PWR_INQ)
+#define UC_BR_EDR_TX_PWR_INQ (CONFIG_BT_CTRL_BR_EDR_TX_PWR_INQ)
+#else
+#define UC_BR_EDR_TX_PWR_INQ (0)
+#endif
+
 #if defined(CONFIG_BT_CTRL_BR_EDR_TX_PWR_ISCAN)
 #define UC_BR_EDR_TX_PWR_ISCAN (CONFIG_BT_CTRL_BR_EDR_TX_PWR_ISCAN)
 #else
