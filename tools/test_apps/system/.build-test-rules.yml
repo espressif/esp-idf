@@ -14,6 +14,7 @@ tools/test_apps/system/build_test:
     - if: CONFIG_NAME == "phy_multiple_init_data" AND IDF_TARGET == "esp32p4" # Update with caps here when IDF-7460 is resolved
 
 tools/test_apps/system/clang_build_test:
+  supported_toolchains: [gcc, clang]
   enable:
     - if: IDF_TARGET in ["esp32", "esp32s2", "esp32s3", "esp32c2", "esp32c3", "esp32c5", "esp32c6", "esp32h2"]
       temporary: true

@@ -38,6 +38,8 @@ warning: unknown kconfig symbol 'SPIRAM' assigned to 'y' in .*/examples/protocol
 warning: unknown kconfig symbol 'UNITY_FREERTOS_STACK_SIZE' assigned to '12288' in .*/components/bt/test_apps/sdkconfig.defaults
 warning: unknown kconfig symbol 'WPA3_SAE' assigned to 'y' in .*/components/wpa_supplicant/test_apps/sdkconfig.defaults
 ld: warning: ignoring duplicate libraries
+# The RISC-V Clang integrated assembler warns when .weak overrides .globl.
+changed binding to STB_WEAK
 archive library: .+ the table of contents is empty
 WARNING: The following Kconfig variables were used in "if" clauses
 warning: unknown kconfig symbol 'ETHERNET_INTERNAL_SUPPORT' assigned to 'y' in .*/examples/protocols/esp_http_client/sdkconfig.ci.*
