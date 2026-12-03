@@ -9,9 +9,11 @@ from pytest_embedded_idf.utils import idf_parametrize
 @pytest.mark.parametrize('config', ['default'], indirect=True)
 @idf_parametrize('target', ['esp32', 'esp32c3'], indirect=['target'])
 def test_nvs_flash(dut: IdfDut) -> None:
+    # The suite commits a blob 500 times. On a slow target that runs past
+    # 120s before the Unity summary is printed.
     dut.expect_exact('Press ENTER to see the list of tests')
     dut.write('![nvs_encr_hmac]')
-    dut.expect_unity_test_output(timeout=120)
+    dut.expect_unity_test_output(timeout=240)
 
 
 @pytest.mark.nvs_encr_hmac
