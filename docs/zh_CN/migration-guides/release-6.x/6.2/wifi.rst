@@ -32,3 +32,8 @@ Wi-Fi
 - ``esp_wifi_sta_wpa2_ent_set_pac_file()``：改用 ``esp_eap_client_set_pac_file()``
 - ``esp_wifi_sta_wpa2_ent_set_fast_phase1_params()``：改用 ``esp_eap_client_set_fast_params()``
 - ``esp_wifi_sta_wpa2_use_default_cert_bundle()``：改用 ``esp_eap_client_use_default_cert_bundle()``
+
+细粒度时间测量（FTM）
+---------------------
+
+FTM 发起方与响应方现支持由 IEEE 802.1AS-2020 定义的 PTP 兼容突发扩展（``wifi_ftm_initiator_cfg_t::ptp_compatible`` 与 ``log_sync_intvl``），用于通过 FTM 传递时间同步。响应方请求决策回调（``wifi_ftm_req_cb_t``）可返回 ``WIFI_FTM_RESP_RETRY_LATER`` 并附带 comeback 时间，对应 IEEE 802.11-2024 状态指示 "Request failed"（§9.4.2.166，Table 9-321）。

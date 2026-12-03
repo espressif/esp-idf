@@ -1,0 +1,2 @@
+# CI variant: build the FTM example with PTP-compatible 802.1AS support enabled.
+CONFIG_ESP_WIFI_ENABLE_FTM_PTP_COMPAT_MODE=y
