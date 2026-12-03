@@ -1,5 +1,5 @@
 /**
- * SPDX-FileCopyrightText: 2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2025-2026 Espressif Systems (Shanghai) CO LTD
  *
  *  SPDX-License-Identifier: Apache-2.0 OR MIT
  */
@@ -13,7 +13,7 @@ extern "C" {
 /** ICM_VER_DATE_REG register
  *  NA
  */
-#define ICM_VER_DATE_REG (DR_REG_ICM_BASE + 0x0)
+#define ICM_VER_DATE_REG (DR_REG_ICM_SYS_BASE + 0x0)
 /** ICM_REG_VER_DATE : R/W; bitpos: [31:0]; default: 539296517;
  *  NA
  */
@@ -25,7 +25,7 @@ extern "C" {
 /** ICM_CLK_EN_REG register
  *  NA
  */
-#define ICM_CLK_EN_REG (DR_REG_ICM_BASE + 0x4)
+#define ICM_CLK_EN_REG (DR_REG_ICM_SYS_BASE + 0x4)
 /** ICM_REG_CLK_EN : R/W; bitpos: [0]; default: 0;
  *  NA
  */
@@ -37,7 +37,7 @@ extern "C" {
 /** ICM_MST_ARQOS_REG0_REG register
  *  NA
  */
-#define ICM_MST_ARQOS_REG0_REG (DR_REG_ICM_BASE + 0x28)
+#define ICM_MST_ARQOS_REG0_REG (DR_REG_ICM_SYS_BASE + 0x28)
 /** ICM_REG_CPU_ARQOS : R/W; bitpos: [3:0]; default: 0;
  *  NA
  */
@@ -84,7 +84,7 @@ extern "C" {
 /** ICM_MST_AWQOS_REG0_REG register
  *  NA
  */
-#define ICM_MST_AWQOS_REG0_REG (DR_REG_ICM_BASE + 0x30)
+#define ICM_MST_AWQOS_REG0_REG (DR_REG_ICM_SYS_BASE + 0x30)
 /** ICM_REG_CPU_AWQOS : R/W; bitpos: [3:0]; default: 0;
  *  NA
  */
