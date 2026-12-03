@@ -202,18 +202,36 @@ def test_subproject_ignores_the_inherited_configuration_environment(
 
 @pytest.mark.usefixtures('sensor')
 def test_subproject_follows_the_application_to_a_new_target(idf_py: IdfPyFunc) -> None:
-    # The subproject does not choose its target. After set-target in the main
-    # project, the subproject's sdkconfig still has the old target, and the
-    # next build rewrites it for the new one.
+    # The subproject does not choose its target. set-target in the main project
+    # moves the subproject's sdkconfig to sdkconfig.old, and the next build
+    # generates it from scratch for the new target.
     idf_py('-DIDF_TARGET=esp32c6', 'build')
-    assert 'CONFIG_IDF_TARGET="esp32c6"' in Path('main/sensor/sdkconfig').read_text()
+    sdkconfig = Path('main/sensor/sdkconfig')
+    assert 'CONFIG_IDF_TARGET="esp32c6"' in sdkconfig.read_text()
+    replace_in_file(sdkconfig, 'CONFIG_SENSOR_SAMPLE_RATE_HZ=100', 'CONFIG_SENSOR_SAMPLE_RATE_HZ=300')
 
     idf_py('set-target', 'esp32h2')
+    old = Path('main/sensor/sdkconfig.old').read_text()
+    assert 'CONFIG_IDF_TARGET="esp32c6"' in old
+    assert 'CONFIG_SENSOR_SAMPLE_RATE_HZ=300' in old
     idf_py('build')
 
-    assert 'CONFIG_IDF_TARGET="esp32h2"' in Path('main/sensor/sdkconfig').read_text()
+    assert 'CONFIG_IDF_TARGET="esp32h2"' in sdkconfig.read_text()
     assert '#define CONFIG_IDF_TARGET "esp32h2"' in _resolved()
-    assert 'CONFIG_SENSOR_SAMPLE_RATE_HZ=100' in Path('main/sensor/sdkconfig').read_text()
+    assert 'CONFIG_SENSOR_SAMPLE_RATE_HZ=100' in sdkconfig.read_text(), 'a value of the old sdkconfig was kept'
+
+
+def test_subproject_without_sdkconfig_generation_keeps_it_in_set_target(idf_py: IdfPyFunc, sensor: Path) -> None:
+    # A subproject that writes no sdkconfig would lose it if set-target moved it.
+    idf_py('-DIDF_TARGET=esp32c6', 'build')
+    replace_in_file(
+        sensor / 'main/CMakeLists.txt',
+        '        SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/sensor")',
+        '        SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/sensor"\n        CMAKE_ARGS -DGENERATE_SDKCONFIG=0)',
+    )
+    idf_py('set-target', 'esp32h2')
+    assert Path('main/sensor/sdkconfig').exists()
+    assert not Path('main/sensor/sdkconfig.old').exists()
 
 
 def test_subproject_builds_no_bootloader(idf_py: IdfPyFunc, sensor: Path) -> None:

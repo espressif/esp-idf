@@ -311,8 +311,9 @@ function(__init_idf_target)
         elseif(IDF_SUBPROJECT_OWN_CONFIG)
             # A subproject does not choose its target. The project that builds
             # it passes IDF_TARGET down, and the subproject's sdkconfig is
-            # rewritten for that target on the next build, so right after
-            # 'idf.py set-target' the two targets differ.
+            # rewritten for that target on the next build. A sdkconfig that
+            # 'idf.py set-target' did not move aside, e.g. one with
+            # GENERATE_SDKCONFIG off, still has the old target.
             idf_dbg("The target consistency check for the target specified in ${sdkconfig} "
                     "was skipped because the subproject keeps a configuration of its own.")
         elseif(NOT "${sdkconfig_target}" STREQUAL "${target}")
