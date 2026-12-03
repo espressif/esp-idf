@@ -115,7 +115,7 @@ Bluedroid
 
         - ``conn_hdl`` in AVRCP CT and TG callbacks is now ``esp_avrc_conn_hdl_t``. The invalid value is ``ESP_AVRC_INVALID_CONN_HDL``. It was ``esp_a2d_conn_hdl_t``, filled from the A2DP connection of the same peer. When AVRCP connected before A2DP, ``ESP_AVRC_CT_CONNECTION_STATE_EVT`` often reported ``conn_hdl`` 0. Response events also reported 0 when no A2DP link matched the peer.
 
-        - The handle is now the ``conn_hdl`` reported in ``ESP_AVRC_CT_CONNECTION_STATE_EVT`` or ``ESP_AVRC_TG_CONNECTION_STATE_EVT``. It does not depend on A2DP. It stays the same for a session slot (typically ``1`` through ``N``) across disconnect and reconnect of that slot. Pair it with ``remote_bda``: after disconnect, another peer can reuse the same slot and the same handle. Cover Art callbacks do not carry ``conn_hdl`` and are unchanged.
+        - The handle is now the ``conn_hdl`` reported in ``ESP_AVRC_CT_CONNECTION_STATE_EVT`` or ``ESP_AVRC_TG_CONNECTION_STATE_EVT``. It does not depend on A2DP. It stays the same for a session slot (typically ``1`` through ``N``) across disconnect and reconnect of that slot. Pair it with ``remote_bda``: after disconnect, another peer can reuse the same slot and the same handle.
 
         - ``esp_avrc_ct_send_*_by_handle()`` and ``esp_avrc_tg_send_rn_rsp_by_handle()`` take this handle. ``ESP_AVRC_INVALID_CONN_HDL`` returns ``ESP_ERR_INVALID_ARG``. An A2DP ``conn_hdl`` is not a valid argument. The deprecated send APIs without a handle are unchanged. They still act on the AVRCP session of the active A2DP peer, or on the first connected AVRCP session when none is active. Code that only uses those APIs and does not read ``conn_hdl`` does not need to change.
 
@@ -134,6 +134,27 @@ Bluedroid
                       esp_avrc_ct_send_get_rn_capabilities_cmd_by_handle(s_avrc_conn_hdl, tl);
                   }
                   break;
+
+        - Cover Art connect, disconnect, and image get take the same AVRCP handle. The previous handle-less APIs remain, and are deprecated:
+
+            .. list-table::
+               :header-rows: 1
+               :widths: 50 50
+
+               * - Deprecated API
+                 - Replacement
+               * - ``esp_avrc_ct_cover_art_connect()``
+                 - ``esp_avrc_ct_cover_art_connect_by_handle()``
+               * - ``esp_avrc_ct_cover_art_disconnect()``
+                 - ``esp_avrc_ct_cover_art_disconnect_by_handle()``
+               * - ``esp_avrc_ct_cover_art_get_image_properties()``
+                 - ``esp_avrc_ct_cover_art_get_image_properties_by_handle()``
+               * - ``esp_avrc_ct_cover_art_get_image()``
+                 - ``esp_avrc_ct_cover_art_get_image_by_handle()``
+               * - ``esp_avrc_ct_cover_art_get_linked_thumbnail()``
+                 - ``esp_avrc_ct_cover_art_get_linked_thumbnail_by_handle()``
+
+        - ``ESP_AVRC_CT_COVER_ART_STATE_EVT`` (``cover_art_state``) and ``ESP_AVRC_CT_COVER_ART_DATA_EVT`` (``cover_art_data``) include ``remote_bda`` and ``conn_hdl`` (``esp_avrc_conn_hdl_t``), identifying the peer of the Cover Art event. Pass that ``conn_hdl`` to the Cover Art ``*_by_handle`` APIs. An A2DP handle is not a valid argument.
 
     - :component_file:`/bt/host/bluedroid/api/include/api/esp_spp_api.h`
 
