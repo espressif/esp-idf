@@ -236,6 +236,7 @@ typedef struct
 typedef struct
 {
     bool                               initialized;
+    bool                               deinitializing; /* BTA_AgDisable pending */
     tBTA_SERVICE_MASK                  services;
     int                                hf_idx;
     btc_hf_cb_t                       *btc_hf_cb;
