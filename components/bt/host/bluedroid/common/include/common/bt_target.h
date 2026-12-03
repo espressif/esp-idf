@@ -1431,7 +1431,13 @@
 #endif
 
 #if BTA_AV_CA_INCLUDED
-#define BTM_AC_VA_SEC_SERVICE_RECORDS 1
+/* One BTM security record per simultaneous outgoing Cover Art (BIP/OBEX)
+ * L2CAP client, which is BTA_AV_NUM_SNK_CONN. Each client registers a distinct
+ * virtual PSM, and btm_sec_l2cap_access_req looks the record up by that PSM.
+ * One extra record covers a reconnect while another client is still up: the
+ * old virtual PSM is freed only when L2CA_Deregister() runs, so the new open
+ * can occupy a record before the old one is released. */
+#define BTM_AC_VA_SEC_SERVICE_RECORDS (BTA_AV_NUM_SNK_CONN + 1)
 #else
 #define BTM_AC_VA_SEC_SERVICE_RECORDS 0
 #endif

@@ -174,8 +174,14 @@ void bta_av_ca_sm_execute(tBTA_AV_RCB *p_rcb, UINT16 event, tBTA_AV_DATA *p_data
     p_rcb->cover_art_state = state_table[event][BTA_AV_CA_NEXT_STATE];
 
     /* execute action functions */
-    if ((action = state_table[event][BTA_AV_CA_ACTION_COL]) != BTA_AV_CA_IGNORE) {
+    action = state_table[event][BTA_AV_CA_ACTION_COL];
+    if (action != BTA_AV_CA_IGNORE) {
         (*bta_av_ca_action[action])(p_rcb, p_data);
+    } else if ((event + BTA_AV_CA_FIRST_SM_EVT) == BTA_AV_API_CA_GET_EVT &&
+               p_rcb->cover_art_state != BTA_AV_CA_GETTING_ST) {
+        /* Cover Art data events carry no request id. Reporting a rejected GET
+         * while GETTING would look like the GET that is still on the air failed. */
+        bta_av_ca_report_unstarted_get(p_rcb);
     }
 }
 
