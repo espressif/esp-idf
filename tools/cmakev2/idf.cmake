@@ -49,6 +49,9 @@ include(${CMAKE_CURRENT_LIST_DIR}/../cmake/lto.cmake)
 # used to select a user-provided toolchain file for the linux target.
 include(${CMAKE_CURRENT_LIST_DIR}/../cmake/linux_toolchain.cmake)
 
+# The compiler_options.cmake file provides the functions that set the compiler and linker options.
+include(${CMAKE_CURRENT_LIST_DIR}/../cmake/compiler_options.cmake)
+
 include(component)
 include(build)
 include(kconfig)

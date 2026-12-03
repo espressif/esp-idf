@@ -3,11 +3,9 @@
 
 # Kernel Address Sanitizer (CONFIG_COMPILER_KASAN) exclusion policy.
 #
-# Included by both build systems so that the set of components excluded from
-# instrumentation has a single definition. The only build system API relied on
-# here is idf_component_get_property(), which both provide with the same
-# signature. Applying the result is left to each build system, because the
-# component-name to library-target mapping differs between them.
+# The kasan.cmake file defines the set of components that are built without
+# instrumentation, and the function that adds -fno-sanitize=kernel-address to
+# the libraries of these components.
 
 # Store in <var> the subset of the given component names that must not be
 # compiled with KASAN instrumentation. A component qualifies either because it
@@ -59,4 +57,47 @@ function(kasan_filter_excluded_components var)
     endforeach()
 
     set(${var} "${excluded}" PARENT_SCOPE)
+endfunction()
+
+#[[
+    __kasan_exclude_components(<component>...)
+
+    *component[in]*
+
+        Components of the build.
+
+    Add -fno-sanitize=kernel-address to the libraries of the listed components
+    that kasan_filter_excluded_components() selects, so that these components
+    are built without the instrumentation that the -fsanitize option of the
+    build adds.
+#]]
+function(__kasan_exclude_components)
+    __get_allowed_compiler_features(optimization_allowed kasan_allowed lto_allowed)
+    if(NOT CONFIG_COMPILER_KASAN OR NOT kasan_allowed)
+        return()
+    endif()
+
+    kasan_filter_excluded_components(excluded_components ${ARGN})
+
+    foreach(component_name IN LISTS excluded_components)
+        if(IDF_BUILD_V2)
+            idf_component_get_property(component_target "${component_name}" COMPONENT_REAL_TARGET)
+            idf_component_get_property(component_target_type "${component_name}" COMPONENT_REAL_TARGET_TYPE)
+            if(NOT component_target OR "${component_target}" STREQUAL "NOTFOUND")
+                continue()
+            endif()
+        else()
+            set(component_target "__idf_${component_name}")
+            if(NOT TARGET ${component_target})
+                continue()
+            endif()
+            get_target_property(component_target_type ${component_target} TYPE)
+        endif()
+        # INTERFACE libraries have no sources to compile. An INTERFACE compile option would also apply to every
+        # consumer, including the application under test.
+        if(component_target_type STREQUAL "INTERFACE_LIBRARY")
+            continue()
+        endif()
+        target_compile_options(${component_target} PRIVATE "-fno-sanitize=kernel-address")
+    endforeach()
 endfunction()

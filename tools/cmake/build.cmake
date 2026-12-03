@@ -170,59 +170,6 @@ function(__build_get_idf_git_revision)
 endfunction()
 
 #
-# Sets initial list of build specifications (compile options, definitions, etc.) common across
-# all library targets built under the ESP-IDF build system. These build specifications are added
-# privately using the directory-level CMake commands (add_compile_options, include_directories, etc.)
-# during component registration.
-#
-function(__build_set_default_build_specifications)
-    unset(compile_definitions)
-    unset(compile_options)
-    unset(c_compile_options)
-    unset(cxx_compile_options)
-
-    list(APPEND compile_definitions "_GNU_SOURCE")
-
-    list(APPEND compile_options     "-ffunction-sections"
-                                    "-fdata-sections"
-                                    # warning-related flags
-                                    "-Wall"
-                                    "-Werror"
-                                    "-Wno-error=unused-function"
-                                    "-Wno-error=unused-variable"
-                                    "-Wno-error=unused-but-set-variable"
-                                    "-Wno-error=deprecated-declarations"
-                                    "-Wextra"
-                                    "-Wno-error=extra"
-                                    "-Wno-unused-parameter"
-                                    "-Wno-sign-compare"
-                                    # ignore multiple enum conversion warnings since gcc 11
-                                    # TODO: IDF-5163
-                                    "-Wno-enum-conversion"
-                                    # Default is dwarf-5 since GCC 11, fallback to dwarf-4 because of binary size
-                                    # TODO: IDF-5160
-                                    "-gdwarf-4"
-                                    # always generate debug symbols (even in release mode, these don't
-                                    # go into the final binary so have no impact on size
-                                    "-ggdb")
-    if(NOT IDF_TARGET STREQUAL "linux")
-        # Building for chip targets: we use a known version of the toolchain.
-        # Use latest supported versions.
-        # For Linux target -std settings, refer to the linux component's
-        # CMakeLists.txt, which checks the host compiler support.
-        # Please update docs/en/api-guides/c.rst, docs/en/api-guides/cplusplus.rst and
-        # tools/test_apps/system/cxx_build_test/main/test_cxx_standard.cpp when changing this.
-        list(APPEND c_compile_options   "-std=gnu23")
-        list(APPEND cxx_compile_options "-std=gnu++26")
-    endif()
-
-    idf_build_set_property(COMPILE_DEFINITIONS "${compile_definitions}" APPEND)
-    idf_build_set_property(COMPILE_OPTIONS "${compile_options}" APPEND)
-    idf_build_set_property(C_COMPILE_OPTIONS "${c_compile_options}" APPEND)
-    idf_build_set_property(CXX_COMPILE_OPTIONS "${cxx_compile_options}" APPEND)
-endfunction()
-
-#
 # Perform any fixes or adjustments to the values stored in IDF build properties.
 # This function only gets called from 'idf_build_set_property' and doesn't affect
 # the properties set directly via 'set_property'.
@@ -262,7 +209,9 @@ function(__build_init idf_path)
     idf_build_set_property(__CHECK_PYTHON 1)
     idf_build_set_property(IDF_COMPONENT_MANAGER 0)
 
-    __build_set_default_build_specifications()
+    # Add the default options first, so that the options that EXTRA_CFLAGS and the project add later follow them
+    # on the command line and take precedence.
+    __set_default_compiler_options()
 
     # Add internal components to the build
     idf_build_get_property(idf_path IDF_PATH)
