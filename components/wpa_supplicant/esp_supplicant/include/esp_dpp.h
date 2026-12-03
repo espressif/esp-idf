@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2020-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -43,7 +43,9 @@ typedef enum {
 /**
   * @brief Callback function for receiving DPP Events from Supplicant.
   *
-  *        Callback function will be called with DPP related information.
+  *        Callback function will be called with DPP related information from
+  *        the default system event loop task. The callback should return quickly
+  *        and avoid large stack usage.
   *
   * @param evt DPP event ID
   * @param data Event data payload
