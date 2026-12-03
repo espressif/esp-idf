@@ -242,11 +242,8 @@ static int prph_l2cap_coc_accept(struct ble_l2cap_chan *chan)
         return BLE_HS_ENOMEM;
     }
     int rc = ble_l2cap_recv_ready(chan, sdu_rx);
-    /* ble_l2cap_coc_recv_ready stores sdu_rx AFTER the BLE_HS_EBUSY check but
-     * BEFORE the BLE_HS_ENOENT check.  On BLE_HS_EBUSY the buffer was never
-     * stored and must be freed here; on success or BLE_HS_ENOENT the buffer is
-     * owned by chan->coc_rx.sdus[] and freed by ble_l2cap_coc_cleanup_chan. */
-    if (rc != 0 && rc != BLE_HS_ENOENT) {
+    /* Error returns do not queue sdu_rx. Success hands it to the channel. */
+    if (rc != 0) {
         os_mbuf_free_chain(sdu_rx);
     }
     return rc;
