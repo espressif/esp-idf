@@ -557,6 +557,14 @@ static void cent_send_task(void *arg)
                         taskYIELD();
                     }
                     continue;
+                } else if (rc == BLE_HS_ENOTCONN) {
+                    /* Channel was freed before the SDU was queued. */
+                    os_mbuf_free_chain(sdu_tx);
+                    ESP_LOGW(TAG, "COC channel lost during send");
+                    cent_seg_tx_done     = NULL;
+                    cent_seg_tx_drop     = NULL;
+                    lost_connection = true;
+                    break;
                 } else if (rc == BLE_HS_ENOMEM) {
                     /* Nothing submitted. Caller still owns sdu_tx. */
                     os_mbuf_free_chain(sdu_tx);
