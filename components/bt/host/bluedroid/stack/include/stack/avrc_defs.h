@@ -43,6 +43,8 @@
 #define AVRC_MIN_BROWSE_MTU         335 /* Per the spec, minimum MTU for the browsing channel */
 
 #define AVRC_META_PDU_OFFSET        4
+#define AVRC_MIN_META_HDR_SIZE      4   /* pdu id(1), packet type(1), param len(2) */
+#define AVRC_MSG_VENDOR_OFFSET      23  /* BT_HDR offset reserved for the vendor-dependent header */
 #define AVRC_SUB_TYPE_LEN           4
 #define AVRC_UID_SIZE               8
 #define AVRC_FEATURE_MASK_SIZE      16

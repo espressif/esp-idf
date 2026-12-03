@@ -155,6 +155,21 @@ Bluedroid
                  - ``esp_avrc_ct_cover_art_get_linked_thumbnail_by_handle()``
 
         - ``ESP_AVRC_CT_COVER_ART_STATE_EVT`` （``cover_art_state``）和 ``ESP_AVRC_CT_COVER_ART_DATA_EVT`` （``cover_art_data``）带有 ``remote_bda`` 和 ``conn_hdl`` （``esp_avrc_conn_hdl_t``），表示该 Cover Art 事件所属的对端。把这个 ``conn_hdl`` 传给 Cover Art 的 ``*_by_handle`` 接口。A2DP 句柄不是合法参数。
+        - ``esp_avrc_tg_init()`` 已废弃，请改用 ``esp_avrc_tg_init_with_cfg()`` 和 ``esp_avrc_tg_cfg_t``，并在 A2DP 初始化前调用。从 ``ESP_AVRC_TG_CFG_DEFAULT()`` （``app_settings`` 为 false）开始，应用支持 Player Application Settings 时再把 ``app_settings`` 设为 true。废弃函数仍使用 ``ESP_AVRC_TG_CFG_DEFAULT()``，Player Application Settings 的 SDP 位保持关闭，这些命令会被立即拒绝。
+
+        - GetPlayStatus 和 GetElementAttributes 始终分别上报为 ``ESP_AVRC_TG_GET_PLAY_STATUS_EVT`` 和 ``ESP_AVRC_TG_GET_ELEM_ATTR_EVT``。A2DP Source 的 Target SDP 记录声明 Category 1，AVRCP 要求 Category 1 Target 支持这两条命令。``ESP_AVRC_TG_INFORM_DISPLAY_CHARSET_EVT`` 也始终由协议栈接受。将 ``esp_avrc_tg_cfg_t::app_settings`` 设为 true 会在 AVRCP Target 的 SDP 记录中声明支持 Player Application Settings，并将 ``ESP_AVRC_TG_LIST_PLAYER_APP_ATTR_EVT`` 到 ``ESP_AVRC_TG_GET_PLAYER_APP_VALUE_TEXT_EVT`` 以及 ``ESP_AVRC_TG_SET_PLAYER_APP_VALUE_EVT`` 上报给应用。应用必须回复 GetPlayStatus 和 GetElementAttributes；大约 800 ms 内没有回复时，协议栈会以内部错误拒绝该命令。
+
+        - 上述查询事件以及 ``ESP_AVRC_TG_SET_PLAYER_APP_VALUE_EVT`` 均携带 16 位事务 ID ``trans_id``。应用需要在 800 ms 内传入事件上报的 ``esp_avrc_conn_hdl_t`` 和 ``trans_id``，调用对应的 ``esp_avrc_tg_send_xxx_rsp()`` （``SetPlayerApplicationSettingValue`` 对应 ``esp_avrc_tg_send_set_app_value_rsp()``）回复，或调用 ``esp_avrc_tg_send_meta_reject()`` 拒绝。``ESP_AVRC_TG_SEND_META_RSP_EVT`` 会通知应用该回复已发出（``ESP_AVRC_TG_RSP_ACCEPTED``）还是被丢弃。如果应用在大约 800 ms 内没有回复，协议栈会以内部错误拒绝这条命令，上报 ``ESP_AVRC_TG_RSP_REJECTED_TIMEOUT`` 的 ``ESP_AVRC_TG_SEND_META_RSP_EVT``，并丢弃之后携带该 ``trans_id`` 的回复。
+
+        - 如果包含较长文本或媒体属性的响应无法放入协议栈内部响应缓冲区，响应 API 会返回 ``ESP_ERR_INVALID_ARG``，请求仍保持挂起状态，可以缩短内容后重试。协议栈后续组包失败时，会先向 Controller 发送 ``INTERNAL_ERR`` 拒绝，再结束这条请求。
+
+        - ``ESP_AVRC_TG_SET_PLAYER_APP_VALUE_EVT`` （``set_app_value``）：新增 ``trans_id``。``p_vals`` 指向的缓冲区仅在回调期间有效，如将事件分发到其他任务处理，需先对 ``p_vals`` 进行深拷贝。请校验请求的属性及取值均受本地播放器支持后调用 ``esp_avrc_tg_send_set_app_value_rsp()``，存在不支持项时调用 ``esp_avrc_tg_send_meta_reject(..., ESP_AVRC_META_STS_BAD_PARAM)``。
+
+        - ``esp_avrc_tg_send_rn_rsp_by_handle()`` 现在支持 ``ESP_AVRC_RN_CAP_ALLOWED_EVT`` 中的所有事件，不再只支持 ``ESP_AVRC_RN_VOLUME_CHANGE``。``esp_avrc_rn_param_t`` 新增 ``sys_status`` 和 ``app_setting`` 成员。``app_setting`` 最多携带 ``ESP_AVRC_RN_APP_SETTING_MAX`` （8）个属性，联合体大小从 8 字节变为 20 字节。源码兼容，但依赖旧大小的预编译代码需要重新编译。
+
+        - Controller 现在可以发送 Player Application Settings 的查询命令和 InformDisplayableCharacterSet。响应事件是 ``ESP_AVRC_CT_LIST_APP_ATTR_RSP_EVT`` 到 ``ESP_AVRC_CT_SET_PLAYER_APP_VALUE_RSP_EVT``。Controller 也可以注册 ``ESP_AVRC_RN_APP_SETTING_CHANGE``。没有调用这些 API 的应用保持原来的行为。
+
+        - 新增的 Player Application Settings 响应事件都包含请求的事务标签 ``tl``。属性文本和取值文本响应会针对每个响应只上报一次，并通过 ``num`` 携带全部文本条目，应用可以据此区分并发请求并判断响应结束。每条文本最多保留 31 字节，需要截断时通过 ``truncated`` 标记；UTF-8 文本只会在码点边界截断。
 
     - :component_file:`/bt/host/bluedroid/api/include/api/esp_spp_api.h`
 

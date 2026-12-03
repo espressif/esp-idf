@@ -76,11 +76,9 @@
 
 #define AVRC_AVC_HDR_SIZE           3   /* ctype, subunit*, opcode */
 
-#define AVRC_MIN_META_HDR_SIZE      4   /* pdu id(1), packet type(1), param len(2) */
 #define AVRC_MIN_BROWSE_HDR_SIZE    3   /* pdu id(1), param len(2) */
 
 #define AVRC_VENDOR_HDR_SIZE        6   /* ctype, subunit*, opcode, CO_ID */
-#define AVRC_MSG_VENDOR_OFFSET      23
 #define AVRC_MIN_VENDOR_SIZE        (AVRC_MSG_VENDOR_OFFSET + BT_HDR_SIZE + AVRC_MIN_META_HDR_SIZE)
 
 #define AVRC_PASS_THRU_SIZE         8
