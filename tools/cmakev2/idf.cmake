@@ -849,6 +849,17 @@ idf_build_set_property(BUILD_DIR "${CMAKE_BINARY_DIR}")
 # Enable the generation of compile_commands.json.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# CMake 4.2 and newer read the intermediate directory strategy from the
+# environment or the cache. The SHORT strategy replaces object file names with
+# hashes, so ldgen cannot parse the archives and the object names in linker
+# fragments no longer match. Forcing the cache entry overrides the environment
+# and -D values of this run and of every subproject, which includes this file
+# again. INTERNAL without FORCE would keep a value given as -D without a type.
+# CMake reads the entry at generate time, so setting it here is early enough.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.2)
+    set(CMAKE_INTERMEDIATE_DIR_STRATEGY FULL CACHE INTERNAL "Required by ESP-IDF linker fragments" FORCE)
+endif()
+
 # Initialize build system version.
 __init_build_version()
 
