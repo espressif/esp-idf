@@ -825,9 +825,9 @@ FORCE_INLINE_ATTR void uart_ll_set_mode_rs485_half_duplex(uart_dev_t *hw)
 {
     // Enable receiver, sw_rts = 1  generates low level on RTS pin
     hw->conf0.sw_rts = 1;
-    // Must be set to 0 to automatically remove echo
+    // No receiving while transmitting, this automatically remove echo
     hw->rs485_conf.tx_rx_en = 0;
-    // This is to void collision
+    // Allow transmitting while receiving, this is to avoid collision
     hw->rs485_conf.rx_busy_tx_en = 1;
     hw->conf0.irda_en = 0;
     hw->rs485_conf.en = 1;
@@ -843,7 +843,8 @@ FORCE_INLINE_ATTR void uart_ll_set_mode_rs485_half_duplex(uart_dev_t *hw)
 FORCE_INLINE_ATTR void uart_ll_set_mode_collision_detect(uart_dev_t *hw)
 {
     hw->conf0.irda_en = 0;
-    // Transmitters output signal loop back to the receivers input signal
+    // Enable full-duplex mode
+    // Allow receiving while transmitting, so that collision can be detected
     hw->rs485_conf.tx_rx_en = 1 ;
     // Transmitter should send data when the receiver is busy
     hw->rs485_conf.rx_busy_tx_en = 1;

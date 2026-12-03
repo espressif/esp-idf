@@ -328,9 +328,11 @@ RS485 特定通信模式简介
 - ``UART_RS485_CONF_REG.UART_RS485TX_RX_EN``：设置此位，发送器的输出信号将环回到接收器的输入信号。
 - ``UART_RS485_CONF_REG.UART_RS485RXBY_TX_EN``：设置此位，如果接收器繁忙，发送器仍将发送数据（由硬件自动解决冲突）。
 
+``UART_RS485TX_RX_EN`` 和 ``UART_RS485RXBY_TX_EN`` 仅在 ``UART_RS485_EN`` 置位时生效。UART 仍处于 :cpp:enumerator:`UART_MODE_UART` 时配置这两个位没有任何作用。
+
 {IDF_TARGET_NAME} 的 RS485 UART 硬件能够检测数据报传输期间的信号冲突，并在启用此中断时生成中断 ``UART_RS485_CLASH_INT``。术语冲突表示发送的数据报与另一端接收到的数据报不同。数据冲突通常与总线上其他活跃设备的存在有关，或者是由于总线错误而出现。
 
-冲突检测功能允许在激活和触发中断时处理冲突。中断 ``UART_RS485_FRM_ERR_INT`` 和 ``UART_RS485_PARITY_ERR_INT`` 可与冲突检测功能一起使用，在 RS485 模式下分别控制帧错误和奇偶校验位错误。UART 驱动程序支持此功能，通过选择 :cpp:enumerator:`UART_MODE_RS485_APP_CTRL` 模式可以使用（参考函数 :cpp:func:`uart_set_mode`）。
+冲突检测功能允许在激活和触发中断时处理冲突。中断 ``UART_RS485_FRM_ERR_INT`` 和 ``UART_RS485_PARITY_ERR_INT`` 可与冲突检测功能一起使用，在 RS485 模式下分别控制帧错误和奇偶校验位错误。UART 驱动程序支持此功能，通过选择 :cpp:enumerator:`UART_MODE_RS485_COLLISION_DETECT` 模式可以使用（参考函数 :cpp:func:`uart_set_mode`）。
 
 冲突检测功能可与电路 A 和电路 C 一起使用（参考章节 `接口连接选项`_）。调用函数 :cpp:func:`uart_get_collision_flag` 能够查看是否触发冲突检测标志。在使用电路 A 或 B 时，DTR 或 RTS 管脚可以连接到收发器芯片的 DE/~RE 管脚，以实现半双工通信。
 
@@ -367,14 +369,14 @@ UART 驱动支持通过向 :cpp:func:`uart_set_mode` 函数传入 :cpp:enumerato
                     |              B|----------<> B
          TXD ------>| D    ADM483   |
  ESP                |               |     RS485 bus side
-     DTR/RTS ------>| DE            |
+         DTR ------>| DE            |
                     |              A|----------<> A
                +----| /RE           |
                |    +-------x-------+
                |            |
               GND          GND
 
-推荐这一电路，因为该电路较为简单，同时能够检测冲突。持续启用线路驱动中的接收器时，UART 将会监控 RS485 总线。启用 ``UART_RS485_CONF_REG.UART_RS485TX_RX_EN`` 位时，UART 外设会执行回波抑制。
+推荐这一电路，因为该电路较为简单，同时能够检测冲突。线路驱动中的接收器保持常开，UART 可以在发送期间监控 RS485 总线。将 DTR 连接到 DE 管脚，并调用 :cpp:func:`uart_set_mode` 设置为 :cpp:enumerator:`UART_MODE_RS485_COLLISION_DETECT` （``UART_RS485_CONF_REG.UART_RS485TX_RX_EN`` 置位以允许发送时接收）。该模式下 UART 会将发送数据与总线上的数据比较，并通过 :cpp:func:`uart_get_collision_flag` 报告冲突。
 
 
 电路 B：无冲突检测的手动切换发射器/接收器
@@ -397,7 +399,7 @@ UART 驱动支持通过向 :cpp:func:`uart_set_mode` 函数传入 :cpp:enumerato
                             |
                            GND
 
-该电路无法检测冲突。置位 ``UART_RS485_CONF_REG.UART_RS485TX_RX_EN`` 位时，电路将抑制硬件收到的空字节。这种情况下 ``UART_RS485_CONF_REG.UART_RS485RXBY_TX_EN`` 位不适用。
+该电路无法检测冲突，因为 DE 与 /RE 接在一起，发送期间接收器是关闭的。将 DTR 或 RTS 连接到 DE/~RE，并调用 :cpp:func:`uart_set_mode` 设置为 :cpp:enumerator:`UART_MODE_RS485_HALF_DUPLEX` （``UART_RS485_CONF_REG.UART_RS485TX_RX_EN`` 清零，因为这是半双工）；发送结束后，驱动会清空 RX FIFO 中残留的数据，以抑制虚假空字节。
 
 
 电路 C：自动切换发射器/接收器
@@ -424,7 +426,7 @@ UART 驱动支持通过向 :cpp:func:`uart_set_mode` 函数传入 :cpp:enumerato
                         |       |       |           |                    |
                        GND1    GND1    GND1        GND2                 GND2
 
-这种电气隔离电路不需要用软件应用程序或驱动程序控制 RTS 管脚，因为电路能够自动控制收发器方向。但是在传输过程中，需要将 ``UART_RS485_CONF_REG.UART_RS485RXBY_TX_EN`` 设置为 1 并将 ``UART_RS485_CONF_REG.UART_RS485TX_RX_EN`` 设置为 0 来抑制空字节。此设置可以在任何 RS485 UART 模式下工作，包括 :cpp:enumerator:`UART_MODE_UART`。
+这种电气隔离电路不需要用软件应用程序或驱动程序控制 RTS 或 DTR 管脚，因为电路会根据 TX 线自动控制收发器方向。使用 :cpp:enumerator:`UART_MODE_UART` 即可。UART 无需在发送和接收之间切换。
 
 
 应用示例
