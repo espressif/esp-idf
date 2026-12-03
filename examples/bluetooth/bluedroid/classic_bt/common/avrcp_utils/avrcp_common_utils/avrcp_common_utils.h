@@ -65,6 +65,7 @@ void bt_avrc_common_free_metadata(void *p_param);
  * @brief  AVRCP controller get notification capabilities command
  */
 void bt_avrc_common_ct_get_peer_rn_cap(void);
+void bt_avrc_common_ct_get_peer_rn_cap_by_handle(esp_avrc_conn_hdl_t conn_hdl);
 
 /**
  * @brief  AVRCP controller set notification capabilities command
@@ -72,21 +73,25 @@ void bt_avrc_common_ct_get_peer_rn_cap(void);
  * @param [in] peer_rn_cap_t  register notification capabilities of peer in bits
  */
 void bt_avrc_common_ct_set_peer_rn_cap(uint16_t peer_rn_cap_t);
+void bt_avrc_common_ct_set_peer_rn_cap_by_handle(esp_avrc_conn_hdl_t conn_hdl, uint16_t peer_rn_cap_t);
 
 /**
  * @brief  AVRCP controller track changed notification command
  */
 void bt_avrc_common_ct_rn_track_changed(void);
+void bt_avrc_common_ct_rn_track_changed_by_handle(esp_avrc_conn_hdl_t conn_hdl);
 
 /**
  * @brief  AVRCP controller play status changed notification command
  */
 void bt_avrc_common_ct_rn_play_status_changed(void);
+void bt_avrc_common_ct_rn_play_status_changed_by_handle(esp_avrc_conn_hdl_t conn_hdl);
 
 /**
  * @brief  AVRCP controller play position changed notification command
  */
 void bt_avrc_common_ct_rn_play_pos_changed(void);
+void bt_avrc_common_ct_rn_play_pos_changed_by_handle(esp_avrc_conn_hdl_t conn_hdl);
 
 /**
  * @brief  AVRCP controller notification event handler
@@ -95,5 +100,7 @@ void bt_avrc_common_ct_rn_play_pos_changed(void);
  * @param [in] event_parameter  event parameter
  */
 void bt_avrc_common_ct_notify_evt_handler(uint8_t event_id, esp_avrc_rn_param_t *event_parameter);
+void bt_avrc_common_ct_notify_evt_handler_by_handle(esp_avrc_conn_hdl_t conn_hdl, uint8_t event_id,
+                                                    esp_avrc_rn_param_t *event_parameter);
 
 #endif /* __AVRCP_COMMON_UTILS_H__ */
