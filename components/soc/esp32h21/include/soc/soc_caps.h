@@ -417,7 +417,7 @@
 #define SOC_ECDSA_SUPPORT_HW_DETERMINISTIC_LOOP (1)
 #define SOC_ECDSA_P192_CURVE_DEFAULT_DISABLED   (1)
 #define SOC_ECDSA_P192_CURVE_UNSUPPORTED       (1)  /*!< ESP-IDF does not support the ECDSA P192 curve on this chip */
-// #define SOC_ECDSA_USES_MPI 1 // TODO: [ESP32H21] IDF-16142
+#define SOC_ECDSA_USES_MPI                  (1)  /*!< ECDSA shares MPI's reset domain, so the MPI lock is required even though ECDSA does not use MPI memory */
 
 /*-------------------------- UART CAPS ---------------------------------------*/
 // ESP32-H21 has 2 UARTs

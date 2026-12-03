@@ -477,6 +477,122 @@ TEST(ecdsa, ecdsa_SECP384R1_export_pubkey)
 #endif /* SOC_ECDSA_SUPPORT_EXPORT_PUBKEY */
 #endif /* SOC_ECDSA_SUPPORT_CURVE_P384 */
 
+#if SOC_MPI_SUPPORTED
+#define MPI_WITNESS_WORDS   (SOC_RSA_MAX_BIT_LEN / 32)
+
+static const mpi_param_t s_mpi_witness_blocks[] = { MPI_PARAM_X, MPI_PARAM_Y, MPI_PARAM_Z, MPI_PARAM_M };
+
+static uint32_t mpi_witness_word(mpi_param_t block, size_t i)
+{
+    return 0xA5000000 | ((uint32_t)block << 16) | (uint32_t)i;
+}
+
+static void mpi_write_witness(void)
+{
+    for (size_t b = 0; b < sizeof(s_mpi_witness_blocks) / sizeof(s_mpi_witness_blocks[0]); b++) {
+        for (size_t i = 0; i < MPI_WITNESS_WORDS; i++) {
+            mpi_ll_write_at_offset(s_mpi_witness_blocks[b], i * 4, mpi_witness_word(s_mpi_witness_blocks[b], i));
+        }
+    }
+}
+
+static bool mpi_witness_intact(void)
+{
+    for (size_t b = 0; b < sizeof(s_mpi_witness_blocks) / sizeof(s_mpi_witness_blocks[0]); b++) {
+        for (size_t i = 0; i < MPI_WITNESS_WORDS; i++) {
+            if (REG_READ(MPI_BLOCK_BASES[s_mpi_witness_blocks[b]] + i * 4) != mpi_witness_word(s_mpi_witness_blocks[b], i)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static bool mpi_wait_memory_init(void)
+{
+    for (int i = 0; i < 100000; i++) {
+        if (!mpi_ll_check_memory_init_complete()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+TEST(ecdsa, mpi_coupling_matches_soc_caps)
+{
+    if (!ecdsa_ll_is_supported()) {
+        TEST_IGNORE_MESSAGE("ECDSA is not supported on this chip revision");
+    }
+
+    esp_crypto_mpi_enable_periph_clk(true);
+    bool mpi_ready = mpi_wait_memory_init();
+    mpi_write_witness();
+    bool witness_readable = mpi_witness_intact();
+
+    MPI_RCC_ATOMIC() {
+        mpi_ll_reset_register();
+    }
+    mpi_ready &= mpi_wait_memory_init();
+    bool mpi_reset_clears = !mpi_witness_intact();
+
+    mpi_write_witness();
+    esp_crypto_ecdsa_enable_periph_clk(true);
+    mpi_ready &= mpi_wait_memory_init();
+    bool ecdsa_reset_clears = !mpi_witness_intact();
+
+    esp_crypto_ecc_enable_periph_clk(true);
+    mpi_ready &= mpi_wait_memory_init();
+    mpi_write_witness();
+    witness_readable &= mpi_witness_intact();
+
+    uint8_t sha_le[48];
+    ecc_be_to_le(sha, sha_le, 32);
+    ecdsa_hal_config_t conf = {
+        .mode = ECDSA_MODE_SIGN_VERIFY,
+        .curve = ECDSA_CURVE_SECP256R1,
+        .sha_mode = ECDSA_Z_USER_PROVIDED,
+    };
+    int verify_ret = ecdsa_hal_verify_signature(&conf, sha_le, ecdsa256_r, ecdsa256_s, ecdsa256_pub_x, ecdsa256_pub_y, 32);
+    bool ecdsa_op_overwrites = !mpi_witness_intact();
+
+#if SOC_ECDSA_USES_MPI
+    const bool cap_set = true;
+    const bool mpi_required = ecdsa_ll_is_mpi_required();
+#else
+    const bool cap_set = false;
+    const bool mpi_required = false;
+#endif
+
+    esp_crypto_mpi_enable_periph_clk(false);
+    int verify_ret_mpi_off = 0;
+    if (!mpi_required) {
+        verify_ret_mpi_off = ecdsa_hal_verify_signature(&conf, sha_le, ecdsa256_r, ecdsa256_s, ecdsa256_pub_x, ecdsa256_pub_y, 32);
+    }
+
+    esp_crypto_ecc_enable_periph_clk(false);
+    esp_crypto_ecdsa_enable_periph_clk(false);
+
+    ESP_LOGI(TAG, "ECDSA reset clears MPI memory: %s", ecdsa_reset_clears ? "yes" : "no");
+    ESP_LOGI(TAG, "ECDSA operation overwrites MPI memory: %s", ecdsa_op_overwrites ? "yes" : "no");
+    ESP_LOGI(TAG, "ECDSA verification with MPI turned off: %s",
+             mpi_required ? "not run" : (verify_ret_mpi_off == 0 ? "passed" : "failed"));
+    ESP_LOGI(TAG, "SOC_ECDSA_USES_MPI: %s, ecdsa_ll_is_mpi_required(): %s",
+             cap_set ? "set" : "not set", mpi_required ? "true" : "false");
+
+    TEST_ASSERT_TRUE_MESSAGE(mpi_ready, "MPI memory initialisation did not complete");
+    TEST_ASSERT_TRUE_MESSAGE(witness_readable, "MPI memory did not read back the values written to it");
+    TEST_ASSERT_TRUE_MESSAGE(mpi_reset_clears, "The MPI reset did not clear MPI memory, so an MPI reset cannot be detected");
+    TEST_ASSERT_EQUAL_MESSAGE(0, verify_ret, "ECDSA verification of a valid signature failed");
+    TEST_ASSERT_EQUAL_MESSAGE(ecdsa_reset_clears || ecdsa_op_overwrites, cap_set,
+                              "SOC_ECDSA_USES_MPI does not match the measured ECDSA and MPI coupling");
+    if (ecdsa_op_overwrites) {
+        TEST_ASSERT_TRUE_MESSAGE(mpi_required, "ECDSA overwrote MPI memory but ecdsa_ll_is_mpi_required() returns false");
+    }
+    TEST_ASSERT_EQUAL_MESSAGE(0, verify_ret_mpi_off,
+                              "ECDSA verification failed with MPI turned off but ecdsa_ll_is_mpi_required() returns false");
+}
+#endif /* SOC_MPI_SUPPORTED */
+
 #if SOC_ECDSA_SUPPORT_SOFTWARE_KEY
 /* Software-key test cases do not need any key burnt in eFuse, so they are kept
  * in a separate test group that runs without CONFIG_CRYPTO_TEST_APP_ENABLE_ECDSA_TESTS */
@@ -682,6 +798,10 @@ TEST_GROUP_RUNNER(ecdsa)
 #endif /* SOC_ECDSA_SUPPORT_EXPORT_PUBKEY */
 #endif /* SOC_ECDSA_SUPPORT_CURVE_P384 */
 #endif /* CONFIG_CRYPTO_TEST_APP_ENABLE_FPGA_TESTS && CONFIG_CRYPTO_TEST_APP_ENABLE_ECDSA_TESTS */
+
+#if SOC_MPI_SUPPORTED
+    RUN_TEST_CASE(ecdsa, mpi_coupling_matches_soc_caps)
+#endif /* SOC_MPI_SUPPORTED */
 
 #if SOC_ECDSA_SUPPORT_SOFTWARE_KEY
     /* Software-key test cases need no key provisioned in eFuse */
