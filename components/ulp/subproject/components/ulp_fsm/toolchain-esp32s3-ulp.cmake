@@ -20,13 +20,13 @@ endif()
 
 if(ULP_PREPROCESS_FSM_ASM_IN_TOOLCHAIN)
     set(CMAKE_ASM${ASM_DIALECT}_COMPILE_OBJECT
-        "${CMAKE_COMMAND} \
+        "\"${CMAKE_COMMAND}\" \
         -DULP_FSM_PREPROCESSOR=${CMAKE_C_COMPILER} \
         -DULP_FSM_ASSEMBLER=${CMAKE_ASM${ASM_DIALECT}_COMPILER} \
         -DULP_FSM_TARGET=esp32s3 \
         -DULP_FSM_SOURCE=<SOURCE> \
         -DULP_FSM_OBJECT=<OBJECT> \
-        -P ${CMAKE_CURRENT_LIST_DIR}/preprocess_fsm_asm.cmake -- <DEFINES> <INCLUDES>")
+        -P \"${CMAKE_CURRENT_LIST_DIR}/preprocess_fsm_asm.cmake\" -- <DEFINES> <INCLUDES>")
 else()
     set(CMAKE_ASM${ASM_DIALECT}_COMPILE_OBJECT "${CMAKE_ASM${ASM_DIALECT}_COMPILER} \
                                         --mcpu=esp32s3 <DEFINES> <INCLUDES> -o <OBJECT> -c <SOURCE>")
