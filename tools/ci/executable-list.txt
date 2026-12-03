@@ -56,6 +56,7 @@ tools/ci/build_template_app.sh
 tools/ci/check_api_violation.sh
 tools/ci/check_build_test_rules.py
 tools/ci/check_callgraph.py
+tools/ci/check_cmake_min_version.py
 tools/ci/check_codeowners.py
 tools/ci/check_esp_memory_utils_headers.sh
 tools/ci/check_examples_extra_component_dirs.sh
