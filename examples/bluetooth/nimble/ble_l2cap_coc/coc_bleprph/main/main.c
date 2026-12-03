@@ -196,6 +196,7 @@ bleprph_l2cap_coc_accept(uint16_t conn_handle, uint16_t peer_mtu,
                          struct ble_l2cap_chan *chan)
 {
     struct os_mbuf *sdu_rx;
+    int rc;
 
     console_printf("LE CoC accepting, chan: 0x%08x, peer_mtu %d\n",
                    (unsigned) (uint32_t) chan, peer_mtu);
@@ -205,7 +206,12 @@ bleprph_l2cap_coc_accept(uint16_t conn_handle, uint16_t peer_mtu,
         return BLE_HS_ENOMEM;
     }
 
-    return ble_l2cap_recv_ready(chan, sdu_rx);
+    /* recv_ready keeps sdu_rx only on success. */
+    rc = ble_l2cap_recv_ready(chan, sdu_rx);
+    if (rc != 0) {
+        os_mbuf_free_chain(sdu_rx);
+    }
+    return rc;
 }
 
 /**
