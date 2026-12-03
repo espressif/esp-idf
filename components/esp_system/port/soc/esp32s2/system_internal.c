@@ -81,6 +81,8 @@ FORCE_INLINE_ATTR void reset_crypto(void)
                             DPORT_CRYPTO_AES_RST | DPORT_CRYPTO_DS_RST |
                             DPORT_CRYPTO_HMAC_RST | DPORT_CRYPTO_RSA_RST | DPORT_CRYPTO_SHA_RST);
     DPORT_REG_WRITE(DPORT_PERIP_RST_EN1_REG, 0);
+
+    DPORT_CLEAR_PERI_REG_MASK(DPORT_RSA_PD_CTRL_REG, DPORT_RSA_MEM_FORCE_PD);
 }
 
 void esp_system_reset_modules_on_exit(void)
