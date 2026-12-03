@@ -100,7 +100,10 @@ if(NOT non_os_build)
     # [refactor-todo]
     list(APPEND priv_requires esp_driver_gpio   # for GPIO and RTC (by esp_clock_output and debug_probe)
                               esp_timer
-                              esp_mm
+                              esp_hal_touch_sens # for touch sensor wakeup (introduced in sleep_modes.c)
+                              esp_pm)
+
+    list(APPEND priv_requires esp_mm
                               esp_hal_mspi
                               esp_hal_uart
     )
