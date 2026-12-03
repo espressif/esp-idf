@@ -248,6 +248,20 @@ static void btc_rc_reset_all(void)
     memset(btc_rc_cb_arr, 0, sizeof(btc_rc_cb_t) * BTC_RC_MAX_CONN);
 }
 
+static void btc_rc_close_all(void)
+{
+#if AVRC_DYNAMIC_MEMORY == TRUE
+    if (btc_rc_cb_arr == NULL) {
+        return;
+    }
+#endif
+    for (int i = 0; i < BTC_RC_MAX_CONN; i++) {
+        if (btc_rc_cb_arr[i].rc_connected) {
+            BTA_AvCloseRc(btc_rc_cb_arr[i].rc_handle);
+        }
+    }
+}
+
 /* the AVRCP APIs that carry no target device act on the active device */
 #define btc_rc_cb   (*btc_rc_default_cb())
 
@@ -1657,6 +1671,7 @@ static void btc_rc_upstreams_evt(UINT16 event, tAVRC_COMMAND *pavrc_cmd, UINT8 c
 
         if (p_cb == NULL) {
             BTC_TRACE_WARNING("Notification registration on unknown rc_handle %d", rc_handle);
+            send_reject_response(rc_handle, label, pavrc_cmd->pdu, AVRC_STS_BAD_CMD);
             break;
         }
         p_cb->rc_ntf[event_id - 1].registered = TRUE;
@@ -2501,6 +2516,7 @@ static void btc_avrc_ct_deinit(void)
 
         /// deinit CT-TG shared resources
         if (s_rc_tg_init != BTC_RC_TG_INIT_MAGIC) {
+            btc_rc_close_all();
             btc_rc_reset_all();
             if (g_av_with_rc) {
                 g_av_with_rc = false;
@@ -3031,6 +3047,7 @@ static void btc_avrc_tg_deinit(void)
 
         /// deinit CT-TG shared resources
         if (s_rc_ct_init != BTC_RC_CT_INIT_MAGIC) {
+            btc_rc_close_all();
             btc_rc_reset_all();
             if (g_av_with_rc) {
                 g_av_with_rc = false;
