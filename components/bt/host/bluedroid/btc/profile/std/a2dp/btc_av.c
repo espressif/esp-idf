@@ -2560,14 +2560,7 @@ static void bte_av_media_sink_cback_impl(UINT8 idx, tBTA_AV_EVT event, tBTA_AV_M
         btc_msg_t msg;
         btc_av_args_t arg;
 
-#if (BTC_AV_EXT_CODEC == FALSE)
-        /* re-configuring the decoder would cut off the connection that is being
-         * rendered, it is done on hand over instead */
-        if (btc_av_common.active_idx == BTC_AV_IDX_INVALID || btc_av_common.active_idx == (int)idx) {
-            /* send a command to BT Media Task */
-            btc_a2dp_sink_reset_decoder((UINT8 *)p_data);
-        }
-#endif
+        /* Decoder reset runs on BTC with CONFIG_EVT (same task as decode). */
 
         msg.sig = BTC_SIG_API_CB;
         msg.pid = BTC_PID_A2DP;
@@ -3764,6 +3757,13 @@ void btc_a2dp_cb_handler(btc_msg_t *msg)
             if (arg->config.has_codec) {
                 memcpy(p_cb->codec_info, arg->config.codec_info, AVDT_CODEC_SIZE);
                 p_cb->codec_info_valid = TRUE;
+#if (BTC_AV_EXT_CODEC == FALSE)
+                /* Same task as SBC decode; skip non-active peers. */
+                if (btc_av_common.active_idx == BTC_AV_IDX_INVALID ||
+                    btc_av_common.active_idx == (int)p_cb->idx) {
+                    btc_a2dp_sink_reset_decoder(p_cb->codec_info);
+                }
+#endif
             }
         }
 #endif
