@@ -2314,6 +2314,7 @@ TEST_CASE("SPI Master DMA trans under concurrent PSRAM GDMA traffic", "[spi]")
     buscfg.miso_io_num = buscfg.mosi_io_num;
     spi_device_interface_config_t devcfg = SPI_DEVICE_TEST_DEFAULT_CONFIG();
     devcfg.clock_speed_hz = IDF_TARGET_MAX_SPI_CLK_FREQ;
+    devcfg.cs_ena_pretrans = 2;  // wait 2 clock for dma start
     TEST_ESP_OK(spi_bus_initialize(TEST_SPI_HOST, &buscfg, SPI_DMA_CH_AUTO));
     TEST_ESP_OK(spi_bus_add_device(TEST_SPI_HOST, &devcfg, &spi));
 
@@ -2337,10 +2338,17 @@ TEST_CASE("SPI Master DMA trans under concurrent PSRAM GDMA traffic", "[spi]")
     TEST_ASSERT(xTaskCreate(psram_dma_disturber_task, "psram_dma", 4096, &stop_mcp, uxTaskPriorityGet(NULL), NULL) == pdPASS);
 
     // start spi transaction with concurrent PSRAM GDMA task
-    uint32_t mismatched = 0;
+    // driver may report DMA FIFO overflow/underflow; it must not return ESP_OK with corrupted data
+    int mismatched = 0;
+    int reported = 0;
     for (int n = 0; n < TEST_PSRAM_DMA_XFER_CNT; n++) {
         memset(rx, 0, TEST_PSRAM_DMA_XFER_LEN);
-        TEST_ESP_OK(spi_device_transmit(spi, &trans));
+        esp_err_t ret = spi_device_transmit(spi, &trans);
+        if (ret == ESP_ERR_INVALID_STATE) {
+            reported++;
+            continue;
+        }
+        TEST_ESP_OK(ret);
         if (memcmp(tx, rx, TEST_PSRAM_DMA_XFER_LEN) != 0) {
             mismatched++;
         }
@@ -2352,8 +2360,8 @@ TEST_CASE("SPI Master DMA trans under concurrent PSRAM GDMA traffic", "[spi]")
     TEST_ESP_OK(spi_bus_remove_device(spi));
     TEST_ESP_OK(spi_bus_free(TEST_SPI_HOST));
 
-    printf("%" PRIu32 " of %d transfers mismatched\n", mismatched, TEST_PSRAM_DMA_XFER_CNT);
-    TEST_ASSERT_EQUAL_UINT32(0, mismatched);
+    printf("%d of %d transfers mismatched, %d reported as DMA error\n", mismatched, TEST_PSRAM_DMA_XFER_CNT, reported);
+    TEST_ASSERT_EQUAL(0, mismatched);
     vTaskDelay(10);
 }
 #endif // SOC_GDMA_SUPPORTED
