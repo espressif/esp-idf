@@ -56,10 +56,6 @@
 #include "hal/timer_ll.h"
 #endif
 
-#if SOC_PM_SUPPORT_PMU_MODEM_STATE
-#include "esp_private/pm_impl.h"
-#endif
-
 #if !SOC_PMU_SUPPORTED
 #include "hal/rtc_cntl_ll.h"
 #endif
@@ -1182,12 +1178,33 @@ static esp_err_t SLEEP_FN_ATTR esp_sleep_start(uint32_t sleep_flags, esp_sleep_m
     // Restore CPU frequency
 #if SOC_PM_SUPPORT_PMU_MODEM_STATE && !SOC_PM_BBPLL_PD_IN_MODEM_STATE && !SOC_PM_MODEM_STATE_USE_XTAL
     if (pmu_sleep_pll_already_enabled()) {
-        rtc_clk_cpu_freq_to_pll_and_pll_lock_release(esp_pm_impl_get_cpu_freq(PM_MODE_CPU_MAX));
+        const int max_freq_mhz = sleep_modem_get_max_freq_mhz();
+        assert(max_freq_mhz > 0);
+        rtc_cpu_freq_config_t max_freq_config;
+        rtc_clk_cpu_freq_mhz_to_config(max_freq_mhz, &max_freq_config);
+        if (max_freq_config.source == SOC_CPU_CLK_SRC_XTAL) {
+            /* Release the PMU-owned mux first so the XTAL dividers are written
+             * against the XTAL root, not the forced PLL root. */
+            clk_ll_cpu_clk_src_lock_release();
+            rtc_clk_cpu_freq_set_config(&max_freq_config);
+        } else {
+            /* Program the PLL while the PMU owns the mux, so the CPU is already
+             * at the maximum frequency when the mux is handed back. */
+            rtc_clk_cpu_freq_to_pll_and_pll_lock_release(max_freq_mhz);
+        }
     } else
 #endif
     {
+#if SOC_PM_SUPPORT_PMU_MODEM_STATE && !SOC_PM_BBPLL_PD_IN_MODEM_STATE && SOC_PM_MODEM_STATE_USE_XTAL
+        if (pmu_sleep_pll_already_enabled()) {
+            /* The digital system runs from XTAL in modem state on this target:
+             * hand the mux back first so the frequency restored below takes effect. */
+            rtc_clk_modem_pll_lock_release();
+        }
+#endif
         rtc_clk_cpu_freq_set_config(&cpu_freq_config);
     }
+
     esp_sleep_execute_event_callbacks(SLEEP_EVENT_SW_CLK_READY, (void *)0);
 
     if (!deep_sleep) {

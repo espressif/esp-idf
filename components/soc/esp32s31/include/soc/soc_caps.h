@@ -610,6 +610,9 @@
 #define SOC_PM_SUPPORT_REGDMA_TRIGGERED_PHY        (1)
 #define SOC_PM_SUPPORT_PMU_MODEM_STATE             (1)
 #define MAC_SUPPORT_PMU_MODEM_STATE                SOC_PM_SUPPORT_PMU_MODEM_STATE
+/* SOC APB and MODEM APB are decoupled, so the digital system runs from XTAL in
+ * PMU modem state instead of a PLL */
+#define SOC_PM_MODEM_STATE_USE_XTAL                (1)
 #define SOC_PM_REGDMA_MODEM_LINK_PROTECT           (1)
 
 /*

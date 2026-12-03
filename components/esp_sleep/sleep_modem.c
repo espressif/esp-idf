@@ -14,7 +14,7 @@
 #include "esp_sleep.h"
 #include "esp_check.h"
 #include "soc/soc_caps.h"
-#include "esp_private/pm_impl.h"
+#include "soc/rtc.h"
 #include "esp_private/sleep_modem.h"
 #include "esp_private/sleep_retention.h"
 #include "sdkconfig.h"
@@ -31,6 +31,9 @@ ESP_LOG_ATTR_TAG(TAG, "sleep_modem");
 #if CONFIG_PM_SLP_DEFAULT_PARAMS_OPT
 static void esp_pm_light_sleep_default_params_config(int min_freq_mhz, int max_freq_mhz);
 #endif
+
+/* Maximum CPU frequency from esp_pm_configure(), for the modem-state wake path. */
+static int s_max_freq_mhz;
 
 #if SOC_PM_RETENTION_HAS_CLOCK_BUG && CONFIG_MAC_BB_PD
 static bool s_modem_sleep = false;
@@ -276,6 +279,7 @@ bool IRAM_ATTR sleep_modem_wifi_modem_state_skip_light_sleep(void)
 
 esp_err_t sleep_modem_configure(int max_freq_mhz, int min_freq_mhz, bool light_sleep_enable)
 {
+    s_max_freq_mhz = max_freq_mhz;
 #if CONFIG_ESP_WIFI_ENHANCED_LIGHT_SLEEP
     extern int esp_wifi_internal_light_sleep_configure(bool);
     esp_wifi_internal_light_sleep_configure(light_sleep_enable);
@@ -286,6 +290,16 @@ esp_err_t sleep_modem_configure(int max_freq_mhz, int min_freq_mhz, bool light_s
     }
 #endif
     return ESP_OK;
+}
+
+int IRAM_ATTR sleep_modem_get_max_freq_mhz(void)
+{
+    return s_max_freq_mhz;
+}
+
+void IRAM_ATTR sleep_modem_set_max_freq_mhz(int max_freq_mhz)
+{
+    s_max_freq_mhz = max_freq_mhz;
 }
 
 #define PERIPH_INFORM_OUT_LIGHT_SLEEP_OVERHEAD_NO 2
