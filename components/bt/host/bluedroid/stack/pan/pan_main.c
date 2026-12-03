@@ -245,6 +245,19 @@ void pan_conn_ind_cb(UINT16 handle, BD_ADDR p_bda,
         return;
     }
 
+    /* PAN Profile Table 1: one side must be PANU. GN-GN, GN-NAP, NAP-GN and
+     * NAP-NAP are not allowed on a new connection or a role change. Reject
+     * before the PCB is updated so an existing link keeps its roles.
+     * BNEP_CONN_FAILED is sent as Setup Connection Response 0x0004. */
+    if (remote_uuid->uu.uuid16 != UUID_SERVCLASS_PANU &&
+            local_uuid->uu.uuid16 != UUID_SERVCLASS_PANU) {
+        PAN_TRACE_ERROR(
+            "Source UUID 0x%x and Destination UUID 0x%x are not valid combination",
+            remote_uuid->uu.uuid16, local_uuid->uu.uuid16);
+        BNEP_ConnectResp(handle, BNEP_CONN_FAILED);
+        return;
+    }
+
     /* Requested destination role is */
     if (local_uuid->uu.uuid16 == UUID_SERVCLASS_PANU) {
         req_role = PAN_ROLE_CLIENT;
