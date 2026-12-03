@@ -47,10 +47,19 @@ void gdma_axi_hal_append(gdma_hal_context_t *hal, int chan_id, gdma_channel_dire
 
 void gdma_axi_hal_reset(gdma_hal_context_t *hal, int chan_id, gdma_channel_direction_t dir)
 {
+    // An AXI channel ignores the reset pulse until the in-flight burst has stopped.
     if (dir == GDMA_CHANNEL_DIRECTION_RX) {
+        axi_dma_ll_rx_abort(hal->axi_dma_dev, chan_id, true);
+        while (!axi_dma_ll_rx_is_reset_avail(hal->axi_dma_dev, chan_id)) {
+        }
         axi_dma_ll_rx_reset_channel(hal->axi_dma_dev, chan_id);
+        axi_dma_ll_rx_abort(hal->axi_dma_dev, chan_id, false);
     } else {
+        axi_dma_ll_tx_abort(hal->axi_dma_dev, chan_id, true);
+        while (!axi_dma_ll_tx_is_reset_avail(hal->axi_dma_dev, chan_id)) {
+        }
         axi_dma_ll_tx_reset_channel(hal->axi_dma_dev, chan_id);
+        axi_dma_ll_tx_abort(hal->axi_dma_dev, chan_id, false);
     }
 }
 
