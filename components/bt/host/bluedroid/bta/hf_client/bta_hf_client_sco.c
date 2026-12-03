@@ -727,14 +727,17 @@ static void bta_hf_client_sco_disc_cback(UINT16 sco_idx)
 
     APPL_TRACE_DEBUG("%s %d", __FUNCTION__, sco_idx);
 
-    if (bta_hf_client_cb.scb.sco_idx == sco_idx) {
 #if (BTM_SCO_HCI_INCLUDED == TRUE )
+    /* Tear down HCI codec/PLC for this sco_idx even if scb.sco_idx was cleared. */
+    if (bta_hf_client_cb.scb.sco_idx == sco_idx || bta_hf_client_sco_co_is_open(sco_idx)) {
         tBTM_STATUS status = BTM_ConfigScoPath(BTM_SCO_ROUTE_PCM, NULL, NULL, TRUE);
         APPL_TRACE_DEBUG("%s close config status = %d", __FUNCTION__, status);
         UNUSED(status);
-        /* SCO clean up here */
         bta_hf_client_sco_co_close();
+    }
 #endif
+
+    if (bta_hf_client_cb.scb.sco_idx == sco_idx) {
         if ((p_buf = (BT_HDR *) osi_malloc(sizeof(BT_HDR))) != NULL) {
             p_buf->event = BTA_HF_CLIENT_SCO_CLOSE_EVT;
             p_buf->layer_specific = bta_hf_client_cb.scb.conn_handle;;
