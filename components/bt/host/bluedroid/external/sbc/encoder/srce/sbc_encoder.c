@@ -211,6 +211,13 @@ void SBC_Encoder_Init(SBC_ENC_PARAMS *pstrEncParams)
             pstrEncParams->s16NumOfChannels = 2;
         }
 
+        if (pstrEncParams->s16NumOfBlocks == 0 || pstrEncParams->s16NumOfSubBands == 0) {
+            APPL_TRACE_ERROR("%s refusing blocks=%d subbands=%d: would divide by zero",
+                             __func__, pstrEncParams->s16NumOfBlocks, pstrEncParams->s16NumOfSubBands);
+            pstrEncParams->s16BitPool = 0;
+            return;
+        }
+
         /* Bit pool calculation */
         if (pstrEncParams->s16SamplingFreq == SBC_sf16000) {
             s16SamplingFreq = 16000;
