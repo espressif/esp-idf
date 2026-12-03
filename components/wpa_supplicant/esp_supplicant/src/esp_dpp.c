@@ -542,6 +542,11 @@ static esp_err_t esp_dpp_rx_peer_disc_resp(struct action_rx_param *rx_param)
         return ESP_OK;
     }
 
+    if (s_dpp_ctx.peer_disc_resp_received) {
+        wpa_printf(MSG_DEBUG, "DPP: Peer Discovery Response already processed - drop");
+        return ESP_OK;
+    }
+
     wpa_printf(MSG_DEBUG, "DPP: Peer Discovery from " MACSTR, MAC2STR(rx_param->sa));
 
     trans_id = dpp_get_attr(&buf[2], len, DPP_ATTR_TRANSACTION_ID, &trans_id_len);
