@@ -360,6 +360,29 @@ menu "FreeRTOS"
                 Enables task tagging functionality and its associated API (see configUSE_APPLICATION_TASK_TAG
                 documentation for more details).
 
+        config FREERTOS_IDLE_SHOULD_YIELD
+            bool "Idle task yields to other tasks at the idle priority"
+            depends on !FREERTOS_SMP && !IDF_TARGET_LINUX
+            default n
+            help
+                If disabled, the idle task keeps its whole time slice and waits for an interrupt in it, so a task at
+                the idle priority gets only half of the CPU time of its core even when no other task wants to run.
+
+                If enabled, the idle task of a core checks on each of its turns whether another task at the idle
+                priority is ready to run on that core. If so, it yields to it instead of waiting for an interrupt.
+                Such a task then gets almost all of the CPU time that higher priority tasks leave over.
+
+                The idle task keeps its turn in the round-robin scheduling of the idle priority, so the idle hooks,
+                the task watchdog and the cleanup of deleted tasks keep working. With one such task ready on a core,
+                the idle task of that core runs on every tick. With several such tasks, it runs once per round, after
+                each of them has had its time slice.
+
+                This is similar to configIDLE_SHOULD_YIELD, but is done in the ESP-IDF idle hook, so that the check
+                is per core and the idle task does not wait for an interrupt after yielding.
+
+                With this option, the core waits for interrupts less often while a task at the idle priority is ready,
+                so power consumption can be higher.
+
     endmenu # Kernel
 
     menu "Port"

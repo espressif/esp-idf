@@ -386,6 +386,20 @@
 
 #endif // CONFIG_SPIRAM
 
+#if CONFIG_FREERTOS_IDLE_SHOULD_YIELD
+
+/**
+ * @brief Check if a task other than an idle task is ready at the idle priority and can run on the current core
+ *
+ * Only meant to be called by the idle task (CONFIG_FREERTOS_IDLE_SHOULD_YIELD). A task counts only if it can run on
+ * the current core and is not running on another core.
+ *
+ * @return pdTRUE if such a task is ready, pdFALSE otherwise
+ */
+    BaseType_t xTaskIdlePriorityTaskReady( void );
+
+#endif /* CONFIG_FREERTOS_IDLE_SHOULD_YIELD */
+
 /* *INDENT-OFF* */
 #ifdef __cplusplus
     }

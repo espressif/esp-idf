@@ -8,6 +8,10 @@
 #include <stdlib.h>
 #include <stdbool.h>
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#if CONFIG_FREERTOS_IDLE_SHOULD_YIELD
+#include "esp_private/freertos_idf_additions_priv.h"
+#endif
 #include "esp_attr.h"
 #include "esp_freertos_hooks.h"
 
@@ -75,6 +79,21 @@ void esp_vApplicationIdleHook(void)
             can_go_idle = false;
         }
     }
+
+#if CONFIG_FREERTOS_IDLE_SHOULD_YIELD
+    /* Give the CPU to the other tasks at the idle priority that are ready on this core, and do not wait for an
+     * interrupt: when the idle task gets the CPU back (end of a time slice, or preemption by a higher priority task),
+     * the idle loop runs again and checks again. */
+    if (xTaskIdlePriorityTaskReady()) {
+        /* With CONFIG_PM_ENABLE, the idle task may have released the RTOS PM lock (before or after a WFI). Yield
+         * through an interrupt, so that the interrupt entry takes the lock back, or the task would run at the minimum
+         * CPU frequency until the next interrupt. On Xtensa, taskYIELD() switches tasks directly, and
+         * portYIELD_WITHIN_API() uses the cross-core interrupt. On RISC-V both yield through an interrupt. */
+        portYIELD_WITHIN_API();
+        can_go_idle = false;
+    }
+#endif
+
     if (!can_go_idle) {
         return;
     }
