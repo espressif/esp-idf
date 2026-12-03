@@ -558,24 +558,24 @@ static void cent_send_task(void *arg)
                     }
                     continue;
                 } else if (rc == BLE_HS_ENOTCONN) {
-                    /* Channel was freed before the SDU was queued. */
+                    /* The stack rejected this SDU. The channel cannot carry
+                     * another: it is gone, disconnecting, or a prefix was
+                     * already submitted. The caller still owns sdu_tx. */
                     os_mbuf_free_chain(sdu_tx);
-                    ESP_LOGW(TAG, "COC channel lost during send");
+                    ESP_LOGW(TAG, "COC send rejected; channel cannot carry more");
                     cent_seg_tx_done     = NULL;
                     cent_seg_tx_drop     = NULL;
                     lost_connection = true;
                     break;
                 } else if (rc == BLE_HS_ENOMEM) {
-                    /* Nothing submitted. Caller still owns sdu_tx. */
+                    /* Nothing was submitted; the caller still owns the SDU. */
                     os_mbuf_free_chain(sdu_tx);
                     vTaskDelay(1);
                     continue;
                 } else {
                     ESP_LOGE(TAG, "Send failed; rc=%d", rc);
+                    /* Only 0 and BLE_HS_ESTALLED consume the SDU. */
                     os_mbuf_free_chain(sdu_tx);
-                    if (rc == BLE_HS_ENOTCONN) {
-                        lost_connection = true;
-                    }
                     break;
                 }
 
