@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Unlicense OR CC0-1.0
 import itertools
 import os
+import re
 import struct
 import zlib
 
@@ -47,6 +48,20 @@ SECURE_BOOT_RSA_TARGETS = [
 # ESP32-H4 has Secure Boot disabled entirely, so it is excluded here.
 SECURE_BOOT_ECDSA_TARGETS = ['esp32c2', 'esp32c5', 'esp32c6', 'esp32c61', 'esp32h2', 'esp32h21', 'esp32p4']
 SECURE_BOOT_ECDSA_P384_TARGETS = ['esp32c5']
+# The ROM reports an invalid signature block CRC in three different ways, and the wording
+# depends on the ROM build, not only on the target:
+#   "CRC mismatch"                               - every ROM built after esp-rom commit
+#                                                  3bb4ab8 ("secure boot: reduce information
+#                                                  from error prints"), which includes
+#                                                  ESP32-C5, ESP32-C61, ESP32-H21, ESP32-P4,
+#                                                  ESP32-S31, ESP32-C2 from ECO3 and
+#                                                  ESP32-H2 from ECO4
+#   "Stored CRC ends 0x.. calculated ends 0x.."  - the ROMs built before it, which includes
+#                                                  ESP32-C3, ESP32-C6, ESP32-S3 and the
+#                                                  earlier ESP32-C2 and ESP32-H2 ROMs
+#   "Stored CRC 0x.. calculated 0x.."            - ESP32 and ESP32-S2
+# The test only has to see that the block is rejected for a bad CRC, so it accepts all three.
+SECURE_BOOT_CRC_ERROR = re.compile(rb'Sig block 0 invalid: (CRC mismatch|Stored CRC)')
 
 CONFIGS_SECURE_BOOT_ECDSA = list(
     itertools.chain(
@@ -370,12 +385,7 @@ def _examples_security_secure_boot_corrupt_app_sig(dut: Dut, signature_type: int
     dut.secure_boot_burn_en_bit()
     dut.secure_boot_burn_digest('test_rsa_3072_key.pem', 0, 0)
 
-    dut.expect(
-        'Sig block 0 invalid: {}'.format(
-            'CRC mismatch' if dut.target in ['esp32p4', 'esp32c5', 'esp32h21'] else 'Stored CRC ends'
-        ),
-        timeout=2,
-    )
+    dut.expect(SECURE_BOOT_CRC_ERROR, timeout=2)
     dut.expect('Secure boot signature verification failed', timeout=2)
     dut.expect('No bootable app partitions in the partition table', timeout=2)
 

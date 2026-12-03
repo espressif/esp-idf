@@ -109,7 +109,7 @@ ECDSA 密钥可以通过 ``idf.py`` 脚本在外部编程。以下是关于编�
     }
 
 
-.. only:: SOC_ECDSA_P192_CURVE_DEFAULT_DISABLED and not SOC_ECDSA_P192_CURVE_UNSUPPORTED
+.. only:: SOC_ECDSA_P192_CURVE_DEFAULT_DISABLED
 
     ECDSA 曲线配置
     -----------------

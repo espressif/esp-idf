@@ -109,7 +109,7 @@ Following code snippet uses :cpp:func:`esp_efuse_write_key` to set physical key 
     }
 
 
-.. only:: SOC_ECDSA_P192_CURVE_DEFAULT_DISABLED and not SOC_ECDSA_P192_CURVE_UNSUPPORTED
+.. only:: SOC_ECDSA_P192_CURVE_DEFAULT_DISABLED
 
     ECDSA Curve Configuration
     -------------------------

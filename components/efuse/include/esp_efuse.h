@@ -911,7 +911,6 @@ typedef enum {
     ESP_EFUSE_ECDSA_CURVE_MODE_ALLOW_ONLY_P256_BIT_LOCKED = 3,
 } esp_efuse_ecdsa_curve_mode_t;
 
-#if !SOC_ECDSA_P192_CURVE_UNSUPPORTED
 /**
  * @brief Enables 192-bit ECDSA curve operations by setting the appropriate eFuse value.
  *
@@ -925,8 +924,7 @@ typedef enum {
  *    - Other error codes: Failed to read/write eFuse
  */
 esp_err_t esp_efuse_enable_ecdsa_p192_curve_mode(void);
-#endif /* !SOC_ECDSA_P192_CURVE_UNSUPPORTED */
-#endif /* SOC_ECDSA_P192_CURVE_DEFAULT_DISABLED */
+#endif
 
 /**
  * @brief Flags specifying which source(s) to use when dumping eFUSE data.

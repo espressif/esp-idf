@@ -76,7 +76,7 @@ menu "ESP Security Specific"
 
     config ESP_ECDSA_ENABLE_P192_CURVE
         bool "Enable ECDSA 192-curve operations"
-        depends on SOC_ECDSA_P192_CURVE_DEFAULT_DISABLED && !SOC_ECDSA_P192_CURVE_UNSUPPORTED
+        depends on SOC_ECDSA_P192_CURVE_DEFAULT_DISABLED
         default n
         help
             By default, only the 256-bit curve operations are allowed. If this configuration is enabled,

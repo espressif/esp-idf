@@ -161,9 +161,7 @@ esp_err_t esp_efuse_update_tee_secure_version(uint32_t secure_version)
 #if SOC_ECDSA_SUPPORTED
 bool esp_efuse_is_ecdsa_p192_curve_supported(void)
 {
-#if SOC_ECDSA_P192_CURVE_UNSUPPORTED
-    return false;
-#elif SOC_ECDSA_P192_CURVE_DEFAULT_DISABLED
+#if SOC_ECDSA_P192_CURVE_DEFAULT_DISABLED
     if (ecdsa_ll_is_configurable_curve_supported()) {
         uint32_t current_curve = efuse_hal_get_ecdsa_curve_mode();
         return (current_curve == ESP_EFUSE_ECDSA_CURVE_MODE_ALLOW_BOTH_P192_P256_BIT || current_curve == ESP_EFUSE_ECDSA_CURVE_MODE_ALLOW_ONLY_P192_BIT);
@@ -199,7 +197,7 @@ bool esp_efuse_is_ecdsa_software_key_supported(void)
 }
 #endif /* SOC_ECDSA_SUPPORTED */
 
-#if SOC_ECDSA_P192_CURVE_DEFAULT_DISABLED && !SOC_ECDSA_P192_CURVE_UNSUPPORTED
+#if SOC_ECDSA_P192_CURVE_DEFAULT_DISABLED
 esp_err_t esp_efuse_enable_ecdsa_p192_curve_mode(void)
 {
 
@@ -230,7 +228,7 @@ esp_err_t esp_efuse_enable_ecdsa_p192_curve_mode(void)
     }
     return ESP_OK;
 }
-#endif /* SOC_ECDSA_P192_CURVE_DEFAULT_DISABLED && !SOC_ECDSA_P192_CURVE_UNSUPPORTED */
+#endif /* SOC_ECDSA_P192_CURVE_DEFAULT_DISABLED */
 
 #if SOC_RECOVERY_BOOTLOADER_SUPPORTED
 esp_err_t esp_efuse_set_recovery_bootloader_offset(const uint32_t offset)
