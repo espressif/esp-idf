@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2024-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2024-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -13,7 +13,7 @@
 #define MEMPROT_ISR _tee_ns_intr_handler
 
 #if CONFIG_ESP_SYSTEM_HW_STACK_GUARD
-    #define ASTDBG_ISR _tee_panic_handler
+    #define ASTDBG_ISR _tee_panic_intr_handler
 #else
     #define ASTDBG_ISR _tee_ns_intr_handler
 #endif // CONFIG_ESP_SYSTEM_HW_STACK_GUARD
@@ -64,8 +64,8 @@ _vector_table:
     j _tee_ns_intr_handler      /* 21: Free interrupt number */
     j _tee_ns_intr_handler      /* 22: Free interrupt number */
     j _tee_ns_intr_handler      /* 23: Free interrupt number */
-    j _tee_panic_handler        /* 24: ETS_INT_WDT_INUM panic-interrupt (soc-level panic) */
-    j _tee_panic_handler        /* 25: ETS_CACHEERR_INUM panic-interrupt (soc-level panic) */
+    j _tee_panic_intr_handler   /* 24: ETS_INT_WDT_INUM panic-interrupt (soc-level panic) */
+    j _tee_panic_intr_handler   /* 25: ETS_CACHEERR_INUM panic-interrupt (soc-level panic) */
     j MEMPROT_ISR               /* 26: ETS_MEMPROT_ERR_INUM handler (soc-level panic) */
     j ASTDBG_ISR                /* 27: ETS_ASSIST_DEBUG_INUM handler (soc-level panic) */
     j _tee_ns_intr_handler      /* 28: Free interrupt number */

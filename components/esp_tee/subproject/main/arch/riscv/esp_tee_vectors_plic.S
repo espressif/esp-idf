@@ -151,6 +151,14 @@ _tee_sp_reject:
     la      sp, _tee_stack
     j       _tee_panic_handler
 
+    /* Panic-interrupt entry: validate a U-mode-origin sp like the exception path */
+    .global _tee_panic_intr_handler
+_tee_panic_intr_handler:
+    csrw    mscratch, t0
+    VALIDATE_REE_SP RV_STK_FRMSZ, t0
+    csrr    t0, mscratch
+    j       _tee_panic_handler
+
     .size  _tee_exception_handler, .-_tee_exception_handler
 
     /* ECALL handler. */
