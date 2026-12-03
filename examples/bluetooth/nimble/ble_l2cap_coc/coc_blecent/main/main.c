@@ -118,8 +118,10 @@ blecent_l2cap_coc_send_data(struct ble_l2cap_chan *chan)
     rc = ble_l2cap_send(chan, sdu_rx_data);
 
     if (rc == BLE_HS_ESTALLED) {
-        /* Stack took ownership of sdu_rx_data; wait for BLE_L2CAP_EVENT_COC_TX_UNSTALLED */
-        MODLOG_DFLT(INFO, "Send stalled, waiting for credits");
+        /* Stack owns sdu_rx_data. Credits, or a host buffer while a
+         * completion is still owed. A full controller queue returns 0.
+         */
+        MODLOG_DFLT(INFO, "Send accepted, waiting for credits or a host buffer");
         return;
     }
 
@@ -129,11 +131,8 @@ blecent_l2cap_coc_send_data(struct ble_l2cap_chan *chan)
     }
 
     MODLOG_DFLT(INFO, "Data sending failed, rc = %d", rc);
-    /* These are rejected before the SDU is queued. Other failures come from
-     * ble_l2cap_coc_continue_tx(), which already freed it. */
-    if (rc == BLE_HS_ENOTCONN || rc == BLE_HS_EBADDATA || rc == BLE_HS_EBUSY) {
-        os_mbuf_free_chain(sdu_rx_data);
-    }
+    /* Only 0 and BLE_HS_ESTALLED consume the SDU. */
+    os_mbuf_free_chain(sdu_rx_data);
 }
 
 
