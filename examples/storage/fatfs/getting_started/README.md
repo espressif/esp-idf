@@ -16,6 +16,9 @@ Wear levelling is enabled by the mount API used here (`esp_vfs_fat_spiflash_moun
 - You want the shortest path to store files with FATFS on internal SPI flash.
 - You are learning the basic mount / write / read / unmount flow.
 
+For the same stack assembled through the Block Device Layer (BDL) instead of
+`esp_vfs_fat_spiflash_mount_rw_wl`, see [bdl/basic](../../bdl/basic/) (`fatfs_wl_bdl`).
+
 ## What this example demonstrates
 
 - Mount FAT on the `storage` partition with `esp_vfs_fat_spiflash_mount_rw_wl`

@@ -280,3 +280,140 @@ TEST_CASE("BDL and legacy WL coexist on different drives", "[fatfs][bdl]")
     REQUIRE(wl_unmount(wl_handle) == ESP_OK);
     mem_dev->ops->release(mem_dev);
 }
+
+/* ===================================================================== */
+/* Test 6: esp_vfs_fat_bdl_mount() parameter and state checks            */
+/* ===================================================================== */
+
+static esp_blockdev_handle_t make_mem_dev(uint8_t *backing, size_t size, bool read_only)
+{
+    const esp_blockdev_geometry_t geometry = {
+        .disk_size = size,
+        .read_size  = 1,
+        .write_size = 1,
+        .erase_size = 4096,
+        .recommended_write_size = 0,
+        .recommended_read_size  = 0,
+        .recommended_erase_size = 0,
+    };
+
+    esp_blockdev_handle_t dev = NULL;
+    REQUIRE(esp_blockdev_memory_get_from_buffer(backing, size, &geometry, read_only, &dev) == ESP_OK);
+    return dev;
+}
+
+TEST_CASE("BDL VFS: mount and unmount argument and state checks", "[fatfs][bdl][vfs]")
+{
+    static uint8_t backing[256 * 1024];
+    memset(backing, 0xFF, sizeof(backing));
+    esp_blockdev_handle_t mem_dev = make_mem_dev(backing, sizeof(backing), false);
+
+    esp_vfs_fat_mount_config_t mount_config = {
+        .format_if_mount_failed = true,
+        .max_files = 5,
+    };
+
+    REQUIRE(esp_vfs_fat_bdl_mount(NULL, mem_dev, &mount_config) == ESP_ERR_INVALID_ARG);
+    REQUIRE(esp_vfs_fat_bdl_mount("/bdl", ESP_BLOCKDEV_HANDLE_INVALID, &mount_config) == ESP_ERR_INVALID_ARG);
+    REQUIRE(esp_vfs_fat_bdl_mount("/bdl", mem_dev, NULL) == ESP_ERR_INVALID_ARG);
+
+    esp_vfs_fat_mount_config_t conflicting = mount_config;
+    conflicting.read_only = true;
+    REQUIRE(esp_vfs_fat_bdl_mount("/bdl", mem_dev, &conflicting) == ESP_ERR_INVALID_ARG);
+
+    REQUIRE(esp_vfs_fat_bdl_unmount("/bdl", mem_dev) == ESP_ERR_INVALID_STATE);
+
+    REQUIRE(esp_vfs_fat_bdl_mount("/bdl", mem_dev, &mount_config) == ESP_OK);
+    /* The same device cannot be mounted twice. */
+    REQUIRE(esp_vfs_fat_bdl_mount("/bdl2", mem_dev, &mount_config) == ESP_ERR_INVALID_STATE);
+    /* A path that was never mounted is refused. */
+    REQUIRE(esp_vfs_fat_bdl_unmount(NULL, mem_dev) == ESP_ERR_INVALID_ARG);
+    REQUIRE(esp_vfs_fat_bdl_unmount("/bdl", ESP_BLOCKDEV_HANDLE_INVALID) == ESP_ERR_INVALID_ARG);
+    REQUIRE(esp_vfs_fat_bdl_unmount("/other", mem_dev) == ESP_ERR_INVALID_STATE);
+    REQUIRE(esp_vfs_fat_bdl_unmount("/bdl", mem_dev) == ESP_OK);
+
+    /* Unmount released the device, so it can be mounted again. */
+    REQUIRE(esp_vfs_fat_bdl_mount("/bdl", mem_dev, &mount_config) == ESP_OK);
+    esp_blockdev_t other_dev = {};
+    REQUIRE(esp_vfs_fat_bdl_unmount("/bdl", &other_dev) == ESP_ERR_INVALID_STATE);
+    REQUIRE(esp_vfs_fat_bdl_unmount("/bdl", mem_dev) == ESP_OK);
+
+    mem_dev->ops->release(mem_dev);
+}
+
+/* ===================================================================== */
+/* Test 7: a failed mount releases all resources it acquired             */
+/* ===================================================================== */
+
+TEST_CASE("BDL VFS: failed mount releases all resources", "[fatfs][bdl][vfs]")
+{
+    static uint8_t backing[256 * 1024];
+    memset(backing, 0xFF, sizeof(backing));
+    esp_blockdev_handle_t mem_dev = make_mem_dev(backing, sizeof(backing), false);
+
+    /* A blank device cannot be mounted when formatting is not allowed. */
+    esp_vfs_fat_mount_config_t no_format = {
+        .format_if_mount_failed = false,
+        .max_files = 5,
+    };
+    REQUIRE(esp_vfs_fat_bdl_mount("/bdl", mem_dev, &no_format) == ESP_FAIL);
+    REQUIRE(ff_diskio_get_pdrv_bdl(mem_dev) == 0xff);
+
+    /* The drive and the VFS path are free again. */
+    esp_vfs_fat_mount_config_t with_format = {
+        .format_if_mount_failed = true,
+        .max_files = 5,
+    };
+    REQUIRE(esp_vfs_fat_bdl_mount("/bdl", mem_dev, &with_format) == ESP_OK);
+
+    int fd = open("/bdl/hello.txt", O_CREAT | O_RDWR, 0777);
+    REQUIRE(fd != -1);
+    REQUIRE(write(fd, "ok", 2) == 2);
+    REQUIRE(0 == close(fd));
+
+    REQUIRE(esp_vfs_fat_bdl_unmount("/bdl", mem_dev) == ESP_OK);
+    mem_dev->ops->release(mem_dev);
+}
+
+/* ===================================================================== */
+/* Test 8: a read-only BDL device is mounted read-only, never formatted  */
+/* ===================================================================== */
+
+TEST_CASE("BDL VFS: read-only device is mounted read-only", "[fatfs][bdl][vfs]")
+{
+    static uint8_t backing[256 * 1024];
+    memset(backing, 0xFF, sizeof(backing));
+
+    /* Prepare a filesystem with one file through a writable device. */
+    esp_blockdev_handle_t rw_dev = make_mem_dev(backing, sizeof(backing), false);
+    esp_vfs_fat_mount_config_t mount_config = {
+        .format_if_mount_failed = true,
+        .max_files = 5,
+    };
+    REQUIRE(esp_vfs_fat_bdl_mount("/bdl", rw_dev, &mount_config) == ESP_OK);
+
+    const char *test_str = "read-only data";
+    int fd = open("/bdl/ro.txt", O_CREAT | O_RDWR, 0777);
+    REQUIRE(fd != -1);
+    REQUIRE(write(fd, test_str, strlen(test_str)) == (ssize_t)strlen(test_str));
+    REQUIRE(0 == close(fd));
+    REQUIRE(esp_vfs_fat_bdl_unmount("/bdl", rw_dev) == ESP_OK);
+    rw_dev->ops->release(rw_dev);
+
+    /* Mount the same contents read-only. Formatting must be skipped. */
+    esp_blockdev_handle_t ro_dev = make_mem_dev(backing, sizeof(backing), true);
+    REQUIRE(esp_vfs_fat_bdl_mount("/bdl_ro", ro_dev, &mount_config) == ESP_OK);
+
+    char buf[32] = {};
+    fd = open("/bdl_ro/ro.txt", O_RDONLY);
+    REQUIRE(fd != -1);
+    REQUIRE(read(fd, buf, sizeof(buf) - 1) == (ssize_t)strlen(test_str));
+    REQUIRE(0 == close(fd));
+    REQUIRE(0 == strcmp(buf, test_str));
+
+    /* The VFS read-only flag refuses writes. */
+    REQUIRE(open("/bdl_ro/new.txt", O_CREAT | O_RDWR, 0777) == -1);
+
+    REQUIRE(esp_vfs_fat_bdl_unmount("/bdl_ro", ro_dev) == ESP_OK);
+    ro_dev->ops->release(ro_dev);
+}

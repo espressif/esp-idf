@@ -155,6 +155,11 @@ static DRESULT ff_bdl_write(BYTE pdrv, const BYTE *buff, DWORD sector, UINT coun
                 ESP_LOGE(TAG, "BDL erase failed (0x%x)", err);
                 return RES_ERROR;
             }
+        } else {
+            /* An unaligned write cannot be erased first, so it would leave stale bits. */
+            ESP_LOGE(TAG, "write (addr=0x%llx, len=%u) does not cover whole erase blocks (%u)",
+                     (unsigned long long)addr, (unsigned)len, (unsigned)erase_sz);
+            return RES_ERROR;
         }
     }
 
