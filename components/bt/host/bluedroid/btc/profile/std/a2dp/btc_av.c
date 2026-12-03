@@ -3266,6 +3266,13 @@ BOOLEAN btc_av_set_active_peer(esp_a2d_conn_hdl_t conn_hdl)
     btc_sm_state_t state;
     esp_bt_status_t status;
 
+    /* Sink-only API */
+    if (btc_av_get_service_id() != BTA_A2DP_SINK_SERVICE_ID) {
+        BTC_TRACE_WARNING("local service is not the sink role, reject set-active");
+        status = ESP_BT_STATUS_FAIL;
+        goto _error;
+    }
+
     if (conn_hdl == ESP_A2D_INVALID_CONN_HDL) {
         status = ESP_BT_STATUS_PARM_INVALID;
         goto _error;
