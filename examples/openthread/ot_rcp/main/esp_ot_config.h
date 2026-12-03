@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2021-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2021-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: CC0-1.0
  *
@@ -72,10 +72,16 @@
         },                                                      \
     }
 #else // CONFIG_OPENTHREAD_RCP_USB_SERIAL_JTAG
+#define ESP_OPENTHREAD_RCP_USB_TX_BUFFER_SIZE 2048  // Keep in sync with OPENTHREAD_CONFIG_NCP_HDLC_TX_CHUNK_SIZE.
+#define ESP_OPENTHREAD_RCP_USB_RX_BUFFER_SIZE 2048
 #define ESP_OPENTHREAD_DEFAULT_HOST_CONFIG()                        \
     {                                                               \
         .host_connection_mode = HOST_CONNECTION_MODE_RCP_USB,       \
-        .host_usb_config = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT(), \
+        .host_usb_config = {                                        \
+            .tx_buffer_size = ESP_OPENTHREAD_RCP_USB_TX_BUFFER_SIZE,\
+            .rx_buffer_size = ESP_OPENTHREAD_RCP_USB_RX_BUFFER_SIZE,\
+            .intr_priority = 0,                                     \
+        },                                                          \
     }
 #endif
 
