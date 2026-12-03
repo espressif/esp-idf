@@ -79,7 +79,7 @@ tBTA_HFP_SCO_ROUTE_TYPE bta_ag_sco_co_init(UINT32 rx_bw, UINT32 tx_bw, tBTA_HFP_
 ** Returns          void
 **
 *******************************************************************************/
-void bta_ag_sco_co_open(UINT16 handle, tBTM_SCO_AIR_MODE_TYPE air_mode, UINT8 inout_pkt_size, UINT16 event);
+void bta_ag_sco_co_open(UINT16 sco_idx, tBTM_SCO_AIR_MODE_TYPE air_mode, UINT8 inout_pkt_size, UINT16 event);
 
 /*******************************************************************************
 **
@@ -93,6 +93,17 @@ void bta_ag_sco_co_open(UINT16 handle, tBTM_SCO_AIR_MODE_TYPE air_mode, UINT8 in
 **
 *******************************************************************************/
 void bta_ag_sco_co_close(void);
+
+/*******************************************************************************
+**
+** Function         bta_ag_sco_co_is_open
+**
+** Description      TRUE if the HCI codec path is armed for this BTM SCO index.
+**
+** Returns          BOOLEAN
+**
+*******************************************************************************/
+BOOLEAN bta_ag_sco_co_is_open(UINT16 sco_idx);
 
 /*******************************************************************************
 **
@@ -148,7 +159,7 @@ extern void bta_ag_ci_rx_write(UINT16 handle, char *p_data, UINT16 len);
 ** Function         bta_ag_ci_slc_ready
 **
 ** Description      This function is called to notify AG that SLC is up at
-**                  the application. This funcion is only used when the app
+**                  the application. This function is only used when the app
 **                  is running in pass-through mode.
 **
 ** Returns          void
