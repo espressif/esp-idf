@@ -325,10 +325,12 @@ Overview of RS485 Specific Communication 0ptions
     The following section uses ``[UART_REGISTER_NAME].[UART_FIELD_BIT]`` to refer to UART register fields/bits. For more information on a specific option bit, see **{IDF_TARGET_NAME} Technical Reference Manual** > **UART Controller (UART)** > **Register Summary** [`PDF <{IDF_TARGET_TRM_EN_URL}#uart-reg-summ>`__]. Use the register name to navigate to the register description and then find the field/bit.
 
 - ``UART_RS485_CONF_REG.UART_RS485_EN``: setting this bit enables RS485 communication mode support.
-- ``UART_RS485_CONF_REG.UART_RS485TX_RX_EN``: if this bit is set, the transmitter's output signal loops back to the receiver's input signal.
-- ``UART_RS485_CONF_REG.UART_RS485RXBY_TX_EN``: if this bit is set, the transmitter will still be sending data if the receiver is busy (remove collisions automatically by hardware).
+- ``UART_RS485_CONF_REG.UART_RS485TX_RX_EN``: if this bit is set, the receiver can receive data while the transmitter is sending (echo; can be used for collision detection).
+- ``UART_RS485_CONF_REG.UART_RS485RXBY_TX_EN``: if this bit is set, the transmitter can still send data if the receiver is busy (remove collisions automatically by hardware).
 
 The ``UART_RS485TX_RX_EN`` and ``UART_RS485RXBY_TX_EN`` bits take effect only when ``UART_RS485_EN`` is set. Programming them while the UART remains in :cpp:enumerator:`UART_MODE_UART` has no effect.
+
+Additionally, when RS485 mode is enabled, the driver does not add any turnaround delay between the switch of transmitter mode and receiver mode. Protocols that need extra bus-release time after a frame or extra setup time before a frame can call :cpp:func:`uart_enable_rs485_turnaround_delay` to add an extra turnaround delay of one bit.
 
 The {IDF_TARGET_NAME}'s RS485 UART hardware can detect signal collisions during transmission of a datagram and generate the interrupt ``UART_RS485_CLASH_INT`` if this interrupt is enabled. The term collision means that a transmitted datagram is not equal to the one received on the other end. Data collisions are usually associated with the presence of other active devices on the bus or might occur due to bus errors.
 
@@ -376,8 +378,7 @@ Circuit A: Collision Detection Circuit
                |            |
               GND          GND
 
-This circuit is preferable because it allows for collision detection and is quite simple at the same time. The receiver in the line driver is constantly enabled, which allows the UART to monitor the RS485 bus during transmission. Connect DTR to the DE pin, and call :cpp:func:`uart_set_mode` with :cpp:enumerator:`UART_MODE_RS485_COLLISION_DETECT` (``UART_RS485_CONF_REG.
-UART_RS485TX_RX_EN`` set to allow receiving while transmitting). In that mode the UART compares the transmitted data with the data on the bus and can report a collision through :cpp:func:`uart_get_collision_flag`.
+This circuit is preferable because it allows for collision detection and is quite simple at the same time. The receiver in the line driver is constantly enabled, which allows the UART to monitor the RS485 bus during transmission. Connect DTR to the DE pin, and call :cpp:func:`uart_set_mode` with :cpp:enumerator:`UART_MODE_RS485_COLLISION_DETECT` (``UART_RS485_CONF_REG.UART_RS485TX_RX_EN`` set to allow receiving while transmitting). In that mode the UART compares the transmitted data with the data on the bus and can report a collision through :cpp:func:`uart_get_collision_flag`.
 
 
 Circuit B: Manual Switching Transmitter/Receiver Without Collision Detection
@@ -400,8 +401,7 @@ Circuit B: Manual Switching Transmitter/Receiver Without Collision Detection
                             |
                            GND
 
-This circuit does not allow for collision detection, because DE and /RE are tied together and the receiver is disabled while transmitting. Connect DTR or RTS to DE/~RE, and call :cpp:func:`uart_set_mode` with :cpp:enumerator:`UART_MODE_RS485_HALF_DUPLEX` (``UART_RS485_CONF_REG.
-UART_RS485TX_RX_EN`` cleared since it is half-duplex); the driver flushes residual RX FIFO data after transmission to suppress phantom null bytes.
+This circuit does not allow for collision detection, because DE and /RE are tied together and the receiver is disabled while transmitting. Connect DTR or RTS to DE/~RE, and call :cpp:func:`uart_set_mode` with :cpp:enumerator:`UART_MODE_RS485_HALF_DUPLEX` (``UART_RS485_CONF_REG.UART_RS485TX_RX_EN`` cleared since it is half-duplex); the driver flushes residual RX FIFO data after transmission to suppress phantom null bytes.
 
 
 Circuit C: Auto Switching Transmitter/Receiver
@@ -428,7 +428,7 @@ Circuit C: Auto Switching Transmitter/Receiver
                         |       |       |           |                    |
                        GND1    GND1    GND1        GND2                 GND2
 
-This galvanically isolated circuit does not require RTS or DTR control by a software application or driver, because it switches the transceiver direction from the TX line automatically. Use :cpp:enumerator:`UART_MODE_UART`. The UART does not need to switch between transmit and receive.
+This galvanically isolated circuit does not require RTS or DTR control by a software application or driver, because it switches the transceiver direction from the TX line automatically. Therefore, :cpp:enumerator:`UART_MODE_UART` can be used with this schematic. Since the receiver in the line driver is constantly enabled, it receives echo during transmission; these echo bytes need to be flushed manually in the application. If :cpp:enumerator:`UART_MODE_RS485_COLLISION_DETECT` is used instead, the UART compares the transmitted data with the echo on the bus and reports a collision automatically through :cpp:func:`uart_get_collision_flag`.
 
 
 Application Examples

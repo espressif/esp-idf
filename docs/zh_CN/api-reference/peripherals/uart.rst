@@ -325,10 +325,12 @@ RS485 特定通信模式简介
      下文将使用 ``[UART_REGISTER_NAME].[UART_FIELD_BIT]`` 指代 UART 寄存器字段/位。了解特定模式位的更多信息，请参考 **{IDF_TARGET_NAME} 技术参考手册** > UART 控制器 (UART) > 寄存器摘要 [`PDF <{IDF_TARGET_TRM_CN_URL}#uart-reg-summ>`__]。请搜索寄存器名称导航至寄存器描述，找到相应字段/位。
 
 - ``UART_RS485_CONF_REG.UART_RS485_EN``：设置此位将启用 RS485 通信模式支持。
-- ``UART_RS485_CONF_REG.UART_RS485TX_RX_EN``：设置此位，发送器的输出信号将环回到接收器的输入信号。
-- ``UART_RS485_CONF_REG.UART_RS485RXBY_TX_EN``：设置此位，如果接收器繁忙，发送器仍将发送数据（由硬件自动解决冲突）。
+- ``UART_RS485_CONF_REG.UART_RS485TX_RX_EN``：设置此位，允许接收器在发送器正在发送时接收数据（产生回波，可用于冲突检测）。
+- ``UART_RS485_CONF_REG.UART_RS485RXBY_TX_EN``：设置此位，允许发送器在接收器繁忙时仍将发送数据（由硬件自动解决冲突）。
 
-``UART_RS485TX_RX_EN`` 和 ``UART_RS485RXBY_TX_EN`` 仅在 ``UART_RS485_EN`` 置位时生效。UART 仍处于 :cpp:enumerator:`UART_MODE_UART` 时配置这两个位没有任何作用。
+``UART_RS485TX_RX_EN`` 和 ``UART_RS485RXBY_TX_EN`` 仅在 ``UART_RS485_EN`` 置位时生效。UART 仍处于 :cpp:enumerator:`UART_MODE_UART` 时配置这些位没有任何作用。
+
+另外，使能 RS485 模式时，驱动默认在发送模式与接收模式切换时不会增加任何换向延时。若协议需要帧结束后的额外总线释放时间，或需要帧开始前的额外建立时间，可调用 :cpp:func:`uart_enable_rs485_turnaround_delay` 增加 1 比特的换向延时。
 
 {IDF_TARGET_NAME} 的 RS485 UART 硬件能够检测数据报传输期间的信号冲突，并在启用此中断时生成中断 ``UART_RS485_CLASH_INT``。术语冲突表示发送的数据报与另一端接收到的数据报不同。数据冲突通常与总线上其他活跃设备的存在有关，或者是由于总线错误而出现。
 
@@ -426,7 +428,7 @@ UART 驱动支持通过向 :cpp:func:`uart_set_mode` 函数传入 :cpp:enumerato
                         |       |       |           |                    |
                        GND1    GND1    GND1        GND2                 GND2
 
-这种电气隔离电路不需要用软件应用程序或驱动程序控制 RTS 或 DTR 管脚，因为电路会根据 TX 线自动控制收发器方向。使用 :cpp:enumerator:`UART_MODE_UART` 即可。UART 无需在发送和接收之间切换。
+这种电气隔离电路不需要用软件应用程序或驱动程序控制 RTS 或 DTR 管脚，因为电路会根据 TX 线自动控制收发器方向。因此可以使用 :cpp:enumerator:`UART_MODE_UART`。由于线路驱动中的接收器保持常开，发送期间会收到回波，这些回波字节需要在应用层手动清空。如果改用 :cpp:enumerator:`UART_MODE_RS485_COLLISION_DETECT`，UART 会将发送数据与总线上的回波比较，并通过 :cpp:func:`uart_get_collision_flag` 自动报告冲突。
 
 
 应用示例

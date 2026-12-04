@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2015-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2015-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -487,6 +487,18 @@ uint16_t uart_hal_get_max_rx_timeout_thrd(uart_hal_context_t *hal);
  * @return The readable data length in rxfifo.
  */
 #define uart_hal_get_rxfifo_len(hal) uart_ll_get_rxfifo_len((hal)->dev)
+
+/**
+ * @brief Enable the RS485 turnaround delay
+ *
+ * @param  hal Context of the HAL layer
+ * @param  before_start_bit True to add a turnaround delay of one cycle before the start bit
+ * @param  after_stop_bit True to add a turnaround delay of one cycle after the stop bit
+ *
+ * @return None
+ */
+#define uart_hal_enable_rs485_turnaround_delay(hal, before_start_bit, after_stop_bit) \
+    uart_ll_enable_rs485_turnaround_delay((hal)->dev, before_start_bit, after_stop_bit)
 
 /**
  * @brief Set the UART glitch filter threshold. Any high pulse lasting shorter than this value will be ignored when the filter is enabled.
