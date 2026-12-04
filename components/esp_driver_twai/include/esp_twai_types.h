@@ -53,6 +53,9 @@ typedef struct {
  */
 typedef struct {
     uint32_t bus_err_num;           /**< Cumulative number (since `twai_node_enable()`) of bus errors */
+    uint32_t rx_overrun_num;        /**< Cumulative number (since node creation) of received frames lost because the RX FIFO overran.
+                                         Always 0 on TWAI-FD targets: the controller only sets a overrun flag
+                                         and has no count of lost frames, so the exact number cannot be known */
 } twai_node_record_t;
 
 /**

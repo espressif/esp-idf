@@ -4,9 +4,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <inttypes.h>
 #include "unity.h"
 #include "unity_test_utils_cache.h"
 #include "esp_log.h"
+#include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "test_utils.h"
 #include "esp_twai.h"
@@ -116,6 +118,73 @@ TEST_CASE("twai_remote_request", "[twai_net]")
     TEST_ESP_OK(twai_node_disable(node_hdl));
     TEST_ESP_OK(twai_node_delete(node_hdl));
 }
+
+#if !CONFIG_SOC_TWAI_FD_SUPPORTED
+#define TEST_OVERRUN_FRAME_NUM      20
+#define TEST_OVERRUN_STALL_MS       100
+
+static bool IRAM_ATTR test_rx_overrun_cb(twai_node_handle_t handle, const twai_rx_done_event_data_t *edata, void *user_ctx)
+{
+    volatile uint32_t *rx_cnt = (volatile uint32_t *)user_ctx;
+    uint8_t rx_buffer[8];
+    twai_frame_t rx_frame = {};
+    rx_frame.buffer = rx_buffer;
+    rx_frame.buffer_len = sizeof(rx_buffer);
+    if (ESP_OK == twai_node_receive_from_isr(handle, &rx_frame)) {
+        *rx_cnt += 1;
+        if (*rx_cnt == 1) {
+            // hold the ISR, so the next frames fill up and overrun the hardware RX FIFO
+            esp_rom_delay_us(TEST_OVERRUN_STALL_MS * 1000);
+        }
+    }
+    return false;
+}
+
+TEST_CASE("twai_rx_overrun", "[twai_net]")
+{
+    twai_node_handle_t node_hdl;
+    twai_onchip_node_config_t node_config = {};
+    node_config.io_cfg.tx = TEST_TX_GPIO;
+    node_config.io_cfg.rx = TEST_RX_GPIO;
+    node_config.io_cfg.quanta_clk_out = GPIO_NUM_NC;
+    node_config.io_cfg.bus_off_indicator = GPIO_NUM_NC;
+    node_config.bit_timing.bitrate = 250000;
+    node_config.tx_queue_depth = 3;
+
+    TEST_ESP_OK(twai_new_node_onchip(&node_config, &node_hdl));
+    ESP_LOGI("Test", "driver installed");
+
+    // only accept the test frames, so other bus traffic can't change the counts
+    twai_mask_filter_config_t mfilter_cfg = {};
+    mfilter_cfg.id = 0x6688;
+    mfilter_cfg.mask = TWAI_EXT_ID_MASK;
+    mfilter_cfg.is_ext = true;
+    TEST_ESP_OK(twai_node_config_mask_filter(node_hdl, 0, &mfilter_cfg));
+
+    volatile uint32_t rx_cnt = 0;
+    twai_event_callbacks_t user_cbs = {};
+    user_cbs.on_rx_done = test_rx_overrun_cb;
+    TEST_ESP_OK(twai_node_register_event_callbacks(node_hdl, &user_cbs, (void *)&rx_cnt));
+    TEST_ESP_OK(twai_node_enable(node_hdl));
+
+    twai_node_record_t record = {};
+    TEST_ESP_OK(twai_node_get_info(node_hdl, NULL, &record));
+    TEST_ASSERT_EQUAL(0, record.rx_overrun_num);
+
+    ESP_LOGI("Test", "Waiting %d frames ...", TEST_OVERRUN_FRAME_NUM);
+    // every frame sent is either received or counted as overrun
+    for (int i = 0; (i < 5000) && (rx_cnt + record.rx_overrun_num < TEST_OVERRUN_FRAME_NUM); i++) {
+        vTaskDelay(1);
+        TEST_ESP_OK(twai_node_get_info(node_hdl, NULL, &record));
+    }
+    ESP_LOGI("Test", "received %" PRIu32 ", overrun %" PRIu32, rx_cnt, record.rx_overrun_num);
+    TEST_ASSERT_GREATER_THAN(0, record.rx_overrun_num);
+    TEST_ASSERT_EQUAL(TEST_OVERRUN_FRAME_NUM, rx_cnt + record.rx_overrun_num);
+
+    TEST_ESP_OK(twai_node_disable(node_hdl));
+    TEST_ESP_OK(twai_node_delete(node_hdl));
+}
+#endif
 
 #define TEST_RANDOM_FRAME_NUM       100
 TEST_CASE("twai_fd_echo_random_trans", "[twai_net]")
