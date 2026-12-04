@@ -71,6 +71,7 @@ static inline void riscv_trace_ll_enable_module_clock(trace_dev_t *hw, bool enab
  * Memory configuration
  *--------------------------------------------------------------------------*/
 
+__attribute__((always_inline))
 static inline void riscv_trace_ll_set_mem_start_addr(trace_dev_t *hw, uint32_t addr)
 {
     hw->mem_start_addr.mem_start_addr = addr;
@@ -81,17 +82,20 @@ static inline uint32_t riscv_trace_ll_get_mem_start_addr(trace_dev_t *hw)
     return hw->mem_start_addr.mem_start_addr;
 }
 
+__attribute__((always_inline))
 static inline void riscv_trace_ll_set_mem_end_addr(trace_dev_t *hw, uint32_t addr)
 {
     hw->mem_end_addr.mem_end_addr = addr;
 }
 
+__attribute__((always_inline))
 static inline uint32_t riscv_trace_ll_get_mem_current_addr(trace_dev_t *hw)
 {
     return hw->mem_current_addr.mem_current_addr;
 }
 
 /** @brief Reload the current address from the start address. */
+__attribute__((always_inline))
 static inline void riscv_trace_ll_update_mem_current_addr(trace_dev_t *hw)
 {
     hw->mem_addr_update.mem_current_addr_update = 1;
@@ -101,6 +105,7 @@ static inline void riscv_trace_ll_update_mem_current_addr(trace_dev_t *hw)
  * Status
  *--------------------------------------------------------------------------*/
 
+__attribute__((always_inline))
 static inline uint32_t riscv_trace_ll_get_fifo_status(trace_dev_t *hw)
 {
     return hw->fifo_status.val;
@@ -110,11 +115,13 @@ static inline uint32_t riscv_trace_ll_get_fifo_status(trace_dev_t *hw)
  * Trigger, loop mode and restart
  *--------------------------------------------------------------------------*/
 
+__attribute__((always_inline))
 static inline void riscv_trace_ll_trigger_on(trace_dev_t *hw)
 {
     hw->trigger.trigger_on = 1;
 }
 
+__attribute__((always_inline))
 static inline void riscv_trace_ll_trigger_off(trace_dev_t *hw)
 {
     hw->trigger.trigger_off = 1;
@@ -130,6 +137,7 @@ static inline bool riscv_trace_ll_get_mem_loop(trace_dev_t *hw)
     return hw->trigger.mem_loop;
 }
 
+__attribute__((always_inline))
 static inline void riscv_trace_ll_set_restart_ena(trace_dev_t *hw, bool enable)
 {
     hw->trigger.restart_ena = enable;
@@ -171,16 +179,19 @@ static inline uint32_t riscv_trace_ll_get_resync_threshold(trace_dev_t *hw)
  * Interrupts
  *--------------------------------------------------------------------------*/
 
+__attribute__((always_inline))
 static inline void riscv_trace_ll_set_intr_ena(trace_dev_t *hw, uint32_t mask)
 {
     hw->intr_ena.val = mask;
 }
 
+__attribute__((always_inline))
 static inline uint32_t riscv_trace_ll_get_intr_raw(trace_dev_t *hw)
 {
     return hw->intr_raw.val;
 }
 
+__attribute__((always_inline))
 static inline void riscv_trace_ll_clear_intr(trace_dev_t *hw, uint32_t mask)
 {
     hw->intr_clr.val = mask;
