@@ -27,6 +27,8 @@ IDF 前端工具 - ``idf.py``
 
 此命令用于创建一个新的 ESP-IDF 工程。此外，使用 ``--path`` 参数，可以指定项目的创建路径。使用 ``--cpp`` 参数，可以生成 C++ 源文件（<项目名称>.cpp），而不是生成默认的 ``.c`` 文件，同时 ``app_main`` 函数将保持 C 语言链接方式。
 
+创建的工程使用 :doc:`基于 CMake 的构建系统 v2 </api-guides/build-system-v2/index>`。
+
 创建新组件：``create-component``
 ----------------------------------------
 
@@ -191,6 +193,54 @@ uf2 二进制文件也可以通过 :ref:`idf.py uf2 <generate-uf2-binary>` 生�
 - 仅针对 uf2 格式：
 
   - ``--md5-disable``：该选项会在每个数据块的末尾禁用 MD5 校验和。在与 `tinyuf2 <https://github.com/adafruit/tinyuf2>`__ 等工具进行集成时，可以启用此选项。
+
+.. _probe-boards:
+
+列出已连接的开发板：``probe-boards``
+----------------------------------------
+
+.. code-block:: bash
+
+    idf.py probe-boards
+
+此命令用于列出连接到电脑的乐鑫开发板。对于每块开发板，命令会显示芯片型号、MAC 地址以及所有连接方式，包括可传给 ``-p`` 的串口，以及可供调试器使用的 PAD JTAG 适配器（连接至芯片 JTAG 管脚的适配器）。通向同一颗芯片的多个连接会归入同一块开发板下显示，PAD JTAG 适配器的相关限制见下文。此命令可在任意目录下运行，无需依赖项目。
+
+.. warning::
+
+    探测过程会复位芯片。唯一的例外是通过自身 USB-OTG 端口连接且已处于下载模式的芯片，该芯片会保持在下载模式。
+
+输出示例：
+
+.. code-block:: none
+
+    2 board(s) identified.
+
+    esp32     MAC 24:6f:28:aa:bb:cc
+      UART    /dev/ttyUSB1               USB 1-1.4
+      JTAG                               USB 1-1.4
+
+    esp32c6   MAC f0:f5:bd:01:86:20
+      USJ     /dev/ttyACM0
+
+连接类型包括 ``USJ`` (USB-Serial/JTAG)、``UART``、``OTG`` 或 ``JTAG``\ （PAD JTAG 适配器）。当一块开发板有多个已识别的连接时，文本输出和 JSON 输出都会始终按上述顺序排列。未能识别出芯片的端口会列在 ``Unidentified:`` 下，并附上原因。
+
+默认仅打开乐鑫设备和已知的 USB 转 UART 桥接器。其他端口（如蓝牙串口）默认仅统计数量：使用 ``--all`` 可将其列出，使用 ``--probe-all`` 则会同时对其进行探测。
+
+其他选项：
+
+- ``-p PORT``：仅探测指定端口。如果该端口是 PAD JTAG 适配器（如 ESP-Prog）的 UART 通道，则也会扫描该适配器的 JTAG 通道。
+- ``--target-filter TARGET``：仅显示指定芯片型号的开发板，例如 ``esp32c6``。
+- ``--connect-attempts N``：每个串口的连接尝试次数，默认为 2。
+- ``--no-jtag``：跳过对 PAD JTAG 适配器的扫描。
+- ``--json``：以 JSON 格式输出报告，便于 IDE 和脚本解析。
+
+对于 PAD JTAG 适配器，仅识别基于 FT2232 的适配器（如 ESP-Prog 或 ESP-WROVER-KIT 板载适配器），识别过程通过 OpenOCD 的 ``esp_detect_config.py`` 脚本完成。此类适配器的 JTAG 通道不会作为串口打开。Windows 平台存在一种例外情况：如果 FT2232 芯片没有 EEPROM 序列号，且其 JTAG 通道使用了 FTDI 串口驱动而非 WinUSB 驱动，由于该驱动无法区分 COM 端口所属的通道，两个通道都会作为串口进行探测。
+
+如果有其他 OpenOCD 实例正在运行（例如正在进行调试会话），则不会扫描这些适配器及其 UART 通道。但如果正在调试的芯片同时还通过自身的 USB 端口或其他 USB 转 UART 桥接器连接，该芯片仍会被探测并因此复位。
+
+在 Linux 上，OpenOCD 会解除所有已连接 FT2232 适配器的 JTAG 通道与串口驱动的绑定，即使通过 ``-p`` 仅指定了其中一个端口也是如此。重新插拔适配器后，该通道对应的 ``/dev/ttyUSB`` 端口会恢复。如需保留该串口（例如将 FT2232 线缆用作两个串口时），请使用 ``--no-jtag``。
+
+PAD JTAG 适配器的 JTAG 扫描只能识别芯片型号，无法区分具体的芯片个体。因此，只要适配器的 JTAG 通道和 UART 通道报告的芯片型号相同，即使二者实际连接到两颗不同的芯片，该 JTAG 通道仍会归入 UART 通道所在的开发板下显示。如果 UART 通道未连接到芯片，或连接到了其他型号的芯片，则即使同一颗芯片已列在另一块开发板下，该 JTAG 通道也会单独显示为一块开发板。
 
 错误处理提示
 ==============================
@@ -496,7 +546,7 @@ ESP-IDF 支持 `CMake presets`_ 以简化多个构建配置的管理。此功能
 - ``--configdep`` 或 ``--no-configdep`` 用于启用或禁用基于 ``esp-idf-configdep`` 的重建优化。该工具会对编译器生成的依赖文件进行后处理，以减少因 ``sdkconfig.h`` 变更而导致的不必要重建。若重建时仅有少量配置选项频繁变更，这一功能尤为有用。该功能默认启用。若要永久启用 configdep，请将 ``IDF_CONFIGDEP_ENABLE`` 环境变量设置为 ``1``；若要永久禁用，则设置为 ``0``。
 
 - ``-v`` 会使 ``idf.py`` 和构建系统生成详细的构建输出，有助于调试构建错误。
-- ``--cmake-warn-uninitialized`` （或 ``-w``）将使 CMake 只显示在工程目录中发现的变量未初始化的警告，该选项仅控制 CMake 内部的 CMake 变量警告，不控制其他类型的构建警告。将环境变量 ``IDF_CMAKE_WARN_UNINITIALIZED`` 设置为非零值，可永久启用该选项。
+- ``--cmake-warn-uninitialized`` （或 ``-w``）将使 CMake 只显示在工程目录中发现的变量未初始化的警告，该选项仅控制 CMake 内部的 CMake 变量警告，不控制其他类型的构建警告。该选项在 ``idf.py`` 运行 CMake 时生效，例如执行 ``idf.py -w reconfigure`` 时。使用低于 4.4 版本的 CMake 时，该选项仅对当次 CMake 运行有效。使用 CMake 4.4 或更高版本时，该设置会保存在构建目录的 CMake 缓存中，之后构建过程自动运行 CMake 时也会打印这些警告。如果 ``PATH`` 中的 CMake 为 4.4 或更高版本，下次不带 ``-w`` 运行会配置或构建工程的 ``idf.py`` 命令（例如 ``idf.py build``）时，``idf.py`` 会重新运行 CMake 以关闭这些警告。如果配置预设将 ``warnings.uninitialized`` 设置为 ``true``，其效果与 ``-w`` 相同。将环境变量 ``IDF_CMAKE_WARN_UNINITIALIZED`` 设置为非零值，可永久启用该选项。
 - ``--no-hints`` 用于禁用有关错误处理的提示并禁用捕获输出。
 
 通过 ``@file`` 传递参数

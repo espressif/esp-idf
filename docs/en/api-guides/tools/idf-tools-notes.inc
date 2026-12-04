@@ -95,6 +95,12 @@ Some ESP-specific instructions for running QEMU for RISC-V chips are here: https
 
 ---
 
+.. tool-esp-emu-notes
+
+esp-emu is a self-contained binary and needs no extra system libraries. Pre-built binaries are available for Linux x86_64 / arm64, and macOS Apple Silicon. If you manage ESP-IDF with the ESP-IDF Installation Manager (EIM), install or update esp-emu with ``eim fix -p <path-to-esp-idf-installation> --idf-tools esp-emu``. This installs the version pinned by your ESP-IDF.
+
+---
+
 .. tool-esp-idf-configdep-notes
 
 

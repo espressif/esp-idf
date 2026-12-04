@@ -52,6 +52,9 @@
 
 PROVIDE ( esp_tee_app_config        = SRAM_REE_SEG_START + TEE_APP_CFG_OFFSET );
 
+/* NOTE: Exported for the CI size metrics (free TEE DRAM) */
+_tee_heap_min_size = SRAM_TEE_HEAP_MIN_SIZE;
+
 /* Default entry point: */
 ENTRY(esp_tee_init);
 
@@ -95,6 +98,8 @@ SECTIONS
     *libmain.a:esp_tee_apm_prot_cfg.c*(.literal .text .literal.* .text.*)
     *libmain.a:brownout.c*(.literal .text .literal.* .text.*)
     *libmain.a:multi_heap.c*(.literal .text .literal.* .text.*)
+    /* ROM-pointer guard + printf override */
+    *libmain.a:esp_tee_rom_guard.c*(.literal .text .literal.* .text.*)
     /* Panic handler */
     *libmain.a:esp_tee_panic.c*(.literal .text .literal.* .text.*)
     *libmain.a:panic_helper_riscv.c*(.literal .text .literal.* .text.*)
@@ -125,6 +130,9 @@ SECTIONS
     *libesp_hw_support.a:*(.literal .text .literal.* .text.*)
     *liblog.a:*(.literal .text .literal.* .text.*)
     *libriscv.a:*(.literal .text .literal.* .text.*)
+    /* printf formatter (cache-safe for panic logging) */
+    *libesp_rom.a:esp_rom_print.c*(.literal .text .literal.* .text.*)
+    *libesp_rom.a:esp_rom_sys.c*(.literal .text .literal.* .text.*)
     /* TEE services: Secure storage, OTA, attestation */
     *libtee_flash_mgr.a:*(.literal .text .literal.* .text.*)
     *libtee_sec_storage.a:*(.literal .text .literal.* .text.*)
@@ -188,6 +196,9 @@ SECTIONS
     *libmain.a:esp_secure_dispatcher.c.*(.rodata .srodata .rodata.* .srodata.*)
     /* Panic handler */
     *libmain.a:panic_helper_riscv.*(.rodata .srodata .rodata.* .srodata.*)
+    /* printf formatter rodata (digit tables) */
+    *libesp_rom.a:esp_rom_print.c*(.rodata .srodata .rodata.* .srodata.*)
+    *libesp_rom.a:esp_rom_sys.c*(.rodata .srodata .rodata.* .srodata.*)
 #if CONFIG_SOC_APM_CTRL_FILTER_SUPPORTED
     *libmain.a:esp_tee_apm_intr.c.*(.rodata .srodata .rodata.* .srodata.*)
 #endif

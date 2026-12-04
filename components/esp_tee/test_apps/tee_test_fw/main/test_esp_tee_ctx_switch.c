@@ -1,14 +1,17 @@
 /*
- * SPDX-FileCopyrightText: 2024-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2024-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+#include <stdarg.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/portmacro.h"
 #include "freertos/task.h"
 #include "freertos/event_groups.h"
 
+#include "soc/soc.h"
 #include "esp_cpu.h"
 #include "esp_tee.h"
 #include "esp_tee_test.h"
@@ -87,6 +90,25 @@ TEST_CASE("Test custom secure service call", "[basic]")
     int res = -1;
     esp_tee_test_dummy_sec_srv(1, 2, 3, 4, 5, 6, 7, 8, &res);
     TEST_ASSERT_EQUAL_UINT32(36, res);
+}
+
+/* See esp_tee_u2m_switch.S */
+extern uint32_t _u2m_switch(int argc, va_list ap);
+
+TEST_CASE("Test secure service call with an invalid argument list", "[basic]")
+{
+    uint32_t args[] = { SS_ESP_TEE_TEST_SERVICE_ADD, 1, 2 };
+
+    /* Argument count out of range */
+    TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, _u2m_switch(0, (va_list)args));
+    TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, _u2m_switch(11, (va_list)args));
+
+    /* Argument list outside REE memory */
+    TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, _u2m_switch(3, (va_list)NULL));
+    TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, _u2m_switch(3, (va_list)SOC_IRAM_LOW));
+
+    /* The same argument list from REE memory is accepted */
+    TEST_ASSERT_EQUAL_UINT32(3, _u2m_switch(3, (va_list)args));
 }
 
 static void test_task_basic(void *pvParameters)

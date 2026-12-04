@@ -2,7 +2,7 @@ menu "ESP-Driver:LCD Controller Configurations"
 
     if SOC_LCD_RGB_SUPPORTED
         config LCD_RGB_ISR_IRAM_SAFE
-            bool "RGB LCD ISR IRAM-Safe"
+            bool "RGB LCD ISR IRAM-Safe" if !SPI_FLASH_AUTO_SUSPEND
             select GDMA_ISR_HANDLER_IN_IRAM # bounce buffer mode relies on GDMA EOF interrupt
             select ESP_PERIPH_CTRL_FUNC_IN_IRAM
             default n

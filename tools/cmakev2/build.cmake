@@ -314,57 +314,6 @@ function(__idf_build_link_whole_archive target scope library)
     target_link_libraries(${target} ${scope} ${library})
 endfunction()
 
-#[[
-    __kasan_exclude_components(<library>)
-
-    Compile the low-level components linked to ``library`` without Kernel
-    Address Sanitizer instrumentation.
-
-    The exclusion set is defined once in ``tools/cmake/kasan.cmake`` and shared
-    with the Build system v1. Called from ``idf_build_library`` once
-    LIBRARY_COMPONENTS_LINKED is populated, so every component target already
-    exists and ``-fno-sanitize`` is appended after the global ``-fsanitize``
-    added while the component was processed, which is what makes it win.
-
-    A subproject that opted out of instrumentation altogether by setting the
-    SET_COMPILER_KASAN build property to NO never had ``-fsanitize`` applied, so
-    there is nothing to undo and this is a no-op there.
-#]]
-function(__kasan_exclude_components library)
-    idf_build_get_property(set_compiler_kasan SET_COMPILER_KASAN)
-    if(NOT DEFINED set_compiler_kasan OR set_compiler_kasan STREQUAL "")
-        set(set_compiler_kasan YES)
-    endif()
-    if(NOT CONFIG_COMPILER_KASAN OR NOT set_compiler_kasan)
-        return()
-    endif()
-
-    idf_library_get_property(components_linked "${library}" LIBRARY_COMPONENTS_LINKED)
-    kasan_filter_excluded_components(excluded ${components_linked})
-
-    foreach(component_name IN LISTS excluded)
-        idf_component_get_property(component_real_target "${component_name}" COMPONENT_REAL_TARGET)
-        idf_component_get_property(component_real_target_type "${component_name}" COMPONENT_REAL_TARGET_TYPE)
-
-        # Components that created no target, and INTERFACE libraries, have no
-        # sources to de-instrument. Adding an INTERFACE compile option would
-        # also propagate -fno-sanitize to every consumer, including the
-        # application under test.
-        if(NOT component_real_target OR "${component_real_target}" STREQUAL "NOTFOUND")
-            continue()
-        endif()
-        if(NOT "${component_real_target_type}" STREQUAL "STATIC_LIBRARY")
-            continue()
-        endif()
-
-        # idf_build_library may run more than once per configure. Appending the
-        # option again is harmless: CMake de-duplicates compile options, and
-        # every copy lands after the global -fsanitize added while the component
-        # was processed, so the surviving one still wins.
-        target_compile_options("${component_real_target}" PRIVATE "-fno-sanitize=kernel-address")
-    endforeach()
-endfunction()
-
 #[[api
 .. cmakev2:function:: idf_build_library
 
@@ -488,7 +437,8 @@ function(idf_build_library library)
     # the library is known and every component target already exists, so that
     # -fno-sanitize lands after the global -fsanitize added while the component
     # was processed and therefore wins.
-    __kasan_exclude_components("${library}")
+    idf_library_get_property(library_components "${library}" LIBRARY_COMPONENTS_LINKED)
+    __kasan_exclude_components(${library_components})
 
     # Collect linker fragment files from all components linked to the library
     # interface and store them in the __LDGEN_FRAGMENT_FILES files. This
@@ -704,6 +654,257 @@ function(idf_build_library library)
 
     # Validate components linked to this library
     __component_validation_run_checks(LIBRARY "${library}")
+endfunction()
+
+#[[api
+.. cmakev2:function:: idf_export_library
+
+    .. code-block:: cmake
+
+        idf_export_library(<library>
+                           [DESTINATION <dir>]
+                           [STANDALONE])
+
+    *library[in]*
+
+        Library interface target created by :cmakev2:ref:`idf_build_library`.
+
+    *DESTINATION[in,opt]*
+
+        Directory for the exported files. A relative path is relative to the
+        build directory. The default is ``<build directory>/export/<library>``.
+
+    *STANDALONE[in,opt]*
+
+        Copy the files that the flags refer to into ``DESTINATION``, so that
+        the directory can be moved and used without ESP-IDF.
+
+    Write the files that another build system needs to compile code for
+    ``library`` and to link with it. The ``<library>_export`` target writes
+    them as part of the default build:
+
+    ``c.rsp``, ``cxx.rsp``, ``asm.rsp``
+        Compile flags for C, C++ and assembly sources as GCC response files,
+        for example ``riscv32-esp-elf-gcc @c.rsp -c main.c``.
+
+    ``link.rsp``
+        The link line as a GCC response file. Put it after the object files.
+
+    ``<library>.pc``
+        A pkg-config file. ``Libs`` is ``@link.rsp``. The variables ``cc``,
+        ``cxx`` and ``asm`` are the compilers, and ``c_rsp``, ``cxx_rsp`` and
+        ``asm_rsp`` are the compile response files. ``Version`` is the ESP-IDF
+        version, for example ``6.3.0``, and the variable ``idf_ver`` is
+        ``IDF_VER``, for example ``v6.3-dev-476-gd7f27228c2e0``.
+
+    ``<library>Config.cmake``, ``toolchain.cmake``
+        A CMake package and a toolchain file. The package has the imported
+        target ``<library>::<library>`` with the include directories, the
+        defines, the options and the link items of the library. The toolchain
+        file has the compilers and the toolchain flags, for example ``-march``.
+        Configure the project with
+        ``-DCMAKE_TOOLCHAIN_FILE=<DESTINATION>/toolchain.cmake`` and
+        ``-D<library>_DIR=<DESTINATION>``. Then call
+        ``find_package(<library> CONFIG REQUIRED)`` and link the target
+        ``<library>::<library>``.
+
+    ``meson.ini``
+        A Meson machine file with the compilers, the compile response files
+        and the pkg-config path. Pass it with ``--cross-file``, or with
+        ``--native-file`` for the linux target. Then get the library with
+        ``dependency('<library>')``, and set ``link_language: 'cpp'`` on the
+        executable, so that Meson links with the C++ compiler, as ESP-IDF
+        does. The standalone machine file refers to its own directory with
+        ``@DIRNAME@``, which needs Meson 1.3.0 or newer.
+
+    The compile flags contain the compile options that ESP-IDF uses for the
+    components, for example ``-Werror`` and ``-Og``, so the code of another
+    build system is compiled like a component. GCC uses the last of two
+    opposite options. To change one, add the other option after the compile
+    flags: after ``@c.rsp`` with GNU Make, in the ``COMPILE_OPTIONS`` property
+    of the source files with CMake, and in the ``c_args`` of the target with
+    Meson.
+
+    With ``STANDALONE``, the function also copies the header files, the
+    archives and the linker scripts into ``DESTINATION``. A file of a
+    component goes into a directory with the component name and keeps its
+    path relative to the component directory or to the component build
+    directory, for example ``freertos/libfreertos.a``. ``sdkconfig.h`` goes
+    into ``config/``. Other files keep their path relative to ESP-IDF
+    (``idf/``), the project (``project/``) or the build directory
+    (``build/``), or their absolute path under ``ext/``. The response files
+    refer to the copies relative to ``DESTINATION``. When compiling, pass
+    ``-iprefix<DESTINATION>/`` before ``@c.rsp``. When linking, pass
+    ``-L<DESTINATION>``. The pkg-config file has these options in ``Cflags``
+    and ``Libs``. The CMake package refers to the copies relative to its own
+    directory. The compilers are given by name, so they must be in ``PATH``.
+    A file is copied again only when its source changes. The directory does
+    not contain the bootloader, the partition table or the flash arguments.
+
+    The target writes a file only when its content changes, so that other
+    build systems do not rebuild. It deletes the files that it wrote in an
+    earlier run but does not write now.
+
+    A library can be exported more than once, for example in place and with
+    ``STANDALONE``. Each export needs its own ``DESTINATION``, otherwise the
+    function stops with an error. The next exports of the same library use the
+    targets ``<library>_export_2``, ``<library>_export_3`` and so on.
+
+    The flags and the link line come from the CMake File API reply for a probe
+    executable that links ``library``. With CMake 3.27 or newer, the function
+    requests the reply. Older CMake reads File API queries only when it starts,
+    so the query file
+    ``<build directory>/.cmake/api/v1/query/client-esp-idf/codemodel-v2`` must
+    exist before CMake runs. If it does not exist, the function creates it and
+    stops with an error. Then run CMake again.
+
+    Another build system does not get everything that ESP-IDF does for its own
+    executables:
+
+    - The application description in ``esp_app_desc`` comes from this
+      project, for example its name and the time of the ESP-IDF build.
+    - The checks that components run on an executable after the link, the
+      ``POST_ELF`` build event callbacks, do not run. An example is the check
+      of the ``Zcmp`` workaround in the ``riscv`` component.
+    - ``link.rsp`` does not change when only an archive changes, so a build
+      system that depends only on ``link.rsp`` does not link again. The CMake
+      package lists the archives, so CMake links again.
+    - The standalone export does not record the toolchain version. The
+      compilers in ``PATH`` should be the release that built the archives.
+#]]
+function(idf_export_library library)
+    set(options STANDALONE)
+    set(one_value DESTINATION)
+    set(multi_value)
+    cmake_parse_arguments(ARG "${options}" "${one_value}" "${multi_value}" ${ARGN})
+
+    __get_library_interface_or_die(LIBRARY "${library}" OUTPUT library_interface)
+    idf_build_get_property(build_dir BUILD_DIR)
+
+    if(NOT DEFINED ARG_DESTINATION)
+        set(ARG_DESTINATION "${build_dir}/export/${library_interface}")
+    endif()
+    # A relative DESTINATION is relative to the build directory. Two exports to
+    # the same directory would overwrite each other's files.
+    get_filename_component(ARG_DESTINATION "${ARG_DESTINATION}" ABSOLUTE BASE_DIR "${build_dir}")
+    idf_build_get_property(destinations __EXPORT_DESTINATIONS)
+    if("${ARG_DESTINATION}" IN_LIST destinations)
+        idf_die("idf_export_library(): another export already writes to ${ARG_DESTINATION}. "
+                "Each export needs its own DESTINATION.")
+    endif()
+    idf_build_set_property(__EXPORT_DESTINATIONS "${ARG_DESTINATION}" APPEND)
+
+    # Request the CMake File API codemodel reply for this run.
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.27)
+        cmake_file_api(QUERY API_VERSION 1 CODEMODEL 2)
+    else()
+        set(query_dir "${build_dir}/.cmake/api/v1/query/client-esp-idf")
+        if(NOT EXISTS "${query_dir}/codemodel-v2")
+            file(MAKE_DIRECTORY "${query_dir}")
+            file(TOUCH "${query_dir}/codemodel-v2")
+            idf_die("idf_export_library() needs the CMake File API codemodel. CMake ${CMAKE_VERSION} "
+                    "reads File API queries only when it starts, so the query file must exist "
+                    "before CMake runs. It was created now:\n  ${query_dir}/codemodel-v2\n"
+                    "Run CMake again, or use CMake 3.27 or newer.")
+        endif()
+    endif()
+
+    # An INTERFACE library has no compile or link data in the File API reply,
+    # so create a probe executable that links the library. The probe is never
+    # built. It has one empty source file per language, so that the reply has
+    # the compile flags for each language. All exports of a library use the
+    # same probe.
+    string(MAKE_C_IDENTIFIER "__idf_export_probe_${library_interface}" probe)
+    if(NOT TARGET ${probe})
+        set(probe_sources)
+        foreach(ext IN ITEMS c cpp S)
+            set(source "${CMAKE_CURRENT_BINARY_DIR}/${probe}/probe.${ext}")
+            if(NOT EXISTS "${source}")
+                file(WRITE "${source}" "")
+            endif()
+            list(APPEND probe_sources "${source}")
+        endforeach()
+        add_executable(${probe} EXCLUDE_FROM_ALL ${probe_sources})
+
+        # Apply the global build properties as for the components, so that the
+        # code of another build system gets the compile flags of a component.
+        idf_build_get_property(include_directories INCLUDE_DIRECTORIES GENERATOR_EXPRESSION)
+        target_include_directories(${probe} PRIVATE "${include_directories}")
+        idf_build_get_property(compile_definitions COMPILE_DEFINITIONS GENERATOR_EXPRESSION)
+        target_compile_definitions(${probe} PRIVATE "${compile_definitions}")
+        idf_build_get_compile_options(compile_options)
+        target_compile_options(${probe} PRIVATE "${compile_options}")
+        target_link_libraries(${probe} PRIVATE "${library_interface}")
+    endif()
+
+    # The first export of a library uses the target <library>_export. The next
+    # exports of the same library add a number, for example <library>_export_2.
+    set(export_target "${library_interface}_export")
+    set(number 1)
+    while(TARGET "${export_target}")
+        math(EXPR number "${number} + 1")
+        set(export_target "${library_interface}_export_${number}")
+    endwhile()
+
+    idf_build_get_property(idf_path IDF_PATH)
+    idf_build_get_property(idf_ver IDF_VER)
+    idf_build_get_property(python PYTHON)
+    set(standalone_args)
+    if(ARG_STANDALONE)
+        # A copied file keeps its path relative to the most specific of these
+        # directories: the directory and the build directory of a component,
+        # the config directory, ESP-IDF, the project and the build directory.
+        # The list is in a file, because it is too long for the command line
+        # on Windows.
+        set(roots)
+        idf_library_get_property(component_interfaces "${library_interface}" LIBRARY_COMPONENT_INTERFACES_LINKED)
+        foreach(component_interface IN LISTS component_interfaces)
+            idf_component_get_property(name "${component_interface}" COMPONENT_NAME)
+            idf_component_get_property(component_dir "${component_interface}" COMPONENT_DIR)
+            idf_component_get_property(component_build_dir "${component_interface}" COMPONENT_BUILD_DIR)
+            string(APPEND roots "${name}=${component_dir}\n${name}=${component_build_dir}\n")
+        endforeach()
+        idf_build_get_property(config_dir CONFIG_DIR)
+        idf_build_get_property(project_dir PROJECT_DIR)
+        string(APPEND roots "config=${config_dir}\nidf=${idf_path}\nproject=${project_dir}\nbuild=${build_dir}\n")
+        set(roots_file "${CMAKE_CURRENT_BINARY_DIR}/${export_target}_roots.txt")
+        file(WRITE "${roots_file}" "${roots}")
+        set(standalone_args --standalone --roots "${roots_file}")
+    endif()
+    # The toolchain file for CMake sets the system name, and the Meson machine
+    # file the CPU, only if ESP-IDF cross compiles, so not for the linux target.
+    set(system_args)
+    if(CMAKE_CROSSCOMPILING)
+        idf_build_get_property(arch IDF_TARGET_ARCH)
+        idf_build_get_property(target IDF_TARGET)
+        set(system_args --system-name "${CMAKE_SYSTEM_NAME}" --arch "${arch}" --cpu "${target}")
+    endif()
+    add_custom_target(${export_target} ALL
+        COMMAND "${python}" "${idf_path}/tools/cmakev2/export.py"
+                --build-dir "${build_dir}"
+                --probe "${probe}"
+                --library "${library_interface}"
+                --version "$ENV{IDF_VERSION}"
+                --idf-ver "${idf_ver}"
+                --compiler "C=${CMAKE_C_COMPILER}"
+                --compiler "CXX=${CMAKE_CXX_COMPILER}"
+                --compiler "ASM=${CMAKE_ASM_COMPILER}"
+                --flags "C=${CMAKE_C_FLAGS}"
+                --flags "CXX=${CMAKE_CXX_FLAGS}"
+                --flags "ASM=${CMAKE_ASM_FLAGS}"
+                --flags "LINK=${CMAKE_EXE_LINKER_FLAGS}"
+                ${system_args}
+                --output-dir "${ARG_DESTINATION}"
+                --file-list "${CMAKE_CURRENT_BINARY_DIR}/${export_target}_files.json"
+                ${standalone_args}
+        COMMENT "Exporting ${library_interface} to ${ARG_DESTINATION}"
+        VERBATIM)
+
+    # Build the archives and generate the linker scripts that the link line
+    # refers to. A standalone export also copies them.
+    add_dependencies(${export_target} "${library_interface}")
+    idf_library_get_property(archives "${library_interface}" __LDGEN_DEPENDS)
+    add_dependencies(${export_target} ${archives})
 endfunction()
 
 #[[api

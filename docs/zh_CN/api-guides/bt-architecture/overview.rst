@@ -4,20 +4,20 @@
 :link_to_translation:`en:[English]`
 
 
-蓝牙\ :sup:`®` 无线技术是一种短距离通信标准，具备高可靠性、低功耗和低成本等特点。主要分为两种类型：
+蓝牙\ :sup:`®` 无线技术是一种短距离通信标准，主要分为两种类型：
 
-- **经典蓝牙:** 优化用于连续的高吞吐量数据流，适用于音频传输等应用。
-- **低功耗蓝牙 (Bluetooth LE):** 针对低功耗间歇性数据传输设计，适合用于传感器和可穿戴设备等。
+- **经典蓝牙：** 针对连续、高吞吐量的数据传输，例如音频传输。
+- **低功耗蓝牙 (Bluetooth LE)：** 针对低功耗、间歇性的数据传输，例如传感器和可穿戴设备。
 
-.. only:: esp32
+.. only:: SOC_BT_CLASSIC_SUPPORTED
 
     {IDF_TARGET_NAME} 支持双模蓝牙，即同时支持经典蓝牙和低功耗蓝牙。
 
 
-芯片蓝牙能力总览
+芯片蓝牙支持情况
 ------------------
 
-下表总结了 ESP-IDF 中支持蓝牙的 ESP 芯片及其蓝牙类型支持情况（Y = 支持，N = 不支持）。
+下表总结了 ESP-IDF 中支持蓝牙的 ESP 芯片及其蓝牙类型支持情况。
 
 .. list-table::
     :header-rows: 1
@@ -26,194 +26,122 @@
       - 经典蓝牙 (BR/EDR)
       - 低功耗蓝牙 (LE)
     * - ESP32
-      - Y
-      - Y
+      - |supported|
+      - |supported|
     * - ESP32-S3
-      - N
-      - Y
+      - |unsupported|
+      - |supported|
+    * - ESP32-S31
+      - |supported|
+      - |supported|
     * - ESP32-C2
-      - N
-      - Y
+      - |unsupported|
+      - |supported|
     * - ESP32-C3
-      - N
-      - Y
+      - |unsupported|
+      - |supported|
     * - ESP32-C5
-      - N
-      - Y
+      - |unsupported|
+      - |supported|
     * - ESP32-C6
-      - N
-      - Y
+      - |unsupported|
+      - |supported|
     * - ESP32-C61
-      - N
-      - Y
+      - |unsupported|
+      - |supported|
     * - ESP32-H2
-      - N
-      - Y
+      - |unsupported|
+      - |supported|
+    * - ESP32-H4
+      - |unsupported|
+      - |supported|
 
 
 蓝牙协议栈
 -----------
 
-蓝牙协议栈是一种分层通信架构，定义了蓝牙设备如何发现彼此、建立连接、交换数据，并确保通信安全可靠。如图 :ref:`bluetooth-core-system-architecture` 所示，协议栈主要分为控制器（Controller）和主机（Host）两大部分，两者通过 HCI 接口进行通信。
-
-.. _bluetooth-core-system-architecture:
-
-.. figure:: ../../../_static/bluetooth-core-system-architecture.png
-    :align: center
-    :width: 80%
-    :alt: 蓝牙核心系统架构
-
-    蓝牙核心系统架构（来源：蓝牙核心规范）
+蓝牙协议栈是一种分层通信架构，定义了蓝牙设备如何发现彼此、建立连接并交换数据。协议栈分为控制器 (Controller) 和主机 (Host)，两者通过 HCI（主机控制器接口）通信。
 
 
 **控制器**
 
-控制器负责硬件层面的操作和底层链路控制，包含：
+控制器通常包括以下组件：
 
-- **PHY (物理层):** 处理 2.4 GHz ISM 频段的蓝牙信号收发。
+- **PHY（物理层）：** 负责收发蓝牙射频信号。
 
-- **基带 (Baseband):** 管理底层时序和控制功能，包括跳频、数据包格式化和纠错。
+- **基带：** 负责时序和数据包处理。
 
-- **链路控制器 (Link Controller):** 处理设备连接/断开的链路状态机、流控和重传机制。
+- **链路层：** 负责建立和维护蓝牙链路，以及传输数据。
 
-- **链路管理器 (Link Manager):** 管理链路设置、身份验证、加密和功率控制。
-
-- **设备管理器 (Device Manager):** 管理设备状态，处理寻呼/查询流程，存储安全密钥。
+具体实现和支持的功能取决于蓝牙类型和芯片。
 
 
 **主机**
 
-主机实现应用交互所需的高层协议，包含：
+主机包括以下协议和规范：
 
-- **L2CAP (逻辑链路控制与适配协议):** 处理数据分段、重组和复用。
+- **GAP（通用访问规范）：** 负责设备发现、连接建立和设备角色管理。
 
-- **SMP (安全管理协议):** 管理身份验证、加密和安全配对。
+- **L2CAP（逻辑链路控制与适配协议）：** 负责复用上层协议并传输数据。
 
-- **GAP (通用访问规范):** 管理设备发现、连接建立，并定义蓝牙设备的角色和模式。
+- **ATT/GATT（属性协议/通用属性规范）：** 用于低功耗蓝牙中的基于属性的数据交换。
 
-- **ATT/GATT (属性协议/通用属性规范):** 通过服务和特征实现基于属性的数据交换，主要用于低功耗蓝牙。
+- **SMP（安全管理协议）：** 用于低功耗蓝牙中的配对和安全管理。
 
-- **SDP (服务发现协议):** 允许设备广播和发现可用服务，主要用于经典蓝牙。
+- **SDP（服务发现协议）：** 用于经典蓝牙中的服务发现。
 
-
-.. only:: esp32
-
-   蓝牙主机和控制器可以集成在同一设备上，也可以在不同设备上实现。{IDF_TARGET_NAME} 可以支持上述两种方式，下图 :ref:`bt-host-controller-structure` 展示了典型的应用结构：
-
-   .. _bt-host-controller-structure:
-
-   .. figure:: ../../../_static/bt-host-controller-structure.png
-       :align: center
-       :width: 70%
-       :alt: {IDF_TARGET_NAME} 蓝牙主机与控制器的关系结构图
-
-       {IDF_TARGET_NAME} 蓝牙主机与控制器的关系结构图
+主机和控制器通常运行在同一颗芯片上。此时 ESP-IDF 通过 VHCI（虚拟主机控制器接口）连接两者。芯片也可以只作为控制器，由另一台设备上的主机控制。
 
 
-   - **场景 1（ESP-IDF 默认设置）**
+ESP-IDF 主机实现
+----------------
 
-     使用 Bluedroid 作为蓝牙主机，通过 VHCI（软件实现的虚拟 HCI）实现主机与控制器之间的通信。Bluedroid 和控制器运行在同一设备上（即 {IDF_TARGET_NAME} 芯片），无需外部主机设备。
+ESP-IDF 提供 ESP-Bluedroid 和 ESP-NimBLE 两种主机实现。默认主机是 ESP-Bluedroid。与 ESP-Bluedroid 相比，ESP-NimBLE 占用的堆和 flash 存储空间更少。
 
-   - **场景 2（仅控制器模式）**
+.. only:: SOC_BT_CLASSIC_SUPPORTED
 
-     {IDF_TARGET_NAME} 仅作为蓝牙控制器。外部主机设备（如运行 BlueZ 的 Linux PC 或运行 Bluedroid 的 Android 设备）负责蓝牙操作。
+   ESP-Bluedroid 支持经典蓝牙和低功耗蓝牙。ESP-NimBLE 仅支持低功耗蓝牙。
 
-   - **场景 3（测试/认证）**
+.. only:: not SOC_BT_CLASSIC_SUPPORTED
 
-     类似于场景 2，但用于蓝牙认证机构（BQB）控制器测试或认证。{IDF_TARGET_NAME} 芯片通过 UART 连接到测试工具。
+   在 {IDF_TARGET_NAME} 上，ESP-Bluedroid 和 ESP-NimBLE 都仅支持低功耗蓝牙。
+
+.. only:: SOC_BLE_SUPPORTED
+
+   两种主机的区别见 :doc:`低功耗蓝牙概述 <../ble/overview>`。主要功能的支持状态见 :doc:`ESP 主机主要功能支持状态 <../ble/host-feature-support-status>`。
 
 
 蓝牙运行环境
 --------------
 
-ESP-IDF 蓝牙协议栈运行在 FreeRTOS 环境中，蓝牙任务根据功能和优先级进行分配。由于实时性要求，控制器任务具有最高优先级（部分跨核通信 IPC 任务除外）。
-
-.. only:: esp32
-
-   {IDF_TARGET_NAME} 的运行环境为双核 FreeRTOS，控制器任务的优先级最高，仅次于用于双核 CPU 之间通信的 IPC 任务。默认的蓝牙主机 Bluedroid 包含三个任务：BTC、BTU 和 HCI。
+蓝牙主机启用后，主机运行在 FreeRTOS 任务中。ESP-Bluedroid 将主机处理分配到多个任务，ESP-NimBLE 使用一个主机任务。
 
 
-Bluedroid
-----------
+相关文档
+--------
 
-.. only:: SOC_BT_CLASSIC_SUPPORTED
+.. only:: SOC_BLE_SUPPORTED
 
-   ESP-Bluedroid 是基于 Android 蓝牙协议栈 Bluedroid 的修改版， 支持经典蓝牙和低功耗蓝牙。由两层组成：
-
-.. only:: not SOC_BT_CLASSIC_SUPPORTED
-
-   ESP-Bluedroid 是基于 Android 蓝牙协议栈 Bluedroid 的修改版，在 {IDF_TARGET_NAME} 上仅支持低功耗蓝牙。由两层组成：
-
-- **蓝牙上层 (BTU):** 实现核心协议（L2CAP、GATT、SMP 等）。
-- **蓝牙传输控制器层 (BTC):** 提供应用层 API， 并管理配置文件。
+   - 低功耗蓝牙入门和应用示例见 :doc:`低功耗蓝牙快速入门 <../ble/get-started/ble-introduction>`。
 
 .. only:: SOC_BT_CLASSIC_SUPPORTED
 
-   **使用场景:** 推荐用于同时需要经典蓝牙和蓝牙低能耗的应用。
+   - 经典蓝牙的应用和协议（包括音频、串口通信和免提功能）见 :doc:`规范和协议 <../classic-bt/profiles-protocols>`。
+
+.. only:: SOC_BLE_MESH_SUPPORTED
+
+   - 低功耗蓝牙 Mesh 见 :doc:`ESP-BLE-MESH <../esp-ble-mesh/ble-mesh-index>`。
+
+.. only:: SOC_BLE_AUDIO_SUPPORTED
+
+   - 低功耗蓝牙音频见 :doc:`蓝牙低功耗音频 <../esp-ble-audio/ble-audio-index>`。
 
 
-操作系统适配
-^^^^^^^^^^^^^^^
-
-Bluedroid 通过适配系统相关功能与 FreeRTOS 集成：
-
-- **Timer (Alarm):** FreeRTOS 的 Timer 封装成 Alarm，⽤于启动定时器，触发某些特定任务。
-
-- **Task (Thread):** FreeRTOS 的 Task 取代 POSIX Thread，并使用 FreeRTOS 的 Queue 来触发任务的运行（唤醒）。
-
-- **Future Await/Ready (Semaphore):** ``xSemaphoreTake`` 封装成 ``future_await``，``xSemphoreGive`` 封装成 ``future_ready``。 ``future_await`` 和 ``future_ready`` 不能在同一任务中调用。
-
-- **Allocator (malloc/free):** 标准库中的 ``malloc/free`` 被封装为 ``Allocator``，用于分配 (malloc) 或释放 (free) 内存。
-
-
-Bluedroid 目录结构
-^^^^^^^^^^^^^^^^^^^^
-
-ESP-IDF 目录 *component/bt/host/bluedroid* 包含如下子文件夹：
-
-
-.. code-block:: text
-
-    ├── api
-    ├── bta
-    ├── btc
-    ├── common/include/common
-    ├── config
-    ├── device
-    ├── external/sbc
-    ├── hci
-    ├── main
-    ├── stack
-    └── Kconfig.in
-
-
-子文件夹的具体说明见下表:
-
-.. list-table:: ESP-IDF *component/bt/host/bluedroid* 目录描述
-    :header-rows: 1
-    :widths: 20 80
-
-    * - **子文件夹**
-      - **说明**
-    * - *api*
-      - API 目录，所有的 API（除 Controller 相关）都在此目录下。
-    * - *bta*
-      - 蓝牙适配层，适配一些主机底层协议的接口。
-    * - *btc*
-      - 蓝牙控制层，控制主机上层协议（包括规范）以及杂项的处理。
-    * - *common*
-      - 协议栈的通用头文件。
-    * - *config*
-      - 为协议栈配置一些参数。
-    * - *device*
-      - 与控制器设备控制相关的，如控制器基本设置的 HCI CMD 流程等。
-    * - *external*
-      - 与蓝⽛⾃身⽆关，但⼜要使⽤的代码，如 SBC codec 软件程序等。
-    * - *hci*
-      - HCI 层协议。
-    * - *main*
-      - 主程序⽬录（主要为启动、关闭流程）。
-    * - *stack*
-      - 主机底层协议栈（GAP/ ATT/ GATT/ SDP/ SMP 等）。
-    * - *Kconfig.in*
-      - Menuconfig 文件。
+.. |supported| image:: ../../../_static/ble/feature_status/supported.svg
+   :class: align-center
+   :width: 65px
+   :height: 20px
+.. |unsupported| image:: ../../../_static/ble/feature_status/unsupported.svg
+   :class: align-center
+   :width: 79px
+   :height: 20px

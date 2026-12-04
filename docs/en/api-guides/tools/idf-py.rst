@@ -27,6 +27,8 @@ Start a New Project: ``create-project``
 
 This command creates a new ESP-IDF project. Additionally, the folder where the project will be created in can be specified by the ``--path`` option. Pass ``--cpp`` to create a C++ source file (<project name>.cpp) with C linkage for ``app_main`` instead of a ``.c`` file.
 
+The created project uses the :doc:`CMake-based build system v2 </api-guides/build-system-v2/index>`.
+
 Create a New Component: ``create-component``
 --------------------------------------------
 
@@ -191,6 +193,54 @@ There are also some format specific options, which are listed below:
 - Only for uf2 format:
 
   - ``--md5-disable``: This option will disable MD5 checksums at the end of each block. This can be useful for integration with e.g. `tinyuf2 <https://github.com/adafruit/tinyuf2>`__.
+
+.. _probe-boards:
+
+List Connected Boards: ``probe-boards``
+---------------------------------------
+
+.. code-block:: bash
+
+    idf.py probe-boards
+
+This command lists the Espressif boards connected to your computer. For each board, it shows the chip, its MAC address, and every way to reach it: the serial ports you can pass to ``-p``, and the PAD JTAG adapters (connected to the chip's JTAG pins) a debugger can use. Connections that lead to the same chip are shown under one board, with the limits for PAD JTAG adapters described below. The command works from any directory, without a project.
+
+.. warning::
+
+    Probing resets the chips. The only exception is a chip on its USB-OTG port that is already in download mode: it stays in download mode.
+
+Example output:
+
+.. code-block:: none
+
+    2 board(s) identified.
+
+    esp32     MAC 24:6f:28:aa:bb:cc
+      UART    /dev/ttyUSB1               USB 1-1.4
+      JTAG                               USB 1-1.4
+
+    esp32c6   MAC f0:f5:bd:01:86:20
+      USJ     /dev/ttyACM0
+
+A connection is ``USJ`` (USB-Serial/JTAG), ``UART``, ``OTG``, or ``JTAG`` (PAD JTAG adapter). When a board has several identified connections, they are always listed in this order, in the JSON output too. Ports that did not lead to a chip are listed under ``Unidentified:`` with the reason.
+
+Only Espressif devices and known USB-to-UART bridges are opened by default. Other ports, such as Bluetooth serial ports, are only counted: ``--all`` lists them and ``--probe-all`` probes them too.
+
+Other options:
+
+- ``-p PORT``: Probe only this port. If it is the UART channel of a PAD JTAG adapter, such as ESP-Prog, the JTAG channel of that adapter is scanned too.
+- ``--target-filter TARGET``: Show only the boards of this chip, e.g., ``esp32c6``.
+- ``--connect-attempts N``: Connection attempts per serial port. The default is 2.
+- ``--no-jtag``: Skip the scan of PAD JTAG adapters.
+- ``--json``: Print the report as JSON, for IDEs and scripts.
+
+For PAD JTAG adapters, only FT2232-based adapters (such as ESP-Prog or the one on ESP-WROVER-KIT) are identified, using OpenOCD's ``esp_detect_config.py`` script. The JTAG channel of such an adapter is not opened as a serial port. The exception is Windows, when the JTAG channel of an FT2232 without an EEPROM serial number uses the FTDI serial driver instead of WinUSB. That driver does not tell which channel a COM port belongs to, so both channels are probed as serial ports.
+
+If another OpenOCD instance is running, for example a debug session, the adapters and their UART channels are not scanned. However, a chip under debug that is also connected through its own USB port or another USB-to-UART bridge is still probed, and therefore reset.
+
+On Linux, OpenOCD detaches the serial driver from the JTAG channel of every connected FT2232 adapter, even when ``-p`` names only one of them. The ``/dev/ttyUSB`` port of that channel comes back when the adapter is plugged in again. Use ``--no-jtag`` to keep it, for example on an FT2232 cable used as two serial ports.
+
+The JTAG scan of a PAD JTAG adapter identifies only the chip model, not the individual chip. The JTAG channel is therefore shown on the board of the adapter's UART channel whenever both report the same chip model, even if they are wired to two different chips. If the UART channel reaches no chip, or a chip of another model, the JTAG channel is shown as a board of its own, even if the same chip is listed on another board.
 
 Hints on How to Resolve Errors
 ==============================
@@ -496,7 +546,7 @@ To list all available root level options, run ``idf.py --help``. To list options
 - ``--configdep`` or ``--no-configdep`` enables or disables the rebuild optimization using ``esp-idf-configdep``. This tool post-processes compiler-generated dependency files to reduce unnecessary rebuilds caused by ``sdkconfig.h`` changes. This is particularly useful when there are frequent changes of small number of config options between rebuilds. Enabled by default. To permanently enable or disable configdep, set the ``IDF_CONFIGDEP_ENABLE`` environment variable to ``1`` or ``0`` respectively.
 
 - ``-v`` flag causes both ``idf.py`` and the build system to produce verbose build output. This can be useful for debugging build problems.
-- ``--cmake-warn-uninitialized`` (or ``-w``)  causes CMake to print uninitialized variable warnings found in the project directory only. This only controls CMake variable warnings inside CMake itself, not other types of build warnings. This option can also be set permanently by setting the ``IDF_CMAKE_WARN_UNINITIALIZED`` environment variable to a non-zero value.
+- ``--cmake-warn-uninitialized`` (or ``-w``)  causes CMake to print uninitialized variable warnings found in the project directory only. This only controls CMake variable warnings inside CMake itself, not other types of build warnings. The option takes effect when ``idf.py`` runs CMake, for example for ``idf.py -w reconfigure``. With CMake older than 4.4, it applies to that CMake run only. With CMake 4.4 or newer, it stays in the build directory's CMake cache, and the CMake runs that the build starts later also print the warnings. If the CMake on the ``PATH`` is 4.4 or newer, the next ``idf.py`` command without ``-w`` that configures or builds the project, for example ``idf.py build``, runs CMake again to turn the warnings off. A CMake preset that sets ``warnings.uninitialized`` to ``true`` has the same effect as ``-w``. This option can also be set permanently by setting the ``IDF_CMAKE_WARN_UNINITIALIZED`` environment variable to a non-zero value.
 - ``--no-hints`` flag disables hints on resolving errors and disable capturing output.
 
 Passing arguments via a ``@file``

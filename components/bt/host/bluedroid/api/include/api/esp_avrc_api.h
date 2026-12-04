@@ -412,6 +412,8 @@ typedef union {
     struct avrc_ct_cover_art_state_param {
         esp_avrc_cover_art_conn_state_t state;   /*!< indicate the Cover Art connection status */
         esp_bt_status_t reason;                  /*!< the disconnect reason of Cover Art connection */
+        esp_bd_addr_t remote_bda;                /*!< remote bluetooth device address */
+        esp_avrc_conn_hdl_t conn_hdl;             /*!< AVRCP connection handle of this peer */
     } cover_art_state;                           /*!< AVRC Cover Art connection state change event */
 
     /**
@@ -422,6 +424,8 @@ typedef union {
         bool final;                             /*!< indicate whether this data event is the final one, true if we have received the entire object */
         uint16_t data_len;                      /*!< the data length of this data event, in bytes */
         uint8_t *p_data;                        /*!< pointer to data, should copy to other buff before event callback return */
+        esp_bd_addr_t remote_bda;               /*!< remote bluetooth device address */
+        esp_avrc_conn_hdl_t conn_hdl;            /*!< AVRCP connection handle of this peer */
     } cover_art_data;                           /*!< AVRC Cover Art data event */
 
     /**
@@ -1022,8 +1026,25 @@ esp_err_t esp_avrc_tg_send_rn_rsp_by_handle(esp_avrc_conn_hdl_t conn_hdl, esp_av
  *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not enabled or AVRC CT is not initialized
  *                  - ESP_ERR_NOT_SUPPORTED: if peer device does not support Cover Art function
  *
+ * @deprecated      Please use esp_avrc_ct_cover_art_connect_by_handle() instead.
  */
-esp_err_t esp_avrc_ct_cover_art_connect(uint16_t mtu);
+esp_err_t esp_avrc_ct_cover_art_connect(uint16_t mtu)
+__attribute__((deprecated("Please use esp_avrc_ct_cover_art_connect_by_handle() instead")));
+
+/**
+ * @brief           Establish the Cover Art OBEX connection to the AVRCP target identified by
+ *                  connection handle.
+ *
+ * @param[in]       conn_hdl : AVRCP connection handle, reported in ESP_AVRC_CT_CONNECTION_STATE_EVT
+ * @param[in]       mtu : see esp_avrc_ct_cover_art_connect()
+ *
+ * @return
+ *                  - ESP_OK: success
+ *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not enabled or AVRC CT is not initialized
+ *                  - ESP_ERR_NOT_SUPPORTED: if peer device does not support Cover Art function
+ *                  - ESP_ERR_INVALID_ARG: invalid connection handle
+ */
+esp_err_t esp_avrc_ct_cover_art_connect_by_handle(esp_avrc_conn_hdl_t conn_hdl, uint16_t mtu);
 
 /**
  *
@@ -1036,8 +1057,24 @@ esp_err_t esp_avrc_ct_cover_art_connect(uint16_t mtu);
  *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not enabled or AVRC CT is not initialized
  *                  - ESP_ERR_NOT_SUPPORTED: if peer device does not support Cover Art function
  *
+ * @deprecated      Please use esp_avrc_ct_cover_art_disconnect_by_handle() instead.
  */
-esp_err_t esp_avrc_ct_cover_art_disconnect(void);
+esp_err_t esp_avrc_ct_cover_art_disconnect(void)
+__attribute__((deprecated("Please use esp_avrc_ct_cover_art_disconnect_by_handle() instead")));
+
+/**
+ * @brief           Release the Cover Art OBEX connection to the AVRCP target identified by
+ *                  connection handle.
+ *
+ * @param[in]       conn_hdl : AVRCP connection handle, reported in ESP_AVRC_CT_CONNECTION_STATE_EVT
+ *
+ * @return
+ *                  - ESP_OK: success
+ *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not enabled or AVRC CT is not initialized
+ *                  - ESP_ERR_NOT_SUPPORTED: if peer device does not support Cover Art function
+ *                  - ESP_ERR_INVALID_ARG: invalid connection handle
+ */
+esp_err_t esp_avrc_ct_cover_art_disconnect_by_handle(esp_avrc_conn_hdl_t conn_hdl);
 
 /**
  *
@@ -1052,8 +1089,29 @@ esp_err_t esp_avrc_ct_cover_art_disconnect(void);
  *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not enabled or AVRC CT is not initialized
  *                  - ESP_ERR_NOT_SUPPORTED: if peer device does not support Cover Art function
  *
+ * @deprecated      Please use esp_avrc_ct_cover_art_get_image_properties_by_handle() instead.
  */
-esp_err_t esp_avrc_ct_cover_art_get_image_properties(uint8_t *image_handle);
+esp_err_t esp_avrc_ct_cover_art_get_image_properties(uint8_t *image_handle)
+__attribute__((deprecated("Please use esp_avrc_ct_cover_art_get_image_properties_by_handle() instead")));
+
+/**
+ * @brief           Get image properties from the Cover Art server of the AVRCP target identified by
+ *                  connection handle.
+ *
+ * @param[in]       conn_hdl : AVRCP connection handle, reported in ESP_AVRC_CT_CONNECTION_STATE_EVT
+ * @param[in]       image_handle : see esp_avrc_ct_cover_art_get_image_properties()
+ *
+ * @note            Only one GET operation can be outstanding on a Cover Art BIP session.
+ *                  A GET requested while another GET is in progress is ignored and does not
+ *                  generate an ESP_AVRC_CT_COVER_ART_DATA_EVT for the ignored request.
+ *
+ * @return
+ *                  - ESP_OK: success
+ *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not enabled or AVRC CT is not initialized
+ *                  - ESP_ERR_NOT_SUPPORTED: if peer device does not support Cover Art function
+ *                  - ESP_ERR_INVALID_ARG: invalid connection handle or image handle
+ */
+esp_err_t esp_avrc_ct_cover_art_get_image_properties_by_handle(esp_avrc_conn_hdl_t conn_hdl, uint8_t *image_handle);
 
 /**
  *
@@ -1073,8 +1131,29 @@ esp_err_t esp_avrc_ct_cover_art_get_image_properties(uint8_t *image_handle);
  *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not enabled or AVRC CT is not initialized
  *                  - ESP_ERR_NOT_SUPPORTED: if peer device does not support Cover Art function
  *
+ * @deprecated      Please use esp_avrc_ct_cover_art_get_image_by_handle() instead.
  */
-esp_err_t esp_avrc_ct_cover_art_get_image(uint8_t *image_handle, uint8_t *image_descriptor, uint16_t image_descriptor_len);
+esp_err_t esp_avrc_ct_cover_art_get_image(uint8_t *image_handle, uint8_t *image_descriptor, uint16_t image_descriptor_len)
+__attribute__((deprecated("Please use esp_avrc_ct_cover_art_get_image_by_handle() instead")));
+
+/**
+ * @brief           Get image from the Cover Art server of the AVRCP target identified by connection handle.
+ *
+ * @param[in]       conn_hdl : AVRCP connection handle, reported in ESP_AVRC_CT_CONNECTION_STATE_EVT
+ * @param[in]       image_handle, image_descriptor, image_descriptor_len : see esp_avrc_ct_cover_art_get_image()
+ *
+ * @note            Only one GET operation can be outstanding on a Cover Art BIP session.
+ *                  A GET requested while another GET is in progress is ignored and does not
+ *                  generate an ESP_AVRC_CT_COVER_ART_DATA_EVT for the ignored request.
+ *
+ * @return
+ *                  - ESP_OK: success
+ *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not enabled or AVRC CT is not initialized
+ *                  - ESP_ERR_NOT_SUPPORTED: if peer device does not support Cover Art function
+ *                  - ESP_ERR_INVALID_ARG: invalid connection handle, image handle or image descriptor
+ */
+esp_err_t esp_avrc_ct_cover_art_get_image_by_handle(esp_avrc_conn_hdl_t conn_hdl, uint8_t *image_handle,
+                                                    uint8_t *image_descriptor, uint16_t image_descriptor_len);
 
 /**
  *
@@ -1089,8 +1168,29 @@ esp_err_t esp_avrc_ct_cover_art_get_image(uint8_t *image_handle, uint8_t *image_
  *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not enabled or AVRC CT is not initialized
  *                  - ESP_ERR_NOT_SUPPORTED: if peer device does not support Cover Art function
  *
+ * @deprecated      Please use esp_avrc_ct_cover_art_get_linked_thumbnail_by_handle() instead.
  */
-esp_err_t esp_avrc_ct_cover_art_get_linked_thumbnail(uint8_t *image_handle);
+esp_err_t esp_avrc_ct_cover_art_get_linked_thumbnail(uint8_t *image_handle)
+__attribute__((deprecated("Please use esp_avrc_ct_cover_art_get_linked_thumbnail_by_handle() instead")));
+
+/**
+ * @brief           Get linked thumbnail from the Cover Art server of the AVRCP target identified by
+ *                  connection handle.
+ *
+ * @param[in]       conn_hdl : AVRCP connection handle, reported in ESP_AVRC_CT_CONNECTION_STATE_EVT
+ * @param[in]       image_handle : see esp_avrc_ct_cover_art_get_linked_thumbnail()
+ *
+ * @note            Only one GET operation can be outstanding on a Cover Art BIP session.
+ *                  A GET requested while another GET is in progress is ignored and does not
+ *                  generate an ESP_AVRC_CT_COVER_ART_DATA_EVT for the ignored request.
+ *
+ * @return
+ *                  - ESP_OK: success
+ *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not enabled or AVRC CT is not initialized
+ *                  - ESP_ERR_NOT_SUPPORTED: if peer device does not support Cover Art function
+ *                  - ESP_ERR_INVALID_ARG: invalid connection handle or image handle
+ */
+esp_err_t esp_avrc_ct_cover_art_get_linked_thumbnail_by_handle(esp_avrc_conn_hdl_t conn_hdl, uint8_t *image_handle);
 
 /**
  * @brief       This function is used to get the status of AVRCP

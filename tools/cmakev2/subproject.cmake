@@ -202,9 +202,16 @@ function(idf_subproject_add name)
     # caller's, so that the caller cannot set them to other values. Every
     # subproject is passed the same variables, and a subproject may not read
     # all of them, for example IDF_SUBPROJECT_OWN_CONFIG before it has an
-    # sdkconfig, so CMake does not warn about the ones it does not read.
+    # sdkconfig, so CMake does not warn about the ones it does not read. CMake
+    # 4.4 deprecated --no-warn-unused-cli and older versions ignore
+    # -Wno-unused-cli. The subproject runs the same CMake as this project.
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.4)
+        set(no_warn_unused_cli -Wno-unused-cli)
+    else()
+        set(no_warn_unused_cli --no-warn-unused-cli)
+    endif()
     list(APPEND options CMAKE_ARGS
-                        --no-warn-unused-cli
+                        ${no_warn_unused_cli}
                         -DIDF_PATH=${idf_path}
                         -DIDF_TARGET=${idf_target}
                         -DPYTHON=${python}

@@ -29,3 +29,9 @@ tools/test_apps/build_system/external_project:
 tools/test_apps/build_system/ld_non_contiguous_memory:
   disable:
     - if: SOC_MEM_NON_CONTIGUOUS_SRAM != 1  # TODO: IDF-13411, since P4 REV2, the SRAM is contiguous
+
+tools/test_apps/build_system/ldgen_test:
+  disable:
+    - if: CONFIG_NAME == "psram" and IDF_TARGET != "esp32p4"
+      temporary: false
+      reason: Use ESP32-P4 to test extram_bss without the Wi-Fi linker fragment

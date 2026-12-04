@@ -401,6 +401,15 @@ config WIFI_RMT_FTM_ENABLE
     help
         Enable feature Fine Timing Measurement for calculating WiFi Round-Trip-Time (RTT).
 
+config WIFI_RMT_ENABLE_FTM_PTP_COMPAT_MODE
+    bool "FTM gPTP compatibility support"
+    default n
+    depends on WIFI_RMT_FTM_ENABLE
+    help
+        Enable the gPTP-compatible (IEEE 802.1AS-2020) FTM request extension
+        (wifi_ftm_initiator_cfg_t::ptp_compatible and log_sync_intvl).
+        The responder callback API is always available.
+
 config WIFI_RMT_FTM_INITIATOR_SUPPORT
     bool "FTM Initiator support"
     default y

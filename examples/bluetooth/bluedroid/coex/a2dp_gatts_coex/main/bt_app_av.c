@@ -47,6 +47,10 @@ static void bt_app_avrc_ct_evt_hdl(uint16_t event, void *param)
         break;
     }
     case ESP_AVRC_CT_CONNECTION_STATE_EVT: {
+        /* The compatibility AVRCP helpers route their commands through the
+         * cached connection handle. Update it before requesting capabilities
+         * so the _by_handle APIs do not receive an invalid handle. */
+        bt_avrc_common_ct_set_conn_hdl(rc->conn_stat.connected ? rc->conn_stat.conn_hdl : ESP_AVRC_INVALID_CONN_HDL);
         bt_avrc_md_ct_evt_hdl(event, param);
         if (rc->conn_stat.connected) {
             /* get remote supported event_ids of peer AVRCP Target */

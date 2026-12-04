@@ -50,6 +50,20 @@ static UINT8 get_rcb_idx(tBTA_AV_RCB *p_rcb)
 
 static BOOLEAN get_peer_bd_addr(tBTA_AV_RCB *p_rcb, BD_ADDR out_addr)
 {
+    UINT8 i;
+
+    /* Prefer the SCB that currently owns this AVRCP handle. After ACP/INT RCB
+     * swaps, shdl can still point at the other stream. */
+    if (p_rcb->handle != BTA_AV_RC_HANDLE_NONE) {
+        for (i = 0; i < BTA_AV_NUM_STRS; i++) {
+            tBTA_AV_SCB *p_scb = bta_av_cb.p_scb[i];
+            if (p_scb != NULL && p_scb->rc_handle == p_rcb->handle) {
+                bdcpy(out_addr, p_scb->peer_addr);
+                return TRUE;
+            }
+        }
+    }
+
     /* check if this rcb is related to a scb */
     if (p_rcb->shdl && p_rcb->shdl <= BTA_AV_NUM_STRS) {
         tBTA_AV_SCB *p_scb = bta_av_cb.p_scb[p_rcb->shdl - 1];
@@ -59,7 +73,7 @@ static BOOLEAN get_peer_bd_addr(tBTA_AV_RCB *p_rcb, BD_ADDR out_addr)
         }
     }
     /* else, try get peer addr from lcb */
-    else if (p_rcb->lidx && p_rcb->lidx <= BTA_AV_NUM_LINKS + 1)
+    if (p_rcb->lidx && p_rcb->lidx <= BTA_AV_NUM_LINKS + 1)
     {
         bdcpy(out_addr, bta_av_cb.lcb[p_rcb->lidx-1].addr);
         return TRUE;
@@ -68,11 +82,12 @@ static BOOLEAN get_peer_bd_addr(tBTA_AV_RCB *p_rcb, BD_ADDR out_addr)
     return FALSE;
 }
 
-static void report_data_event(BT_HDR *pkt, UINT8 *p_data, UINT16 data_len, BOOLEAN final)
+static void report_data_event(UINT8 rc_handle, BT_HDR *pkt, UINT8 *p_data, UINT16 data_len, BOOLEAN final)
 {
     tBTA_AV_CA_DATA ca_data;
 
     /* bta_av_safe_cback frees p_hdr when the upper layer callback is already gone. */
+    ca_data.rc_handle = rc_handle;
     ca_data.status = BT_STATUS_SUCCESS;
     ca_data.final = final;
     ca_data.data_len = data_len;
@@ -81,9 +96,10 @@ static void report_data_event(BT_HDR *pkt, UINT8 *p_data, UINT16 data_len, BOOLE
     bta_av_safe_cback(BTA_AV_CA_DATA_EVT, (tBTA_AV *) &ca_data);
 }
 
-static void report_error_data_event(UINT16 status)
+static void report_error_data_event(UINT8 rc_handle, UINT16 status)
 {
     tBTA_AV_CA_DATA ca_data;
+    ca_data.rc_handle = rc_handle;
     ca_data.status = status;
     ca_data.final = TRUE;
     ca_data.data_len = 0;
@@ -243,12 +259,23 @@ void bta_av_ca_api_open(tBTA_AV_RCB *p_rcb, tBTA_AV_DATA *p_data)
     /* reuse the security mask store in bta_av_cb, when support multi connection, this may need change */
     svr.l2cap.sec_mask = bta_av_cb.sec_mask;
     p_rcb->cover_art_max_rx = p_data->api_ca_open.mtu;
+    if (p_rcb->cover_art_l2cap_psm == 0) {
+        APPL_TRACE_ERROR("CA: no Cover Art L2CAP PSM on rc_handle %d", p_rcb->handle);
+        goto error;
+    }
     if (!get_peer_bd_addr(p_rcb, svr.l2cap.addr)) {
+        APPL_TRACE_ERROR("CA: no peer BD_ADDR for rc_handle %d shdl %d lidx %d",
+                         p_rcb->handle, p_rcb->shdl, p_rcb->lidx);
         goto error;
     }
 
+    APPL_TRACE_DEBUG("CA: rc_handle %d psm 0x%04x addr %02x:%02x:%02x:%02x:%02x:%02x",
+                     p_rcb->handle, svr.l2cap.psm,
+                     svr.l2cap.addr[0], svr.l2cap.addr[1], svr.l2cap.addr[2],
+                     svr.l2cap.addr[3], svr.l2cap.addr[4], svr.l2cap.addr[5]);
+
     if (GOEPC_Open(&svr, bta_av_ca_goep_event_handler, &p_rcb->cover_art_goep_hdl) != GOEP_SUCCESS) {
-        /* open failed */
+        APPL_TRACE_ERROR("CA: GOEPC_Open failed rc_handle %d", p_rcb->handle);
         goto error;
     }
 
@@ -267,6 +294,12 @@ void bta_av_ca_api_close(tBTA_AV_RCB *p_rcb, tBTA_AV_DATA *p_data)
 {
     /* this is a normal disconnect, just build and send OBEX disconnect request */
     build_and_send_disconnect_req(p_rcb);
+}
+
+void bta_av_ca_report_unstarted_get(tBTA_AV_RCB *p_rcb)
+{
+    /* The GET was not sent. This does not finish a GET already in progress. */
+    report_error_data_event(p_rcb->handle, BT_STATUS_FAIL);
 }
 
 void bta_av_ca_api_get(tBTA_AV_RCB *p_rcb, tBTA_AV_DATA *p_data)
@@ -344,7 +377,7 @@ void bta_av_ca_response(tBTA_AV_RCB *p_rcb, tBTA_AV_DATA *p_data)
                     body_data_len = seg_len;
                 } else {
                     /* another body header found */
-                    report_data_event(NULL, body_data, body_data_len, FALSE);
+                    report_data_event(p_rcb->handle, NULL, body_data, body_data_len, FALSE);
                     body_data = header + 3;     /* skip opcode, length */
                     body_data_len = seg_len;
                 }
@@ -356,7 +389,7 @@ void bta_av_ca_response(tBTA_AV_RCB *p_rcb, tBTA_AV_DATA *p_data)
         }
         if (body_data != NULL) {
             /* the only one or the last body data */
-            report_data_event(p_data->ca_response.pkt, body_data, body_data_len, FALSE);
+            report_data_event(p_rcb->handle, p_data->ca_response.pkt, body_data, body_data_len, FALSE);
         }
         else {
             /* not any body data */
@@ -414,6 +447,7 @@ void bta_av_ca_response_final(tBTA_AV_RCB *p_rcb, tBTA_AV_DATA *p_data)
                 goto error;
             }
             tBTA_AV_CA_STATUS ca_status;
+            ca_status.rc_handle = p_rcb->handle;
             ca_status.connected = TRUE;
             ca_status.reason = BT_STATUS_SUCCESS;
             bta_av_safe_cback(BTA_AV_CA_STATUS_EVT, (tBTA_AV *) &ca_status);
@@ -446,7 +480,7 @@ void bta_av_ca_response_final(tBTA_AV_RCB *p_rcb, tBTA_AV_DATA *p_data)
                         body_data_len = seg_len;
                     } else {
                         /* another body header found */
-                        report_data_event(NULL, body_data, body_data_len, FALSE);
+                        report_data_event(p_rcb->handle, NULL, body_data, body_data_len, FALSE);
                         body_data = header + 3;     /* skip opcode, length */
                         body_data_len = seg_len;
                     }
@@ -458,7 +492,7 @@ void bta_av_ca_response_final(tBTA_AV_RCB *p_rcb, tBTA_AV_DATA *p_data)
             }
             if (body_data != NULL) {
                 /* the only one or the last body data, packet will be free by upper layer */
-                report_data_event(p_data->ca_response.pkt, body_data, body_data_len, TRUE);
+                report_data_event(p_rcb->handle, p_data->ca_response.pkt, body_data, body_data_len, TRUE);
             }
             else {
                 /* not any body data */
@@ -466,7 +500,7 @@ void bta_av_ca_response_final(tBTA_AV_RCB *p_rcb, tBTA_AV_DATA *p_data)
             }
         }
         else {
-            report_error_data_event(BT_STATUS_FAIL);
+            report_error_data_event(p_rcb->handle, BT_STATUS_FAIL);
             osi_free(p_data->ca_response.pkt);
         }
     }
@@ -502,6 +536,7 @@ void bta_av_ca_goep_disconnect(tBTA_AV_RCB *p_rcb, tBTA_AV_DATA *p_data)
     p_rcb->cover_art_cid = 0;
 
     tBTA_AV_CA_STATUS ca_status;
+    ca_status.rc_handle = p_rcb->handle;
     ca_status.connected = FALSE;
     ca_status.reason = p_data->ca_disconnect.reason;
     bta_av_safe_cback(BTA_AV_CA_STATUS_EVT, (tBTA_AV *) &ca_status);
@@ -518,6 +553,7 @@ void bta_av_ca_force_disconnect(tBTA_AV_RCB *p_rcb, tBTA_AV_DATA *p_data)
     p_rcb->cover_art_max_tx = 0;
     p_rcb->cover_art_max_rx = 0;
     tBTA_AV_CA_STATUS ca_status;
+    ca_status.rc_handle = p_rcb->handle;
     ca_status.connected = FALSE;
     /* force disconnect by upper, set reason to success */
     ca_status.reason = BT_STATUS_SUCCESS;

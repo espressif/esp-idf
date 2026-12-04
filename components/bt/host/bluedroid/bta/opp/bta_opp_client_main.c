@@ -415,6 +415,7 @@ static BOOLEAN estimate_put_overhead(tBTA_OPP_CCB *p_ccb, UINT16 *out_overhead)
 #define OPP_PUT_OK       0
 #define OPP_PUT_WAIT     1
 #define OPP_PUT_FAIL     2
+#define OPP_PUT_ABORT    3
 
 static int send_next_put(tBTA_OPP_CCB *p_ccb)
 {
@@ -425,6 +426,7 @@ static int send_next_put(tBTA_OPP_CCB *p_ccb)
     UINT8 body_id;
     UINT8 *body_buf = NULL;
     UINT16 pulled = 0;
+    int pull_ret;
     bool is_final = false;
     bool waiting = false;
 
@@ -439,9 +441,10 @@ static int send_next_put(tBTA_OPP_CCB *p_ccb)
         return OPP_PUT_FAIL;
     }
 
-    if (btc_opp_vfs_pull_tx(p_ccb->handle, body_buf, chunk, &pulled, &is_final, &waiting) != 0) {
+    pull_ret = btc_opp_vfs_pull_tx(p_ccb->handle, body_buf, chunk, &pulled, &is_final, &waiting);
+    if (pull_ret != BTC_OPP_VFS_PULL_OK) {
         osi_free(body_buf);
-        return OPP_PUT_FAIL;
+        return (pull_ret == BTC_OPP_VFS_PULL_ABORT) ? OPP_PUT_ABORT : OPP_PUT_FAIL;
     }
     if (waiting) {
         osi_free(body_buf);
@@ -579,6 +582,16 @@ static void bta_opp_client_act_disconnect(tBTA_OPP_CCB *p_ccb, tBTA_OPP_CLIENT_D
     bta_opp_report_conn(p_ccb, BTA_OPP_CONN_CLOSING_EVT, BTA_OPP_OK);
 }
 
+/* Report while transferred is still valid, then drop the object and the link. */
+static void bta_opp_client_finish_put(tBTA_OPP_CCB *p_ccb, int put_ret)
+{
+    tBTA_OPP_STATUS status = (put_ret == OPP_PUT_ABORT) ? BTA_OPP_ABORTED : BTA_OPP_OBEX_FAIL;
+
+    bta_opp_report_complete(p_ccb, status);
+    free_client_transfer_state(p_ccb);
+    bta_opp_close_connection(p_ccb, status, TRUE);
+}
+
 static void bta_opp_client_act_open_object(tBTA_OPP_CCB *p_ccb, tBTA_OPP_CLIENT_DATA *p_data)
 {
     tBTA_OPP_SEND_PARAM *param = &p_data->api_send.param;
@@ -594,10 +607,8 @@ static void bta_opp_client_act_open_object(tBTA_OPP_CCB *p_ccb, tBTA_OPP_CLIENT_
 
     bta_opp_pm_busy(p_ccb);
     put_ret = send_next_put(p_ccb);
-    if (put_ret == OPP_PUT_FAIL) {
-        bta_opp_report_complete(p_ccb, BTA_OPP_OBEX_FAIL);
-        free_client_transfer_state(p_ccb);
-        bta_opp_close_connection(p_ccb, BTA_OPP_OBEX_FAIL, TRUE);
+    if (put_ret == OPP_PUT_FAIL || put_ret == OPP_PUT_ABORT) {
+        bta_opp_client_finish_put(p_ccb, put_ret);
     }
 }
 
@@ -617,10 +628,8 @@ static void bta_opp_client_act_tx_ready(tBTA_OPP_CCB *p_ccb, tBTA_OPP_CLIENT_DAT
     }
 
     put_ret = send_next_put(p_ccb);
-    if (put_ret == OPP_PUT_FAIL) {
-        bta_opp_report_complete(p_ccb, BTA_OPP_OBEX_FAIL);
-        free_client_transfer_state(p_ccb);
-        bta_opp_close_connection(p_ccb, BTA_OPP_OBEX_FAIL, TRUE);
+    if (put_ret == OPP_PUT_FAIL || put_ret == OPP_PUT_ABORT) {
+        bta_opp_client_finish_put(p_ccb, put_ret);
     }
 }
 
@@ -720,9 +729,8 @@ static void bta_opp_client_act_put_rsp(tBTA_OPP_CCB *p_ccb, tBTA_OPP_CLIENT_DATA
     if (info.response_code == (OBEX_RESPONSE_CODE_CONTINUE | OBEX_FINAL_BIT_MASK) ||
         info.response_code == OBEX_RESPONSE_CODE_CONTINUE) {
         put_ret = send_next_put(p_ccb);
-        if (put_ret == OPP_PUT_FAIL) {
-            bta_opp_report_complete(p_ccb, BTA_OPP_OBEX_FAIL);
-            bta_opp_close_connection(p_ccb, BTA_OPP_OBEX_FAIL, TRUE);
+        if (put_ret == OPP_PUT_FAIL || put_ret == OPP_PUT_ABORT) {
+            bta_opp_client_finish_put(p_ccb, put_ret);
         }
     } else if (info.response_code == (OBEX_RESPONSE_CODE_OK | OBEX_FINAL_BIT_MASK)) {
         bta_opp_report_complete(p_ccb, BTA_OPP_OK);

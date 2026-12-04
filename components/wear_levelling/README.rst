@@ -42,6 +42,18 @@ This is the set of API functions for working with data in flash:
 
 As a rule, try to avoid using raw wear levelling functions and use filesystem-specific functions instead.
 
+Single instance per medium
+--------------------------
+
+A wear-levelling engine keeps mutable state on the medium (position records, spare sector, and similar metadata). **Only one engine may own a given physical medium at a time** — typically one SPI flash partition. ``wl_mount()`` does not detect a second mount of the same partition; overlapping mounts are not supported and can corrupt wear-levelling metadata.
+
+Block Device Layer (BDL) support
+--------------------------------
+
+Wear levelling can also sit in a :doc:`Block Device Layer </api-reference/storage/blockdev>` stack through ``wl_get_blockdev()``. That call creates a **standalone** wear-levelling engine on top of a bottom BDL handle (for example an ``esp_partition`` BDL). The returned handle is released with ``dev->ops->release(dev)``, which also destroys that engine. The BDL path does not use ``wl_handle_t`` and is independent of ``wl_mount()`` / ``wl_unmount()``.
+
+The same single-owner rule applies: ``wl_get_blockdev()`` does not consult the legacy ``wl_handle_t`` table, nor detect another live BDL WL instance on the same bottom device. Do not call it twice for the same medium, and do not mix it with ``wl_mount()`` on that medium. Concurrent access through several BDL handles to one shared WL instance is not implemented yet.
+
 
 Memory Size
 -----------

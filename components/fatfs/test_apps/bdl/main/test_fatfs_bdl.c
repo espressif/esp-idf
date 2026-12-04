@@ -233,3 +233,79 @@ TEST_CASE("(BDL) two BDL volumes coexist", "[fatfs][bdl]")
     bdl1->ops->release(bdl1);
     bdl2->ops->release(bdl2);
 }
+
+/* ===================================================================== */
+/* Test: VFS mount/unmount argument and state checks                     */
+/* ===================================================================== */
+
+TEST_CASE("(BDL) VFS mount and unmount argument and state checks", "[fatfs][bdl]")
+{
+    test_setup_partition_bdl("storage");
+
+    esp_vfs_fat_mount_config_t mount_config = {
+        .format_if_mount_failed = true,
+        .max_files = 5,
+    };
+
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, esp_vfs_fat_bdl_mount(NULL, s_test_bdl, &mount_config));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+                      esp_vfs_fat_bdl_mount("/bdltest", ESP_BLOCKDEV_HANDLE_INVALID, &mount_config));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, esp_vfs_fat_bdl_mount("/bdltest", s_test_bdl, NULL));
+
+    esp_vfs_fat_mount_config_t conflicting = mount_config;
+    conflicting.read_only = true;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, esp_vfs_fat_bdl_mount("/bdltest", s_test_bdl, &conflicting));
+
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, esp_vfs_fat_bdl_unmount("/bdltest", s_test_bdl));
+
+    TEST_ESP_OK(esp_vfs_fat_bdl_mount("/bdltest", s_test_bdl, &mount_config));
+    /* The same device cannot be mounted twice. */
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, esp_vfs_fat_bdl_mount("/bdltest2", s_test_bdl, &mount_config));
+    /* A path that was never mounted is refused. */
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, esp_vfs_fat_bdl_unmount(NULL, s_test_bdl));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
+                      esp_vfs_fat_bdl_unmount("/bdltest", ESP_BLOCKDEV_HANDLE_INVALID));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, esp_vfs_fat_bdl_unmount("/other", s_test_bdl));
+    esp_blockdev_t other_dev = {};
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, esp_vfs_fat_bdl_unmount("/bdltest", &other_dev));
+    TEST_ESP_OK(esp_vfs_fat_bdl_unmount("/bdltest", s_test_bdl));
+
+    /* Unmount released the device, so it can be mounted again. */
+    TEST_ESP_OK(esp_vfs_fat_bdl_mount("/bdltest", s_test_bdl, &mount_config));
+    TEST_ESP_OK(esp_vfs_fat_bdl_unmount("/bdltest", s_test_bdl));
+
+    test_teardown_partition_bdl();
+}
+
+/* ===================================================================== */
+/* Test: a failed VFS mount releases all resources it acquired           */
+/* ===================================================================== */
+
+TEST_CASE("(BDL) failed VFS mount releases all resources", "[fatfs][bdl]")
+{
+    test_setup_partition_bdl("storage");
+
+    /* Erase the boot sector so mounting fails with no filesystem. */
+    TEST_ESP_OK(s_test_bdl->ops->erase(s_test_bdl, 0, s_test_bdl->geometry.erase_size));
+
+    esp_vfs_fat_mount_config_t no_format = {
+        .format_if_mount_failed = false,
+        .max_files = 5,
+    };
+    TEST_ASSERT_EQUAL(ESP_FAIL, esp_vfs_fat_bdl_mount("/bdltest", s_test_bdl, &no_format));
+    TEST_ASSERT_EQUAL_HEX8(0xff, ff_diskio_get_pdrv_bdl(s_test_bdl));
+
+    /* The drive and the VFS path are free again. */
+    esp_vfs_fat_mount_config_t with_format = {
+        .format_if_mount_failed = true,
+        .max_files = 5,
+    };
+    TEST_ESP_OK(esp_vfs_fat_bdl_mount("/bdltest", s_test_bdl, &with_format));
+
+    FILE *f = fopen("/bdltest/hello.txt", "w");
+    TEST_ASSERT_NOT_NULL(f);
+    fclose(f);
+
+    TEST_ESP_OK(esp_vfs_fat_bdl_unmount("/bdltest", s_test_bdl));
+    test_teardown_partition_bdl();
+}

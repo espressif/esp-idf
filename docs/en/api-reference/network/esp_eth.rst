@@ -122,7 +122,7 @@ The FCS field is a 4-byte field that contains an industry-standard 32-bit CRC ca
 Normally, the host controller does not need to concern itself with padding and the CRC which the hardware EMAC will also be able to automatically generate when transmitting and verify when receiving. However, the padding and CRC fields will be written into the receive buffer when packets arrive, so they may be evaluated by the host controller if needed.
 
 .. note::
-    Besides the basic data frame described above, there are two other common frame types in 10/100 Mbps Ethernet: control frames and VLAN-tagged frames. They are not supported in ESP-IDF.
+    Besides the basic data frame described above, Ethernet defines other frame types, including control frames and VLAN-tagged frames. ESP-IDF can process VLAN-tagged frames using the :ref:`Ethernet sublayer <ethernet-sublayer>`.
 
 .. ------------------------------ Driver Operation --------------------------------
 

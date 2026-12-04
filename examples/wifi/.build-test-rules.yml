@@ -106,7 +106,7 @@ examples/wifi/softap_sta:
 examples/wifi/wifi_aware/nan_console:
   disable:
     - if: SOC_WIFI_NAN_SUPPORT != 1
-      reason: targets esp32c3, esp32s3, esp32c2 and esp32c6 are not supported
+      reason: targets esp32c2 and esp32c6 are not supported
   depends_components:
     - *common_components
     - esp_wifi
@@ -123,7 +123,7 @@ examples/wifi/wifi_aware/nan_console:
 examples/wifi/wifi_aware/nan_publisher:
   disable:
     - if: SOC_WIFI_NAN_SUPPORT != 1
-      reason: targets esp32c3, esp32s3, esp32c2 and esp32c6 are not supported
+      reason: targets esp32c2 and esp32c6 are not supported
   depends_components:
     - *common_components
     - esp_wifi
@@ -138,7 +138,7 @@ examples/wifi/wifi_aware/nan_publisher:
 examples/wifi/wifi_aware/nan_subscriber:
   disable:
     - if: SOC_WIFI_NAN_SUPPORT != 1
-      reason: targets esp32c3, esp32s3, esp32c2 and esp32c6 are not supported
+      reason: targets esp32c2 and esp32c6 are not supported
   depends_components:
     - *common_components
     - esp_wifi

@@ -109,3 +109,44 @@ properties:
               type: integer
               title: "Bootloader Binary Size"
               description: "Size of bootloader.bin in bytes"
+
+  tee_size:
+    properties:
+      data:
+        type: array
+        title: "ESP-TEE Size Metrics"
+        description: "ESP-TEE image flash/DRAM/IRAM totals for tracked apps"
+        items:
+          properties:
+            app:
+              type: string
+              title: "App Path"
+              description: "App path relative to IDF_PATH"
+            target:
+              type: string
+              title: "Build Target"
+              description: "Build target (e.g. 'esp32c5')"
+            config:
+              type: string
+              title: "Build Config"
+              description: "Build configuration (e.g. 'default', 'pl3')"
+            flash_total:
+              type: integer
+              title: "ESP-TEE Flash Usage"
+              description: "ESP-TEE flash usage in bytes"
+            dram_total:
+              type: integer
+              title: "ESP-TEE DRAM Usage"
+              description: "ESP-TEE static DRAM usage in bytes (excludes the heap and stacks)"
+            iram_total:
+              type: integer
+              title: "ESP-TEE IRAM Usage"
+              description: "ESP-TEE IRAM usage in bytes"
+            free_iram:
+              type: integer
+              title: "ESP-TEE Free IRAM"
+              description: "CONFIG_SECURE_TEE_IRAM_SIZE minus the ESP-TEE IRAM usage (incl. vectors) in bytes; negative if IRAM spills into the DRAM budget"
+            free_dram:
+              type: integer
+              title: "ESP-TEE Free DRAM"
+              description: "CONFIG_SECURE_TEE_DRAM_SIZE minus the stacks, ESP-TEE DRAM usage and the minimum heap in bytes"

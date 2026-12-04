@@ -37,17 +37,18 @@ void bt_avrc_md_ct_evt_hdl(uint16_t event, void *param)
 
         if (rc->conn_stat.connected) {
             /* get remote supported event_ids of peer AVRCP Target */
-            avrc_metadata_srv_open();
+            avrc_metadata_srv_open(rc->conn_stat.conn_hdl);
         } else {
             /* clear peer notification capability record */
-            avrc_metadata_srv_close();
+            avrc_metadata_srv_close(rc->conn_stat.conn_hdl);
         }
         break;
     }
     /* when metadata response, this event comes */
     case ESP_AVRC_CT_METADATA_RSP_EVT: {
         if (rc->meta_rsp.attr_text) {
-            ESP_LOGI(BT_RC_CT_TAG, "AVRC metadata rsp: attribute id 0x%x, %s", rc->meta_rsp.attr_id, rc->meta_rsp.attr_text);
+            ESP_LOGI(BT_RC_CT_TAG, "AVRC metadata rsp: attribute id 0x%x, %s, conn_hdl %" PRIu16,
+                     rc->meta_rsp.attr_id, rc->meta_rsp.attr_text, rc->meta_rsp.conn_hdl);
             /* save metadata to avrcp metadata service and then if there is a need to handle metadata,
             functions can be added in the avrcp metadata service for processing */
             avrc_metadata_srv_md_save((avrc_metadata_srv_param_t *)rc);
@@ -60,8 +61,8 @@ void bt_avrc_md_ct_evt_hdl(uint16_t event, void *param)
     case ESP_AVRC_CT_CHANGE_NOTIFY_EVT: {
         ESP_LOGI(BT_RC_CT_TAG, "AVRC event notification: %d", rc->change_ntf.event_id);
         if (rc->change_ntf.event_id == ESP_AVRC_RN_TRACK_CHANGE) {
-            /* request metadata */
-            avrc_metadata_srv_md_req();
+            /* request metadata from the peer that reported the track change */
+            avrc_metadata_srv_md_req(rc->change_ntf.conn_hdl);
         }
         break;
     }
@@ -69,8 +70,8 @@ void bt_avrc_md_ct_evt_hdl(uint16_t event, void *param)
     case ESP_AVRC_CT_GET_RN_CAPABILITIES_RSP_EVT: {
         ESP_LOGI(BT_RC_CT_TAG, "remote rn_cap: count %d, bitmask 0x%x", rc->get_rn_caps_rsp.cap_count,
                  rc->get_rn_caps_rsp.evt_set.bits);
-        /* request metadata */
-        avrc_metadata_srv_md_req();
+        /* request metadata from the peer that reported its notification capabilities */
+        avrc_metadata_srv_md_req(rc->get_rn_caps_rsp.conn_hdl);
         break;
     }
     /* others */

@@ -24,7 +24,7 @@ from collect_build_metrics import extract_total_sizes
 from collect_build_metrics import load_size_metrics_config
 
 # Top-level metric families; each becomes one document in the DB (see schema.yaml).
-METRIC_FAMILIES = ('app_size', 'library_size', 'bootloader_size')
+METRIC_FAMILIES = ('app_size', 'library_size', 'bootloader_size', 'tee_size')
 
 
 def find_fragments(root_dir: Path) -> list[Path]:
@@ -81,6 +81,16 @@ def add_raw_artifact(
                 {
                     **identity,
                     'bin_size': binary['bin_size'],
+                }
+            )
+
+        elif kind == 'tee' and isinstance(size_json, dict):
+            data['tee_size'].append(
+                {
+                    **identity,
+                    **extract_total_sizes(size_json),
+                    'free_iram': binary['free_iram'],
+                    'free_dram': binary['free_dram'],
                 }
             )
 

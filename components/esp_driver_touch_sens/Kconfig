@@ -9,7 +9,7 @@ menu "ESP-Driver:Touch Sensor Configurations"
             Enabling this option can improve driver performance as well.
 
     config TOUCH_ISR_IRAM_SAFE
-        bool "Touch sensor ISR IRAM-Safe"
+        bool "Touch sensor ISR IRAM-Safe" if !SPI_FLASH_AUTO_SUSPEND
         default n
         help
             Ensure the touch sensor interrupt is IRAM-Safe by allowing the interrupt handler to be

@@ -3,7 +3,7 @@ menu "ESP-Driver:Camera Controller Configurations"
     depends on SOC_MIPI_CSI_SUPPORTED || SOC_ISP_DVP_SUPPORTED || SOC_LCDCAM_CAM_SUPPORTED
 
     config CAM_CTLR_MIPI_CSI_ISR_CACHE_SAFE
-        bool "CSI ISR Cache-Safe"
+        bool "CSI ISR Cache-Safe" if !SPI_FLASH_AUTO_SUSPEND
         depends on SOC_MIPI_CSI_SUPPORTED
         default n
         select DW_GDMA_ISR_IRAM_SAFE
@@ -15,7 +15,7 @@ menu "ESP-Driver:Camera Controller Configurations"
             will be available when the cache is disabled.
 
     config CAM_CTLR_ISP_DVP_ISR_CACHE_SAFE # IDF-10093
-        bool "ISP_DVP ISR Cache-Safe"
+        bool "ISP_DVP ISR Cache-Safe" if !SPI_FLASH_AUTO_SUSPEND
         depends on SOC_ISP_DVP_SUPPORTED
         default n
         select DW_GDMA_ISR_IRAM_SAFE
@@ -27,7 +27,7 @@ menu "ESP-Driver:Camera Controller Configurations"
             will be available when the cache is disabled.
 
     config CAM_CTLR_DVP_CAM_ISR_CACHE_SAFE
-        bool "DVP ISR Cache-Safe"
+        bool "DVP ISR Cache-Safe" if !SPI_FLASH_AUTO_SUSPEND
         depends on SOC_LCDCAM_CAM_SUPPORTED
         default n
         select GDMA_ISR_HANDLER_IN_IRAM if SOC_GDMA_SUPPORTED

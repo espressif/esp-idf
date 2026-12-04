@@ -95,6 +95,12 @@ Some ESP-specific instructions for running QEMU for RISC-V chips are here: https
 
 ---
 
+.. tool-esp-emu-notes
+
+esp-emu 是一个独立的二进制文件，无需额外的系统库。预构建的二进制文件适用于 Linux x86_64 / arm64 和 macOS Apple Silicon。如果你使用 ESP-IDF 安装管理器（EIM）管理 ESP-IDF，请使用 ``eim fix -p <path-to-esp-idf-installation> --idf-tools esp-emu`` 安装或更新 esp-emu，该命令会安装 ESP-IDF 所固定的版本。
+
+---
+
 .. tool-esp-idf-configdep-notes
 
 

@@ -145,6 +145,7 @@ def test_subproject_imports_what_the_application_sets(idf_py: IdfPyFunc) -> None
     built = idf_py('-DIDF_TARGET=esp32c6', '-DSDKCONFIG=build/sdkconfig', 'build')
     assert REPLACED not in _log(built)
     assert 'Manually-specified variables were not used' not in _log(built), _log(built)
+    assert '--no-warn-unused-cli option is deprecated' not in _log(built), _log(built)
     assert '#define CONFIG_SHARED_SENSOR_COUNT 4' in _resolved()
     assert 'CONFIG_SHARED_SENSOR_COUNT=4' in Path('main/sensor/sdkconfig').read_text()
     assert 'Sensor CMake: SHARED_SENSOR_COUNT=4' in _log(built)

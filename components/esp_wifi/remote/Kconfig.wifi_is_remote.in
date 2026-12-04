@@ -186,6 +186,13 @@ if WIFI_RMT_FTM_ENABLE
         default WIFI_RMT_FTM_ENABLE
 endif
 
+if WIFI_RMT_ENABLE_FTM_PTP_COMPAT_MODE
+    config ESP_WIFI_ENABLE_FTM_PTP_COMPAT_MODE # ignore: multiple-definition
+        bool
+        depends on WIFI_RMT_FTM_ENABLE
+        default WIFI_RMT_ENABLE_FTM_PTP_COMPAT_MODE
+endif
+
 if WIFI_RMT_FTM_INITIATOR_SUPPORT
     config ESP_WIFI_FTM_INITIATOR_SUPPORT # ignore: multiple-definition
         bool

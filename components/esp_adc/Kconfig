@@ -9,7 +9,7 @@ menu "ADC and ADC Calibration"
 
     config ADC_CONTINUOUS_ISR_IRAM_SAFE
         depends on SOC_ADC_DMA_SUPPORTED
-        bool "ADC continuous mode driver ISR IRAM-Safe"
+        bool "ADC continuous mode driver ISR IRAM-Safe" if !SPI_FLASH_AUTO_SUSPEND
         default n
         select GDMA_ISR_HANDLER_IN_IRAM if SOC_ADC_DMA_SUPPORTED && SOC_GDMA_SUPPORTED
         help

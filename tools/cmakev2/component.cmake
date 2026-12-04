@@ -1201,15 +1201,9 @@ function(idf_component_include name)
     # the generator expression is evaluated only after every component has been
     # processed, it does not matter that a component may be placed by a fragment
     # belonging to a component that is included after it.
-    # A subproject that must not use LTO (for example the bootloader) opts out by
-    # setting the SET_COMPILER_LTO build property to NO, the same way it uses
-    # SET_COMPILER_OPTIMIZATION; an unset property means LTO is allowed. The
-    # result is reused by the apply block further below.
-    idf_build_get_property(set_compiler_lto SET_COMPILER_LTO)
-    if(NOT DEFINED set_compiler_lto OR set_compiler_lto STREQUAL "")
-        set(set_compiler_lto YES)
-    endif()
-    if(CONFIG_COMPILER_LTO_COMPILETIME AND set_compiler_lto)
+    # lto_compile_option is reused by the apply block further below.
+    __get_compile_time_lto_option(lto_compile_option)
+    if(lto_compile_option)
         # A component with its own linker fragments relies on object-file-name
         # placement and must not be compiled with LTO.
         idf_component_get_property(component_ldfragments "${component_name}" LDFRAGMENTS)
@@ -1279,12 +1273,12 @@ function(idf_component_include name)
         # (because it, or another component, places its object code via a linker
         # fragment, or it opted out explicitly). NO_LTO is read as a generator
         # expression so that vetoes recorded by components processed after this
-        # one are still taken into account. set_compiler_lto was resolved during
-        # inclusion above (NO when a subproject opts out via SET_COMPILER_LTO).
-        if(CONFIG_COMPILER_LTO_COMPILETIME AND set_compiler_lto)
+        # one are still taken into account. lto_compile_option was resolved during
+        # inclusion above.
+        if(lto_compile_option)
             idf_component_get_property(no_lto_genex "${component_name}" NO_LTO GENERATOR_EXPRESSION)
             target_compile_options("${component_real_target}" PRIVATE
-                "$<$<NOT:$<BOOL:${no_lto_genex}>>:-flto=auto>")
+                "$<$<NOT:$<BOOL:${no_lto_genex}>>:${lto_compile_option}>")
         endif()
     else()
         idf_die("Unsupported target type '${component_real_target_type}' in component '${component_name}'")

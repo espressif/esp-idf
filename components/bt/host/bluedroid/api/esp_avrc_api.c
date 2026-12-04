@@ -284,15 +284,15 @@ esp_err_t esp_avrc_ct_send_get_play_status_cmd(uint8_t tl)
 
 #if BTC_AV_CA_INCLUDED
 
-esp_err_t esp_avrc_ct_cover_art_connect(uint16_t mtu)
+static esp_err_t avrc_ct_ca_connect(esp_avrc_conn_hdl_t conn_hdl, uint16_t mtu)
 {
     ESP_BLUEDROID_STATUS_CHECK(ESP_BLUEDROID_STATUS_ENABLED);
 
-    if (!btc_avrc_ct_connected_p()) {
+    if (!btc_avrc_ct_connected_by_handle(conn_hdl)) {
         return ESP_ERR_INVALID_STATE;
     }
 
-    if (!btc_avrc_ct_check_cover_art_support()) {
+    if (!btc_avrc_ct_check_cover_art_support_by_handle(conn_hdl)) {
         return ESP_ERR_NOT_SUPPORTED;
     }
 
@@ -306,17 +306,31 @@ esp_err_t esp_avrc_ct_cover_art_connect(uint16_t mtu)
     msg.act = BTC_AVRC_CT_API_COVER_ART_CONNECT_EVT;
 
     btc_avrc_args_t arg = {0};
+    arg.ca_conn.conn_hdl = conn_hdl;
     arg.ca_conn.mtu = mtu;
 
     bt_status_t stat = btc_transfer_context(&msg, &arg, sizeof(btc_avrc_args_t), NULL, NULL);
     return (stat == BT_STATUS_SUCCESS) ? ESP_OK : ESP_FAIL;
 }
 
-esp_err_t esp_avrc_ct_cover_art_disconnect(void)
+esp_err_t esp_avrc_ct_cover_art_connect_by_handle(esp_avrc_conn_hdl_t conn_hdl, uint16_t mtu)
+{
+    if (conn_hdl == ESP_AVRC_INVALID_CONN_HDL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return avrc_ct_ca_connect(conn_hdl, mtu);
+}
+
+esp_err_t esp_avrc_ct_cover_art_connect(uint16_t mtu)
+{
+    return avrc_ct_ca_connect(ESP_AVRC_INVALID_CONN_HDL, mtu);
+}
+
+static esp_err_t avrc_ct_ca_disconnect(esp_avrc_conn_hdl_t conn_hdl)
 {
     ESP_BLUEDROID_STATUS_CHECK(ESP_BLUEDROID_STATUS_ENABLED);
 
-    if (!btc_avrc_ct_check_cover_art_support()) {
+    if (!btc_avrc_ct_check_cover_art_support_by_handle(conn_hdl)) {
         return ESP_ERR_NOT_SUPPORTED;
     }
 
@@ -325,19 +339,36 @@ esp_err_t esp_avrc_ct_cover_art_disconnect(void)
     msg.pid = BTC_PID_AVRC_CT;
     msg.act = BTC_AVRC_CT_API_COVER_ART_DISCONNECT_EVT;
 
-    bt_status_t stat = btc_transfer_context(&msg, NULL, 0, NULL, NULL);
+    btc_avrc_args_t arg = {0};
+    arg.ca_conn.conn_hdl = conn_hdl;
+
+    /* Switch to BTC context */
+    bt_status_t stat = btc_transfer_context(&msg, &arg, sizeof(btc_avrc_args_t), NULL, NULL);
     return (stat == BT_STATUS_SUCCESS) ? ESP_OK : ESP_FAIL;
 }
 
-esp_err_t esp_avrc_ct_cover_art_get_image_properties(uint8_t *image_handle)
+esp_err_t esp_avrc_ct_cover_art_disconnect_by_handle(esp_avrc_conn_hdl_t conn_hdl)
+{
+    if (conn_hdl == ESP_AVRC_INVALID_CONN_HDL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return avrc_ct_ca_disconnect(conn_hdl);
+}
+
+esp_err_t esp_avrc_ct_cover_art_disconnect(void)
+{
+    return avrc_ct_ca_disconnect(ESP_AVRC_INVALID_CONN_HDL);
+}
+
+static esp_err_t avrc_ct_ca_get_image_properties(esp_avrc_conn_hdl_t conn_hdl, uint8_t *image_handle)
 {
     ESP_BLUEDROID_STATUS_CHECK(ESP_BLUEDROID_STATUS_ENABLED);
 
-    if (!btc_avrc_ct_connected_p()) {
+    if (!btc_avrc_ct_connected_by_handle(conn_hdl)) {
         return ESP_ERR_INVALID_STATE;
     }
 
-    if (!btc_avrc_ct_check_cover_art_support()) {
+    if (!btc_avrc_ct_check_cover_art_support_by_handle(conn_hdl)) {
         return ESP_ERR_NOT_SUPPORTED;
     }
 
@@ -351,21 +382,36 @@ esp_err_t esp_avrc_ct_cover_art_get_image_properties(uint8_t *image_handle)
     msg.act = BTC_AVRC_CT_API_COVER_ART_GET_IMAGE_PROPERTIES_EVT;
 
     btc_avrc_args_t arg = {0};
+    arg.ca_get_img_prop.conn_hdl = conn_hdl;
     memcpy(arg.ca_get_img_prop.image_handle, image_handle, ESP_AVRC_CA_IMAGE_HANDLE_LEN);
 
     bt_status_t stat = btc_transfer_context(&msg, &arg, sizeof(btc_avrc_args_t), NULL, NULL);
     return (stat == BT_STATUS_SUCCESS) ? ESP_OK : ESP_FAIL;
 }
 
-esp_err_t esp_avrc_ct_cover_art_get_image(uint8_t *image_handle, uint8_t *image_descriptor, uint16_t image_descriptor_len)
+esp_err_t esp_avrc_ct_cover_art_get_image_properties_by_handle(esp_avrc_conn_hdl_t conn_hdl, uint8_t *image_handle)
+{
+    if (conn_hdl == ESP_AVRC_INVALID_CONN_HDL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return avrc_ct_ca_get_image_properties(conn_hdl, image_handle);
+}
+
+esp_err_t esp_avrc_ct_cover_art_get_image_properties(uint8_t *image_handle)
+{
+    return avrc_ct_ca_get_image_properties(ESP_AVRC_INVALID_CONN_HDL, image_handle);
+}
+
+static esp_err_t avrc_ct_ca_get_image(esp_avrc_conn_hdl_t conn_hdl, uint8_t *image_handle,
+                                      uint8_t *image_descriptor, uint16_t image_descriptor_len)
 {
     ESP_BLUEDROID_STATUS_CHECK(ESP_BLUEDROID_STATUS_ENABLED);
 
-    if (!btc_avrc_ct_connected_p()) {
+    if (!btc_avrc_ct_connected_by_handle(conn_hdl)) {
         return ESP_ERR_INVALID_STATE;
     }
 
-    if (!btc_avrc_ct_check_cover_art_support()) {
+    if (!btc_avrc_ct_check_cover_art_support_by_handle(conn_hdl)) {
         return ESP_ERR_NOT_SUPPORTED;
     }
 
@@ -379,6 +425,7 @@ esp_err_t esp_avrc_ct_cover_art_get_image(uint8_t *image_handle, uint8_t *image_
     msg.act = BTC_AVRC_CT_API_COVER_ART_GET_IMAGE_EVT;
 
     btc_avrc_args_t arg = {0};
+    arg.ca_get_img.conn_hdl = conn_hdl;
     memcpy(arg.ca_get_img.image_handle, image_handle, ESP_AVRC_CA_IMAGE_HANDLE_LEN);
     arg.ca_get_img.image_descriptor_len = image_descriptor_len;
     arg.ca_get_img.image_descriptor = image_descriptor;
@@ -387,15 +434,29 @@ esp_err_t esp_avrc_ct_cover_art_get_image(uint8_t *image_handle, uint8_t *image_
     return (stat == BT_STATUS_SUCCESS) ? ESP_OK : ESP_FAIL;
 }
 
-esp_err_t esp_avrc_ct_cover_art_get_linked_thumbnail(uint8_t *image_handle)
+esp_err_t esp_avrc_ct_cover_art_get_image_by_handle(esp_avrc_conn_hdl_t conn_hdl, uint8_t *image_handle,
+                                                    uint8_t *image_descriptor, uint16_t image_descriptor_len)
+{
+    if (conn_hdl == ESP_AVRC_INVALID_CONN_HDL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return avrc_ct_ca_get_image(conn_hdl, image_handle, image_descriptor, image_descriptor_len);
+}
+
+esp_err_t esp_avrc_ct_cover_art_get_image(uint8_t *image_handle, uint8_t *image_descriptor, uint16_t image_descriptor_len)
+{
+    return avrc_ct_ca_get_image(ESP_AVRC_INVALID_CONN_HDL, image_handle, image_descriptor, image_descriptor_len);
+}
+
+static esp_err_t avrc_ct_ca_get_linked_thumbnail(esp_avrc_conn_hdl_t conn_hdl, uint8_t *image_handle)
 {
     ESP_BLUEDROID_STATUS_CHECK(ESP_BLUEDROID_STATUS_ENABLED);
 
-    if (!btc_avrc_ct_connected_p()) {
+    if (!btc_avrc_ct_connected_by_handle(conn_hdl)) {
         return ESP_ERR_INVALID_STATE;
     }
 
-    if (!btc_avrc_ct_check_cover_art_support()) {
+    if (!btc_avrc_ct_check_cover_art_support_by_handle(conn_hdl)) {
         return ESP_ERR_NOT_SUPPORTED;
     }
 
@@ -409,10 +470,24 @@ esp_err_t esp_avrc_ct_cover_art_get_linked_thumbnail(uint8_t *image_handle)
     msg.act = BTC_AVRC_CT_API_COVER_ART_GET_LINKED_THUMBNAIL_EVT;
 
     btc_avrc_args_t arg = {0};
+    arg.ca_get_lk_thn.conn_hdl = conn_hdl;
     memcpy(arg.ca_get_lk_thn.image_handle, image_handle, ESP_AVRC_CA_IMAGE_HANDLE_LEN);
 
     bt_status_t stat = btc_transfer_context(&msg, &arg, sizeof(btc_avrc_args_t), NULL, NULL);
     return (stat == BT_STATUS_SUCCESS) ? ESP_OK : ESP_FAIL;
+}
+
+esp_err_t esp_avrc_ct_cover_art_get_linked_thumbnail_by_handle(esp_avrc_conn_hdl_t conn_hdl, uint8_t *image_handle)
+{
+    if (conn_hdl == ESP_AVRC_INVALID_CONN_HDL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return avrc_ct_ca_get_linked_thumbnail(conn_hdl, image_handle);
+}
+
+esp_err_t esp_avrc_ct_cover_art_get_linked_thumbnail(uint8_t *image_handle)
+{
+    return avrc_ct_ca_get_linked_thumbnail(ESP_AVRC_INVALID_CONN_HDL, image_handle);
 }
 
 #endif /* #if BTC_AV_CA_INCLUDED */

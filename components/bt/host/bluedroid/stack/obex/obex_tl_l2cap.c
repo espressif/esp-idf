@@ -594,8 +594,11 @@ UINT16 obex_tl_l2cap_connect(tOBEX_TL_SVR_INFO *server)
         return 0;
     }
 
-    if (find_scb_by_psm(server->l2cap.psm) == NULL) {
-        /* if the psm not register by a server, we register it as outgoing only record */
+    if (find_scb_by_psm(server->l2cap.psm) != NULL) {
+        /* local server already registered this PSM */
+        p_ccb->vpsm = server->l2cap.psm;
+    } else {
+        /* Each outgoing client gets its own virtual PSM + BTM MX record */
         tL2CAP_APPL_INFO *p_reg_info = &obex_tl_l2cap_cb.l2cap_reg_info;
         p_reg_info->pL2CA_ConnectInd_Cb = NULL;
         p_ccb->vpsm = L2CA_Register(server->l2cap.psm, p_reg_info);
@@ -603,11 +606,13 @@ UINT16 obex_tl_l2cap_connect(tOBEX_TL_SVR_INFO *server)
             free_ccb(p_ccb);
             return 0;
         }
-        /* set security level */
-        BTM_SetSecurityLevel(TRUE, "", BTM_SEC_SERVICE_OBEX, server->l2cap.sec_mask, p_ccb->vpsm, BTM_SEC_PROTO_OBEX, p_ccb->allocated - 1);
-    }
-    else {
-        p_ccb->vpsm = server->l2cap.psm;
+        if (!BTM_SetSecurityLevel(TRUE, "", BTM_SEC_SERVICE_OBEX, server->l2cap.sec_mask,
+                                  p_ccb->vpsm, BTM_SEC_PROTO_OBEX, p_ccb->allocated - 1)) {
+            OBEX_TL_L2CAP_TRACE_ERROR("BTM_SetSecurityLevel failed, vpsm 0x%04x\n", p_ccb->vpsm);
+            L2CA_Deregister(p_ccb->vpsm);
+            free_ccb(p_ccb);
+            return 0;
+        }
     }
 
     if (server->l2cap.pref_mtu == 0 || server->l2cap.pref_mtu > L2CAP_MTU_SIZE) {

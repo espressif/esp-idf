@@ -192,7 +192,9 @@ esp_err_t jpeg_encoder_process(jpeg_encoder_handle_t encoder_engine, const jpeg_
     ESP_RETURN_ON_FALSE(encode_inbuf, ESP_ERR_INVALID_ARG, TAG, "jpeg encode picture buffer is null");
     ESP_RETURN_ON_FALSE(bit_stream, ESP_ERR_INVALID_ARG, TAG, "jpeg encode output buffer is null");
     ESP_RETURN_ON_FALSE(out_size, ESP_ERR_INVALID_ARG, TAG, "jpeg encode picture out_size is null");
-    ESP_RETURN_ON_FALSE(((uintptr_t)bit_stream % cache_hal_get_cache_line_size(CACHE_LL_LEVEL_EXT_MEM, CACHE_TYPE_DATA)) == 0, ESP_ERR_INVALID_ARG, TAG, "jpeg encode bit stream is not aligned, please use jpeg_alloc_encoder_mem to malloc your buffer");
+    size_t outbuf_cache_line_size = cache_hal_get_cache_line_size(CACHE_LL_LEVEL_EXT_MEM, CACHE_TYPE_DATA);
+    ESP_RETURN_ON_FALSE((((uintptr_t)bit_stream % outbuf_cache_line_size) == 0) && ((outbuf_size % outbuf_cache_line_size) == 0),
+                        ESP_ERR_INVALID_ARG, TAG, "jpeg encode bit stream or size is not aligned, please use jpeg_alloc_encoder_mem to malloc your buffer");
     // both the input picture and output bitstream are accessed by the 2D-DMA
     size_t encode_inbuf_alignment = dma2d_get_buffer_alignment_constraint(encode_inbuf);
     size_t bit_stream_alignment = dma2d_get_buffer_alignment_constraint(bit_stream);
@@ -296,13 +298,14 @@ esp_err_t jpeg_encoder_process(jpeg_encoder_handle_t encoder_engine, const jpeg_
         break;
     default:
         ESP_LOGE(TAG, "wrong, we don't support such sampling mode.");
-        return ESP_ERR_NOT_SUPPORTED;
+        ret = ESP_ERR_NOT_SUPPORTED;
+        goto err2;
     }
 
     uint32_t dma_hb = enc_hb_tbl[best_hb_idx][sample_method_idx];
     uint32_t dma_vb = encoder_engine->mcuy;
 
-    ESP_GOTO_ON_FALSE((encoder_engine->header_info->header_len % cache_hal_get_cache_line_size(CACHE_LL_LEVEL_EXT_MEM, CACHE_TYPE_DATA)) == 0, ESP_ERR_INVALID_STATE, err2, TAG, "The header is not cache line aligned, please check");
+    ESP_GOTO_ON_FALSE((encoder_engine->header_info->header_len % outbuf_cache_line_size) == 0, ESP_ERR_INVALID_STATE, err2, TAG, "The header is not cache line aligned, please check");
 
     // 1D direction
     memset(encoder_engine->rxlink, 0, encoder_engine->dma_desc_size);
@@ -316,6 +319,13 @@ esp_err_t jpeg_encoder_process(jpeg_encoder_handle_t encoder_engine, const jpeg_
     if (cache_line_size > 0) {
         ret = esp_cache_msync((void*)raw_buffer, inbuf_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
         assert(ret == ESP_OK);
+    }
+
+    // Invalidate output payload cache lines before 2D-DMA starts to prevent dirty write-back corruption.
+    uint8_t *payload_buf = bit_stream + encoder_engine->header_info->header_len;
+    cache_line_size = esp_cache_get_line_size_by_addr(payload_buf);
+    if (cache_line_size > 0) {
+        ESP_GOTO_ON_ERROR(esp_cache_msync((void *)payload_buf, payload_buf_size, ESP_CACHE_MSYNC_FLAG_DIR_M2C), err2, TAG, "invalidate output buffer cache failed");
     }
 
     dma2d_trans_config_t trans_desc = {

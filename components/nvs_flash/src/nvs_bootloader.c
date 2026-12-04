@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2024-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2024-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -20,6 +20,15 @@ void mbedtls_rom_osi_functions_init_bootloader(void);
 #endif
 
 static const char* TAG = "nvs_bootloader";
+
+/* Flash keys occupy NVS_KEY_NAME_MAX_SIZE bytes and are not required to contain a NUL.
+ * The ROM log formatter scans %s until a NUL, so copy the field into a terminated buffer first.
+ */
+static void nvs_bootloader_copy_log_key(char dest[NVS_KEY_NAME_MAX_SIZE + 1], const char key[NVS_KEY_NAME_MAX_SIZE])
+{
+    memcpy(dest, key, NVS_KEY_NAME_MAX_SIZE);
+    dest[NVS_KEY_NAME_MAX_SIZE] = '\0';
+}
 
 // Static asserts ensuring that the size of the c structures match NVS physical footprint on the flash
 ESP_STATIC_ASSERT(sizeof(nvs_bootloader_page_header_t) == NVS_CONST_ENTRY_SIZE, "nvs_bootloader_page_header_t size is not 32 bytes");
@@ -247,8 +256,11 @@ esp_err_t nvs_bootloader_page_visitor_get_namespaces(nvs_bootloader_page_visitor
 
         // if the entry is a namespace entry, then iterate the read_list and populate the namespace index by matching the namespace name
         if (item.namespace_index == 0 && item.data_type == NVS_TYPE_U8) {
-
-            ESP_LOGV(TAG, "Namespace %s record found. NS index is: %d. Trying to match read list...", item.key, item.data.primitive_type.data[0]);
+            if (ESP_LOG_ENABLED(ESP_LOG_VERBOSE)) {
+                char log_key[NVS_KEY_NAME_MAX_SIZE + 1];
+                nvs_bootloader_copy_log_key(log_key, item.key);
+                ESP_LOGV(TAG, "Namespace %s record found. NS index is: %d. Trying to match read list...", log_key, item.data.primitive_type.data[0]);
+            }
             for (size_t i = 0; i < param->read_list_count; i++) {
                 // if the namespace index is already populated, skip the read list entry
                 if (param->read_list[i].namespace_index != 0) {
@@ -306,7 +318,11 @@ esp_err_t nvs_bootloader_page_visitor_get_key_value_pairs(nvs_bootloader_page_vi
             break;
         }
 
-        ESP_LOGV(TAG, "nvs_bootloader_page_visitor_get_key_value_pairs - read item NS index: %d, key: %s, data type: %d, span: %d. Trying to match read list...", item.namespace_index, item.key, item.data_type, item.span);
+        if (ESP_LOG_ENABLED(ESP_LOG_VERBOSE)) {
+            char log_key[NVS_KEY_NAME_MAX_SIZE + 1];
+            nvs_bootloader_copy_log_key(log_key, item.key);
+            ESP_LOGV(TAG, "nvs_bootloader_page_visitor_get_key_value_pairs - read item NS index: %d, key: %s, data type: %d, span: %d. Trying to match read list...", item.namespace_index, log_key, item.data_type, item.span);
+        }
 
         // skip namespace entry
         if (item.namespace_index == 0) {
@@ -592,25 +608,41 @@ bool nvs_bootloader_check_item_header_consistency(const nvs_bootloader_single_en
 
     do {
         if (calc_crc != item->crc32) {
-            ESP_LOGV(TAG, "Header CRC32 failed for item with key %s", item->key);
+            if (ESP_LOG_ENABLED(ESP_LOG_VERBOSE)) {
+                char log_key[NVS_KEY_NAME_MAX_SIZE + 1];
+                nvs_bootloader_copy_log_key(log_key, item->key);
+                ESP_LOGV(TAG, "Header CRC32 failed for item with key %s", log_key);
+            }
             break;
         }
 
         // check zero span
         if (item->span == 0) {
-            ESP_LOGV(TAG, "Span of key %s is zero", item->key);
+            if (ESP_LOG_ENABLED(ESP_LOG_VERBOSE)) {
+                char log_key[NVS_KEY_NAME_MAX_SIZE + 1];
+                nvs_bootloader_copy_log_key(log_key, item->key);
+                ESP_LOGV(TAG, "Span of key %s is zero", log_key);
+            }
             break;
         }
 
         // check span according to the data type
         if (NVS_BOOTLOADER_TYPE_FITS_SINGLE_ENTRY(item->data_type) && item->span != 1) {
-            ESP_LOGV(TAG, "Span of single entry key %s is not 1", item->key);
+            if (ESP_LOG_ENABLED(ESP_LOG_VERBOSE)) {
+                char log_key[NVS_KEY_NAME_MAX_SIZE + 1];
+                nvs_bootloader_copy_log_key(log_key, item->key);
+                ESP_LOGV(TAG, "Span of single entry key %s is not 1", log_key);
+            }
             break;
         }
 
         // check span according to the remaining space in the page
         if ((uint16_t)entry_index + (uint16_t)(item->span) > NVS_CONST_ENTRY_COUNT) {
-            ESP_LOGV(TAG, "Span of key %s exceeds remaining page space", item->key);
+            if (ESP_LOG_ENABLED(ESP_LOG_VERBOSE)) {
+                char log_key[NVS_KEY_NAME_MAX_SIZE + 1];
+                nvs_bootloader_copy_log_key(log_key, item->key);
+                ESP_LOGV(TAG, "Span of key %s exceeds remaining page space", log_key);
+            }
             break;
         }
 
@@ -618,7 +650,11 @@ bool nvs_bootloader_check_item_header_consistency(const nvs_bootloader_single_en
         if (item->data_type == NVS_TYPE_STR) {
             if(    ((item->span - 1) * NVS_CONST_ENTRY_SIZE < item->data.var_len_type.size)
                 || ((item->span - 1) * NVS_CONST_ENTRY_SIZE > item->data.var_len_type.size + NVS_CONST_ENTRY_SIZE - 1) ) {
-                ESP_LOGV(TAG, "Span %u of key %s for string type doesn't match indicated string length %u", (unsigned)item->span, item->key, item->data.var_len_type.size);
+                if (ESP_LOG_ENABLED(ESP_LOG_VERBOSE)) {
+                    char log_key[NVS_KEY_NAME_MAX_SIZE + 1];
+                    nvs_bootloader_copy_log_key(log_key, item->key);
+                    ESP_LOGV(TAG, "Span %u of key %s for string type doesn't match indicated string length %u", (unsigned)item->span, log_key, item->data.var_len_type.size);
+                }
                 break;
             }
         }

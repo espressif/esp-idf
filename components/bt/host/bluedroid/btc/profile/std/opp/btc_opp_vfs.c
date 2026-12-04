@@ -398,7 +398,7 @@ int btc_opp_vfs_pull_tx(esp_opp_conn_hdl_t handle, uint8_t *buf, uint16_t max_le
     uint16_t want;
 
     if (out_len == NULL || is_final == NULL || waiting == NULL || buf == NULL) {
-        return -1;
+        return BTC_OPP_VFS_PULL_FAIL;
     }
     *out_len = 0;
     *is_final = false;
@@ -408,11 +408,12 @@ int btc_opp_vfs_pull_tx(esp_opp_conn_hdl_t handle, uint8_t *buf, uint16_t max_le
     opp_vfs_slot_t *slot = opp_vfs_find_by_handle(handle);
     if (slot == NULL || slot->role != OPP_VFS_ROLE_CLIENT || !slot->active) {
         osi_mutex_unlock(&s_opp_vfs.mutex);
-        return -1;
+        return BTC_OPP_VFS_PULL_FAIL;
     }
     if (slot->length_error) {
+        /* Early close already posted CANCEL. Distinguish it from a short write. */
         osi_mutex_unlock(&s_opp_vfs.mutex);
-        return -1;
+        return BTC_OPP_VFS_PULL_ABORT;
     }
 
     remaining = (slot->bytes_sent < slot->tx_len) ? (slot->tx_len - slot->bytes_sent) : 0;
@@ -420,11 +421,11 @@ int btc_opp_vfs_pull_tx(esp_opp_conn_hdl_t handle, uint8_t *buf, uint16_t max_le
         if (slot->writer_closed) {
             *is_final = true;
             osi_mutex_unlock(&s_opp_vfs.mutex);
-            return 0;
+            return BTC_OPP_VFS_PULL_OK;
         }
         *waiting = true;
         osi_mutex_unlock(&s_opp_vfs.mutex);
-        return 0;
+        return BTC_OPP_VFS_PULL_OK;
     }
 
     want = max_len;
@@ -438,11 +439,11 @@ int btc_opp_vfs_pull_tx(esp_opp_conn_hdl_t handle, uint8_t *buf, uint16_t max_le
             /* Writer finished but declared length not fully queued. */
             slot->length_error = true;
             osi_mutex_unlock(&s_opp_vfs.mutex);
-            return -1;
+            return BTC_OPP_VFS_PULL_FAIL;
         }
         *waiting = true;
         osi_mutex_unlock(&s_opp_vfs.mutex);
-        return 0;
+        return BTC_OPP_VFS_PULL_OK;
     }
 
     memcpy(buf, item, item_size);
@@ -455,7 +456,7 @@ int btc_opp_vfs_pull_tx(esp_opp_conn_hdl_t handle, uint8_t *buf, uint16_t max_le
         xEventGroupSetBits(s_opp_vfs.tx_event_group, SLOT_WRITE_BIT(slot->serial));
     }
     osi_mutex_unlock(&s_opp_vfs.mutex);
-    return 0;
+    return BTC_OPP_VFS_PULL_OK;
 }
 
 static ssize_t opp_vfs_write(int fd, const void *data, size_t size)

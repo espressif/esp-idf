@@ -7,6 +7,7 @@
 #include "esp_log.h"
 #include "psa_crypto_core.h"
 #include "mbedtls/platform_util.h"
+#include "mbedtls/platform.h"
 #include "aes/esp_aes_gcm.h"
 #include "psa_crypto_driver_esp_aes_gcm.h"
 #include "../include/psa_crypto_driver_esp_aes_contexts.h"
@@ -48,7 +49,7 @@ static psa_status_t esp_crypto_aes_gcm_setup(
         goto exit;
     }
 
-    ctx = (esp_gcm_context *) malloc(sizeof(esp_gcm_context));
+    ctx = (esp_gcm_context *) mbedtls_calloc(1, sizeof(esp_gcm_context));
     if (ctx == NULL) {
         status = PSA_ERROR_INSUFFICIENT_MEMORY;
         goto exit;
@@ -192,7 +193,7 @@ psa_status_t esp_crypto_aes_gcm_abort(esp_aes_gcm_operation_t *esp_aes_gcm_drive
         return PSA_SUCCESS;
     }
     esp_aes_gcm_free(ctx);
-    free(ctx);
+    mbedtls_free(ctx);
     mbedtls_platform_zeroize(esp_aes_gcm_driver_ctx, sizeof(*esp_aes_gcm_driver_ctx));
     return PSA_SUCCESS;
 }

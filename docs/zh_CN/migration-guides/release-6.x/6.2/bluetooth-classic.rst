@@ -115,7 +115,7 @@ Bluedroid
 
         - AVRCP CT 和 TG 回调中的 ``conn_hdl`` 现为 ``esp_avrc_conn_hdl_t``。无效值为 ``ESP_AVRC_INVALID_CONN_HDL``。原先类型为 ``esp_a2d_conn_hdl_t``，由同一对端的 A2DP 连接填充。AVRCP 先于 A2DP 建立时，``ESP_AVRC_CT_CONNECTION_STATE_EVT`` 中的 ``conn_hdl`` 常为 0。没有匹配的 A2DP 链路时，响应事件也会上报 0。
 
-        - 句柄现为 ``ESP_AVRC_CT_CONNECTION_STATE_EVT`` 或 ``ESP_AVRC_TG_CONNECTION_STATE_EVT`` 上报的 ``conn_hdl``，不再依赖 A2DP。同一会话槽位（一般为 ``1`` 到 ``N``）断开后重连，数值不变。请与 ``remote_bda`` 一起使用：断开后另一对端可能复用同一槽位和同一句柄。Cover Art 回调不含 ``conn_hdl``，未改动。
+        - 句柄现为 ``ESP_AVRC_CT_CONNECTION_STATE_EVT`` 或 ``ESP_AVRC_TG_CONNECTION_STATE_EVT`` 上报的 ``conn_hdl``，不再依赖 A2DP。同一会话槽位（一般为 ``1`` 到 ``N``）断开后重连，数值不变。请与 ``remote_bda`` 一起使用：断开后另一对端可能复用同一槽位和同一句柄。
 
         - ``esp_avrc_ct_send_*_by_handle()`` 和 ``esp_avrc_tg_send_rn_rsp_by_handle()`` 使用该句柄。传入 ``ESP_AVRC_INVALID_CONN_HDL`` 返回 ``ESP_ERR_INVALID_ARG``。A2DP 的 ``conn_hdl`` 不是合法参数。不带句柄的废弃发送 API 行为不变，仍作用于当前活动 A2DP 对端的 AVRCP 会话；没有活动对端时作用于第一个已连接的 AVRCP 会话。只使用这些 API、且不读取 ``conn_hdl`` 的代码不必修改。
 
@@ -134,6 +134,27 @@ Bluedroid
                       esp_avrc_ct_send_get_rn_capabilities_cmd_by_handle(s_avrc_conn_hdl, tl);
                   }
                   break;
+
+        - Cover Art 的连接、断开和取图使用同一个 AVRCP 句柄。原先不带连接参数的 API 仍然保留，并标记为废弃：
+
+            .. list-table::
+               :header-rows: 1
+               :widths: 50 50
+
+               * - 废弃 API
+                 - 替代 API
+               * - ``esp_avrc_ct_cover_art_connect()``
+                 - ``esp_avrc_ct_cover_art_connect_by_handle()``
+               * - ``esp_avrc_ct_cover_art_disconnect()``
+                 - ``esp_avrc_ct_cover_art_disconnect_by_handle()``
+               * - ``esp_avrc_ct_cover_art_get_image_properties()``
+                 - ``esp_avrc_ct_cover_art_get_image_properties_by_handle()``
+               * - ``esp_avrc_ct_cover_art_get_image()``
+                 - ``esp_avrc_ct_cover_art_get_image_by_handle()``
+               * - ``esp_avrc_ct_cover_art_get_linked_thumbnail()``
+                 - ``esp_avrc_ct_cover_art_get_linked_thumbnail_by_handle()``
+
+        - ``ESP_AVRC_CT_COVER_ART_STATE_EVT`` （``cover_art_state``）和 ``ESP_AVRC_CT_COVER_ART_DATA_EVT`` （``cover_art_data``）带有 ``remote_bda`` 和 ``conn_hdl`` （``esp_avrc_conn_hdl_t``），表示该 Cover Art 事件所属的对端。把这个 ``conn_hdl`` 传给 Cover Art 的 ``*_by_handle`` 接口。A2DP 句柄不是合法参数。
 
     - :component_file:`/bt/host/bluedroid/api/include/api/esp_spp_api.h`
 
