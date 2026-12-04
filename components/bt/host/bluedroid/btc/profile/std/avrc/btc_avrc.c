@@ -362,9 +362,10 @@ bool btc_avrc_ct_rn_evt_supported(uint8_t event_id)
            true : false;
 }
 
-bool btc_avrc_ct_check_cover_art_support(void)
+bool btc_avrc_ct_check_cover_art_support_by_handle(esp_avrc_conn_hdl_t conn_hdl)
 {
-    return (btc_rc_cb.rc_features & BTA_AV_FEAT_COVER_ART);
+    btc_rc_cb_t *p_cb = btc_rc_target_cb(conn_hdl);
+    return (p_cb != NULL && (p_cb->rc_features & BTA_AV_FEAT_COVER_ART));
 }
 
 bool btc_avrc_tg_init_p(void)
@@ -383,11 +384,13 @@ bool btc_avrc_tg_connected_p(void)
            (btc_rc_cb.rc_connected == TRUE);
 }
 
-bool btc_avrc_ct_connected_p(void)
+bool btc_avrc_ct_connected_by_handle(esp_avrc_conn_hdl_t conn_hdl)
 {
+    btc_rc_cb_t *p_cb = btc_rc_target_cb(conn_hdl);
     return (s_rc_ct_init == BTC_RC_CT_INIT_MAGIC) &&
-           (btc_rc_cb.rc_connected == TRUE) &&
-           (btc_rc_cb.rc_features & BTA_AV_FEAT_RCTG);
+           (p_cb != NULL) &&
+           (p_cb->rc_connected == TRUE) &&
+           (p_cb->rc_features & BTA_AV_FEAT_RCTG);
 }
 
 void btc_avrc_arg_deep_copy(btc_msg_t *msg, void *p_dest, void *p_src)
@@ -694,6 +697,9 @@ static void handle_rc_connect (tBTA_AV_RC_OPEN *p_rc_open)
                 /* same device reconnected with new handle - close stale one */
                 BTC_TRACE_DEBUG("Peer reconnected with rc_handle %d, closing stale %d",
                                 p_rc_open->rc_handle, p_cb->rc_handle);
+#if BTC_AV_CA_INCLUDED
+                p_cb->rc_cover_art_connected = FALSE;
+#endif
                 BTA_AvCloseRc(p_cb->rc_handle);
             }
         } else {
@@ -801,6 +807,8 @@ static void handle_rc_disconnect (tBTA_AV_RC_CLOSE *p_rc_close)
         memset(&param, 0, sizeof(esp_avrc_ct_cb_param_t));
         param.cover_art_state.state = ESP_AVRC_COVER_ART_DISCONNECTED;
         param.cover_art_state.reason = BT_STATUS_FAIL;
+        memcpy(param.cover_art_state.remote_bda, peer_bda, sizeof(esp_bd_addr_t));
+        param.cover_art_state.conn_hdl = avrc_conn_hdl;
         btc_avrc_ct_cb_to_app(ESP_AVRC_CT_COVER_ART_STATE_EVT, &param);
     }
 #endif
@@ -1398,7 +1406,12 @@ void btc_rc_handler(tBTA_AV_EVT event, tBTA_AV *p_data)
     break;
 #if BTC_AV_CA_INCLUDED
     case BTA_AV_CA_STATUS_EVT: {
-        btc_rc_cb.rc_cover_art_connected = p_data->ca_status.connected;
+        btc_rc_cb_t *p_cb = btc_rc_find_cb_by_handle(p_data->ca_status.rc_handle);
+        if (p_cb == NULL) {
+            BTC_TRACE_WARNING("CA status on unknown rc_handle %d", p_data->ca_status.rc_handle);
+            break;
+        }
+        p_cb->rc_cover_art_connected = p_data->ca_status.connected;
         esp_avrc_ct_cb_param_t param;
         memset(&param, 0, sizeof(esp_avrc_ct_cb_param_t));
         if (p_data->ca_status.connected) {
@@ -1408,17 +1421,26 @@ void btc_rc_handler(tBTA_AV_EVT event, tBTA_AV *p_data)
             param.cover_art_state.state = ESP_AVRC_COVER_ART_DISCONNECTED;
         }
         param.cover_art_state.reason = p_data->ca_status.reason;
+        memcpy(param.cover_art_state.remote_bda, p_cb->rc_addr, sizeof(esp_bd_addr_t));
+        param.cover_art_state.conn_hdl = p_cb->avrc_conn_hdl;
         btc_avrc_ct_cb_to_app(ESP_AVRC_CT_COVER_ART_STATE_EVT, &param);
     }
     break;
     case BTA_AV_CA_DATA_EVT: {
-        esp_avrc_ct_cb_param_t param;
-        memset(&param, 0, sizeof(esp_avrc_ct_cb_param_t));
-        param.cover_art_data.status = p_data->ca_data.status;
-        param.cover_art_data.final = p_data->ca_data.final;
-        param.cover_art_data.data_len = p_data->ca_data.data_len;
-        param.cover_art_data.p_data = p_data->ca_data.p_data;
-        btc_avrc_ct_cb_to_app(ESP_AVRC_CT_COVER_ART_DATA_EVT, &param);
+        btc_rc_cb_t *p_cb = btc_rc_find_cb_by_handle(p_data->ca_data.rc_handle);
+        if (p_cb == NULL) {
+            BTC_TRACE_WARNING("CA data on unknown rc_handle %d", p_data->ca_data.rc_handle);
+        } else {
+            esp_avrc_ct_cb_param_t param;
+            memset(&param, 0, sizeof(esp_avrc_ct_cb_param_t));
+            param.cover_art_data.status = p_data->ca_data.status;
+            param.cover_art_data.final = p_data->ca_data.final;
+            param.cover_art_data.data_len = p_data->ca_data.data_len;
+            param.cover_art_data.p_data = p_data->ca_data.p_data;
+            memcpy(param.cover_art_data.remote_bda, p_cb->rc_addr, sizeof(esp_bd_addr_t));
+            param.cover_art_data.conn_hdl = p_cb->avrc_conn_hdl;
+            btc_avrc_ct_cb_to_app(ESP_AVRC_CT_COVER_ART_DATA_EVT, &param);
+        }
         /* free the data packet now */
         if (p_data->ca_data.p_hdr != NULL) {
             osi_free(p_data->ca_data.p_hdr);
@@ -2001,62 +2023,74 @@ static bt_status_t btc_avrc_ct_send_passthrough_cmd(esp_avrc_conn_hdl_t conn_hdl
 
 #if BTC_AV_CA_INCLUDED
 
-static void btc_avrc_ct_cover_art_connect(UINT16 mtu)
+static void btc_avrc_ct_cover_art_connect(esp_avrc_conn_hdl_t conn_hdl, UINT16 mtu)
 {
-    if (!btc_rc_cb.rc_cover_art_connected) {
-        BTA_AvCaOpen(btc_rc_cb.rc_handle, mtu);
+    btc_rc_cb_t *p_cb = btc_rc_target_cb(conn_hdl);
+
+    if (p_cb == NULL || !(p_cb->rc_features & BTA_AV_FEAT_COVER_ART)) {
+        BTC_TRACE_WARNING("%s: cover art not supported on this peer", __FUNCTION__);
+        return;
+    }
+    if (!p_cb->rc_cover_art_connected) {
+        BTA_AvCaOpen(p_cb->rc_handle, mtu);
     }
     else {
         BTC_TRACE_WARNING("%s: cover art already connected", __FUNCTION__);
     }
-    return;
 }
 
-static void btc_avrc_ct_cover_art_disconnect(void)
+static void btc_avrc_ct_cover_art_disconnect(esp_avrc_conn_hdl_t conn_hdl)
 {
-    if (btc_rc_cb.rc_cover_art_connected) {
-        BTA_AvCaClose(btc_rc_cb.rc_handle);
+    btc_rc_cb_t *p_cb = btc_rc_target_cb(conn_hdl);
+
+    if (p_cb == NULL) {
+        BTC_TRACE_WARNING("%s: RC not connected", __FUNCTION__);
+        return;
+    }
+    /* Close even while OPENING/CONNECTING so a hung BIP attempt can be aborted
+     * before opening Cover Art toward another peer. */
+    BTA_AvCaClose(p_cb->rc_handle);
+}
+
+static void btc_avrc_ct_cover_art_get_image_properties(esp_avrc_conn_hdl_t conn_hdl, UINT8 *image_handle)
+{
+    btc_rc_cb_t *p_cb = btc_rc_target_cb(conn_hdl);
+
+    if (p_cb != NULL && p_cb->rc_cover_art_connected) {
+        BTA_AvCaGet(p_cb->rc_handle, BTA_AV_CA_GET_IMAGE_PROPERTIES, image_handle, NULL, 0);
     }
     else {
         BTC_TRACE_WARNING("%s: cover art not connected", __FUNCTION__);
     }
-    return;
 }
 
-static void btc_avrc_ct_cover_art_get_image_properties(UINT8 *image_handle)
+static void btc_avrc_ct_cover_art_get_image(esp_avrc_conn_hdl_t conn_hdl, UINT8 *image_handle,
+                                            UINT8 *image_descriptor, UINT16 image_descriptor_len)
 {
-    if (btc_rc_cb.rc_cover_art_connected) {
-        BTA_AvCaGet(btc_rc_cb.rc_handle, BTA_AV_CA_GET_IMAGE_PROPERTIES, image_handle, NULL, 0);
-    }
-    else {
-        BTC_TRACE_WARNING("%s: cover art not connected", __FUNCTION__);
-    }
-    return;
-}
+    btc_rc_cb_t *p_cb;
 
-static void btc_avrc_ct_cover_art_get_image(UINT8 *image_handle, UINT8 *image_descriptor, UINT16 image_descriptor_len)
-{
     if (image_descriptor == NULL || image_descriptor_len == 0) {
         return;
     }
-    if (btc_rc_cb.rc_cover_art_connected) {
-        BTA_AvCaGet(btc_rc_cb.rc_handle, BTA_AV_CA_GET_IMAGE, image_handle, image_descriptor, image_descriptor_len);
+    p_cb = btc_rc_target_cb(conn_hdl);
+    if (p_cb != NULL && p_cb->rc_cover_art_connected) {
+        BTA_AvCaGet(p_cb->rc_handle, BTA_AV_CA_GET_IMAGE, image_handle, image_descriptor, image_descriptor_len);
     }
     else {
         BTC_TRACE_WARNING("%s: cover art not connected", __FUNCTION__);
     }
-    return;
 }
 
-static void btc_avrc_ct_cover_art_get_linked_thumbnail(UINT8 *image_handle)
+static void btc_avrc_ct_cover_art_get_linked_thumbnail(esp_avrc_conn_hdl_t conn_hdl, UINT8 *image_handle)
 {
-    if (btc_rc_cb.rc_cover_art_connected) {
-        BTA_AvCaGet(btc_rc_cb.rc_handle, BTA_AV_CA_GET_LINKED_THUMBNAIL, image_handle, NULL, 0);
+    btc_rc_cb_t *p_cb = btc_rc_target_cb(conn_hdl);
+
+    if (p_cb != NULL && p_cb->rc_cover_art_connected) {
+        BTA_AvCaGet(p_cb->rc_handle, BTA_AV_CA_GET_LINKED_THUMBNAIL, image_handle, NULL, 0);
     }
     else {
         BTC_TRACE_WARNING("%s: cover art not connected", __FUNCTION__);
     }
-    return;
 }
 
 #endif /* BTC_AV_CA_INCLUDED */
@@ -2246,23 +2280,26 @@ void btc_avrc_ct_call_handler(btc_msg_t *msg)
     }
 #if BTC_AV_CA_INCLUDED
     case BTC_AVRC_CT_API_COVER_ART_CONNECT_EVT: {
-        btc_avrc_ct_cover_art_connect(arg->ca_conn.mtu);
+        btc_avrc_ct_cover_art_connect(arg->ca_conn.conn_hdl, arg->ca_conn.mtu);
         break;
     }
     case BTC_AVRC_CT_API_COVER_ART_DISCONNECT_EVT: {
-        btc_avrc_ct_cover_art_disconnect();
+        btc_avrc_ct_cover_art_disconnect(arg->ca_conn.conn_hdl);
         break;
     }
     case BTC_AVRC_CT_API_COVER_ART_GET_IMAGE_PROPERTIES_EVT: {
-        btc_avrc_ct_cover_art_get_image_properties(arg->ca_get_img_prop.image_handle);
+        btc_avrc_ct_cover_art_get_image_properties(arg->ca_get_img_prop.conn_hdl,
+                                                   arg->ca_get_img_prop.image_handle);
         break;
     }
     case BTC_AVRC_CT_API_COVER_ART_GET_IMAGE_EVT: {
-        btc_avrc_ct_cover_art_get_image(arg->ca_get_img.image_handle, arg->ca_get_img.image_descriptor, arg->ca_get_img.image_descriptor_len);
+        btc_avrc_ct_cover_art_get_image(arg->ca_get_img.conn_hdl, arg->ca_get_img.image_handle,
+                                        arg->ca_get_img.image_descriptor, arg->ca_get_img.image_descriptor_len);
         break;
     }
     case BTC_AVRC_CT_API_COVER_ART_GET_LINKED_THUMBNAIL_EVT: {
-        btc_avrc_ct_cover_art_get_linked_thumbnail(arg->ca_get_lk_thn.image_handle);
+        btc_avrc_ct_cover_art_get_linked_thumbnail(arg->ca_get_lk_thn.conn_hdl,
+                                                   arg->ca_get_lk_thn.image_handle);
         break;
     }
 #endif

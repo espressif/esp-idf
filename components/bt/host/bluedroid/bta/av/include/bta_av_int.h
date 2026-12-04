@@ -151,8 +151,8 @@ enum {
 /* initialization value for AVRC handle */
 #define BTA_AV_RC_HANDLE_NONE   0xFF
 
-/* size of database for service discovery */
-#define BTA_AV_DISC_BUF_SIZE        1000
+/* size of database for service discovery. */
+#define BTA_AV_DISC_BUF_SIZE        2048
 
 /* offset of media type in codec info byte array */
 #define BTA_AV_MEDIA_TYPE_IDX       1
@@ -640,6 +640,7 @@ typedef struct {
     tBTA_AVRC_CO_FUNCTS *p_rc_cos;      /* AVRCP call-out functions */
     BOOLEAN             disabling;      /* TRUE if api disabled called */
     UINT8               disc;           /* (hdi+1) or (rc_handle|BTA_AV_CHNL_MSK) if p_disc_db is in use */
+    UINT8               pending_disc;   /* queued RC SDP while disc is busy */
     UINT8               state;          /* state machine state */
     UINT8               conn_rc;        /* handle mask of connected RCP channels */
     UINT8               conn_audio;     /* handle mask of connected audio channels */
@@ -821,6 +822,7 @@ extern void bta_av_reg_vdp (tAVDT_CS *p_cs, char *p_service_name, void *p_data);
 extern void bta_av_ca_api_open(tBTA_AV_RCB *p_rcb, tBTA_AV_DATA *p_data);
 extern void bta_av_ca_api_close(tBTA_AV_RCB *p_rcb, tBTA_AV_DATA *p_data);
 extern void bta_av_ca_api_get(tBTA_AV_RCB *p_rcb, tBTA_AV_DATA *p_data);
+extern void bta_av_ca_report_unstarted_get(tBTA_AV_RCB *p_rcb);
 extern void bta_av_ca_response(tBTA_AV_RCB *p_rcb, tBTA_AV_DATA *p_data);
 extern void bta_av_ca_response_final(tBTA_AV_RCB *p_rcb, tBTA_AV_DATA *p_data);
 extern void bta_av_ca_goep_connect(tBTA_AV_RCB *p_rcb, tBTA_AV_DATA *p_data);

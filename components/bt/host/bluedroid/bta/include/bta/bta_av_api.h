@@ -525,12 +525,14 @@ typedef struct {
 
 /* data associated with BTA_AV_CA_STATUS_EVT */
 typedef struct {
+    UINT8           rc_handle;      /* AVRCP handle, first field so routing can share rc_handle */
     BOOLEAN         connected;      /* whether Cover Art connection is connected */
     UINT16          reason;         /* connect failed or disconnect reason */
 } tBTA_AV_CA_STATUS;
 
 /* data associated with BTA_AV_CA_DATA_EVT */
 typedef struct {
+    UINT8           rc_handle;      /* AVRCP handle this object belongs to */
     UINT16          status;         /* OBEX response status */
     BOOLEAN         final;          /* final data packet */
     UINT16          data_len;       /* data len */

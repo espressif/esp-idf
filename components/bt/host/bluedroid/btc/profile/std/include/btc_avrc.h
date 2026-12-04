@@ -101,20 +101,24 @@ typedef struct {
 #if BTC_AV_CA_INCLUDED
 
 typedef struct {
+    esp_avrc_conn_hdl_t conn_hdl;
     uint16_t mtu;
 } ca_conn_t;
 
 typedef struct {
+    esp_avrc_conn_hdl_t conn_hdl;
     uint8_t image_handle[7];
 } ca_get_img_prop_t;
 
 typedef struct {
+    esp_avrc_conn_hdl_t conn_hdl;
     uint8_t image_handle[7];
     uint16_t image_descriptor_len;
     uint8_t *image_descriptor;
 } ca_get_img_t;
 
 typedef struct {
+    esp_avrc_conn_hdl_t conn_hdl;
     uint8_t image_handle[7];
 } ca_get_lk_thn_t;
 
@@ -305,7 +309,7 @@ void btc_avrc_tg_arg_deep_free(btc_msg_t *msg);
 bool btc_avrc_tg_init_p(void);
 bool btc_avrc_ct_init_p(void);
 bool btc_avrc_tg_connected_p(void);
-bool btc_avrc_ct_connected_p(void);
+bool btc_avrc_ct_connected_by_handle(esp_avrc_conn_hdl_t conn_hdl);
 
 const uint16_t *btc_avrc_tg_get_supported_command(void);
 const uint16_t *btc_avrc_tg_get_allowed_command(void);
@@ -316,7 +320,7 @@ uint16_t btc_avrc_tg_get_rn_supported_evt(void);
 bool btc_avrc_tg_check_rn_supported_evt(uint16_t evt_set);
 bool btc_avrc_tg_rn_evt_supported(uint8_t event_id);
 bool btc_avrc_ct_rn_evt_supported(uint8_t event_id);
-bool btc_avrc_ct_check_cover_art_support(void);
+bool btc_avrc_ct_check_cover_art_support_by_handle(esp_avrc_conn_hdl_t conn_hdl);
 void btc_avrc_get_profile_status(esp_avrc_profile_status_t *param);
 
 #endif  ///BTC_AV_INCLUDED == TRUE

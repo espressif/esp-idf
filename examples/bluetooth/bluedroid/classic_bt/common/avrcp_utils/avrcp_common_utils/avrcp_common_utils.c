@@ -10,6 +10,7 @@
 #include <string.h>
 #include <inttypes.h>
 
+#include "sdkconfig.h"
 #include "esp_log.h"
 #include "esp_bt_main.h"
 #include "esp_avrc_api.h"
@@ -17,9 +18,22 @@
 #include "avrcp_common_utils.h"
 #include "avrcp_utils_tags.h"
 
+#ifdef CONFIG_BT_A2DP_SINK_MAX_CONN
+#define AVRC_COMMON_MAX_PEER    CONFIG_BT_A2DP_SINK_MAX_CONN
+#else
+#define AVRC_COMMON_MAX_PEER    1
+#endif
+
+typedef struct {
+    bool used;
+    esp_avrc_conn_hdl_t conn_hdl;
+    esp_avrc_rn_evt_cap_mask_t rn_cap;
+} avrc_common_peer_t;
+
 typedef struct {
     uint8_t tl;                             /* AVRCP transaction labels */
     esp_avrc_rn_evt_cap_mask_t peer_rn_cap; /* AVRCP target notification capability bit mask */
+    avrc_common_peer_t peers[AVRC_COMMON_MAX_PEER];
 } avrc_common_cb_t;
 
 /*******************************
@@ -28,6 +42,47 @@ typedef struct {
 
 static avrc_common_cb_t s_avrc_common_cb;
 static esp_avrc_conn_hdl_t s_ct_conn_hdl = ESP_AVRC_INVALID_CONN_HDL;
+
+static avrc_common_peer_t *avrc_common_peer_find(esp_avrc_conn_hdl_t conn_hdl)
+{
+    if (conn_hdl == ESP_AVRC_INVALID_CONN_HDL) {
+        return NULL;
+    }
+    for (int i = 0; i < AVRC_COMMON_MAX_PEER; i++) {
+        if (s_avrc_common_cb.peers[i].used && s_avrc_common_cb.peers[i].conn_hdl == conn_hdl) {
+            return &s_avrc_common_cb.peers[i];
+        }
+    }
+    return NULL;
+}
+
+static avrc_common_peer_t *avrc_common_peer_get(esp_avrc_conn_hdl_t conn_hdl)
+{
+    avrc_common_peer_t *p_peer = avrc_common_peer_find(conn_hdl);
+
+    if (p_peer != NULL || conn_hdl == ESP_AVRC_INVALID_CONN_HDL) {
+        return p_peer;
+    }
+    for (int i = 0; i < AVRC_COMMON_MAX_PEER; i++) {
+        if (!s_avrc_common_cb.peers[i].used) {
+            s_avrc_common_cb.peers[i].used = true;
+            s_avrc_common_cb.peers[i].conn_hdl = conn_hdl;
+            s_avrc_common_cb.peers[i].rn_cap.bits = 0;
+            return &s_avrc_common_cb.peers[i];
+        }
+    }
+    return NULL;
+}
+
+static uint16_t avrc_common_peer_rn_bits(esp_avrc_conn_hdl_t conn_hdl)
+{
+    avrc_common_peer_t *p_peer = avrc_common_peer_find(conn_hdl);
+
+    if (p_peer != NULL) {
+        return p_peer->rn_cap.bits;
+    }
+    return s_avrc_common_cb.peer_rn_cap.bits;
+}
 
 /********************************
  * EXTERNAL FUNCTION DEFINITIONS
@@ -195,7 +250,12 @@ esp_avrc_conn_hdl_t bt_avrc_common_ct_get_conn_hdl(void)
 
 void bt_avrc_common_ct_get_peer_rn_cap(void)
 {
-    esp_avrc_ct_send_get_rn_capabilities_cmd_by_handle(s_ct_conn_hdl, bt_avrc_common_alloc_tl());
+    bt_avrc_common_ct_get_peer_rn_cap_by_handle(s_ct_conn_hdl);
+}
+
+void bt_avrc_common_ct_get_peer_rn_cap_by_handle(esp_avrc_conn_hdl_t conn_hdl)
+{
+    esp_avrc_ct_send_get_rn_capabilities_cmd_by_handle(conn_hdl, bt_avrc_common_alloc_tl());
 }
 
 void bt_avrc_common_ct_set_peer_rn_cap(uint16_t peer_rn_cap_t)
@@ -203,50 +263,95 @@ void bt_avrc_common_ct_set_peer_rn_cap(uint16_t peer_rn_cap_t)
     s_avrc_common_cb.peer_rn_cap.bits = peer_rn_cap_t;
 }
 
+void bt_avrc_common_ct_set_peer_rn_cap_by_handle(esp_avrc_conn_hdl_t conn_hdl, uint16_t peer_rn_cap_t)
+{
+    avrc_common_peer_t *p_peer;
+
+    s_avrc_common_cb.peer_rn_cap.bits = peer_rn_cap_t;
+    if (peer_rn_cap_t == 0) {
+        p_peer = avrc_common_peer_find(conn_hdl);
+        if (p_peer != NULL) {
+            memset(p_peer, 0, sizeof(*p_peer));
+        }
+        return;
+    }
+    p_peer = avrc_common_peer_get(conn_hdl);
+    if (p_peer != NULL) {
+        p_peer->rn_cap.bits = peer_rn_cap_t;
+    }
+}
+
 void bt_avrc_common_ct_rn_track_changed(void)
 {
+    bt_avrc_common_ct_rn_track_changed_by_handle(s_ct_conn_hdl);
+}
+
+void bt_avrc_common_ct_rn_track_changed_by_handle(esp_avrc_conn_hdl_t conn_hdl)
+{
+    esp_avrc_rn_evt_cap_mask_t cap = { .bits = avrc_common_peer_rn_bits(conn_hdl) };
+
     /* register notification if peer support the event_id */
-    if (esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_TEST, &s_avrc_common_cb.peer_rn_cap,
+    if (esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_TEST, &cap,
                                            ESP_AVRC_RN_TRACK_CHANGE)) {
-        esp_avrc_ct_send_register_notification_cmd_by_handle(s_ct_conn_hdl, bt_avrc_common_alloc_tl(), ESP_AVRC_RN_TRACK_CHANGE, 0);
+        esp_avrc_ct_send_register_notification_cmd_by_handle(conn_hdl, bt_avrc_common_alloc_tl(), ESP_AVRC_RN_TRACK_CHANGE, 0);
     }
 }
 
 void bt_avrc_common_ct_rn_play_status_changed(void)
 {
+    bt_avrc_common_ct_rn_play_status_changed_by_handle(s_ct_conn_hdl);
+}
+
+void bt_avrc_common_ct_rn_play_status_changed_by_handle(esp_avrc_conn_hdl_t conn_hdl)
+{
+    esp_avrc_rn_evt_cap_mask_t cap = { .bits = avrc_common_peer_rn_bits(conn_hdl) };
+
     /* register notification if peer support the event_id */
-    if (esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_TEST, &s_avrc_common_cb.peer_rn_cap,
+    if (esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_TEST, &cap,
                                            ESP_AVRC_RN_PLAY_STATUS_CHANGE)) {
-        esp_avrc_ct_send_register_notification_cmd_by_handle(s_ct_conn_hdl, bt_avrc_common_alloc_tl(), ESP_AVRC_RN_PLAY_STATUS_CHANGE, 0);
+        esp_avrc_ct_send_register_notification_cmd_by_handle(conn_hdl, bt_avrc_common_alloc_tl(), ESP_AVRC_RN_PLAY_STATUS_CHANGE, 0);
     }
 }
 
 void bt_avrc_common_ct_rn_play_pos_changed(void)
 {
+    bt_avrc_common_ct_rn_play_pos_changed_by_handle(s_ct_conn_hdl);
+}
+
+void bt_avrc_common_ct_rn_play_pos_changed_by_handle(esp_avrc_conn_hdl_t conn_hdl)
+{
+    esp_avrc_rn_evt_cap_mask_t cap = { .bits = avrc_common_peer_rn_bits(conn_hdl) };
+
     /* register notification if peer support the event_id */
-    if (esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_TEST, &s_avrc_common_cb.peer_rn_cap,
+    if (esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_TEST, &cap,
                                            ESP_AVRC_RN_PLAY_POS_CHANGED)) {
-        esp_avrc_ct_send_register_notification_cmd_by_handle(s_ct_conn_hdl, bt_avrc_common_alloc_tl(), ESP_AVRC_RN_PLAY_POS_CHANGED, 10);
+        esp_avrc_ct_send_register_notification_cmd_by_handle(conn_hdl, bt_avrc_common_alloc_tl(), ESP_AVRC_RN_PLAY_POS_CHANGED, 10);
     }
 }
 
 void bt_avrc_common_ct_notify_evt_handler(uint8_t event_id, esp_avrc_rn_param_t *event_parameter)
 {
+    bt_avrc_common_ct_notify_evt_handler_by_handle(s_ct_conn_hdl, event_id, event_parameter);
+}
+
+void bt_avrc_common_ct_notify_evt_handler_by_handle(esp_avrc_conn_hdl_t conn_hdl, uint8_t event_id,
+                                                    esp_avrc_rn_param_t *event_parameter)
+{
     switch (event_id) {
     /* when new track is loaded, this event comes */
     case ESP_AVRC_RN_TRACK_CHANGE:
         ESP_LOGI(BT_RC_CT_TAG, "New track loaded");
-        bt_avrc_common_ct_rn_track_changed();
+        bt_avrc_common_ct_rn_track_changed_by_handle(conn_hdl);
         break;
     /* when track status changed, this event comes */
     case ESP_AVRC_RN_PLAY_STATUS_CHANGE:
         ESP_LOGI(BT_RC_CT_TAG, "Playback status changed: 0x%x", event_parameter->playback);
-        bt_avrc_common_ct_rn_play_status_changed();
+        bt_avrc_common_ct_rn_play_status_changed_by_handle(conn_hdl);
         break;
     /* when track playing position changed, this event comes */
     case ESP_AVRC_RN_PLAY_POS_CHANGED:
         ESP_LOGI(BT_RC_CT_TAG, "Play position changed: %"PRIu32"-ms", event_parameter->play_pos);
-        bt_avrc_common_ct_rn_play_pos_changed();
+        bt_avrc_common_ct_rn_play_pos_changed_by_handle(conn_hdl);
         break;
     /* others */
     default:

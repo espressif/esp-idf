@@ -3683,8 +3683,11 @@ static btc_av_cb_t *btc_av_route_cb_event(uint8_t act, tBTA_AV *p_data)
     case BTA_AV_VENDOR_RSP_EVT:
     case BTA_AV_META_MSG_EVT:
     case BTA_AV_RC_FEAT_EVT:
-        /* AVRCP messages only carry the AVRCP handle, ask the AVRCP layer which
-         * peer it belongs to so the matching A2DP state machine sees it */
+    case BTA_AV_CA_STATUS_EVT:
+    case BTA_AV_CA_DATA_EVT:
+        /* AVRCP / Cover Art messages only carry the AVRCP handle, ask the
+         * AVRCP layer which peer it belongs to so the matching A2DP state
+         * machine sees it. rc_handle is the first field of these structs. */
         if (btc_rc_get_peer_by_handle(p_data->remote_cmd.rc_handle, bd_addr.address)) {
             p_cb = btc_av_find_cb_by_addr(&bd_addr);
         }
