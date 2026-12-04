@@ -1,5 +1,13 @@
 # Designed to be included from an IDF app's CMakeLists.txt file
 cmake_minimum_required(VERSION 3.16)
+# With CMP0135 (CMake 3.24) NEW, files that ExternalProject or FetchContent extract from a URL
+# download get the extraction time as their timestamp, so a changed URL rebuilds what uses them.
+# Unset, CMake warns at every such download. The functions and macros defined after this point
+# record the setting and apply it when they are called, for example to project_include.cmake
+# files. Components get it from the root CMakeLists.txt, which sets it again.
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
 
 # Get the currently selected sdkconfig file early, so this doesn't
 # have to be done multiple times on different places.
