@@ -78,8 +78,8 @@ typedef enum esp_ble_power_type {
  * @brief Bluetooth TX power level(index), it's just a index corresponding to power(dbm).
  */
 typedef enum esp_power_level {
-    ESP_PWR_LVL_N24 = 0,              /*!< Corresponding to -24dbm */
-    ESP_PWR_LVL_N21 = 1,              /*!< Corresponding to -21dbm */
+    ESP_PWR_LVL_N24 = 2,              /*!< Corresponding to -24dbm, this enum variable has been deprecated */
+    ESP_PWR_LVL_N21 = 2,              /*!< Corresponding to -21dbm, this enum variable has been deprecated */
     ESP_PWR_LVL_N18 = 2,              /*!< Corresponding to -18dbm */
     ESP_PWR_LVL_N15 = 3,              /*!< Corresponding to -15dbm */
     ESP_PWR_LVL_N12 = 4,              /*!< Corresponding to -12dbm */
@@ -92,11 +92,11 @@ typedef enum esp_power_level {
     ESP_PWR_LVL_P9  = 11,             /*!< Corresponding to  +9dbm */
     ESP_PWR_LVL_P12 = 12,             /*!< Corresponding to  +12dbm */
     ESP_PWR_LVL_P15 = 13,             /*!< Corresponding to  +15dbm */
-    ESP_PWR_LVL_P16 = 14,             /*!< Corresponding to  +16dbm */
-    ESP_PWR_LVL_P17 = 15,             /*!< Corresponding to  +17dbm */
-    ESP_PWR_LVL_P18 = 16,             /*!< Corresponding to  +18dbm */
-    ESP_PWR_LVL_P19 = 17,             /*!< Corresponding to  +19dbm */
-    ESP_PWR_LVL_P20 = 18,             /*!< Corresponding to  +20dbm */
+    ESP_PWR_LVL_P16 = 14,             /*!< Corresponding to  +16dbm, this enum variable has been deprecated */
+    ESP_PWR_LVL_P17 = 14,             /*!< Corresponding to  +17dbm, this enum variable has been deprecated */
+    ESP_PWR_LVL_P18 = 14,             /*!< Corresponding to  +18dbm */
+    ESP_PWR_LVL_P19 = 15,             /*!< Corresponding to  +19dbm, this enum variable has been deprecated */
+    ESP_PWR_LVL_P20 = 15,             /*!< Corresponding to  +20dbm */
     ESP_PWR_LVL_INVALID = 0xFF,       /*!< Indicates an invalid value */
 } esp_power_level_t;
 
