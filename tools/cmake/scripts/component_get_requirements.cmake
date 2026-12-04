@@ -1,7 +1,8 @@
 # Script mode has no project to set the policy version. Use the version that
 # tools/cmake/project.cmake gives component CMakeLists.txt files in the normal
 # configure, so that both evaluate them the same way. Policies added after 3.22
-# stay unset in both, except CMP0219.
+# stay unset in both, except CMP0219 and CMP0135. CMP0135 is set only in the normal configure. It
+# affects only ExternalProject and FetchContent downloads, which cannot run in script mode.
 cmake_minimum_required(VERSION 3.22)
 # idf_component_register() is a function in the normal configure but a macro
 # here, so CMake re-evaluates backslashes in its arguments and values such as
