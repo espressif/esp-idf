@@ -103,15 +103,15 @@ static void build_ble_event_mask(bt_event_mask_t *out)
     mask |= 0x0000020000000000ULL;
 #endif
 #endif
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
     /* bit25 CIS Request */
     mask |= 0x0000000002000000ULL;
 #endif
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
     /* bit26-27 Create/Terminate BIG Complete */
     mask |= 0x000000000c000000ULL;
 #endif
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
     /* bit28-29 BIG Sync Established/Lost, bit33 BIGInfo Adv Report */
     mask |= 0x0000000230000000ULL;
 #endif

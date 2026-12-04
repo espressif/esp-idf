@@ -854,11 +854,108 @@ menu "BLE 5.x Features"
 
         config BT_NIMBLE_ISO
             bool "Isochronous channels"
-            depends on BT_NIMBLE_50_FEATURE_SUPPORT
+            depends on BT_NIMBLE_50_FEATURE_SUPPORT && (!BT_CONTROLLER_ENABLED || SOC_BLE_ISO_SUPPORTED)
             help
                 Enable BLE Isochronous functionality.
 
         if BT_NIMBLE_ISO
+            config BT_NIMBLE_ISO_BROADCASTER
+                bool "Enable BLE ISO BIG Broadcaster"
+                default y
+                help
+                    Enable the Broadcast Isochronous Group (BIG) Broadcaster role
+                    (LE Create BIG / LE Terminate BIG).
+
+            config BT_NIMBLE_ISO_SYNC_RECEIVER
+                bool "Enable BLE ISO Synchronized Receiver"
+                default y
+                help
+                    Enable the Broadcast Isochronous Group (BIG) Synchronized Receiver role
+                    (LE BIG Create Sync / LE BIG Terminate Sync).
+
+            config BT_NIMBLE_ISO_CENTRAL
+                bool "Enable BLE ISO CIS Central"
+                default y
+                help
+                    Enable the Connected Isochronous Stream (CIS) Central role
+                    (LE Set CIG Parameters / LE Create CIS / LE Remove CIG).
+
+            config BT_NIMBLE_ISO_PERIPHERAL
+                bool "Enable BLE ISO CIS Peripheral"
+                default y
+                help
+                    Enable the Connected Isochronous Stream (CIS) Peripheral role
+                    (LE Accept CIS Request / LE Reject CIS Request).
+
+            comment "At least one ISO role must be enabled, otherwise the build fails"
+                depends on !BT_NIMBLE_ISO_BROADCASTER && !BT_NIMBLE_ISO_SYNC_RECEIVER && \
+                    !BT_NIMBLE_ISO_CENTRAL && !BT_NIMBLE_ISO_PERIPHERAL
+
+            config BT_NIMBLE_ISO_BIG
+                int "Maximum number of BIG"
+                depends on BT_NIMBLE_ISO_BROADCASTER || BT_NIMBLE_ISO_SYNC_RECEIVER
+                range 1 2
+                default 1
+                help
+                    Maximum number of BIG.
+
+            config BT_NIMBLE_ISO_BIS
+                int "Maximum number of BIS"
+                depends on BT_NIMBLE_ISO_BROADCASTER || BT_NIMBLE_ISO_SYNC_RECEIVER
+                range 1 31
+                default 2
+                help
+                    Maximum number of BIS.
+
+            config BT_NIMBLE_ISO_BIS_PER_BIG
+                int "Maximum number of BIS per BIG"
+                depends on BT_NIMBLE_ISO_BROADCASTER || BT_NIMBLE_ISO_SYNC_RECEIVER
+                range 1 BT_NIMBLE_ISO_BIS
+                default BT_NIMBLE_ISO_BIS
+                help
+                    Maximum number of BIS per BIG.
+
+            config BT_NIMBLE_ISO_CIG
+                int "Maximum number of CIG"
+                depends on BT_NIMBLE_ISO_CENTRAL || BT_NIMBLE_ISO_PERIPHERAL
+                range 1 2
+                default 1
+                help
+                    Maximum number of CIG.
+
+            config BT_NIMBLE_ISO_CIS
+                int "Maximum number of CIS"
+                depends on BT_NIMBLE_ISO_CENTRAL || BT_NIMBLE_ISO_PERIPHERAL
+                range 1 31
+                default 2
+                help
+                    Maximum number of CIS.
+
+            config BT_NIMBLE_ISO_CIS_PER_CIG
+                int "Maximum number of CIS per CIG"
+                depends on BT_NIMBLE_ISO_CENTRAL || BT_NIMBLE_ISO_PERIPHERAL
+                range 1 BT_NIMBLE_ISO_CIS
+                default BT_NIMBLE_ISO_CIS
+                help
+                    Maximum number of CISes in a single CIG, i.e. the largest CIS_Count
+                    accepted by LE Set CIG Parameters and LE Set CIG Parameters Test.
+                    With the on-chip Controller, the Controller setting (BT_LE_ISO_CIS_PER_CIG)
+                    follows this option by default.
+                    Note: the HCI command length limits the number of CISes that can actually
+                    be configured in one CIG: at most 26 with LE Set CIG Parameters
+                    (15 + 9 * CIS_Count <= 255) and at most 17 with LE Set CIG Parameters Test
+                    (15 + 14 * CIS_Count <= 255). Through the BLE ISO component (BT_ISO), which
+                    reserves 4 bytes of the 255-byte command buffer, the limit with LE Set CIG
+                    Parameters Test is 16. A larger CIS_Count is rejected at run time.
+
+            config BT_NIMBLE_ISO_TEST
+                bool "Enable BLE ISO test commands"
+                default n
+                help
+                    Enable the ISO test commands (CIG/BIG test parameters and ISO Test mode).
+                    The Controller ISO Test feature (BT_LE_ISO_TEST) follows this option.
+                    Mainly for certification or debugging; disable to save code size.
+
             choice BT_NIMBLE_ISO_FLOW_CONTROL
                 prompt "ISO flow control mode"
                 default BT_NIMBLE_ISO_NON_STD_FLOW_CTRL
@@ -876,56 +973,9 @@ menu "BLE 5.x Features"
                         ISO non-standard flow control
             endchoice
 
-            config BT_NIMBLE_ISO_TEST
-                bool "ISO Test mode"
-                default y
-                help
-                    Enable BLE Isochronous Test functionality.
-
-            config BT_NIMBLE_ISO_BIG
-                int "Maximum number of BIG"
-                range 1 2
-                default 1
-                help
-                    Maximum number of BIG.
-
-            config BT_NIMBLE_ISO_BIS
-                int "Maximum number of BIS"
-                range 1 6
-                default 2
-                help
-                    Maximum number of BIS.
-
-            config BT_NIMBLE_ISO_BIS_PER_BIG
-                int "Maximum number of BIS per BIG"
-                range 1 BT_NIMBLE_ISO_BIS
-                default BT_NIMBLE_ISO_BIS
-                help
-                    Maximum number of BIS per BIG.
-
-            config BT_NIMBLE_ISO_CIG
-                int "Maximum number of CIG"
-                range 1 2
-                default 1
-                help
-                    Maximum number of CIG.
-
-            config BT_NIMBLE_ISO_CIS
-                int "Maximum number of CIS"
-                range 1 6
-                default 2
-                help
-                    Maximum number of CIS.
-
-            config BT_NIMBLE_ISO_CIS_PER_CIG
-                int "Maximum number of CIS per CIG"
-                range 1 BT_NIMBLE_ISO_CIS
-                default BT_NIMBLE_ISO_CIS
-                help
-                    Maximum number of CIS per CIG.
-
             config BT_NIMBLE_ISO_CIS_ESTAB_V2
                 bool "LE CIS Established event [v2]"
+                depends on BT_NIMBLE_ISO_CENTRAL || BT_NIMBLE_ISO_PERIPHERAL
                 help
                     Enable this to support LE CIS Established event [v2].
         endif

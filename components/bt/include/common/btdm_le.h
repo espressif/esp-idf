@@ -18,10 +18,10 @@ extern "C" {
  * Local Defined Macros
  ***************************************************************************************************
  */
-#define BLE_CONFIG_VERSION 0x20261021
+#define BLE_CONFIG_VERSION 0x20261103
 #define BLE_CONFIG_MAGIC 0x5A5AA5A5
 
-#if defined(CONFIG_BT_LE_ISO_SUPPORT)
+#if UC_BT_CTRL_LE_ISO_ENABLED
 #define DEFAULT_BT_LE_ISO_ENABLED 1
 #if defined(CONFIG_BT_LE_ISO_FRA_UNSEG)
 #define DEFAULT_BT_LE_ISO_FRA_UNSEG CONFIG_BT_LE_ISO_FRA_UNSEG
@@ -35,14 +35,36 @@ extern "C" {
 #define DEFAULT_BT_LE_ISO_NSFC_EN (0)
 #define DEFAULT_BT_LE_ISO_NSFC_NUM (0)
 #endif
+#if UC_BT_CTRL_LE_ISOAL_TX_ENABLED
 #define DEFAULT_BT_LE_ISO_BUF_COUNT CONFIG_BT_LE_ISO_BUF_COUNT
 #define DEFAULT_BT_LE_ISO_BUF_SIZE CONFIG_BT_LE_ISO_BUF_SIZE
+#else
+/* No transmitting role (BIS broadcaster or CIS): the controller allocates ISO TX buffers from
+ * these values, so pass 0 to avoid allocating buffers that can never be used.
+ */
+#define DEFAULT_BT_LE_ISO_BUF_COUNT (0)
+#define DEFAULT_BT_LE_ISO_BUF_SIZE (0)
+#endif
+
+#if UC_BT_CTRL_LE_BIS_ENABLED
 #define DEFAULT_BT_LE_ISO_BIG CONFIG_BT_LE_ISO_BIG
 #define DEFAULT_BT_LE_ISO_BIS CONFIG_BT_LE_ISO_BIS
 #define DEFAULT_BT_LE_ISO_BIS_PER_BIG CONFIG_BT_LE_ISO_BIS_PER_BIG
+#else
+#define DEFAULT_BT_LE_ISO_BIG 0
+#define DEFAULT_BT_LE_ISO_BIS 0
+#define DEFAULT_BT_LE_ISO_BIS_PER_BIG 0
+#endif
+
+#if UC_BT_CTRL_LE_CIS_ENABLED
 #define DEFAULT_BT_LE_ISO_CIG CONFIG_BT_LE_ISO_CIG
 #define DEFAULT_BT_LE_ISO_CIS CONFIG_BT_LE_ISO_CIS
 #define DEFAULT_BT_LE_ISO_CIS_PER_CIG CONFIG_BT_LE_ISO_CIS_PER_CIG
+#else
+#define DEFAULT_BT_LE_ISO_CIG 0
+#define DEFAULT_BT_LE_ISO_CIS 0
+#define DEFAULT_BT_LE_ISO_CIS_PER_CIG 0
+#endif
 
 #define DEFAULT_BT_LE_ISO_CONFIG                                                                   \
     &(esp_bt_ctrl_le_iso_config_t){                                                                \
@@ -59,7 +81,7 @@ extern "C" {
         .iso_cis_count = DEFAULT_BT_LE_ISO_CIS,                                                    \
         .iso_cis_per_cig = DEFAULT_BT_LE_ISO_CIS_PER_CIG,                                          \
     }
-#else // defined(CONFIG_BT_LE_ISO_SUPPORT)
+#else // UC_BT_CTRL_LE_ISO_ENABLED
 #define DEFAULT_BT_LE_ISO_ENABLED 0
 #define DEFAULT_BT_LE_ISO_FRA_UNSEG 0
 #define DEFAULT_BT_LE_ISO_NSFC_EN 0
@@ -74,7 +96,7 @@ extern "C" {
 #define DEFAULT_BT_LE_ISO_CIS_PER_CIG 0
 
 #define DEFAULT_BT_LE_ISO_CONFIG NULL
-#endif // defined(CONFIG_BT_LE_ISO_SUPPORT)
+#endif // UC_BT_CTRL_LE_ISO_ENABLED
 
 #if UC_BT_CTRL_LE_SUPPORT_MEM_RES
 #define DEFAULT_BT_LE_MEM_RES_CONFIG                                                               \
