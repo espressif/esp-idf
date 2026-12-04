@@ -22,6 +22,7 @@ from typing import Any
 from unittest import mock
 
 import pytest
+from rich.markup import render
 
 # ---------------------------------------------------------------------------
 # Helpers for creating fake project directories
@@ -102,11 +103,12 @@ def mcp_ext(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[types.Modu
     serial_ports_mod = types.ModuleType('esp_pylib.serial_ports')
 
     class _MockLog:
+        # esp_pylib's log parses the message as Rich markup.
         def note(self, *args: Any, **kwargs: Any) -> None:
-            pass
+            render(' '.join(map(str, args)))
 
         def err(self, *args: Any, **kwargs: Any) -> None:
-            pass
+            render(' '.join(map(str, args)))
 
         def set_info_stream(self, *args: Any, **kwargs: Any) -> None:
             pass
@@ -521,6 +523,517 @@ class TestCleanProject:
 
 
 # ---------------------------------------------------------------------------
+# Tests: what a failed idf.py call returns
+# ---------------------------------------------------------------------------
+
+# Shapes taken from real idf.py runs. Ninja prints a failed step as
+# 'FAILED: <outputs>', the command line, then the command's own output.
+_COMPILE_COMMAND = 'xtensa-esp32-elf-gcc ' + '-I/opt/esp-idf/components/some/include ' * 150 + '-c main.c'
+_COMPILE_ERROR = 'main.c:1:10: fatal error: esp_wifi.h: No such file or directory'
+_FAILED_COMPILE_STEP = (
+    '[356/376] Building C object esp-idf/main/CMakeFiles/__idf_main.dir/main.c.obj\n'
+    'FAILED: esp-idf/main/CMakeFiles/__idf_main.dir/main.c.obj \n'
+    f'{_COMPILE_COMMAND}\n'
+    f'{_COMPILE_ERROR}\n'
+    '    1 | #include "esp_wifi.h"\n'
+    '      |          ^~~~~~~~~~~~\n'
+    'compilation terminated.\n'
+)
+_HINT = (
+    'HINT: Compilation failed because main.c (in "main" component) includes esp_wifi.h, '
+    'provided by esp_wifi component(s).\n'
+    'To fix this, add esp_wifi to PRIV_REQUIRES list of idf_component_register call.\n'
+)
+_NINJA_ERROR = 'ERROR: ninja failed with exit code 1'
+_NINJA_STDERR = (
+    f'{_NINJA_ERROR}, output of the command is in the '
+    '/proj/build/log/idf_py_stderr_output_42 and /proj/build/log/idf_py_stdout_output_42'
+)
+_LOG_FILES_NOTE = (
+    'If the output above does not explain the failure, the full idf.py output is in '
+    '/proj/build/log/idf_py_stdout_output_42 and /proj/build/log/idf_py_stderr_output_42.'
+)
+# GCC notes each macro level an error passes through, from the definition out to the call.
+_MACRO_ERROR_STEP = (
+    'FAILED: main.c.obj\n'
+    'gcc -c main.c\n'
+    "main.c:26:37: error: 's' undeclared (first use in this function)\n"
+    '   26 |     ESP_LOGI(TAG, "%d", s);\n'
+    '      |                         ^\n'
+    "esp_log.h:221:167: note: in definition of macro 'ESP_LOG_LEVEL'\n"
+    '  221 |         if (level==ESP_LOG_ERROR) { esp_log(tag, format, ##__VA_ARGS__); }\n'
+    '      |                                                          ^~~~~~~~~~~\n'
+    "esp_log.h:128:41: note: in expansion of macro 'ESP_LOG_LEVEL_LOCAL'\n"
+    '  128 | #define ESP_LOGI(tag, format, ...) ESP_LOG_LEVEL_LOCAL(ESP_LOG_INFO, tag, format)\n'
+    '      |                                    ^~~~~~~~~~~~~~~~~~~\n'
+    "main.c:26:5: note: in expansion of macro 'ESP_LOGI'\n"
+    '   26 |     ESP_LOGI(TAG, "%d", s);\n'
+    '      |     ^~~~~~~~\n'
+)
+# Likewise for each template level, each line carrying a full template signature.
+_TEMPLATE_ERROR_STEP = (
+    'FAILED: cpp_part.cpp.obj\n'
+    'g++ -c cpp_part.cpp\n'
+    "stl_function.h: In instantiation of 'bool std::less<_Tp>::operator()(const _Tp&, const _Tp&) [with _Tp = Item]':\n"
+    "stl_tree.h:1406:33:   required from 'bool std::_Rb_tree<_Key, _Val>::_M_key_compare(const _Key&, const _Key&)'\n"
+    ' 1406 |           return _M_impl._M_key_compare(__k1, __k2);\n'
+    '      |                  ~~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~\n'
+    "stl_set.h:546:25:   required from 'std::pair<iterator, bool> std::set<_Key>::insert(value_type&&)'\n"
+    '  546 |           _M_t._M_insert_unique(std::move(__x));\n'
+    '      |           ~~~~~~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~\n'
+    'cpp_part.cpp:17:13:   required from here\n'
+    '   17 |     s.insert(Item{1});\n'
+    '      |     ~~~~~~~~^~~~~~~~~\n'
+    "stl_function.h:408:20: error: no match for 'operator<' (operand types are 'const Item' and 'const Item')\n"
+    '  408 |       { return __x < __y; }\n'
+    '      |                ~~~~^~~~~\n'
+)
+
+
+def _failed_run(stdout: str, stderr: str = _NINJA_STDERR) -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess(args=[], returncode=2, stdout=stdout, stderr=stderr)
+
+
+# The tools that run idf.py, their arguments, and how their result starts when idf.py fails.
+_TOOLS_RUNNING_IDF_PY = pytest.mark.parametrize(
+    'tool, kwargs, prefix',
+    [
+        ('build_project', {}, 'Build failed:'),
+        ('set_target', {'target': 'esp32s3'}, 'Failed to set target:'),
+        ('flash_project', {}, 'Flash failed:'),
+        ('clean_project', {}, 'Clean failed:'),
+        ('create_project', {'name': 'my_app'}, 'Failed to create project "my_app":'),
+    ],
+    ids=['build', 'set_target', 'flash', 'clean', 'create_project'],
+)
+
+
+class TestIdfPyFailureOutput:
+    def test_failed_step_is_found_behind_later_build_output(
+        self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]
+    ) -> None:
+        # On a clean build the bootloader keeps building after the app fails,
+        # so the error ends up tens of KB before the end of stdout.
+        mod, _ = mcp_ext
+        later = ''.join(f'[{n}/400] Building C object bootloader/file_{n}.c.obj\n' for n in range(357, 400))
+        stdout = '[1/376] Generating project_elf_src_esp32.c\n' + _FAILED_COMPILE_STEP + later * 20
+        stdout += 'ninja: build stopped: subcommand failed.\n'
+
+        result = mod.idf_py_failure_output(_failed_run(stdout))
+
+        assert _COMPILE_ERROR in result
+        assert 'FAILED: esp-idf/main/CMakeFiles/__idf_main.dir/main.c.obj' in result
+        assert 'bootloader/file_' not in result
+        assert 'ninja: build stopped' not in result
+
+    def test_command_line_of_failed_step_is_dropped(self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]) -> None:
+        mod, _ = mcp_ext
+        result = mod.idf_py_failure_output(_failed_run(_FAILED_COMPILE_STEP))
+
+        assert _COMPILE_ERROR in result
+        assert '-I/opt/esp-idf/components/some/include' not in result
+
+    def test_first_errors_are_kept_when_failed_step_exceeds_limit(
+        self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]
+    ) -> None:
+        # The first error is usually the root cause; later ones follow from it.
+        mod, _ = mcp_ext
+        cascade = ''.join(f'main.c:{n}:5: error: follow-up error number {n}\n' for n in range(2, 400))
+        stdout = 'FAILED: main.c.obj\ngcc -c main.c\nmain.c:1:5: error: the root cause\n' + cascade
+
+        result = mod.idf_py_failure_output(_failed_run(stdout, stderr=''))
+
+        assert 'main.c:1:5: error: the root cause' in result
+        assert 'follow-up error number 399' not in result
+        assert len(result) < len(stdout) // 4
+        kept = result.splitlines()
+        assert kept[-1] == '[...truncated...]'
+        assert kept[-2] in cascade.splitlines()
+
+    def test_each_failed_step_is_limited_separately(self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]) -> None:
+        # Several broken files fail in parallel; each one's error has to show up.
+        mod, _ = mcp_ext
+        cascade = ''.join(f'main.c:{n}:5: error: follow-up error number {n}\n' for n in range(2, 400))
+        stdout = (
+            f'FAILED: main.c.obj\ngcc -c main.c\nmain.c:1:5: error: the root cause\n{cascade}'
+            'FAILED: other.c.obj\ngcc -c other.c\nother.c:1:9: error: undeclared_in_other\n'
+        )
+
+        result = mod.idf_py_failure_output(_failed_run(stdout, stderr=''))
+
+        assert 'main.c:1:5: error: the root cause' in result
+        assert 'other.c:1:9: error: undeclared_in_other' in result
+
+    def test_failed_steps_beyond_limit_are_counted(self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]) -> None:
+        # A broken header fails every file that includes it, with the same error.
+        mod, _ = mcp_ext
+        stdout = ''.join(
+            f'FAILED: file_{n}.c.obj\ngcc -c file_{n}.c\nhelper.h:3:1: error: broken header in file_{n}\n'
+            for n in range(5)
+        )
+
+        result = mod.idf_py_failure_output(_failed_run(stdout, stderr=''))
+
+        assert 'broken header in file_2' in result
+        assert 'broken header in file_3' not in result
+        assert result.endswith('broken header in file_2\n[...2 more failed steps...]')
+
+    def test_macro_notes_keep_only_the_call_site(self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]) -> None:
+        mod, _ = mcp_ext
+        result = mod.idf_py_failure_output(_failed_run(_MACRO_ERROR_STEP, stderr=''))
+
+        assert "main.c:26:37: error: 's' undeclared (first use in this function)" in result
+        assert "main.c:26:5: note: in expansion of macro 'ESP_LOGI'\n   26 |" in result
+        assert 'esp_log.h' not in result
+        assert result.endswith('      |     ^~~~~~~~')
+
+    def test_template_notes_keep_only_the_call_site(self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]) -> None:
+        # With the whole chain, the error for a std::set of a type without operator< starts
+        # after 5 KB of template signatures.
+        mod, _ = mcp_ext
+        result = mod.idf_py_failure_output(_failed_run(_TEMPLATE_ERROR_STEP, stderr=''))
+
+        assert 'cpp_part.cpp:17:13:   required from here\n   17 |     s.insert(Item{1});' in result
+        assert "error: no match for 'operator<' (operand types are 'const Item' and 'const Item')" in result
+        assert 'stl_tree.h' not in result
+        assert 'stl_set.h' not in result
+
+    def test_long_failed_line_is_shortened(self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]) -> None:
+        # When ninja re-runs CMake, the FAILED line lists every regenerated file.
+        mod, _ = mcp_ext
+        outputs = ' '.join(f'/proj/build/esp-idf/component_{n}/cmake_install.cmake' for n in range(100))
+        stdout = f'[0/1] Re-running CMake...\nFAILED: build.ninja {outputs}\ncmake --regenerate-during-build\n'
+
+        result = mod.idf_py_failure_output(_failed_run(stdout))
+
+        failed_line = next(line for line in result.splitlines() if line.startswith('FAILED: build.ninja'))
+        assert 'component_99' not in failed_line
+        assert failed_line.endswith(' ...')
+
+    def test_error_after_long_line_is_kept(self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]) -> None:
+        # A C++ error line can carry kilobytes of template types after the message.
+        mod, _ = mcp_ext
+        long_type = 'Item' + '_long_name' * 400
+        stdout = (
+            'FAILED: cpp_part.cpp.obj\n'
+            'g++ -c cpp_part.cpp\n'
+            'In file included from /opt/xtensa/include/c++/14.2.0/set:62,\n'
+            '                 from cpp_part.cpp:1:\n'
+            f"stl_function.h: In instantiation of 'bool std::less<_Tp>::operator() [with _Tp = {long_type}]':\n"
+            'cpp_part.cpp:17:13:   required from here\n'
+            f"stl_function.h:408:20: error: no match for 'operator<' (operand types are 'const {long_type}')\n"
+        )
+
+        result = mod.idf_py_failure_output(_failed_run(stdout, stderr=''))
+
+        assert 'cpp_part.cpp:17:13:   required from here' in result
+        assert (
+            "stl_function.h:408:20: error: no match for 'operator<' (operand types are 'const Item_long_name" in result
+        )
+        assert '[...truncated...]' not in result
+        assert len(result) < len(stdout) // 4
+
+    def test_every_failed_step_is_returned(self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]) -> None:
+        mod, _ = mcp_ext
+        stdout = (
+            'FAILED: other.c.obj\ngcc -c other.c\nother.c:1:9: error: undeclared_in_other\n'
+            '[357/376] Building C object main.c.obj\n'
+            'FAILED: main.c.obj\ngcc -c main.c\nmain.c:6:9: error: undeclared_in_main\n'
+            'ninja: build stopped: subcommand failed.\n'
+        )
+
+        result = mod.idf_py_failure_output(_failed_run(stdout))
+
+        assert 'undeclared_in_other' in result
+        assert 'undeclared_in_main' in result
+
+    def test_hints_are_returned_after_failed_steps(self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]) -> None:
+        mod, _ = mcp_ext
+        stdout = _FAILED_COMPILE_STEP + 'ninja: build stopped: subcommand failed.\n' + _HINT
+
+        result = mod.idf_py_failure_output(_failed_run(stdout))
+
+        assert result.index(_COMPILE_ERROR) < result.index('HINT: Compilation failed')
+        assert 'add esp_wifi to PRIV_REQUIRES' in result
+
+    def test_hint_is_returned_once_when_ninja_summary_is_on_stderr(
+        self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]
+    ) -> None:
+        # After a failed CMake re-run, ninja's 'ninja: error: ...' line goes to stderr,
+        # so the hints are inside the last failed step.
+        mod, _ = mcp_ext
+        stdout = _FAILED_COMPILE_STEP + _HINT
+
+        result = mod.idf_py_failure_output(_failed_run(stdout))
+
+        assert result.count('HINT: Compilation failed') == 1
+
+    def test_hints_are_returned_without_failed_step(self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]) -> None:
+        # A missing REQUIRES component fails in CMake: the error is on stderr,
+        # the hint on stdout.
+        mod, _ = mcp_ext
+        stdout = (
+            '-- Configuring incomplete, errors occurred!\nHINT: The component no_such_component could not be found.\n'
+        )
+        stderr = "CMake Error: Failed to resolve component 'no_such_component'"
+
+        result = mod.idf_py_failure_output(_failed_run(stdout, stderr))
+
+        assert 'HINT: The component no_such_component could not be found.' in result
+        assert stderr in result
+        assert 'Configuring incomplete' not in result
+
+    def test_hint_printed_during_cmake_run_ends_before_failed_line(
+        self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]
+    ) -> None:
+        # The CMake re-run streams its output, so ninja's FAILED line comes after the hint.
+        mod, _ = mcp_ext
+        outputs = ' '.join(f'/proj/build/esp-idf/component_{n}/cmake_install.cmake' for n in range(100))
+        stdout = (
+            '[0/1] Re-running CMake...\n'
+            'NOTE: Dependencies lock does not exist, solving dependencies.\n'
+            'HINT: Please check manifest file of the following component(s): main\n'
+            '-- Configuring incomplete, errors occurred!\n'
+            f'FAILED: build.ninja {outputs}\n'
+            'cmake --regenerate-during-build -S/proj -B/proj/build\n'
+        )
+
+        result = mod.idf_py_failure_output(_failed_run(stdout))
+
+        assert 'HINT: Please check manifest file of the following component(s): main' in result
+        assert result.count('FAILED: build.ninja') == 1
+        assert 'component_99' not in result
+        assert 'Configuring incomplete' not in result
+
+    def test_hint_after_component_manager_dots_is_returned(
+        self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]
+    ) -> None:
+        # The component manager prints a dot for each solved component, without a newline.
+        mod, _ = mcp_ext
+        stdout = (
+            "NOTE: Dependencies lock doesn't exist, solving dependencies.\n"
+            'NOTE: Using component placed at /proj/local_a for dependency "local_a", '
+            'specified in /proj/main/idf_component.yml\n'
+            '.HINT: Please check manifest file of the following component(s): main\n'
+            '-- Configuring incomplete, errors occurred!\n'
+        )
+
+        result = mod.idf_py_failure_output(_failed_run(stdout, stderr=''))
+
+        assert result == 'HINT: Please check manifest file of the following component(s): main'
+
+    def test_hint_inside_failed_step_is_returned_with_the_step(
+        self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]
+    ) -> None:
+        # In interactive mode, idf.py prints a hint right after the line it matched.
+        mod, _ = mcp_ext
+        errors = ''.join(f"main.c:{n}:5: error: 'undeclared_{n}' undeclared\n" for n in range(4, 304))
+        stdout = (
+            'FAILED: main.c.obj\n'
+            'gcc -c main.c\n'
+            "main.c:3:23: error: 'portTICK_RATE_MS' undeclared (first use in this function)\n"
+            'HINT: You are maybe using pre FreeRTOS V8.0.0 APIs.\n'
+            f'{errors}'
+            'ninja: build stopped: subcommand failed.\n'
+        )
+
+        result = mod.idf_py_failure_output(_failed_run(stdout))
+
+        failed_steps = result.partition('idf.py stderr:')[0]
+        assert 'HINT: You are maybe using pre FreeRTOS V8.0.0 APIs.' in failed_steps
+        assert "'undeclared_4' undeclared" in failed_steps
+        assert '[...truncated...]' in failed_steps
+        assert result.count('HINT: ') == 1
+
+    def test_long_hint_is_cut(self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]) -> None:
+        mod, _ = mcp_ext
+        stdout = _HINT + ''.join(f'line {n} after the hint\n' for n in range(300))
+
+        result = mod.idf_py_failure_output(_failed_run(stdout))
+
+        assert result.startswith('HINT: Compilation failed')
+        assert 'line 0 after the hint' in result
+        assert 'line 299 after the hint' not in result
+        assert '[...truncated...]' in result
+
+    def test_long_stderr_keeps_its_end(self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]) -> None:
+        # parttool.py runs several times during configuration and prints its traceback each time.
+        mod, _ = mcp_ext
+        traceback = (
+            'Traceback (most recent call last):\n'
+            + '  File "/opt/esp-idf/components/partition_table/parttool.py", line 545, in <module>\n' * 30
+            + 'gen_esp32part.InputError: CSV Error at line 4: Partitions overlap.\n'
+        )
+        stderr = traceback * 3 + _NINJA_STDERR
+
+        result = mod.idf_py_failure_output(_failed_run('', stderr))
+
+        stderr_part = result.split('idf.py stderr:\n')[1]
+        assert stderr_part.startswith('[...truncated...]\n')
+        assert f'CSV Error at line 4: Partitions overlap.\n{_NINJA_ERROR}\n' in stderr_part
+        assert len(stderr_part) < len(stderr) // 2
+
+    def test_long_stderr_line_does_not_push_out_the_error(
+        self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]
+    ) -> None:
+        # cmakev2 lists every available component on one line after the error.
+        mod, _ = mcp_ext
+        components = ';'.join(f'app_feature_component_{n}' for n in range(150))
+        stderr = (
+            'CMake Error at /opt/esp-idf/tools/cmakev2/utilities.cmake:44 (message):\n'
+            "   IDF: Failed to resolve component 'not_a_component'.\n"
+            '\n'
+            '  Available components:\n'
+            f'  {components}\n'
+            'Call Stack (most recent call first):\n'
+            '  /opt/esp-idf/tools/cmakev2/component.cmake:475 (idf_die)\n'
+            '  main/CMakeLists.txt:1 (idf_component_register)\n'
+            '\n'
+            'ERROR: cmake failed with exit code 1, output of the command is in the '
+            '/proj/build/log/idf_py_stderr_output_42 and /proj/build/log/idf_py_stdout_output_42'
+        )
+
+        result = mod.idf_py_failure_output(_failed_run('', stderr))
+
+        assert "IDF: Failed to resolve component 'not_a_component'." in result
+        assert 'app_feature_component_149' not in result
+        assert '[...truncated...]' not in result
+        assert result.endswith(f'ERROR: cmake failed with exit code 1\n{_LOG_FILES_NOTE}')
+
+    def test_idf_py_log_files_are_named_last(self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]) -> None:
+        mod, _ = mcp_ext
+        result = mod.idf_py_failure_output(_failed_run(_FAILED_COMPILE_STEP))
+
+        assert result.endswith(f'{_NINJA_ERROR}\n{_LOG_FILES_NOTE}')
+        assert 'output of the command is in' not in result
+
+    def test_colour_codes_are_removed(self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]) -> None:
+        # With FORCE_COLOR set, idf.py colours its own 'HINT:' and 'ERROR:' prefixes.
+        mod, _ = mcp_ext
+        stdout = _FAILED_COMPILE_STEP + _HINT.replace('HINT:', '\x1b[38;2;0;160;160mHINT:\x1b[0m', 1)
+        stderr = _NINJA_STDERR.replace('ERROR:', '\x1b[1;38;2;204;51;17mERROR:\x1b[0m', 1)
+
+        result = mod.idf_py_failure_output(_failed_run(stdout, stderr))
+
+        assert '\x1b' not in result
+        assert 'add esp_wifi to PRIV_REQUIRES' in result
+        assert result.endswith(f'{_NINJA_ERROR}\n{_LOG_FILES_NOTE}')
+
+    def test_only_stderr_when_stdout_has_no_failed_step_or_hint(
+        self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]
+    ) -> None:
+        # CMake errors, esptool errors and the Make generator all report on stderr.
+        mod, _ = mcp_ext
+        stdout = '-- Configuring incomplete, errors occurred!\nExecuting action: all (aliases: build)\n'
+        stderr = 'CMake Error at main/CMakeLists.txt:1:\n  Cannot find source file: nope.c'
+
+        result = mod.idf_py_failure_output(_failed_run(stdout, stderr))
+
+        assert result == f'idf.py stderr:\n{stderr}'
+
+    def test_failed_steps_come_before_stderr(self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]) -> None:
+        mod, _ = mcp_ext
+        result = mod.idf_py_failure_output(_failed_run(_FAILED_COMPILE_STEP))
+
+        assert result.index(_COMPILE_ERROR) < result.index('idf.py stderr:') < result.index(_NINJA_ERROR)
+
+    def test_output_streams_may_be_missing(self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]) -> None:
+        mod, _ = mcp_ext
+        result = mod.idf_py_failure_output(subprocess.CompletedProcess(args=[], returncode=1))
+
+        assert result == 'idf.py failed with exit code 1, without a failed step, hint or stderr in its output.'
+
+    def test_non_english_diagnostics_are_preserved(self, mcp_ext: tuple[types.ModuleType, _MockMCPServer]) -> None:
+        # The failed step is found by ninja's lines, not by the compiler's wording.
+        mod, _ = mcp_ext
+        stdout = (
+            'FAILED: src/main.o\n'
+            'gcc -c src/main.c\n'
+            "src/main.c:5:3: error: niezdefiniowany identyfikator 'wartosc'\n"
+            'src/main.c:5:3: note: sprawdz nazwe zmiennej\n'
+        )
+
+        result = mod.idf_py_failure_output(_failed_run(stdout, stderr=''))
+
+        assert "niezdefiniowany identyfikator 'wartosc'" in result
+        assert 'FAILED: src/main.o' in result
+
+    @_TOOLS_RUNNING_IDF_PY
+    def test_tools_return_failed_step_and_stderr(
+        self,
+        tmp_path: Path,
+        mcp_ext: tuple[types.ModuleType, _MockMCPServer],
+        monkeypatch: pytest.MonkeyPatch,
+        tool: str,
+        kwargs: dict[str, Any],
+        prefix: str,
+    ) -> None:
+        # flash rebuilds the app first, so it can fail on a compile error as well.
+        _, mock_mcp = mcp_ext
+        proj = _make_valid_project(tmp_path / 'proj')
+        monkeypatch.setenv('IDF_MCP_WORKSPACE_FOLDER', '')
+        monkeypatch.setenv('IDF_PATH', str(tmp_path))
+        tools, _ = _start_server(mcp_ext, mock_mcp, str(proj))
+
+        with mock.patch('subprocess.run') as mock_run:
+            mock_run.return_value = _failed_run(_FAILED_COMPILE_STEP)
+            result = tools[tool](**kwargs)
+
+        assert result.startswith(prefix)
+        assert _COMPILE_ERROR in result
+        assert result.endswith(f'{_NINJA_ERROR}\n{_LOG_FILES_NOTE}')
+
+    @_TOOLS_RUNNING_IDF_PY
+    def test_tools_return_output_that_looks_like_rich_markup(
+        self,
+        tmp_path: Path,
+        mcp_ext: tuple[types.ModuleType, _MockMCPServer],
+        monkeypatch: pytest.MonkeyPatch,
+        tool: str,
+        kwargs: dict[str, Any],
+        prefix: str,
+    ) -> None:
+        # The tools log the failure, and Rich raises on '[/...]' that closes no tag.
+        _, mock_mcp = mcp_ext
+        proj = _make_valid_project(tmp_path / 'proj')
+        monkeypatch.setenv('IDF_MCP_WORKSPACE_FOLDER', '')
+        monkeypatch.setenv('IDF_PATH', str(tmp_path))
+        tools, _ = _start_server(mcp_ext, mock_mcp, str(proj))
+        stdout = (
+            'FAILED: main.c.obj\ngcc -c main.c\n'
+            "main.c:3:22: error: 'idx' undeclared (first use in this function)\n"
+            '    3 |     arr[/* first */ idx] = buf[i];\n'
+        )
+
+        with mock.patch('subprocess.run') as mock_run:
+            mock_run.return_value = _failed_run(stdout)
+            result = tools[tool](**kwargs)
+
+        assert result.startswith(prefix)
+        assert '    3 |     arr[/* first */ idx] = buf[i];' in result
+
+    def test_idf_py_runs_with_parseable_ninja_output(
+        self, tmp_path: Path, mcp_ext: tuple[types.ModuleType, _MockMCPServer], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A custom NINJA_STATUS would hide where a failed step's output ends.
+        _, mock_mcp = mcp_ext
+        proj = _make_valid_project(tmp_path / 'proj')
+        monkeypatch.setenv('IDF_MCP_WORKSPACE_FOLDER', '')
+        monkeypatch.setenv('IDF_PATH', str(tmp_path))
+        monkeypatch.setenv('NINJA_STATUS', '%p ')
+        tools, _ = _start_server(mcp_ext, mock_mcp, str(proj))
+
+        with mock.patch('subprocess.run') as mock_run:
+            mock_run.return_value = mock.Mock(returncode=0, stderr='')
+            tools['build_project']()
+
+        env = mock_run.call_args[1]['env']
+        assert env['NINJA_STATUS'] == '[%f/%t] '
+        assert env['PYTHONUNBUFFERED'] == '1'
+        assert env['IDF_PATH'] == str(tmp_path)
+
+
+# ---------------------------------------------------------------------------
 # Tests: monitor script building
 # ---------------------------------------------------------------------------
 
@@ -695,6 +1208,15 @@ class TestMonitorDevice:
 
         assert 'cannot be sent to the monitor' in result
         mock_run.assert_not_called()
+
+    def test_script_that_looks_like_rich_markup_is_run(self, monitor_tools: dict[str, Callable[..., Any]]) -> None:
+        # The tool logs the script, and Rich raises on '[/...]' that closes no tag.
+        with mock.patch('subprocess.run') as mock_run:
+            mock_run.return_value = mock.Mock(returncode=0, stdout='GET [/api/v1] 200\n', stderr=None)
+            result = monitor_tools['monitor_device'](commands='expect GET [/api/v1] 200')
+
+        assert 'completed successfully (exit code 0)' in result
+        assert 'GET [/api/v1] 200' in mock_run.call_args[1]['input']
 
     @pytest.mark.parametrize(
         'returncode, output, expected_status',
