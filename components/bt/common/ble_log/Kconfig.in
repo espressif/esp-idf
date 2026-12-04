@@ -209,7 +209,6 @@ if BLE_LOG_ENABLED
             bool "Utilize USB OTG device as transport (TinyUSB CDC-ACM)"
             depends on SOC_USB_OTG_SUPPORTED
             select TINYUSB_CDC_ENABLED
-            set default TINYUSB_CDC_TX_BUFSIZE=2048
             select BLE_LOG_PRPH_COPY_FIFO
             help
                 Copy each sealed transport into the TinyUSB CDC TX FIFO
