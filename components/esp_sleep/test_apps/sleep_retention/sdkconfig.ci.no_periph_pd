@@ -1,0 +1,2 @@
+# Keep peripheral power-down off so startup does not allocate a retention module.
+CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP=n
