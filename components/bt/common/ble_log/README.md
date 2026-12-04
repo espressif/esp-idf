@@ -488,7 +488,7 @@ The default console sends output to both UART0 and USB Serial/JTAG.
 With BLE Log enabled, configure two settings to use USJ for BLE Log and keep
 application console output on UART0:
 
-1. In `Component config → ESP-STDIO → Channel for console secondary output`,
+1. In `Component config → ESP System Settings → Channel for console secondary output`,
    choose `No secondary console` to release the USJ port.
 2. In `Component config → Bluetooth → Common Options → BT Logs → BLE Log peripheral choice`,
    choose `Utilize USB Serial/JTAG as transport`.
