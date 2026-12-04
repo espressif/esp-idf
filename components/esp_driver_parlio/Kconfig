@@ -19,7 +19,7 @@ menu "ESP-Driver:Parallel IO Configurations"
             Place Parallel IO RX ISR handler in IRAM to reduce latency caused by cache miss.
 
     config PARLIO_TX_ISR_CACHE_SAFE
-        bool "Allow Parallel IO TX ISR to execute when cache is disabled"
+        bool "Allow Parallel IO TX ISR to execute when cache is disabled" if !SPI_FLASH_AUTO_SUSPEND
         select PARLIO_TX_ISR_HANDLER_IN_IRAM
         select GDMA_ISR_HANDLER_IN_IRAM
         default n
@@ -29,7 +29,7 @@ menu "ESP-Driver:Parallel IO Configurations"
             might be turned off, but the Parallel IO TX functionality is still required to operate correctly.
 
     config PARLIO_RX_ISR_CACHE_SAFE
-        bool "Allow Parallel IO RX ISR to execute when cache is disabled"
+        bool "Allow Parallel IO RX ISR to execute when cache is disabled" if !SPI_FLASH_AUTO_SUSPEND
         select PARLIO_RX_ISR_HANDLER_IN_IRAM
         select GDMA_ISR_HANDLER_IN_IRAM
         default n
@@ -56,7 +56,7 @@ menu "ESP-Driver:Parallel IO Configurations"
             Please enable this option by caution, as it will increase the binary size.
 
     config PARLIO_ISR_IRAM_SAFE
-        bool "Parallel IO ISR IRAM-Safe (Deprecated)"
+        bool "Parallel IO ISR IRAM-Safe (Deprecated)" if !SPI_FLASH_AUTO_SUSPEND
         default n
         select PARLIO_TX_ISR_CACHE_SAFE
         select PARLIO_RX_ISR_CACHE_SAFE

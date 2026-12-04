@@ -58,8 +58,9 @@ menu "Power Supplier"
         depends on ESP_VDDBAT_UNDER_VOLT_PROTECT
 
         config ESP_VDDBAT_UNDER_VOLT_PROTECT_ISR_CACHE_SAFE
-            bool "Under voltage ISR IRAM-Safe"
+            bool "Under voltage ISR IRAM-Safe" if !SPI_FLASH_AUTO_SUSPEND
             depends on ESP_VDDBAT_UNDER_VOLT_PROTECT
+            default n if SPI_FLASH_AUTO_SUSPEND
             default y
             help
                 Ensure the under voltage interrupt is IRAM-Safe by allowing the interrupt handler and
