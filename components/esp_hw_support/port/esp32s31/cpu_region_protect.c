@@ -60,48 +60,46 @@ NOINLINE_ATTR IRAM_ATTR static void esp_cpu_configure_invalid_regions(void)
     // peripherals and the LP TCM) and is configured using PMP below, so no PMA entry is needed.
     // Due to less PMA entries we cannot configure all the invalid region gaps in this region.
 
-    // 1. Gap between LP TCM (RTC SRAM) and HP TCM (internal SRAM)
-    PMA_ENTRY_SET_TOR(1, SOC_RTC_IRAM_HIGH, PMA_NONE);
-    PMA_ENTRY_SET_TOR(2, SOC_IRAM_LOW, PMA_TOR | PMA_NONE);
+    // Gap between HP TCM (internal SRAM) and ROM-Cache
+    PMA_ENTRY_SET_TOR(1, SOC_IRAM_HIGH, PMA_NONE);
+    PMA_ENTRY_SET_TOR(2, SOC_IROM_MASK_LOW, PMA_TOR | PMA_NONE);
 
-    // 2. Gap between HP TCM (internal SRAM) and ROM-Cache
-    PMA_ENTRY_SET_TOR(3, SOC_IRAM_HIGH, PMA_NONE);
-    PMA_ENTRY_SET_TOR(4, SOC_IROM_MASK_LOW, PMA_TOR | PMA_NONE);
+    // ROM is cacheable and RX, which lets the PMP configuration below leave ROM text unmatched.
+    PMA_ENTRY_SET_TOR(3, SOC_DROM_MASK_HIGH, PMA_TOR | PMA_RX);
 
-    // 3. ROM has configured the ROM region to be cacheable, keep the configuration as RX.
-    //    Configuring it here (as a valid RX region) lets the I/D-ROM PMP entries below use the
-    //    DROM-split optimization and save a PMP entry. This region's base is entry 4's address.
-    PMA_ENTRY_SET_TOR(5, SOC_DROM_MASK_HIGH, PMA_TOR | PMA_RX);
+    // Gap between ROM-Cache and External flash (I/D-Cache)
+    PMA_ENTRY_SET_TOR(4, SOC_IROM_LOW, PMA_TOR | PMA_NONE);
 
-    // 4. Gap between ROM-Cache and External flash (I/D-Cache)
-    PMA_ENTRY_SET_TOR(6, SOC_IROM_LOW, PMA_TOR | PMA_NONE);
+    // External flash (I/D-Cache): RX and cacheable.
+    PMA_ENTRY_SET_TOR(5, SOC_IROM_HIGH, PMA_TOR | PMA_RX);
 
-    // 5. External flash (I/D-Cache): kept RX and made cacheable. The cacheable attribute can only
-    //    be set through PMA, which is why this valid region is configured here and not only by PMP.
-    PMA_ENTRY_SET_TOR(7, SOC_IROM_HIGH, PMA_TOR | PMA_RX);
+    // Deny the flash-decoded gap beyond the MMU-mappable flash window.
+    PMA_ENTRY_SET_TOR(6, SOC_EXTRAM_LOW, PMA_TOR | PMA_NONE);
 
-    // 6. Gap between External flash and External PSRAM. This range is decoded as flash but lies
-    //    beyond the MMU-mappable window, so it would alias onto the mapped flash: deny it.
-    PMA_ENTRY_SET_TOR(8, SOC_EXTRAM_LOW, PMA_TOR | PMA_NONE);
+    // ESP-IDF v6.1 bootloaders can leave PMA7 locked with this exact cacheable PSRAM mapping.
+    // Keep it as NAPOT and do not use its address as a TOR base.
+    PMA_ENTRY_SET_NAPOT(7, SOC_EXTRAM_LOW, SOC_EXTRAM_SIZE, PMA_NAPOT | PMA_RWX);
 
-    // 7. External PSRAM: cacheable and RWX so that PSRAM data and XIP-from-PSRAM both work.
-    PMA_ENTRY_SET_TOR(9, SOC_EXTRAM_HIGH, PMA_TOR | PMA_RWX);
+    // Gap between LP TCM (RTC SRAM) and HP TCM (internal SRAM)
+    PMA_ENTRY_SET_TOR(8, SOC_RTC_IRAM_HIGH, PMA_NONE);
+    PMA_ENTRY_SET_TOR(9, SOC_IRAM_LOW, PMA_TOR | PMA_NONE);
 
-    // 8. Gap between External PSRAM and the cache-bypass aliases
-    PMA_ENTRY_SET_TOR(10, (uint32_t)SOC_IROM_LOW + (uint32_t)SOC_NON_CACHEABLE_OFFSET_FLASH, PMA_TOR | PMA_NONE);
+    // Gap between External PSRAM and the cache-bypass aliases
+    PMA_ENTRY_SET_TOR(10, SOC_EXTRAM_HIGH, PMA_NONE);
+    PMA_ENTRY_SET_TOR(11, (uint32_t)SOC_IROM_LOW + (uint32_t)SOC_NON_CACHEABLE_OFFSET_FLASH, PMA_TOR | PMA_NONE);
 
-    // 9. Non-cacheable (cache-bypass) alias of External flash
-    PMA_ENTRY_SET_TOR(11, (uint32_t)SOC_IROM_HIGH + (uint32_t)SOC_NON_CACHEABLE_OFFSET_FLASH, PMA_TOR | PMA_RX);
+    // Non-cacheable (cache-bypass) alias of External flash
+    PMA_ENTRY_SET_TOR(12, (uint32_t)SOC_IROM_HIGH + (uint32_t)SOC_NON_CACHEABLE_OFFSET_FLASH, PMA_TOR | PMA_RX);
 
-    // 10. Gap between the flash and PSRAM cache-bypass aliases
-    PMA_ENTRY_SET_TOR(12, (uint32_t)SOC_EXTRAM_LOW + (uint32_t)SOC_NON_CACHEABLE_OFFSET_PSRAM, PMA_TOR | PMA_NONE);
+    // Gap between the flash and PSRAM cache-bypass aliases
+    PMA_ENTRY_SET_TOR(13, (uint32_t)SOC_EXTRAM_LOW + (uint32_t)SOC_NON_CACHEABLE_OFFSET_PSRAM, PMA_TOR | PMA_NONE);
 
-    // 11. Non-cacheable (cache-bypass) alias of External PSRAM, used by GDMA to reach
-    //     PSRAM-resident descriptors/buffers coherently
-    PMA_ENTRY_SET_TOR(13, (uint32_t)SOC_EXTRAM_HIGH + (uint32_t)SOC_NON_CACHEABLE_OFFSET_PSRAM, PMA_TOR | PMA_RW);
+    // Non-cacheable (cache-bypass) alias of External PSRAM, used by GDMA to reach
+    // PSRAM-resident descriptors/buffers coherently
+    PMA_ENTRY_SET_TOR(14, (uint32_t)SOC_EXTRAM_HIGH + (uint32_t)SOC_NON_CACHEABLE_OFFSET_PSRAM, PMA_TOR | PMA_RW);
 
-    // 12. End of address space
-    PMA_ENTRY_SET_TOR(14, UINT32_MAX, PMA_TOR | PMA_NONE);
+    // End of address space
+    PMA_ENTRY_SET_TOR(15, UINT32_MAX, PMA_TOR | PMA_NONE);
 }
 
 #ifndef BOOTLOADER_BUILD
