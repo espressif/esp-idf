@@ -64,7 +64,7 @@ Manifest `supported_toolchains` controls which toolchains build an app:
 
 Automatic test collection respects manifest build and test eligibility (including `disable_test`). Selecting all cases bypasses dependency-change filtering only, not manifest eligibility. When no apps are discovered, the child pipeline runs only `fake_pass`.
 
-CI uses the release-specific Python constraints and keeps the existing Unity/JUnit reporting.
+CI uses pytest-embedded 1.19 or later from the release-specific Python constraints for Unity case naming and root-relative JUnit paths.
 
 For full details, see the [Dynamic GitLab Pipeline](https://docs.espressif.com/projects/idf-ci/en/latest/explanations/dynamic-gitlab-pipeline.html) documentation.
 
