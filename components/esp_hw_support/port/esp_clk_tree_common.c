@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2023 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2023-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -30,6 +30,9 @@ struct esp_clk_tree_calibrated_freq_t {
 #if SOC_CLK_OSC_SLOW_SUPPORTED
     uint32_t osc_slow;
 #endif
+#if SOC_CLK_RC_SLOW_SUPPORT_CALIBRATION
+    uint32_t rc_slow;
+#endif
 };
 
 // TODO: Better to implement a spinlock for the static variables
@@ -41,7 +44,7 @@ static esp_clk_tree_calibrated_freq_t s_calibrated_freq = {};
 #define DEFAULT_32K_CLK_CAL_CYCLES  100
 /* Number of cycles for RC_FAST calibration */
 #define DEFAULT_RC_FAST_CAL_CYCLES  10000  // RC_FAST has a higher frequency, therefore, requires more cycles to get an accurate value
-
+#define DEFAULT_RC_SLOW_CAL_CYCLES  1024
 
 /**
  * Performs a frequency calibration to RTC slow clock
@@ -169,6 +172,26 @@ uint32_t esp_clk_tree_rc_fast_get_freq_hz(esp_clk_tree_src_freq_precision_t prec
     }
     return SOC_CLK_RC_FAST_FREQ_APPROX;
 #endif //SOC_CLK_RC_FAST_SUPPORT_CALIBRATION
+}
+
+uint32_t esp_clk_tree_rc_slow_get_freq_hz(esp_clk_tree_src_freq_precision_t precision)
+{
+#if SOC_CLK_RC_SLOW_SUPPORT_CALIBRATION
+    if (precision == ESP_CLK_TREE_SRC_FREQ_PRECISION_APPROX) {
+        return SOC_CLK_RC_SLOW_FREQ_APPROX;
+    }
+    // Calibrate directly on RC_SLOW.
+    if (precision != ESP_CLK_TREE_SRC_FREQ_PRECISION_CACHED || !s_calibrated_freq.rc_slow) {
+        s_calibrated_freq.rc_slow = rtc_clk_freq_cal(rtc_clk_cal(RTC_CAL_RC_SLOW, DEFAULT_RC_SLOW_CAL_CYCLES));
+    }
+    return s_calibrated_freq.rc_slow;
+#else
+    if (precision != ESP_CLK_TREE_SRC_FREQ_PRECISION_APPROX) {
+        // No independent RC_SLOW calibration mux on this target
+        ESP_HW_LOGW(TAG, "unable to get the exact freq of rc_slow_clk, returning its approx. freq value");
+    }
+    return SOC_CLK_RC_SLOW_FREQ_APPROX;
+#endif
 }
 
 uint32_t esp_clk_tree_lp_fast_get_freq_hz(esp_clk_tree_src_freq_precision_t precision)
