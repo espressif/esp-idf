@@ -1,7 +1,7 @@
 /*
  * SPDX-FileCopyrightText: 2017 Nordic Semiconductor ASA
  * SPDX-FileCopyrightText: 2015-2017 Intel Corporation
- * SPDX-FileContributor: 2018-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileContributor: 2018-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -107,9 +107,7 @@ extern "C" {
 #define BLE_MESH_ADV_SCAN_RSP               0x04
 #else
 /* Bluetooth Core Spec 6.0, Vol 4, Part E, 7.7.65.13 */
-#if CONFIG_BLE_MESH_EXT_ADV
 #define BLE_MESH_EXT_ADV_NONCONN_IND       (0)
-#endif
 #define BLE_MESH_ADV_IND                   (0x13)
 #define BLE_MESH_ADV_DIRECT_IND            (0x15)
 #define BLE_MESH_ADV_SCAN_IND              (0x12)
@@ -846,6 +844,12 @@ int bt_le_adv_stop(void);
 int bt_le_scan_start(const struct bt_mesh_scan_param *param, bt_mesh_scan_cb_t cb);
 
 int bt_le_scan_stop(void);
+
+#if CONFIG_BLE_MESH_USE_BLE_50 && CONFIG_BT_BLUEDROID_ENABLED
+typedef void (*bt_mesh_ble_5_gap_event_cb_t)(uint32_t event, void *param);
+
+int bt_mesh_ble_5_gap_event_cb_register(bt_mesh_ble_5_gap_event_cb_t cb);
+#endif /* CONFIG_BLE_MESH_USE_BLE_50 && CONFIG_BT_BLUEDROID_ENABLED */
 
 typedef enum {
     BLE_MESH_WHITELIST_REMOVE,
