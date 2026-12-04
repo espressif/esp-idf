@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include "psa/crypto.h"
 #include "mbedtls/constant_time.h"
+#include "mbedtls/platform.h"
 #include "psa_crypto_driver_esp_hmac_transparent.h"
 #include "psa_crypto_driver_esp_sha.h"
 #include "psa_crypto_driver_esp_md5.h"
@@ -36,7 +37,7 @@ psa_status_t esp_hmac_abort_transparent(esp_hmac_transparent_operation_t *esp_hm
     // Free dynamically allocated opad buffer
     if (esp_hmac_ctx->opad != NULL) {
         mbedtls_platform_zeroize(esp_hmac_ctx->opad, PSA_HMAC_MAX_HASH_BLOCK_SIZE);
-        free(esp_hmac_ctx->opad);
+        mbedtls_free(esp_hmac_ctx->opad);
         esp_hmac_ctx->opad = NULL;
     }
 
@@ -77,7 +78,7 @@ psa_status_t esp_hmac_setup_transparent(esp_hmac_transparent_operation_t *esp_hm
     esp_hmac_ctx->alg = alg;
 
     // Allocate opad buffer dynamically
-    esp_hmac_ctx->opad = (uint8_t *)malloc(PSA_HMAC_MAX_HASH_BLOCK_SIZE);
+    esp_hmac_ctx->opad = (uint8_t *)mbedtls_calloc(1, PSA_HMAC_MAX_HASH_BLOCK_SIZE);
     if (esp_hmac_ctx->opad == NULL) {
         status = PSA_ERROR_INSUFFICIENT_MEMORY;
         goto cleanup;
