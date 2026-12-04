@@ -149,14 +149,14 @@ if BLE_LOG_ENABLED
             dedicated dispatch task.
 
     if SOC_USB_SERIAL_JTAG_SUPPORTED
-        comment "USB Serial/JTAG unavailable: change primary console in ESP-STDIO"
+        comment "USB Serial/JTAG unavailable: change primary console in ESP System Settings"
         depends on ESP_CONSOLE_USB_SERIAL_JTAG
 
-        comment "USB Serial/JTAG unavailable: select No secondary console in ESP-STDIO"
+        comment "USB Serial/JTAG unavailable: select No secondary console in ESP System Settings"
         depends on ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG
 
-        comment "USB Serial/JTAG unavailable: change the ESP Trace transport"
-        depends on ESP_TRACE_TRANSPORT_USB_SERIAL_JTAG
+        comment "USB Serial/JTAG unavailable: change the Application Level Tracing destination"
+        depends on APPTRACE_DEST_USB_CDC
 
         comment "USB Serial/JTAG unavailable: change the OpenThread RCP transport"
         depends on OPENTHREAD_RCP_USB_SERIAL_JTAG
@@ -224,7 +224,7 @@ if BLE_LOG_ENABLED
         config BLE_LOG_PRPH_USB_SERIAL_JTAG
             bool "Utilize USB Serial/JTAG as transport"
             depends on SOC_USB_SERIAL_JTAG_SUPPORTED && USJ_ENABLE_USB_SERIAL_JTAG
-            depends on !ESP_CONSOLE_USB_SERIAL_JTAG_ENABLED && !ESP_TRACE_TRANSPORT_USB_SERIAL_JTAG
+            depends on !ESP_CONSOLE_USB_SERIAL_JTAG_ENABLED && !APPTRACE_DEST_USB_CDC
             depends on !OPENTHREAD_RCP_USB_SERIAL_JTAG
             select BLE_LOG_PRPH_COPY_FIFO
             help
