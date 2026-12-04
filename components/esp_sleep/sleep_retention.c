@@ -698,6 +698,9 @@ static void sleep_retention_entries_destroy(sleep_retention_module_t module)
         created_modules |= s_retention.created_modules.bitmap[i];
     }
     if (created_modules == 0) {
+        /* Allocate-only modules never join, so highpri is still unset. Refresh
+         * it before the final-default teardown checks the active chain. */
+        retention_entries_join();
         check_and_destroy_final_default();
 #if SOC_LIGHT_SLEEP_SUPPORTED
         pmu_sleep_disable_regdma_backup();
