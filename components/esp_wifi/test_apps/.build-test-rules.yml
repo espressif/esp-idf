@@ -39,3 +39,18 @@ components/esp_wifi/test_apps/wifi_nvs_config:
     - esp_event
     - nvs_flash
     - esp_wifi
+components/esp_wifi/test_apps/wifi_power_save:
+  disable:
+    - if: SOC_WIFI_SUPPORTED != 1
+    - if: SOC_PMU_SUPPORTED != 1
+  depends_components:
+    - esp_hw_support
+    - esp_rom
+    - esp_system
+    - esp_timer
+    - freertos
+    - esp_event
+    - esp_wifi
+    - esp_phy
+    - esp_netif
+    - esp_pm
