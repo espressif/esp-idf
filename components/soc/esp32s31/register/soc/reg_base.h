@@ -66,7 +66,6 @@
 #define DR_REG_ECDSA_BASE                         0x2050E000
 #define DR_REG_RMA_BASE                           0x2050F000
 #define DR_REG_ICM_SYS_BASE                       0x20510000
-#define DR_REG_ICM_BASE                           0x20510400
 #define DR_REG_AXI_PERF_MON_BASE                  0x20511000
 #define DR_REG_TIMERG0_BASE                       0x20580000
 #define DR_REG_TIMERG1_BASE                       0x20581000
