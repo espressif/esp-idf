@@ -614,7 +614,7 @@ Although I2C is a synchronous communication protocol, we also support asynchrono
 
     I2C master asynchronous transaction is still an experimental feature. (The issue is when asynchronous transaction is very large, it will cause memory problem.)
 
-- :cpp:member:`i2c_master_event_callbacks_t::on_recv_done` sets a callback function for master "transaction-done" event. The function prototype is declared in :cpp:type:`i2c_master_callback_t`.
+- :cpp:member:`i2c_master_event_callbacks_t::on_trans_done` sets a callback function for master "transaction-done" event. The function prototype is declared in :cpp:type:`i2c_master_callback_t`.
 
 I2C slave callbacks
 ~~~~~~~~~~~~~~~~~~~
