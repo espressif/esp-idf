@@ -43,6 +43,42 @@ def test_examples_parttool(dut: Dut) -> None:
     for cmd in cmds:
         subprocess.check_call(BASE_CMD + cmd.split())
 
-    clean_files = ['custom.bin', 'custom1.bin']
+    # write_partition must validate the input before erasing anything
+    storage_size = 0x10000
+    pattern = os.urandom(storage_size)
+    short = os.urandom(100)
+    for name, data in (
+        ('pattern.bin', pattern),
+        ('too_big.bin', os.urandom(storage_size + 0x1000)),
+        ('short.bin', short),
+        ('empty.bin', b''),
+    ):
+        with open(name, 'wb') as f:
+            f.write(data)
+
+    def write_storage(input_file: str) -> int:
+        return subprocess.call(BASE_CMD + ['write_partition', '--partition-name=storage', '--input', input_file])
+
+    def read_storage() -> bytes:
+        subprocess.check_call(BASE_CMD + ['read_partition', '--partition-name=storage', '--output', 'readback.bin'])
+        with open('readback.bin', 'rb') as f:
+            return f.read()
+
+    assert write_storage('pattern.bin') == 0
+    assert read_storage() == pattern
+
+    # oversized, missing and empty inputs fail and leave the partition untouched
+    assert write_storage('too_big.bin') != 0
+    assert write_storage('does_not_exist.bin') != 0
+    assert write_storage('empty.bin') != 0
+    assert read_storage() == pattern
+
+    # a short input is written at the start and the rest of the partition is erased
+    assert write_storage('short.bin') == 0
+    readback = read_storage()
+    assert readback[: len(short)] == short
+    assert readback[len(short) :] == b'\xff' * (storage_size - len(short))
+
+    clean_files = ['custom.bin', 'custom1.bin', 'pattern.bin', 'too_big.bin', 'short.bin', 'empty.bin', 'readback.bin']
     for clean_file in clean_files:
         os.unlink(clean_file)
