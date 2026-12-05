@@ -45,9 +45,8 @@ SECURE_BOOT_RSA_TARGETS = [
     'esp32s3',
     'esp32p4',
 ]
-# ESP32-H4 has Secure Boot disabled entirely, so it is excluded here.
-SECURE_BOOT_ECDSA_TARGETS = ['esp32c2', 'esp32c5', 'esp32c6', 'esp32c61', 'esp32h2', 'esp32h21', 'esp32p4']
-SECURE_BOOT_ECDSA_P384_TARGETS = ['esp32c5']
+SECURE_BOOT_ECDSA_TARGETS = ['esp32c2', 'esp32c5', 'esp32c6', 'esp32c61', 'esp32h2', 'esp32h21', 'esp32p4', 'esp32h4']
+SECURE_BOOT_ECDSA_P384_TARGETS = ['esp32c5', 'esp32h4']
 # The ROM reports an invalid signature block CRC in three different ways, and the wording
 # depends on the ROM build, not only on the target:
 #   "CRC mismatch"                               - every ROM built after esp-rom commit

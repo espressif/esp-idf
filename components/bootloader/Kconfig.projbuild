@@ -1052,7 +1052,14 @@ menu "Security features"
 
                 List of eFuses with the same write protection bit:
 
-                ESP32-C5: XTS_DPA_PSEUDO_LEVEL and ECC_FORCE_CONST_TIME
+                ESP32-C5: SEC_DPA_LEVEL, XTS_DPA_PSEUDO_LEVEL, XTS_DPA_CLK_ENABLE, ECC_FORCE_CONST_TIME
+                and SECURE_BOOT_SHA384_EN
+
+                ESP32-H4: SEC_DPA_LEVEL, XTS_DPA_PSEUDO_LEVEL, XTS_DPA_CLK_ENABLE, ECC_FORCE_CONST_TIME
+                and SECURE_BOOT_SHA384_EN
+
+                ESP32-H4 has no register to set the crypto anti-DPA level (SEC_DPA_LEVEL) at runtime, so burn
+                SEC_DPA_LEVEL before enabling Secure Boot if it is needed.
 
         config SECURE_FLASH_UART_BOOTLOADER_ALLOW_ENC
             bool "Leave UART bootloader encryption enabled"
