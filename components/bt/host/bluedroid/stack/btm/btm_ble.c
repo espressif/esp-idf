@@ -3022,6 +3022,21 @@ void btm_ble_conn_complete(UINT8 *p, UINT16 evt_len, BOOLEAN enhanced, BOOLEAN e
 
     BOOLEAN bg_con = btm_ble_update_mode_operation(role, bda, status);
     if (status != HCI_SUCCESS && !bg_con) {
+        /* A failed LE Connection Complete has no connection, but some
+         * controllers still report the handle of a live link in it. Leave that
+         * link up and only resume the scan or advertising the attempt stopped,
+         * as the no-link path of l2c_link_hci_disc_comp() does. The link block
+         * of the failed attempt itself never has a connection handle. */
+        tL2C_LCB *p_lcb = l2cu_find_lcb_by_handle (handle);
+        if (p_lcb != NULL &&
+                (p_lcb->link_state == LST_CONNECTED || p_lcb->link_state == LST_DISCONNECTING)) {
+            BTM_TRACE_WARNING("%s: conn failed (0x%02x) with handle 0x%04x of a live link, not tearing it down",
+                              __func__, status, handle);
+            if (status != HCI_ERR_DIRECTED_ADVERTISING_TIMEOUT) {
+                BTM_Recovery_Pre_State();
+            }
+            return;
+        }
         // notify connection failed
         l2c_link_hci_disc_comp (handle, status);
 #if (SMP_INCLUDED == TRUE)
