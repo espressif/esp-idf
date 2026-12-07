@@ -2188,6 +2188,17 @@ void smp_process_secure_connection_oob_data(tSMP_CB *p_cb, tSMP_INT_DATA *p_data
         memset(p_cb->local_random, 0, sizeof (p_cb->local_random));
     }
 
+    /* Peer OOB flag indicates the peer received local OOB data; fail pairing if
+     * no local OOB data is available instead of proceeding with a zero randomizer. */
+    if (p_cb->peer_oob_flag == SMP_OOB_PRESENT &&
+            !p_sc_oob_data->loc_oob_data.present) {
+        UINT8 reason = SMP_OOB_FAIL;
+        SMP_TRACE_WARNING("%s peer claims OOB but no local OOB data\n", __func__);
+        p_cb->failure = reason;
+        smp_sm_event(p_cb, SMP_AUTH_CMPL_EVT, &reason);
+        return;
+    }
+
     if (!p_sc_oob_data->peer_oob_data.present) {
         SMP_TRACE_EVENT ("peer OOB data is absent\n");
         memset(p_cb->peer_random, 0, sizeof (p_cb->peer_random));
