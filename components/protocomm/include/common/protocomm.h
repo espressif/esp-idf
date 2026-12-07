@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2018-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2018-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -114,12 +114,14 @@ esp_err_t protocomm_remove_endpoint(protocomm_t *pc, const char *ep_name);
  *    created using `protocomm_new()`.
  *
  * @param[in]  pc         Pointer to the protocomm instance
- * @param[in]  session_id Unique ID for a communication session
+ * @param[in]  session_id Unique ID for a communication session. UINT32_MAX is
+ *                        reserved to mean "no session" and is refused.
  *
  * @return
  *  - ESP_OK : Request handled successfully
  *  - ESP_ERR_NO_MEM : Error allocating internal resource
- *  - ESP_ERR_INVALID_ARG : Null instance/name arguments
+ *  - ESP_ERR_INVALID_ARG : Null instance argument, or the reserved
+ *                          session_id UINT32_MAX
  */
 esp_err_t protocomm_open_session(protocomm_t *pc, uint32_t session_id);
 
@@ -150,7 +152,8 @@ esp_err_t protocomm_close_session(protocomm_t *pc, uint32_t session_id);
  *
  * @param[in]  pc         Pointer to the protocomm instance
  * @param[in]  ep_name    Endpoint identifier(name) string
- * @param[in]  session_id Unique ID for a communication session
+ * @param[in]  session_id Unique ID for a communication session. UINT32_MAX is
+ *                        reserved to mean "no session" and is refused.
  * @param[in]  inbuf      Input buffer contains input request data which is to be
  *                        processed by the registered handler
  * @param[in]  inlen      Length of the input buffer
@@ -164,7 +167,8 @@ esp_err_t protocomm_close_session(protocomm_t *pc, uint32_t session_id);
  *  - ESP_FAIL : Internal error in execution of registered handler
  *  - ESP_ERR_NO_MEM : Error allocating internal resource
  *  - ESP_ERR_NOT_FOUND : Endpoint with specified name doesn't exist
- *  - ESP_ERR_INVALID_ARG : Null instance/name arguments
+ *  - ESP_ERR_INVALID_ARG : Null instance/name arguments, or the reserved
+ *                          session_id UINT32_MAX
  */
 esp_err_t protocomm_req_handle(protocomm_t *pc, const char *ep_name, uint32_t session_id,
                                const uint8_t *inbuf, ssize_t inlen,
