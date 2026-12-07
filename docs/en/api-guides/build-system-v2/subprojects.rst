@@ -40,7 +40,7 @@ The subproject resolves its configuration from the Kconfig files of the componen
 
 - Its components can add config options.
 - The ``sdkconfig.defaults`` in its directory sets its default values.
-- ``idf.py set-target`` in the main project changes the target of the subproject too.
+- ``idf.py set-target`` in the main project changes the target of the subproject too. The subproject's ``sdkconfig`` is moved to ``sdkconfig.old`` and generated from scratch on the next build, as the main project's is.
 
 Each project resolves its own values, so a config option that both projects declare can have a different value in each. Sometimes the two values must be the same, for example when a source file is compiled into both projects, or when the subproject uses memory that the main project reserves. In that case, import the config option from the main project, see `Importing a config option of the main project`_.
 

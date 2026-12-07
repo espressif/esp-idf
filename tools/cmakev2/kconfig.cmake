@@ -63,17 +63,27 @@ function(__init_kconfig)
     idf_build_set_property(__SDKCONFIG_ORIG "${sdkconfig}")
     __subproject_check_sdkconfig()
 
+    __get_default_value(VARIABLE GENERATE_SDKCONFIG
+                        DEFAULT 1
+                        OUTPUT generate_sdkconfig)
+    idf_build_set_property(GENERATE_SDKCONFIG "${generate_sdkconfig}")
+
+    # 'idf.py set-target' generates the sdkconfig from scratch, as Build system
+    # v1 does. Move the existing sdkconfig aside before __init_idf_target()
+    # reads the target from it. Without GENERATE_SDKCONFIG no new sdkconfig
+    # would be written. The project that builds a subproject moves the
+    # subproject's sdkconfig, see __subproject_use_sdkconfig().
+    if("$ENV{_IDF_PY_SET_TARGET_ACTION}" STREQUAL "1" AND NOT IDF_SUBPROJECT
+       AND generate_sdkconfig)
+        __move_sdkconfig_aside("${sdkconfig}")
+    endif()
+
     # Initialize the SDKCONFIG_DEFAULTS build property. __init_idf_target()
     # reads this property to detect the target from the defaults files, so it
     # must be resolved here. It is resolved again from __generate_sdkconfig()
     # to pick up a SDKCONFIG_DEFAULTS variable assigned after
     # include(project.cmake) but before project().
     __resolve_sdkconfig_defaults()
-
-    __get_default_value(VARIABLE GENERATE_SDKCONFIG
-                        DEFAULT 1
-                        OUTPUT generate_sdkconfig)
-    idf_build_set_property(GENERATE_SDKCONFIG "${generate_sdkconfig}")
 
     # Setup ESP-IDF root Kconfig and sdkconfig.rename files.
     idf_build_set_property(__ROOT_KCONFIG "${idf_path}/Kconfig")
@@ -84,6 +94,19 @@ function(__init_kconfig)
     set(config_dir "${build_dir}/config")
     file(MAKE_DIRECTORY "${config_dir}")
     idf_build_set_property(CONFIG_DIR "${config_dir}")
+endfunction()
+
+#[[
+    __move_sdkconfig_aside(<sdkconfig>)
+
+    Rename an existing <sdkconfig> to <sdkconfig>.old, so that the next
+    kconfgen run generates it from scratch.
+#]]
+function(__move_sdkconfig_aside sdkconfig)
+    if(EXISTS "${sdkconfig}")
+        file(RENAME "${sdkconfig}" "${sdkconfig}.old")
+        idf_msg("Existing sdkconfig '${sdkconfig}' renamed to '${sdkconfig}.old'.")
+    endif()
 endfunction()
 
 #[[

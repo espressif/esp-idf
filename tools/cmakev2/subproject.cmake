@@ -55,6 +55,12 @@ include(ExternalProject)
     executables of one application do. They are configured and built one after
     another, so that only one of them writes the file at a time.
 
+    ``idf.py set-target`` moves the subproject's ``sdkconfig`` to
+    ``sdkconfig.old``, as it does with the main project's, so that the next
+    build generates it from scratch for the new target. It is not moved when
+    ``-DGENERATE_SDKCONFIG`` in the options of ``externalproject_add`` turns
+    the generation off.
+
     With ``SHARED_CONFIG``, the subproject reads the main project's
     ``sdkconfig`` and does not write it. It is passed ``SDKCONFIG`` set to the
     main project's ``sdkconfig``, an empty ``SDKCONFIG_DEFAULTS``, because the
@@ -135,13 +141,21 @@ function(idf_subproject_add name)
                 "expression, which is not evaluated before the subproject is configured.")
     endif()
     # The path passed below replaces a SDKCONFIG given here, so it is refused.
+    # A GENERATE_SDKCONFIG given here is kept for a subproject that keeps a
+    # configuration of its own.
     set(previous "")
+    set(generate_sdkconfig 1)
     foreach(option IN LISTS ARG_EXTERNALPROJECT_OPTIONS)
         set(sets_sdkconfig FALSE)
         if(option MATCHES "^-D *SDKCONFIG(:[A-Za-z]+)?=")
             set(sets_sdkconfig TRUE)
         elseif(previous STREQUAL "-D" AND option MATCHES "^SDKCONFIG(:[A-Za-z]+)?=")
             set(sets_sdkconfig TRUE)
+        endif()
+        if(option MATCHES "^-D *GENERATE_SDKCONFIG(:[A-Za-z]+)?=(.*)$")
+            set(generate_sdkconfig "${CMAKE_MATCH_2}")
+        elseif(previous STREQUAL "-D" AND option MATCHES "^GENERATE_SDKCONFIG(:[A-Za-z]+)?=(.*)$")
+            set(generate_sdkconfig "${CMAKE_MATCH_2}")
         endif()
         if(sets_sdkconfig)
             idf_die("idf_subproject_add: '${option}' sets the subproject's sdkconfig in the "
@@ -247,12 +261,12 @@ function(idf_subproject_add name)
     externalproject_add(${name} "${options}")
 
     if(NOT ARG_SHARED_CONFIG)
-        __subproject_use_sdkconfig(${name} "${sdkconfig}")
+        __subproject_use_sdkconfig(${name} "${sdkconfig}" "${generate_sdkconfig}")
     endif()
 endfunction()
 
 #[[
-    __subproject_use_sdkconfig(<name> <sdkconfig>)
+    __subproject_use_sdkconfig(<name> <sdkconfig> <generate_sdkconfig>)
 
     Record the sdkconfig of the subproject <name>, which keeps a configuration
     of its own. <sdkconfig> is the path passed to the subproject, which may
@@ -262,8 +276,13 @@ endfunction()
     sdkconfig, so that two kconfgen runs never write the file at the same time.
     The build step runs kconfgen too, when the sdkconfig or a Kconfig file has
     changed since the subproject was configured.
+
+    In 'idf.py set-target', move the sdkconfig to sdkconfig.old, as the main
+    project does with its own, unless <generate_sdkconfig> is false. The
+    subproject is configured only on the next build, when the environment of
+    set-target is gone, so the project that builds it moves the file.
 #]]
-function(__subproject_use_sdkconfig name sdkconfig)
+function(__subproject_use_sdkconfig name sdkconfig generate_sdkconfig)
     externalproject_get_property(${name} SOURCE_DIR SOURCE_SUBDIR)
     string(REPLACE "<SOURCE_DIR>" "${SOURCE_DIR}" sdkconfig "${sdkconfig}")
     string(REPLACE "<SOURCE_SUBDIR>" "${SOURCE_SUBDIR}" sdkconfig "${sdkconfig}")
@@ -279,6 +298,10 @@ function(__subproject_use_sdkconfig name sdkconfig)
         idf_die("idf_subproject_add: the subproject '${name}' would keep its configuration in the "
                 "main project's sdkconfig '${sdkconfig}'. Give it another path with SDKCONFIG, "
                 "or give SHARED_CONFIG to share the main project's configuration.")
+    endif()
+
+    if("$ENV{_IDF_PY_SET_TARGET_ACTION}" STREQUAL "1" AND generate_sdkconfig)
+        __move_sdkconfig_aside("${sdkconfig}")
     endif()
 
     idf_build_get_property(subprojects __SUBPROJECTS)
