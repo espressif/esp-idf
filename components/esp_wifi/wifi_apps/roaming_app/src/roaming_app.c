@@ -581,10 +581,22 @@ static void roaming_app_reset_connect_hint_state(void)
  * connection through it fails, so the attempt after it scans every channel and takes the strongest AP.
  * Moving off a remembered AP that still works but has grown weak is left to the other triggers.
  * README.md and ROAMING_FLOW.md, "Fast connect", have the flow and the configuration.
+ *
+ * Tasks. roam_init_app() sets up g_roaming_app.fast_connect_off_pending and config.fast_connect before app_active is
+ * set; s_fast_connect_linked is a static, cleared at boot. From then on s_fast_connect_linked is written only by the
+ * supplicant's connection and disconnection callbacks (roam_fast_connect_sta_connected() and
+ * roam_fast_connect_sta_disconnected()), and the other two only by the disconnection callback,
+ * roaming_app_connected_event_handler() (run on eloop) and update_config_params() (run through
+ * esp_wifi_ipc_internal()): all on the Wi-Fi task. Every reader is on that task too: those functions,
+ * roam_fast_connect_owns_connect_hint() (from the supplicant's callbacks), and the roaming app's functions run through
+ * roaming_app_run_blocking() (roaming_app_get_config_params_internal(), roaming_app_deinit_internal()) and the eloop
+ * handlers that call roaming_app_clear_connect_hint(). eloop runs its timeouts through esp_wifi_ipc_internal() too
+ * (eloop_run_timer() in wpa_supplicant/port/eloop.c). A turn-off is not finished in the connection callback:
+ * esp_wifi_set_config() can still fail there, and has succeeded by the time roaming_app_connected_event_handler() runs.
  */
 #if FAST_CONNECT_ENABLED
-/* Set and read only on the Wi-Fi task, by roam_fast_connect_sta_connected() and
- * roam_fast_connect_sta_disconnected(): a connection since the last disconnection. */
+/* A connection since the last disconnection: set by roam_fast_connect_sta_connected(), read and cleared by
+ * roam_fast_connect_sta_disconnected(). */
 static bool s_fast_connect_linked;
 
 static bool roaming_app_fast_connect_active(void)
@@ -629,10 +641,11 @@ static esp_err_t roaming_app_fast_connect_forget(void)
     return err;
 }
 
-/* Turn fast connect off (Wi-Fi task). Its record goes first: nothing would clear it after a failure any more, and
+/* Turn fast connect off: called by update_config_params(), roaming_app_connected_event_handler() and the
+ * supplicant's disconnection callback. Its record goes first: nothing would clear it after a failure any more, and
  * the station would stay pinned to that one AP. While the station is connecting, esp_wifi_set_config() fails, so
- * fast connect stays on and the turn-off is finished at the end of that attempt, by the next connection or
- * disconnection. */
+ * fast connect stays on and the turn-off is finished at the end of that attempt, by the connected handler or the
+ * disconnection callback. */
 static void roaming_app_fast_connect_turn_off(void)
 {
     esp_err_t err = roaming_app_fast_connect_forget();
@@ -687,7 +700,7 @@ static bool roaming_app_fast_connect_remember(const wifi_ap_record_t *ap)
     return true;
 }
 
-/* The supplicant's connection callback (Wi-Fi task): this attempt reached the AP. */
+/* The supplicant's connection callback: this attempt reached the AP. */
 void roam_fast_connect_sta_connected(void)
 {
     s_fast_connect_linked = true;
@@ -695,7 +708,7 @@ void roam_fast_connect_sta_connected(void)
 }
 
 /*
- * The supplicant's disconnection callback (Wi-Fi task). The driver calls it before it posts
+ * The supplicant's disconnection callback. The driver calls it before it posts
  * WIFI_EVENT_STA_DISCONNECTED, so the record is cleared before any handler of that event, whatever it is
  * registered for, can call esp_wifi_connect() again; an esp_wifi_set_config() from such a handler would
  * fail while the station is connecting. A connection through the remembered AP failed, for any reason but
