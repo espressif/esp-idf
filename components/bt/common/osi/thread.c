@@ -22,12 +22,17 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/idf_additions.h"
+#include "esp_heap_caps.h"
 #include "osi/allocator.h"
 #include "osi/list.h"
 #include "osi/mutex.h"
 #include "osi/semaphore.h"
 #include "osi/slist.h"
 #include "osi/thread.h"
+
+/* Keep stacks out of LP/RTC: it has no MALLOC_CAP_DMA, so requiring DMA skips it. */
+#define OSI_THREAD_INTERNAL_STACK_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT | MALLOC_CAP_DMA)
 
 struct work_item {
     osi_thread_func_t func;
@@ -46,6 +51,7 @@ struct osi_thread {
   TaskHandle_t thread_handle;           /*!< Store the thread object */
   int  thread_id;                       /*!< May for some OS, such as Linux */
   bool stop;
+  bool delete_with_caps;                /*!< Task created via xTaskCreatePinnedToCoreWithCaps */
   uint8_t work_queue_num;               /*!< Work queue number */
   struct work_queue **work_queues;      /*!< Point to queue array, and the priority inverse array index */
   osi_sem_t work_sem;
@@ -255,7 +261,11 @@ static void osi_thread_stop(osi_thread_t *thread)
                 vTaskDelay(1);
             }
         }
-        vTaskDelete(thread->thread_handle);
+        if (thread->delete_with_caps) {
+            vTaskDeleteWithCaps(thread->thread_handle);
+        } else {
+            vTaskDelete(thread->thread_handle);
+        }
         thread->thread_handle = NULL;
     }
 }
@@ -309,13 +319,13 @@ osi_thread_t *osi_thread_create(const char *name, size_t stack_size, int priorit
     }
     if (in_psram) {
 #if (CONFIG_BT_BLUEDROID_TASK_STACK_IN_EXT_MEM)
-        thread->task = heap_caps_calloc(1, sizeof(StaticTask_t), MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+        thread->task = heap_caps_calloc(1, sizeof(StaticTask_t), OSI_THREAD_INTERNAL_STACK_CAPS);
         if (thread->task == NULL) {
             goto _err;
         }
         thread->stack = heap_caps_calloc_prefer(1, stack_size * sizeof(StackType_t),
                                                 2, MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT,
-                                                MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+                                                OSI_THREAD_INTERNAL_STACK_CAPS);
         if (thread->stack == NULL) {
             goto _err;
         }
@@ -330,9 +340,11 @@ osi_thread_t *osi_thread_create(const char *name, size_t stack_size, int priorit
         goto _err;
 #endif
     }else{
-        if (xTaskCreatePinnedToCore(osi_thread_run, name, stack_size, &start_arg, priority, &thread->thread_handle, core) != pdPASS) {
+        if (xTaskCreatePinnedToCoreWithCaps(osi_thread_run, name, stack_size, &start_arg, priority,
+                                            &thread->thread_handle, core, OSI_THREAD_INTERNAL_STACK_CAPS) != pdPASS) {
             goto _err;
         }
+        thread->delete_with_caps = true;
     }
 
     osi_sem_take(&start_arg.start_sem, OSI_SEM_MAX_TIMEOUT);
@@ -348,7 +360,12 @@ _err:
         }
 
         if (thread->thread_handle) {
-            vTaskDelete(thread->thread_handle);
+            if (thread->delete_with_caps) {
+                vTaskDeleteWithCaps(thread->thread_handle);
+            } else {
+                vTaskDelete(thread->thread_handle);
+            }
+            thread->thread_handle = NULL;
         }
 
         for (int i = 0; i < thread->work_queue_num; i++) {
