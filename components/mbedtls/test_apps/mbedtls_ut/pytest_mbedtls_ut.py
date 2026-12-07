@@ -233,7 +233,7 @@ def test_mbedtls_cross_signed(dut: Dut) -> None:
     indirect=['target'],
 )
 def test_mbedtls_crypto_pd_top_lightsleep(dut: Dut) -> None:
-    dut.run_all_single_board_cases(group='pd_top')
+    dut.run_all_single_board_cases(group=['pd_top', 'pm'])
 
 
 @pytest.mark.generic
@@ -247,4 +247,4 @@ def test_mbedtls_crypto_pd_top_lightsleep(dut: Dut) -> None:
 )
 @idf_parametrize('target', ['esp32c5'], indirect=['target'])
 def test_mbedtls_crypto_pd_top_lightsleep_esp32c5_eco3(dut: Dut) -> None:
-    dut.run_all_single_board_cases(group='pd_top')
+    dut.run_all_single_board_cases(group=['pd_top', 'pm'])
