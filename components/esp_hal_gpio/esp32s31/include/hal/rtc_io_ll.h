@@ -29,6 +29,10 @@
 
 #define RTCIO_LL_GPIO_NUM_OFFSET    0 // rtcio 0-7 correspond to gpio 0-7
 
+/* Pad wakeup is sampled through the lp pad IOMUX, whose clock comes from RC_FAST and is off
+ * during LP_SLEEP, so RC_FAST must be kept on while any pin is armed. See DIG-815. */
+#define RTCIO_LL_LP_PAD_WAKEUP_NEEDS_RC_FAST  1
+
 #ifdef __cplusplus
 extern "C" {
 #endif
