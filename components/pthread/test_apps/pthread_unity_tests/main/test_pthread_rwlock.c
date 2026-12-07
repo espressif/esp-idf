@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2021-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2021-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  */
@@ -338,6 +338,51 @@ TEST_CASE("tryrdlock lock statically initialized lock", "[pthread][rwlock]")
     TEST_ASSERT_EQUAL_INT(pthread_rwlock_tryrdlock(&rwlock), 0);
 
     TEST_ASSERT_EQUAL_INT(pthread_rwlock_unlock(&rwlock), 0);
+    TEST_ASSERT_EQUAL_INT(pthread_rwlock_destroy(&rwlock), 0);
+}
+
+typedef struct {
+    pthread_rwlock_t *rwlock;
+    atomic_bool stop;
+    SemaphoreHandle_t done;
+} rdlock_loop_args_t;
+
+static void rdlock_loop(void *arg)
+{
+    rdlock_loop_args_t *args = (rdlock_loop_args_t *)arg;
+    while (!atomic_load(&args->stop)) {
+        pthread_rwlock_rdlock(args->rwlock);
+        pthread_rwlock_unlock(args->rwlock);
+    }
+    xSemaphoreGive(args->done);
+    vTaskDelete(NULL);
+}
+
+// A higher-priority task preempts a reader inside rdlock()/unlock() on the same core: with no writer, the try functions
+// must not fail because the reader holds the rwlock's internal mutex for an instant
+TEST_CASE("tryrdlock does not fail while another thread takes a read lock", "[pthread][rwlock]")
+{
+    pthread_rwlock_t rwlock;
+    TEST_ASSERT_EQUAL_INT(pthread_rwlock_init(&rwlock, NULL), 0);
+    rdlock_loop_args_t args = { .rwlock = &rwlock, .stop = false, .done = xSemaphoreCreateBinary() };
+    TEST_ASSERT_NOT_NULL(args.done);
+    TEST_ASSERT_EQUAL(pdPASS, xTaskCreatePinnedToCore(rdlock_loop, "rdlock_loop", 2048, &args,
+                                                      uxTaskPriorityGet(NULL) - 1, NULL, xPortGetCoreID()));
+
+    int failures = 0;
+    for (int i = 0; i < 50; i++) {
+        vTaskDelay(1); // the reader runs until the tick wakes this task, usually inside a lock call
+        if (pthread_rwlock_tryrdlock(&rwlock) == 0) {
+            TEST_ASSERT_EQUAL_INT(pthread_rwlock_unlock(&rwlock), 0);
+        } else {
+            failures++;
+        }
+    }
+
+    atomic_store(&args.stop, true);
+    TEST_ASSERT_EQUAL(pdTRUE, xSemaphoreTake(args.done, portMAX_DELAY));
+    vSemaphoreDelete(args.done);
+    TEST_ASSERT_EQUAL_INT(0, failures);
     TEST_ASSERT_EQUAL_INT(pthread_rwlock_destroy(&rwlock), 0);
 }
 
