@@ -309,14 +309,22 @@ static bool s_light_sleep_wakeup = false;
 
 ESP_LOG_ATTR_TAG(TAG, "sleep");
 
-/* APP core of esp32 can't access to RTC FAST MEMORY, do not define it with RTC_IRAM_ATTR,
-   RTC_SLOW_ATTR is for ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE only, For other submodules, there is
-   no logical error if the ref_cnt is stored in DRAM. and ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE
-   will only be used on chips that support RTC_MEM */
+/* APP core of esp32 can't access to RTC FAST MEMORY, do not define it with RTC_IRAM_ATTR.
+   Only the ADC/TSEN monitor count has to survive deep sleep, because the ADC keeps running in
+   monitor mode across it. The other modes are re-armed by their driver after a wake. */
 #if SOC_RTC_FAST_MEM_SUPPORTED || SOC_RTC_SLOW_MEM_SUPPORTED
 RTC_SLOW_ATTR
 #endif
+static int32_t s_adc_tsen_monitor_ref_cnt = 0;
+
 static int32_t s_sleep_sub_mode_ref_cnt[ESP_SLEEP_MODE_MAX] = { 0 };
+
+/* Inlined because the sleep path reads the counts from IRAM with the cache disabled. */
+FORCE_INLINE_ATTR int32_t *sub_mode_ref_cnt(esp_sleep_sub_mode_t mode)
+{
+    return mode == ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE ? &s_adc_tsen_monitor_ref_cnt
+                                                       : &s_sleep_sub_mode_ref_cnt[mode];
+}
 
 void esp_sleep_overhead_out_time_refresh(void)
 {
@@ -662,7 +670,7 @@ static SLEEP_FN_ATTR void misc_modules_sleep_prepare(uint32_t sleep_flags, bool 
 #endif
 
 #if SOC_ADC_SUPPORTED
-    if (s_sleep_sub_mode_ref_cnt[ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE] == 0) {
+    if (*sub_mode_ref_cnt(ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE) == 0) {
         // TODO: IDF-7370
         sar_periph_ctrl_power_disable();
     }
@@ -704,7 +712,7 @@ static SLEEP_FN_ATTR void misc_modules_wake_prepare(uint32_t sleep_flags)
     }
 #endif
 #if SOC_ADC_SUPPORTED
-    if (s_sleep_sub_mode_ref_cnt[ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE] == 0) {
+    if (*sub_mode_ref_cnt(ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE) == 0) {
         sar_periph_ctrl_power_enable();
     }
 #endif
@@ -2774,14 +2782,15 @@ esp_err_t esp_sleep_sub_mode_config(esp_sleep_sub_mode_t mode, bool activate)
     }
 
     esp_os_enter_critical_safe(&s_config.lock);
+    int32_t *ref_cnt = sub_mode_ref_cnt(mode);
     if (activate) {
-        s_sleep_sub_mode_ref_cnt[mode]++;
+        (*ref_cnt)++;
     } else {
-        s_sleep_sub_mode_ref_cnt[mode]--;
+        (*ref_cnt)--;
     }
-    if (s_sleep_sub_mode_ref_cnt[mode] < 0) {
+    if (*ref_cnt < 0) {
         ESP_EARLY_LOGW(TAG, "%s disabled multiple times!! (If this log appears only once after OTA upgrade, it can be ignored.)", s_submode2str[mode]);
-        s_sleep_sub_mode_ref_cnt[mode] = 0;
+        *ref_cnt = 0;
     }
     esp_os_exit_critical_safe(&s_config.lock);
     return ESP_OK;
@@ -2794,12 +2803,20 @@ esp_err_t esp_sleep_sub_mode_force_disable(esp_sleep_sub_mode_t mode)
     }
 
     esp_os_enter_critical_safe(&s_config.lock);
-    s_sleep_sub_mode_ref_cnt[mode] = 0;
+    *sub_mode_ref_cnt(mode) = 0;
     esp_os_exit_critical_safe(&s_config.lock);
     return ESP_OK;
 }
 
 int32_t* esp_sleep_sub_mode_dump_config(FILE *stream) {
+    /* Copy the counts into the returned array. The loop reads and writes the same slots that
+     * esp_sleep_sub_mode_config() updates, so it needs the same lock. */
+    esp_os_enter_critical_safe(&s_config.lock);
+    for (uint32_t mode = 0; mode < ESP_SLEEP_MODE_MAX; mode++) {
+        s_sleep_sub_mode_ref_cnt[mode] = *sub_mode_ref_cnt(mode);
+    }
+    esp_os_exit_critical_safe(&s_config.lock);
+
     if (stream) {
         for (uint32_t mode = 0; mode < ESP_SLEEP_MODE_MAX; mode++) {
             fprintf(stream, LOG_COLOR_I "%s : %s (cnt = %" PRId32 ")\n" LOG_RESET_COLOR,
@@ -3085,7 +3102,7 @@ static SLEEP_FN_ATTR uint32_t get_sleep_flags(uint32_t sleep_flags, bool deepsle
         sleep_flags |= RTC_SLEEP_DIG_USE_8M;
     }
 
-    if (s_sleep_sub_mode_ref_cnt[ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE]) {
+    if (*sub_mode_ref_cnt(ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE)) {
         sleep_flags |= RTC_SLEEP_USE_ADC_TESEN_MONITOR;
     }
 
