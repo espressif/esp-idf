@@ -579,7 +579,23 @@ function(idf_component_register)
     idf_build_get_property(common_component_interfaces __COMMON_COMPONENT_INTERFACES)
     idf_component_get_property(component_interface "${COMPONENT_NAME}" COMPONENT_INTERFACE)
     list(REMOVE_ITEM common_component_interfaces ${component_interface})
-    link_libraries(${common_component_interfaces})
+    # link_libraries() adds the common components to LINK_LIBRARIES and
+    # INTERFACE_LINK_LIBRARIES of the targets created after this call, in this
+    # directory and its subdirectories. This includes targets of a third-party
+    # project added with add_subdirectory(). export() and install(EXPORT) of
+    # such a target fail, because the common components are not in any export
+    # set. To hide them from export, wrap them in a generator expression.
+    # export() drops $<BUILD_LOCAL_INTERFACE:...>, which needs CMake 3.26. Older
+    # CMake does not check target names inside $<TARGET_NAME_IF_EXISTS:...>.
+    # Inside the build, both expand to the target names.
+    set(wrapped_common_component_interfaces ${common_component_interfaces})
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.26)
+        list(TRANSFORM wrapped_common_component_interfaces PREPEND "$<BUILD_LOCAL_INTERFACE:")
+    else()
+        list(TRANSFORM wrapped_common_component_interfaces PREPEND "$<TARGET_NAME_IF_EXISTS:")
+    endif()
+    list(TRANSFORM wrapped_common_component_interfaces APPEND ">")
+    link_libraries(${wrapped_common_component_interfaces})
 
     __get_absolute_paths(PATHS "${ARG_INCLUDE_DIRS}" BASE_DIR "${COMPONENT_DIR}" OUTPUT include_dirs)
     __get_absolute_paths(PATHS "${ARG_PRIV_INCLUDE_DIRS}" BASE_DIR "${COMPONENT_DIR}" OUTPUT priv_include_dirs)
@@ -593,6 +609,27 @@ function(idf_component_register)
 
     if(sources OR ARG_EMBED_FILES OR ARG_EMBED_TXTFILES)
         add_library("${COMPONENT_TARGET}" STATIC "${sources}")
+        # Link the common components with plain names too, because
+        # __get_target_dependencies() and __set_component_cmakev1_properties()
+        # skip generator expressions.
+        #
+        # Use set_property(), not target_link_libraries(... PUBLIC ...). Both
+        # set the same LINK_LIBRARIES and INTERFACE_LINK_LIBRARIES. But after
+        # target_link_libraries() with a keyword, CMake allows only the
+        # keyword signature for this target. A component that uses the plain
+        # signature, for example
+        #
+        #   idf_component_register(SRCS "foo.c")
+        #   target_link_libraries(${COMPONENT_LIB} m)
+        #
+        # would then fail with "The keyword signature for
+        # target_link_libraries has already been used with the target". Build
+        # system v1 uses set_property() for the same reason, see
+        # __component_set_dependencies().
+        set_property(TARGET "${COMPONENT_TARGET}" APPEND PROPERTY
+                     LINK_LIBRARIES ${common_component_interfaces})
+        set_property(TARGET "${COMPONENT_TARGET}" APPEND PROPERTY
+                     INTERFACE_LINK_LIBRARIES ${common_component_interfaces})
 
         foreach(include_dir IN LISTS include_dirs)
             target_include_directories("${COMPONENT_TARGET}" PUBLIC "${include_dir}")
