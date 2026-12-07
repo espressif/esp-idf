@@ -42,6 +42,7 @@ To minimize static memory use:
    - Constant data can be stored in flash memory instead of RAM, thus it is recommended to declare structures, buffers, or other variables as ``const``. This approach may require modifying firmware functions to accept ``const *`` arguments instead of mutable pointer arguments. These changes can also help reduce the stack usage of certain functions.
    :SOC_BT_SUPPORTED: - If using Bluedroid, setting the option :menuitem:`CONFIG_BT_BLE_DYNAMIC_ENV_MEMORY` will cause Bluedroid to allocate memory on initialization and free it on deinitialization. This does not necessarily reduce the peak memory usage, but changes it from static memory usage to runtime memory usage.
    - If using OpenThread, enabling the option :menuitem:`CONFIG_OPENTHREAD_PLATFORM_MSGPOOL_MANAGEMENT` will cause OpenThread to allocate message pool buffers from PSRAM, which will reduce static memory use.
+   - If the application does not rely on ``exit()`` running C++ static object destructors, disabling :menuitem:`CONFIG_COMPILER_CXX_STATIC_DESTRUCTORS` stops them from being registered, which can save up to ~420 bytes of static RAM. See :ref:`cplusplus_static_destructors` for how the savings depend on the C library and on other callers of ``atexit()``.
 
 .. _optimize-stack-sizes:
 

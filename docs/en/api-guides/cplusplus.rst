@@ -95,6 +95,24 @@ Enabling this option compiles all C++ files with RTTI support enabled, which all
 
 See :example:`cxx/rtti` for an example of using RTTI in ESP-IDF. Specifically, this example demonstrates how to use the RTTI feature in ESP-IDF, enabling compile time support for RTTI, and showing how to print demangled type names of objects and functions, and how dynamic_cast behaves with objects of two classes derived from a common base class.
 
+.. _cplusplus_static_destructors:
+
+Static Object Destructors
+-------------------------
+
+When building with GCC, ESP-IDF compiles C++ code with ``-fuse-cxa-atexit``, so by default, objects with static storage duration that have a non-trivial destructor, including function-local ``static`` objects, register their destructors with ``__cxa_atexit()`` when they are constructed. With newlib, ``exit()`` runs these destructors and then aborts. With picolibc, the default C library, ``exit()`` aborts without running them. :cpp:func:`esp_restart` never runs them.
+
+An application that does not rely on ``exit()`` running these destructors can disable :menuitem:`CONFIG_COMPILER_CXX_STATIC_DESTRUCTORS` so that they are not registered. This can save static RAM, depending on the C library and on whether anything else calls ``atexit()``:
+
+- With picolibc, ~380 bytes (the libc exit handler table) if nothing else calls ``atexit()`` or ``on_exit()``; otherwise nothing.
+- With newlib, ~420 bytes if nothing else calls ``atexit()``; otherwise ~260 bytes.
+
+This includes calls from libstdc++ itself, for example when a ``thread_local`` object has a destructor or when ``iostream`` is used.
+
+With the option disabled, destructors of ``thread_local`` objects still run when their thread exits.
+
+This option is only available with the GCC toolchain. Clang builds use ``-fno-use-cxa-atexit``.
+
 .. _cplusplus_filesystem:
 
 Filesystem Library
