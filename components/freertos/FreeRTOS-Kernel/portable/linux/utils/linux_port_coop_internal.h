@@ -42,57 +42,6 @@ extern "C" {
 bool linux_port_in_freertos_task(void);
 
 /**
- * @brief Set a kernel file descriptor to O_NONBLOCK mode.
- *
- * @param fd File descriptor to make non-blocking.
- */
-void linux_coop_set_nonblocking(int fd);
-
-/**
- * @brief Track a file descriptor in the cooperative mode table.
- *
- * Real kernel FDs are kept non-blocking internally. This function stores the
- * user-visible file status flags so wrappers can preserve POSIX blocking/
- * non-blocking semantics.
- *
- * @param fd         File descriptor to track.
- * @param user_flags User-visible status flags (as passed to fcntl F_SETFL).
- */
-void linux_coop_track_fd(int fd, int user_flags);
-
-/**
- * @brief Stop tracking a file descriptor in the cooperative mode table.
- *
- * @param fd File descriptor to untrack.
- */
-void linux_coop_untrack_fd(int fd);
-
-/**
- * @brief Update user-visible status flags for a tracked file descriptor.
- *
- * @param fd         File descriptor to update.
- * @param user_flags New user-visible status flags.
- */
-void linux_coop_set_user_flags(int fd, int user_flags);
-
-/**
- * @brief Query whether user-visible mode is non-blocking for a file descriptor.
- *
- * @param fd File descriptor to query.
- * @return true if user-visible mode is non-blocking, false otherwise.
- */
-bool linux_coop_fd_user_nonblocking(int fd);
-
-/**
- * @brief Get tracked user-visible status flags for a file descriptor.
- *
- * @param[in]  fd    File descriptor to query.
- * @param[out] flags Output for tracked user-visible flags.
- * @return true if the fd is tracked and flags were written, false otherwise.
- */
-bool linux_coop_get_user_flags(int fd, int *flags);
-
-/**
  * @brief Cooperatively yield for @p ms milliseconds.
  *
  * Maps to vTaskDelay() inside a FreeRTOS task, nanosleep() otherwise.
@@ -113,32 +62,6 @@ void linux_coop_yield(int ms)
         }
     }
 }
-
-/**
- * @brief Cooperative I/O retry loop.
- *
- * If user-visible mode is non-blocking, returns EAGAIN/EWOULDBLOCK as-is.
- * Otherwise yields and retries until success or a real error.
- *
- * @param fd   File descriptor used to determine user-visible blocking mode.
- * @param expr Expression to evaluate in the retry loop (must yield ssize_t).
- */
-#define LINUX_COOP_IO_LOOP(fd, expr)                           \
-    while (1)                                                  \
-    {                                                          \
-        ssize_t _n = (expr);                                   \
-        if (_n >= 0) {                                         \
-            return _n;                                         \
-        }                                                      \
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {         \
-            if (linux_coop_fd_user_nonblocking(fd)) {          \
-                return -1;                                     \
-            }                                                  \
-            linux_coop_yield(LINUX_COOP_TICK_MS);              \
-            continue;                                          \
-        }                                                      \
-        return -1;                                             \
-    }
 
 #ifdef __cplusplus
 }
