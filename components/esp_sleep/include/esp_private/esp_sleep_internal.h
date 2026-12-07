@@ -61,7 +61,8 @@ typedef enum {
 /**
  * @brief Set sub-sleep power mode in sleep, mode enabled status is maintained by reference count.
  *        The caller should ensure that the enabling and disabling behavior is symmetric.
- *        This submode configuration will kept after deep sleep wakeup.
+ *        Only ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE survives a deep sleep wakeup. Every other mode
+ *        starts from zero after a wake, so a caller relying on it must re-acquire it.
  *
  * @param  mode     sub-sleep mode type
  * @param  activate Activate or deactivate the sleep sub mode
