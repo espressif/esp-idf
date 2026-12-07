@@ -284,6 +284,27 @@ extern "C" esp_err_t nvs_flash_deinit(void)
     return nvs_flash_deinit_partition(NVS_DEFAULT_PART_NAME);
 }
 
+extern "C" esp_err_t nvs_flash_partition_is_encrypted(const char *part_name, bool *out_encrypted)
+{
+    if (part_name == nullptr || out_encrypted == nullptr) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    esp_err_t lock_result = Lock::init();
+    if (lock_result != ESP_OK) {
+        return lock_result;
+    }
+    Lock lock;
+
+    // Same lookup as deinit: only an initialized storage has a known encryption state
+    nvs::Storage *storage = lookup_storage_from_name(part_name);
+    if (storage == nullptr) {
+        return ESP_ERR_NVS_NOT_INITIALIZED;
+    }
+    *out_encrypted = storage->getPart()->is_encrypted();
+    return ESP_OK;
+}
+
 static esp_err_t nvs_find_ns_handle(nvs_handle_t c_handle, NVSHandleSimple** handle)
 {
     auto it = find_if(begin(s_nvs_handles), end(s_nvs_handles), [=](NVSHandleEntry& e) -> bool {

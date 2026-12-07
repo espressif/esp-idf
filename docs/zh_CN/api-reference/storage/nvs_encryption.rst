@@ -160,6 +160,8 @@ NVS API 函数 ``nvs_get_*`` 或 ``nvs_set_*`` 也可用于读取和写入加密
 
 - 要为一个自定义的 NVS 分区启用加密，使用 API 函数 :cpp:func:`nvs_flash_secure_init_partition` 代替 :cpp:func:`nvs_flash_init_partition`。
 
+- 如需检查已初始化的分区是否加密，请使用 :cpp:func:`nvs_flash_partition_is_encrypted`。
+
 - 使用 API 函数 :cpp:func:`nvs_flash_secure_init` 和 :cpp:func:`nvs_flash_secure_init_partition` 时，为了在启用加密的情况下执行 NVS 读/写操作，应用程序应遵守以下步骤：
 
     1. 填充 NVS 安全配置结构 :cpp:type:`nvs_sec_cfg_t`

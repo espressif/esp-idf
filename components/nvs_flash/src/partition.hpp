@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2019-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2019-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -129,6 +129,16 @@ public:
      * @return true if the storage is read-only.
      */
     virtual bool get_readonly() = 0;
+
+    /**
+     * Returns whether the storage applies NVS encryption (XTS-AES) to entry data.
+     *
+     * @return true if read() decrypts and write() encrypts; false by default.
+     */
+    virtual bool is_encrypted() const
+    {
+        return false;
+    }
 };
 
 } // nvs

@@ -66,6 +66,16 @@ public:
      */
     esp_err_t write(size_t dst_offset, const void* src, size_t size) override;
 
+    /**
+     * Data of this storage is always NVS-encrypted.
+     *
+     * @return true
+     */
+    bool is_encrypted() const override
+    {
+        return true;
+    }
+
 protected:
     XTS_CONTEXT mEctxt;     // AES context for encryption
     XTS_CONTEXT mDctxt;     // AES context for decryption
