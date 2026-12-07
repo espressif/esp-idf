@@ -4,6 +4,13 @@
 include_guard(GLOBAL)
 
 cmake_minimum_required(VERSION 3.22)
+# With CMP0135 (CMake 3.24) NEW, files that ExternalProject or FetchContent extract from a URL
+# download get the extraction time as their timestamp, so a changed URL rebuilds what uses them.
+# Unset, CMake warns at every such download in a component. The functions and macros defined
+# after this point record the setting and apply it when they are called.
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
 
 if(NOT DEFINED IDF_DEFAULT_PROJECT_NAME)
     get_filename_component(IDF_DEFAULT_PROJECT_NAME "${CMAKE_CURRENT_SOURCE_DIR}" NAME)
