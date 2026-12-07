@@ -677,11 +677,23 @@ mainmenu "Espressif IoT Development Framework Configuration"
             default y
             depends on IDF_TOOLCHAIN_GCC
             help
-                Static C++ objects register their destructor with __cxa_atexit() so that exit() runs it
-                before the system aborts. An application that never calls exit() can disable this option:
-                the destructors are then never registered, which keeps the libc exit handler tables
-                (about 400 bytes of RAM) out of the image unless something calls atexit() or on_exit().
-                Destructors of thread_local objects still run.
+                With GCC, ESP-IDF compiles C++ with -fuse-cxa-atexit. When this option is
+                enabled, static objects with a non-trivial destructor, including function-local
+                static objects, register their destructors with __cxa_atexit(). With newlib,
+                exit() runs these destructors and then aborts; with picolibc, exit() aborts
+                without running them.
+
+                If this option is disabled, the destructors are not registered. An application
+                that does not rely on exit() running them can disable this option, which can
+                save static RAM:
+
+                - picolibc (default): ~380 bytes if nothing else calls atexit() or on_exit(),
+                  otherwise nothing.
+                - newlib: ~420 bytes if nothing else calls atexit(), otherwise ~260 bytes.
+
+                This includes calls from libstdc++ itself, e.g. when a thread_local object has
+                a destructor or when iostream is used. Destructors of thread_local objects
+                still run when their thread exits.
 
         choice COMPILER_CXX_TRIVIAL_AUTO_VAR_INIT
             prompt "C++ trivial automatic variable initialization"
