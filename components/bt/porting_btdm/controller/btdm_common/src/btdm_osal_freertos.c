@@ -20,6 +20,7 @@
 #include "esp_random.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
+#include "freertos/idf_additions.h"
 
 extern int esp_rom_printf(const char *fmt, ...);
 #define BTDM_OSAL_ASSERT(con)                                                                      \
@@ -972,8 +973,11 @@ int
 wr_btdm_osal_task_create(btdm_osal_task_fn *fn, const char *name, uint32_t stack_size, void *arg,
                          uint32_t priority, btdm_osal_task_handle_t *task_handle, uint32_t core_id)
 {
-    return xTaskCreatePinnedToCore(fn, name, stack_size, arg, priority, (TaskHandle_t *)task_handle,
-                                   (core_id < portNUM_PROCESSORS ? core_id : tskNO_AFFINITY)) ==
+    /* Keep stack out of LP/RTC: it has no MALLOC_CAP_DMA, so requiring DMA skips it. */
+    const uint32_t stack_caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT | MALLOC_CAP_DMA;
+    return xTaskCreatePinnedToCoreWithCaps(fn, name, stack_size, arg, priority, (TaskHandle_t *)task_handle,
+                                           (core_id < portNUM_PROCESSORS ? core_id : tskNO_AFFINITY),
+                                           stack_caps) ==
                    pdPASS
                ? BTDM_OSAL_OK
                : BTDM_OSAL_ERROR;
@@ -982,7 +986,7 @@ wr_btdm_osal_task_create(btdm_osal_task_fn *fn, const char *name, uint32_t stack
 void
 wr_btdm_osal_task_delete(btdm_osal_task_handle_t task_handle)
 {
-    vTaskDelete(task_handle);
+    vTaskDeleteWithCaps(task_handle);
 }
 
 /*
