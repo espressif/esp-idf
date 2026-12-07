@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <esp_err.h>
 #include <esp_log.h>
+#include <esp_system.h>
 #include <unity.h>
 #include <protocomm.h>
 #include <protocomm_security.h>
@@ -462,17 +463,9 @@ TEST_CASE("security2 sec1 payload with sec_ver=2 cross-scheme type confusion hea
     TEST_ASSERT_EQUAL(ESP_OK, test_sec1_payload_with_sec2_version());
 }
 
-/*
- * Send command0 with a client public key of the given length on a new
- * session. Returns ESP_OK if the device accepted it (successful response 0).
- */
-static esp_err_t cmd0_with_client_pubkey_len(size_t pubkey_len)
+/* New protocomm instance with security 2 on endpoint "test-sec" */
+static protocomm_t *new_sec2_instance(void)
 {
-    protocomm_t *pc = protocomm_new();
-    if (!pc) {
-        return ESP_ERR_NO_MEM;
-    }
-
     protocomm_security2_params_t sv = {
         .salt         = sec2_salt,
         .salt_len     = sizeof(sec2_salt),
@@ -480,17 +473,24 @@ static esp_err_t cmd0_with_client_pubkey_len(size_t pubkey_len)
         .verifier_len = sizeof(sec2_verifier),
     };
 
-    esp_err_t ret = protocomm_set_security(pc, "test-sec", &protocomm_security2, &sv);
-    if (ret == ESP_OK) {
-        ret = protocomm_open_session(pc, 100);
-    }
-    if (ret != ESP_OK) {
+    protocomm_t *pc = protocomm_new();
+    TEST_ASSERT_NOT_NULL(pc);
+    if (protocomm_set_security(pc, "test-sec", &protocomm_security2, &sv) != ESP_OK) {
         protocomm_delete(pc);
-        return ret;
+        TEST_FAIL_MESSAGE("protocomm_set_security failed");
     }
+    return pc;
+}
 
+/* Send a command 0 (username "wifiprov", client public key of pubkey_len
+ * bytes) on session_id. Returns the protocomm_req_handle() result,
+ * ESP_ERR_NO_MEM when the request cannot be packed, or ESP_FAIL when the
+ * request succeeded but the response is not a successful SessionResp0. */
+static esp_err_t send_cmd0(protocomm_t *pc, uint32_t session_id, size_t pubkey_len)
+{
     /* Any non-zero value below N is a valid client public key */
     uint8_t client_pubkey[SEC2_PUBLIC_KEY_LEN + 1];
+    TEST_ASSERT_LESS_OR_EQUAL_UINT(sizeof(client_pubkey), pubkey_len);
     memset(client_pubkey, 0xAB, sizeof(client_pubkey));
 
     S2SessionCmd0 cmd0 = S2_SESSION_CMD0__INIT;
@@ -512,14 +512,14 @@ static esp_err_t cmd0_with_client_pubkey_len(size_t pubkey_len)
     size_t packed_len = session_data__get_packed_size(&req);
     uint8_t *packed = malloc(packed_len);
     if (!packed) {
-        protocomm_delete(pc);
         return ESP_ERR_NO_MEM;
     }
     session_data__pack(&req, packed);
 
     uint8_t *outbuf = NULL;
     ssize_t  outlen = 0;
-    ret = protocomm_req_handle(pc, "test-sec", 100, packed, (ssize_t)packed_len, &outbuf, &outlen);
+    esp_err_t ret = protocomm_req_handle(pc, "test-sec", session_id, packed, (ssize_t)packed_len,
+                                         &outbuf, &outlen);
     free(packed);
 
     if (ret == ESP_OK) {
@@ -532,6 +532,20 @@ static esp_err_t cmd0_with_client_pubkey_len(size_t pubkey_len)
         session_data__free_unpacked(resp, NULL);
     }
     free(outbuf);
+    return ret;
+}
+
+/*
+ * Send command0 with a client public key of the given length on a new
+ * session. Returns ESP_OK if the device accepted it (successful response 0).
+ */
+static esp_err_t cmd0_with_client_pubkey_len(size_t pubkey_len)
+{
+    protocomm_t *pc = new_sec2_instance();
+    esp_err_t ret = protocomm_open_session(pc, 100);
+    if (ret == ESP_OK) {
+        ret = send_cmd0(pc, 100, pubkey_len);
+    }
     protocomm_close_session(pc, 100);
     protocomm_delete(pc);
     return ret;
@@ -549,6 +563,50 @@ TEST_CASE("security2 cmd0 accepts a minimally encoded client public key", "[PROT
     TEST_ASSERT_EQUAL(ESP_OK, cmd0_with_client_pubkey_len(1));
     TEST_ASSERT_NOT_EQUAL(ESP_OK, cmd0_with_client_pubkey_len(0));
     TEST_ASSERT_NOT_EQUAL(ESP_OK, cmd0_with_client_pubkey_len(SEC2_PUBLIC_KEY_LEN + 1));
+}
+
+TEST_CASE("security2 cmd0 under the reserved session id is refused without a leak", "[PROTOCOMM_SEC2]")
+{
+    /* No session is opened: the slot is empty, as on a device no client has
+     * talked to yet */
+    protocomm_t *pc = new_sec2_instance();
+
+    /* One request first, so that one-time allocations (e.g. on the first
+     * log) are not counted */
+    int accepted = (send_cmd0(pc, UINT32_MAX, SEC2_PUBLIC_KEY_LEN) != ESP_ERR_INVALID_ARG);
+    uint32_t pre = esp_get_free_heap_size();
+    for (int i = 0; i < 5; i++) {
+        if (send_cmd0(pc, UINT32_MAX, SEC2_PUBLIC_KEY_LEN) != ESP_ERR_INVALID_ARG) {
+            accepted++;
+        }
+    }
+    uint32_t post = esp_get_free_heap_size();
+    protocomm_delete(pc);
+
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(pre, post, "heap lost to requests under the reserved id");
+    TEST_ASSERT_EQUAL_MESSAGE(0, accepted, "request under the reserved id not refused");
+}
+
+TEST_CASE("security2 open_session refuses the reserved session id and keeps the open session", "[PROTOCOMM_SEC2]")
+{
+    protocomm_t *pc = new_sec2_instance();
+    esp_err_t opened = protocomm_open_session(pc, 100);
+    /* Command 0 allocates the session's SRP context; closing the session
+     * would free it */
+    esp_err_t first_cmd0 = send_cmd0(pc, 100, SEC2_PUBLIC_KEY_LEN);
+    uint32_t pre = esp_get_free_heap_size();
+    esp_err_t reserved = protocomm_open_session(pc, UINT32_MAX);
+    uint32_t post = esp_get_free_heap_size();
+    /* Still the owner of the slot: a new command 0 restarts session 100 */
+    esp_err_t cmd0 = send_cmd0(pc, 100, SEC2_PUBLIC_KEY_LEN);
+    protocomm_close_session(pc, 100);
+    protocomm_delete(pc);
+
+    TEST_ASSERT_EQUAL(ESP_OK, opened);
+    TEST_ASSERT_EQUAL(ESP_OK, first_cmd0);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(pre, post, "open session closed by the reserved id");
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_ERR_INVALID_ARG, reserved, "reserved id accepted as a session");
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, cmd0, "open session lost");
 }
 
 #endif /* CONFIG_ESP_PROTOCOMM_SUPPORT_SECURITY_VERSION_2 */
