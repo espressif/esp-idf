@@ -201,6 +201,16 @@ simple_ble_advertise(void)
 {
     int rc;
 
+    if (!protocomm_ble_transport_active()) {
+        ESP_LOGD(TAG, "Not advertising: protocomm BLE stopped");
+        return;
+    }
+
+    if (!ble_hs_is_enabled()) {
+        ESP_LOGD(TAG, "Not advertising: BLE host disabled");
+        return;
+    }
+
     if (adv_data.uuids128 == NULL) {
         ESP_LOGD(TAG, "Not advertising: UUID data already freed");
         return;
@@ -212,13 +222,21 @@ simple_ble_advertise(void)
 
     rc = ble_gap_adv_set_fields(&adv_data);
     if (rc != 0) {
-        ESP_LOGE(TAG, "Error setting advertisement data; rc = %d", rc);
+        if (rc == BLE_HS_EDISABLED) {
+            ESP_LOGD(TAG, "BLE Host is disabled !!");
+        } else {
+            ESP_LOGE(TAG, "Error setting advertisement data; rc = %d", rc);
+        }
         return;
     }
 
     rc = ble_gap_adv_rsp_set_fields((const struct ble_hs_adv_fields *) &resp_data);
     if (rc != 0) {
-        ESP_LOGE(TAG, "Error in setting scan response; rc = %d", rc);
+        if (rc == BLE_HS_EDISABLED) {
+            ESP_LOGD(TAG, "BLE Host is disabled !!");
+        } else {
+            ESP_LOGE(TAG, "Error in setting scan response; rc = %d", rc);
+        }
         return;
     }
 
@@ -1235,13 +1253,14 @@ esp_err_t protocomm_ble_stop(protocomm_t *pc)
 
     esp_err_t ret = ESP_OK;
     bool ble_callbacks_active = true;
+
+    protoble_internal->pc_ble = NULL;
+
     esp_err_t rc = ble_gap_adv_stop();
     if (rc) {
         ESP_LOGD(TAG, "Error in stopping advertisement with err code = %d",
                  rc);
     }
-
-    protoble_internal->pc_ble = NULL;
 
     if (ble_cfg_p->keep_ble_on) {
 #ifdef CONFIG_ESP_PROTOCOMM_DISCONNECT_AFTER_BLE_STOP
