@@ -665,13 +665,13 @@ static void bta_av_api_register(tBTA_AV_DATA *p_data)
 #if( defined BTA_AR_INCLUDED ) && (BTA_AR_INCLUDED == TRUE)
                 bta_ar_reg_avct(p_bta_av_cfg->avrc_mtu, p_bta_av_cfg->avrc_br_mtu,
                                 (UINT8)(bta_av_cb.sec_mask & (~BTA_SEC_AUTHORIZE)), BTA_ID_AV);
-                if (p_data->api_reg.tsep == AVDT_TSEP_SRC) {
-                    bta_ar_reg_avrc(UUID_SERVCLASS_AV_REM_CTRL_TARGET, "AV Remote Control Target\n", NULL,
-                                p_bta_av_cfg->avrc_src_tg_cat, BTA_ID_AV, p_bta_av_cfg->avrc_br);
-                } else {
-                    bta_ar_reg_avrc(UUID_SERVCLASS_AV_REM_CTRL_TARGET, "AV Remote Control Target\n", NULL,
-                                p_bta_av_cfg->avrc_snk_tg_cat, BTA_ID_AV, p_bta_av_cfg->avrc_br);
+                UINT16 tg_cat = (p_data->api_reg.tsep == AVDT_TSEP_SRC) ?
+                                p_bta_av_cfg->avrc_src_tg_cat : p_bta_av_cfg->avrc_snk_tg_cat;
+                if (bta_av_cb.features & BTA_AV_FEAT_APP_SETTING) {
+                    tg_cat |= AVRC_SUPF_TG_APP_SETTINGS;
                 }
+                bta_ar_reg_avrc(UUID_SERVCLASS_AV_REM_CTRL_TARGET, "AV Remote Control Target\n", NULL,
+                                tg_cat, BTA_ID_AV, p_bta_av_cfg->avrc_br);
 #endif
             }
 

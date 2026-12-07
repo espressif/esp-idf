@@ -397,23 +397,24 @@ static void bt_app_avrc_ct_evt_hdl(uint16_t event, void *param)
     case ESP_AVRC_CT_CONNECTION_STATE_EVT: {
         bt_avrc_common_ct_evt_def_hdl(event, param);
         if (rc->conn_stat.connected) {
-            bt_avrc_common_ct_get_peer_rn_cap();
+            bt_avrc_common_ct_get_peer_rn_cap_by_handle(rc->conn_stat.conn_hdl);
         } else {
-            bt_avrc_common_ct_set_peer_rn_cap(0);
+            bt_avrc_common_ct_set_peer_rn_cap_by_handle(rc->conn_stat.conn_hdl, 0);
         }
         break;
     }
     case ESP_AVRC_CT_GET_RN_CAPABILITIES_RSP_EVT: {
         bt_avrc_common_ct_evt_def_hdl(event, param);
-        bt_avrc_common_ct_set_peer_rn_cap(rc->get_rn_caps_rsp.evt_set.bits);
-        bt_avrc_common_ct_rn_track_changed();
-        bt_avrc_common_ct_rn_play_status_changed();
-        bt_avrc_common_ct_rn_play_pos_changed();
+        bt_avrc_common_ct_set_peer_rn_cap_by_handle(rc->get_rn_caps_rsp.conn_hdl, rc->get_rn_caps_rsp.evt_set.bits);
+        bt_avrc_common_ct_rn_track_changed_by_handle(rc->get_rn_caps_rsp.conn_hdl);
+        bt_avrc_common_ct_rn_play_status_changed_by_handle(rc->get_rn_caps_rsp.conn_hdl);
+        bt_avrc_common_ct_rn_play_pos_changed_by_handle(rc->get_rn_caps_rsp.conn_hdl);
         break;
     }
     case ESP_AVRC_CT_CHANGE_NOTIFY_EVT: {
         bt_avrc_common_ct_evt_def_hdl(event, param);
-        bt_avrc_common_ct_notify_evt_handler(rc->change_ntf.event_id, &rc->change_ntf.event_parameter);
+        bt_avrc_common_ct_notify_evt_handler_by_handle(rc->change_ntf.conn_hdl, rc->change_ntf.event_id,
+                                                      &rc->change_ntf.event_parameter);
         break;
     }
     default:
@@ -479,7 +480,8 @@ static void bt_av_hdl_stack_evt(uint16_t event, void *p_param)
         esp_avrc_ct_register_callback(bt_app_rc_ct_cb);
         assert(esp_avrc_ct_init() == ESP_OK);
         esp_avrc_tg_register_callback(bt_app_rc_tg_cb);
-        assert(esp_avrc_tg_init() == ESP_OK);
+        esp_avrc_tg_cfg_t tg_cfg = ESP_AVRC_TG_CFG_DEFAULT();
+        assert(esp_avrc_tg_init_with_cfg(&tg_cfg) == ESP_OK);
 
         esp_avrc_rn_evt_cap_mask_t evt_set = {0};
         esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_SET, &evt_set, ESP_AVRC_RN_VOLUME_CHANGE);

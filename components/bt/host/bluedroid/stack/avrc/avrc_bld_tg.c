@@ -306,7 +306,6 @@ static tAVRC_STS avrc_bld_app_setting_text_rsp (tAVRC_GET_APP_ATTR_TXT_RSP *p_rs
     UINT16  len, len_left;
     UINT8   xx;
     tAVRC_STS   sts = AVRC_STS_NO_ERROR;
-    UINT8       num_added = 0;
 
     if (!p_rsp->p_attrs) {
         AVRC_TRACE_ERROR("avrc_bld_app_setting_text_rsp NULL parameter");
@@ -331,7 +330,6 @@ static tAVRC_STS avrc_bld_app_setting_text_rsp (tAVRC_GET_APP_ATTR_TXT_RSP *p_rs
         if  (len_left < (p_rsp->p_attrs[xx].str_len + 4)) {
             AVRC_TRACE_ERROR("avrc_bld_app_setting_text_rsp out of room %d(str_len:%d, left:%d)",
                              xx, p_rsp->p_attrs[xx].str_len, len_left);
-            p_rsp->num_attr = num_added;
             sts = AVRC_STS_INTERNAL_ERR;
             break;
         }
@@ -344,11 +342,12 @@ static tAVRC_STS avrc_bld_app_setting_text_rsp (tAVRC_GET_APP_ATTR_TXT_RSP *p_rs
         UINT8_TO_BE_STREAM(p_data, p_rsp->p_attrs[xx].str_len);
         ARRAY_TO_BE_STREAM(p_data, p_rsp->p_attrs[xx].p_str, p_rsp->p_attrs[xx].str_len);
         (*p_count)++;
-        num_added++;
     }
-    len = p_data - p_count;
-    UINT16_TO_BE_STREAM(p_len, len);
-    p_pkt->len = (p_data - p_start);
+    if (sts == AVRC_STS_NO_ERROR) {
+        len = p_data - p_count;
+        UINT16_TO_BE_STREAM(p_len, len);
+        p_pkt->len = (p_data - p_start);
+    }
 
     return sts;
 }

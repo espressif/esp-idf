@@ -24,6 +24,7 @@
 #include "bta/bta_av_api.h"
 #include "btc/btc_task.h"
 #include "esp_avrc_api.h"
+#include "osi/alarm.h"
 
 #if (BTC_AV_INCLUDED == TRUE)
 #ifndef BTC_AVRC_TGT_INCLUDED
@@ -48,6 +49,7 @@ typedef enum {
     BTC_AVRC_CT_API_COVER_ART_GET_IMAGE_EVT,
     BTC_AVRC_CT_API_COVER_ART_GET_LINKED_THUMBNAIL_EVT,
 #endif
+    BTC_AVRC_CT_API_SND_PAS_CMD_EVT,
 } btc_avrc_act_t;
 
 /* conn_hdl selects the AVRCP session. ESP_AVRC_INVALID_CONN_HDL means the
@@ -88,6 +90,18 @@ typedef struct {
     esp_avrc_conn_hdl_t conn_hdl;
     uint8_t tl;
 } get_play_status_cmd_t;
+
+/* Player Application Settings query or InformDisplayableCharacterSet.
+ * ids[] holds attribute ids or value ids. charsets[] is used only by InformCharset. */
+typedef struct {
+    esp_avrc_conn_hdl_t conn_hdl;
+    uint8_t tl;
+    uint8_t pdu;
+    uint8_t attr_id;
+    uint8_t num;
+    uint8_t ids[ESP_AVRC_PS_MAX_NUM];
+    uint16_t charsets[ESP_AVRC_CHARSET_MAX_NUM];
+} pas_cmd_t;
 
 #define BTC_AVRC_MIN_VOLUME 0x00
 #define BTC_AVRC_MAX_VOLUME 0x7f
@@ -132,6 +146,7 @@ typedef union {
     ps_cmd_t ps_cmd;
     get_caps_cmd_t get_caps_cmd;
     get_play_status_cmd_t get_play_status_cmd;
+    pas_cmd_t pas_cmd;
     set_abs_vol_cmd_t set_abs_vol_cmd;
 #if BTC_AV_CA_INCLUDED
     ca_conn_t ca_conn;
@@ -148,6 +163,7 @@ typedef enum {
     BTC_AVRC_TG_API_SET_RN_SUPPORTED_EVT,
     BTC_AVRC_TG_API_SET_PSTH_SUPPORTED_CMD_EVT,
     BTC_AVRC_TG_API_SEND_RN_RSP_EVT,
+    BTC_AVRC_TG_API_SEND_META_RSP_EVT,
 } btc_avrc_tg_act_t;
 
 /*****************************************************************************
@@ -158,6 +174,8 @@ typedef enum {
 #define BTC_RC_TG_INIT_MAGIC            0x20181129
 
 #define MAX_RC_NOTIFICATIONS            (13)  // refer to ESP_AVRC_RN_MAX_EVT
+
+#define BTC_RC_NUM_LABELS               (ESP_AVRC_TRANS_LABEL_MAX + 1)
 
 
 #define CHECK_ESP_RC_CONNECTED       do { \
@@ -202,6 +220,12 @@ typedef struct {
     UINT32                      stack_pt_ms;
     /* stable user-facing handle for this control block slot. */
     esp_avrc_conn_hdl_t         avrc_conn_hdl;
+    /* 0 means idle; high 12 bits are a non-zero cycling sequence, low 4 bits are the label. */
+    UINT16                      rc_pending_trans_id[BTC_RC_NUM_LABELS];
+    UINT8                       rc_pending_pdu[BTC_RC_NUM_LABELS];  /* PDU id of the pending command, indexed by label */
+    /* Boot time in ms when a still-pending metadata query is rejected. 0 means none. */
+    UINT32                      rc_pending_deadline[BTC_RC_NUM_LABELS];
+    osi_alarm_t                 *rc_meta_alarm;                     /* one per connection, scans the 16 labels */
 } btc_rc_cb_t;
 
 /*****************************************************************************
@@ -218,9 +242,33 @@ typedef struct {
     esp_avrc_rn_param_t param;
 } rn_rsp_t;
 
+typedef struct {
+    uint32_t song_len;
+    uint32_t song_pos;
+    uint8_t play_status;
+} play_status_rsp_t;
+
+/* response to a metadata command from the remote controller */
+typedef struct {
+    esp_avrc_conn_hdl_t conn_hdl;
+    uint16_t trans_id;
+    uint8_t pdu;                                    /* AVRC_PDU_xxx of the command being answered */
+    uint8_t status;                                 /* AVRC_STS_NO_ERROR, or the reject reason */
+    uint8_t num;                                    /* number of entries in the payload below */
+    union {
+        uint8_t ids[AVRC_MAX_APP_ATTR_SIZE];        /* ListPlayerAppAttr / ListPlayerAppValues */
+        esp_avrc_set_app_value_param_t vals[AVRC_MAX_APP_ATTR_SIZE]; /* GetCurPlayerAppValue */
+        esp_avrc_app_setting_text_t *texts;         /* GetPlayerAppAttrText / GetPlayerAppValueText, deep copied */
+        esp_avrc_tg_elem_attr_t *elem_attrs;        /* GetElementAttributes, deep copied */
+        play_status_rsp_t play_status;              /* GetPlayStatus */
+    };
+} meta_rsp_t;
+
 /* btc_avrc_tg_args_t */
 typedef union {
+    esp_avrc_tg_cfg_t init_cfg; /* BTC_AVRC_TG_API_INIT_EVT */
     rn_rsp_t rn_rsp;         /* BTC_AVRC_TG_API_SEND_RN_RSP_EVT */
+    meta_rsp_t meta_rsp;     /* BTC_AVRC_TG_API_SEND_META_RSP_EVT */
     uint16_t set_rn_evt;     /* BTC_AVRC_TG_API_SET_RN_SUPPORTED_EVT */
     uint16_t *set_psth_cmd;   /* BTC_AVRC_TG_API_SET_PSTH_SUPPORTED_CMD_EVT */
 } btc_avrc_tg_args_t;
@@ -307,6 +355,7 @@ void btc_avrc_tg_arg_deep_copy(btc_msg_t *msg, void *p_dest, void *p_src);
 void btc_avrc_tg_arg_deep_free(btc_msg_t *msg);
 
 bool btc_avrc_tg_init_p(void);
+bool btc_avrc_tg_app_settings_enabled(void);
 bool btc_avrc_ct_init_p(void);
 bool btc_avrc_tg_connected_p(void);
 bool btc_avrc_ct_connected_by_handle(esp_avrc_conn_hdl_t conn_hdl);

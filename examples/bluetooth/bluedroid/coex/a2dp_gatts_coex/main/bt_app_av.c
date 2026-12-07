@@ -54,24 +54,25 @@ static void bt_app_avrc_ct_evt_hdl(uint16_t event, void *param)
         bt_avrc_md_ct_evt_hdl(event, param);
         if (rc->conn_stat.connected) {
             /* get remote supported event_ids of peer AVRCP Target */
-            bt_avrc_common_ct_get_peer_rn_cap();
+            bt_avrc_common_ct_get_peer_rn_cap_by_handle(rc->conn_stat.conn_hdl);
         } else {
             /* clear peer notification capability record */
-            bt_avrc_common_ct_set_peer_rn_cap(0);
+            bt_avrc_common_ct_set_peer_rn_cap_by_handle(rc->conn_stat.conn_hdl, 0);
         }
         break;
     }
     case ESP_AVRC_CT_CHANGE_NOTIFY_EVT: {
         bt_avrc_md_ct_evt_hdl(event, param);
-        bt_avrc_common_ct_notify_evt_handler(rc->change_ntf.event_id, &rc->change_ntf.event_parameter);
+        bt_avrc_common_ct_notify_evt_handler_by_handle(rc->change_ntf.conn_hdl, rc->change_ntf.event_id,
+                                                      &rc->change_ntf.event_parameter);
         break;
     }
     case ESP_AVRC_CT_GET_RN_CAPABILITIES_RSP_EVT: {
         /* set peer notification capability record */
-        bt_avrc_common_ct_set_peer_rn_cap(rc->get_rn_caps_rsp.evt_set.bits);
-        bt_avrc_common_ct_rn_track_changed();
-        bt_avrc_common_ct_rn_play_status_changed();
-        bt_avrc_common_ct_rn_play_pos_changed();
+        bt_avrc_common_ct_set_peer_rn_cap_by_handle(rc->get_rn_caps_rsp.conn_hdl, rc->get_rn_caps_rsp.evt_set.bits);
+        bt_avrc_common_ct_rn_track_changed_by_handle(rc->get_rn_caps_rsp.conn_hdl);
+        bt_avrc_common_ct_rn_play_status_changed_by_handle(rc->get_rn_caps_rsp.conn_hdl);
+        bt_avrc_common_ct_rn_play_pos_changed_by_handle(rc->get_rn_caps_rsp.conn_hdl);
 
         bt_avrc_md_ct_evt_hdl(event, param);
         break;

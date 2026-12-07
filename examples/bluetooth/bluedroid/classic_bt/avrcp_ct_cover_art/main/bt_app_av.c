@@ -88,9 +88,10 @@ static void bt_app_avrc_ct_evt_hdl(uint16_t event, void *param)
         bt_avrc_md_ct_evt_hdl(event, param);
         bt_avrc_ca_ct_evt_hdl(event, param);
         if (rc->conn_stat.connected) {
-            /* get remote supported event_ids of this AVRCP Target */
+            /* get remote supported event_ids of peer AVRCP Target */
             bt_avrc_common_ct_get_peer_rn_cap_by_handle(rc->conn_stat.conn_hdl);
         } else {
+            /* clear peer notification capability record */
             bt_avrc_common_ct_set_peer_rn_cap_by_handle(rc->conn_stat.conn_hdl, 0);
         }
         break;

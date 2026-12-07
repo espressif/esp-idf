@@ -32,6 +32,14 @@ extern "C" {
 typedef uint16_t esp_avrc_conn_hdl_t;            /*!< Connection handle, associate with specific device that connected */
 #define ESP_AVRC_INVALID_CONN_HDL    (0)         /*!< Invalid AVRCP connection handle */
 
+#define ESP_AVRC_PS_MAX_NUM             16                              /*!< max number of player application setting attributes or values in one PDU */
+#define ESP_AVRC_RN_APP_SETTING_MAX     8                               /*!< max attributes reported in ESP_AVRC_RN_APP_SETTING_CHANGE */
+#define ESP_AVRC_CHARSET_MAX_NUM        16                              /*!< max number of character sets in InformDisplayableCharacterSet */
+#define ESP_AVRC_MD_ATTR_MAX_NUM        8                               /*!< max number of media attributes in GetElementAttributes */
+#define ESP_AVRC_CHARSET_UTF8           0x006A                          /*!< character set ID of UTF-8, as assigned by IANA */
+#define ESP_AVRC_APP_SETTING_TEXT_MAX_LEN  31                          /*!< max valid text bytes in a Controller application setting text response */
+#define ESP_AVRC_APP_SETTING_TEXT_BUF_SIZE (ESP_AVRC_APP_SETTING_TEXT_MAX_LEN + 1) /*!< buffer size including the terminating null */
+
 /// AVRC feature bit mask
 typedef enum {
     ESP_AVRC_FEAT_RCTG = 0x0001,                 /*!< remote control target */
@@ -55,6 +63,7 @@ typedef enum {
     ESP_AVRC_FEAT_FLAG_COVER_ART_GET_IMAGE = 0x0100,              /*!< CT support Cover Art GetImage */
     ESP_AVRC_FEAT_FLAG_COVER_ART_GET_LINKED_THUMBNAIL = 0x0200,   /*!< CT support Cover Art GetLinkedThumbnail */
     /* TG only features flag */
+    ESP_AVRC_FEAT_FLAG_TG_APP_SETTINGS = 0x0010,                     /*!< TG support Player Application Settings */
     ESP_AVRC_FEAT_FLAG_TG_COVER_ART = 0x0100,                     /*!< TG support Cover Art */
 } esp_avrc_feature_flag_t;
 
@@ -157,6 +166,13 @@ typedef enum {
     ESP_AVRC_CT_COVER_ART_STATE_EVT = 8,         /*!< cover art client connection state changed event */
     ESP_AVRC_CT_COVER_ART_DATA_EVT = 9,          /*!< cover art client data event */
     ESP_AVRC_CT_PROF_STATE_EVT = 10,             /*!< Indicate AVRCP controller init or deinit complete */
+    ESP_AVRC_CT_LIST_APP_ATTR_RSP_EVT = 11,      /*!< ListPlayerApplicationSettingAttributes response */
+    ESP_AVRC_CT_LIST_APP_VALUES_RSP_EVT = 12,    /*!< ListPlayerApplicationSettingValues response */
+    ESP_AVRC_CT_GET_CUR_APP_VALUE_RSP_EVT = 13,  /*!< GetCurrentPlayerApplicationSettingValue response */
+    ESP_AVRC_CT_GET_APP_ATTR_TEXT_RSP_EVT = 14,  /*!< GetPlayerApplicationSettingAttributeText response, one entry per callback */
+    ESP_AVRC_CT_GET_APP_VALUE_TEXT_RSP_EVT = 15, /*!< GetPlayerApplicationSettingValueText response, one entry per callback */
+    ESP_AVRC_CT_INFORM_CHARSET_RSP_EVT = 16,     /*!< InformDisplayableCharacterSet response */
+    ESP_AVRC_CT_SET_PLAYER_APP_VALUE_RSP_EVT = 17, /*!< SetPlayerApplicationSettingValue response */
 } esp_avrc_ct_cb_event_t;
 
 /// AVRC Target callback events
@@ -168,6 +184,15 @@ typedef enum {
     ESP_AVRC_TG_REGISTER_NOTIFICATION_EVT = 4,     /*!< register notification event */
     ESP_AVRC_TG_SET_PLAYER_APP_VALUE_EVT = 5,      /*!< set application attribute value, attribute refer to esp_avrc_ps_attr_ids_t */
     ESP_AVRC_TG_PROF_STATE_EVT = 6,                /*!< Indicate AVRCP target init or deinit complete */
+    ESP_AVRC_TG_LIST_PLAYER_APP_ATTR_EVT = 7,      /*!< ListPlayerApplicationSettingAttributes command, reply with esp_avrc_tg_send_list_app_attr_rsp() */
+    ESP_AVRC_TG_LIST_PLAYER_APP_VALUES_EVT = 8,    /*!< ListPlayerApplicationSettingValues command, reply with esp_avrc_tg_send_list_app_values_rsp() */
+    ESP_AVRC_TG_GET_CUR_PLAYER_APP_VALUE_EVT = 9,  /*!< GetCurrentPlayerApplicationSettingValue command, reply with esp_avrc_tg_send_cur_app_value_rsp() */
+    ESP_AVRC_TG_GET_PLAYER_APP_ATTR_TEXT_EVT = 10, /*!< GetPlayerApplicationSettingAttributeText command, reply with esp_avrc_tg_send_app_attr_text_rsp() */
+    ESP_AVRC_TG_GET_PLAYER_APP_VALUE_TEXT_EVT = 11,/*!< GetPlayerApplicationSettingValueText command, reply with esp_avrc_tg_send_app_value_text_rsp() */
+    ESP_AVRC_TG_INFORM_DISPLAY_CHARSET_EVT = 12,   /*!< InformDisplayableCharacterSet command, accepted by the stack, no reply needed */
+    ESP_AVRC_TG_GET_PLAY_STATUS_EVT = 13,          /*!< GetPlayStatus command, reply with esp_avrc_tg_send_play_status_rsp() */
+    ESP_AVRC_TG_GET_ELEM_ATTR_EVT = 14,            /*!< GetElementAttributes command, reply with esp_avrc_tg_send_elem_attr_rsp() */
+    ESP_AVRC_TG_SEND_META_RSP_EVT = 15,            /*!< result of answering a metadata query, or 800 ms timeout reject */
 } esp_avrc_tg_cb_event_t;
 
 /// AVRC metadata attribute mask
@@ -285,27 +310,83 @@ typedef enum {
     ESP_AVRC_PLAYBACK_ERROR = 0xFF,               /*!< error */
 } esp_avrc_playback_stat_t;
 
+/// AVRCP system status
+typedef enum {
+    ESP_AVRC_SYS_POWER_ON      = 0,               /*!< power on */
+    ESP_AVRC_SYS_POWER_OFF     = 1,               /*!< power off */
+    ESP_AVRC_SYS_UNPLUGGED     = 2,               /*!< unplugged */
+} esp_avrc_sys_stat_t;
+
 /// AVRC Cover Art connection error code
 typedef enum {
     ESP_AVRC_COVER_ART_DISCONNECTED,              /*!< Cover Art connection disconnected or connection failed */
     ESP_AVRC_COVER_ART_CONNECTED,                 /*!< Cover Art connection established */
 } esp_avrc_cover_art_conn_state_t;
 
-/// AVRCP notification parameters
-typedef union
-{
-    uint8_t volume;                          /*!< response data for ESP_AVRC_RN_VOLUME_CHANGE, ranges 0..127 */
-    esp_avrc_playback_stat_t playback;       /*!< response data for ESP_AVRC_RN_PLAY_STATUS_CHANGE */
-    uint8_t elm_id[8];                       /*!< response data for ESP_AVRC_RN_TRACK_CHANGE */
-    uint32_t play_pos;                       /*!< response data for ESP_AVRC_RN_PLAY_POS_CHANGED, in millisecond */
-    esp_avrc_batt_stat_t batt;               /*!< response data for ESP_AVRC_RN_BATTERY_STATUS_CHANGE */
-} esp_avrc_rn_param_t;
-
 /// AVRCP set app value parameters
 typedef struct {
     uint8_t   attr_id;                       /*!< player application attribute id */
     uint8_t   attr_val;                      /*!< player application attribute value */
 } esp_avrc_set_app_value_param_t;
+
+/// AVRCP notification parameters
+typedef union
+{
+    uint8_t volume;                          /*!< response data for ESP_AVRC_RN_VOLUME_CHANGE, ranges 0..127 */
+    esp_avrc_playback_stat_t playback;       /*!< response data for ESP_AVRC_RN_PLAY_STATUS_CHANGE */
+    uint8_t elm_id[8];                       /*!< response data for ESP_AVRC_RN_TRACK_CHANGE, identifier of the current track in transmission byte order.
+                                                  Without browsing support, use all 0x00 when a track is selected and all 0xFF when no track is selected */
+    uint32_t play_pos;                       /*!< response data for ESP_AVRC_RN_PLAY_POS_CHANGED, in millisecond */
+    esp_avrc_batt_stat_t batt;               /*!< response data for ESP_AVRC_RN_BATTERY_STATUS_CHANGE */
+    esp_avrc_sys_stat_t sys_status;          /*!< response data for ESP_AVRC_RN_SYSTEM_STATUS_CHANGE */
+    struct {
+        uint8_t num_attr;                                          /*!< number of valid entries in attrs, at most ESP_AVRC_RN_APP_SETTING_MAX */
+        esp_avrc_set_app_value_param_t attrs[ESP_AVRC_RN_APP_SETTING_MAX]; /*!< changed attributes and their current values */
+    } app_setting;                           /*!< response data for ESP_AVRC_RN_APP_SETTING_CHANGE */
+} esp_avrc_rn_param_t;
+
+/// AVRCP metadata command reject reason, used in esp_avrc_tg_send_meta_reject()
+typedef enum {
+    ESP_AVRC_META_STS_BAD_CMD      = 0x00,   /*!< invalid command */
+    ESP_AVRC_META_STS_BAD_PARAM    = 0x01,   /*!< invalid parameter, e.g. unknown attribute ID */
+    ESP_AVRC_META_STS_NOT_FOUND    = 0x02,   /*!< parameter ID is understood, but content is wrong or not available */
+    ESP_AVRC_META_STS_INTERNAL_ERR = 0x03,   /*!< internal error */
+} esp_avrc_meta_status_t;
+
+/// AVRCP target metadata response result, reported in ESP_AVRC_TG_SEND_META_RSP_EVT
+typedef enum {
+    ESP_AVRC_TG_RSP_ACCEPTED = 0,            /*!< response (or reject) from application was sent to the controller */
+    ESP_AVRC_TG_RSP_REJECTED_TIMEOUT,        /*!< unanswered within 800 ms; stack sent INTERNAL_ERR reject */
+    ESP_AVRC_TG_RSP_STALE,                   /*!< response dropped: trans_id already timed out, answered, or disconnected */
+    ESP_AVRC_TG_RSP_INVALID,                 /*!< response dropped: API does not match the pending command, or TG not initialized */
+    ESP_AVRC_TG_RSP_INTERNAL_ERR,            /*!< failed to allocate or build the response packet */
+} esp_avrc_tg_rsp_stat_t;
+
+/// AVRCP player application setting attribute or value text, used in GetPlayerApplicationSetting{Attribute,Value}Text response
+typedef struct {
+    uint8_t id;                              /*!< attribute ID (esp_avrc_ps_attr_ids_t) or value ID, depending on the response */
+    uint16_t charset;                        /*!< character set of the text, e.g. ESP_AVRC_CHARSET_UTF8 */
+    uint8_t len;                             /*!< length of the text in bytes, not including any terminating null */
+    const uint8_t *p_text;                   /*!< text, can be freed once the API returns */
+} esp_avrc_app_setting_text_t;
+
+/// AVRCP player application setting attribute or value text in a Controller response
+typedef struct {
+    uint8_t id;                              /*!< attribute ID or value ID, depending on the response */
+    uint16_t charset;                        /*!< character set of the text, e.g. ESP_AVRC_CHARSET_UTF8 */
+    uint8_t text_len;                        /*!< number of valid bytes in text, not including the terminating null */
+    bool truncated;                          /*!< true when the response text was truncated */
+    uint8_t text[ESP_AVRC_APP_SETTING_TEXT_BUF_SIZE]; /*!< text, NUL-terminated and limited to ESP_AVRC_APP_SETTING_TEXT_MAX_LEN bytes */
+} esp_avrc_app_setting_text_rsp_t;
+
+/// AVRCP media element attribute, used in GetElementAttributes response
+typedef struct {
+    uint32_t attr_id;                        /*!< media attribute ID, 1 to 8. The ID of attribute ESP_AVRC_MD_ATTR_XXX
+                                                  equals its bit position in esp_avrc_md_attr_mask_t plus one, e.g. 1 for title */
+    uint16_t charset;                        /*!< character set of the value, e.g. ESP_AVRC_CHARSET_UTF8 */
+    uint16_t len;                            /*!< length of the value in bytes, not including any terminating null */
+    const uint8_t *p_value;                  /*!< value, can be freed once the API returns */
+} esp_avrc_tg_elem_attr_t;
 
 /**
  * @brief AVRCP profile status parameters
@@ -327,6 +408,20 @@ typedef enum {
     ESP_AVRC_DEINIT_ALREADY,                  /*!< Indicate deinit repeated */
     ESP_AVRC_DEINIT_FAIL,                     /*!< Indicate deinit fail */
 } esp_avrc_init_state_t;
+
+/**
+ * @brief AVRCP target initialization configuration
+ */
+typedef struct {
+    bool app_settings;                        /*!< Advertise Player Application Settings in SDP and forward player application setting commands to the application */
+} esp_avrc_tg_cfg_t;
+
+/**
+ * @brief Default AVRCP target initialization configuration
+ */
+#define ESP_AVRC_TG_CFG_DEFAULT() { \
+    .app_settings = false,          \
+}
 
 /// AVRC controller callback parameters
 typedef union {
@@ -435,6 +530,76 @@ typedef union {
         esp_avrc_init_state_t state;            /*!< avrc ct initialization param */
     } avrc_ct_init_stat;                        /*!< status to indicate avrcp ct init or deinit */
 
+    /**
+     * @brief ESP_AVRC_CT_LIST_APP_ATTR_RSP_EVT and ESP_AVRC_CT_LIST_APP_VALUES_RSP_EVT
+     */
+    struct avrc_ct_ps_id_list_rsp_param {
+        uint8_t tl;                              /*!< transaction label of the request, 0 to 15 */
+        uint8_t status;                          /*!< 0 if the target accepted the command. A non-zero value below 0xFF is the
+                                                      AVRCP error status byte from the target's REJECT response. Values in
+                                                      esp_avrc_meta_status_t apply, except ESP_AVRC_META_STS_BAD_CMD; the target
+                                                      may also return a later non-zero General Reject status.
+                                                      ESP_AVRC_CT_RSP_STATUS_UNAVAILABLE means the status was missing or was
+                                                      ESP_AVRC_META_STS_BAD_CMD (0x00). No event is reported if the target
+                                                      does not respond */
+        uint8_t num;                             /*!< number of valid entries in ids */
+        uint8_t ids[ESP_AVRC_PS_MAX_NUM];        /*!< attribute ids or value ids */
+        esp_avrc_conn_hdl_t conn_hdl;            /*!< AVRCP connection handle of this peer */
+    } list_app_attr_rsp;                         /*!< list player application attributes; list_app_values_rsp uses the same layout */
+
+    struct avrc_ct_ps_id_list_rsp_param list_app_values_rsp; /*!< list player application values */
+
+    /**
+     * @brief ESP_AVRC_CT_GET_CUR_APP_VALUE_RSP_EVT
+     */
+    struct avrc_ct_cur_app_value_rsp_param {
+        uint8_t tl;                              /*!< transaction label of the request, 0 to 15 */
+        uint8_t status;                          /*!< 0 if the target accepted the command. A non-zero value below 0xFF is the
+                                                      AVRCP error status byte from the target's REJECT response. Values in
+                                                      esp_avrc_meta_status_t apply, except ESP_AVRC_META_STS_BAD_CMD; the target
+                                                      may also return a later non-zero General Reject status.
+                                                      ESP_AVRC_CT_RSP_STATUS_UNAVAILABLE means the status was missing or was
+                                                      ESP_AVRC_META_STS_BAD_CMD (0x00). No event is reported if the target
+                                                      does not respond */
+        uint8_t num;                             /*!< number of valid entries in vals */
+        esp_avrc_set_app_value_param_t vals[ESP_AVRC_PS_MAX_NUM]; /*!< current attribute values */
+        esp_avrc_conn_hdl_t conn_hdl;            /*!< AVRCP connection handle of this peer */
+    } cur_app_value_rsp;                         /*!< get current player application setting value response */
+
+    /**
+     * @brief ESP_AVRC_CT_GET_APP_ATTR_TEXT_RSP_EVT and ESP_AVRC_CT_GET_APP_VALUE_TEXT_RSP_EVT
+     */
+    struct avrc_ct_app_text_rsp_param {
+        uint8_t tl;                              /*!< transaction label of the request, 0 to 15 */
+        uint8_t status;                          /*!< 0 if the target accepted the command. A non-zero value below 0xFF is the
+                                                      AVRCP error status byte from the target's REJECT response. Values in
+                                                      esp_avrc_meta_status_t apply, except ESP_AVRC_META_STS_BAD_CMD; the target
+                                                      may also return a later non-zero General Reject status.
+                                                      ESP_AVRC_CT_RSP_STATUS_UNAVAILABLE means the status was missing or was
+                                                      ESP_AVRC_META_STS_BAD_CMD (0x00). No event is reported if the target
+                                                      does not respond */
+        uint8_t num;                             /*!< number of valid entries in texts */
+        esp_avrc_app_setting_text_rsp_t texts[ESP_AVRC_PS_MAX_NUM]; /*!< attribute or value texts */
+        esp_avrc_conn_hdl_t conn_hdl;            /*!< AVRCP connection handle of this peer */
+    } app_attr_text_rsp;                         /*!< get player application attribute text response */
+
+    struct avrc_ct_app_text_rsp_param app_value_text_rsp; /*!< get player application value text response */
+
+    /**
+     * @brief ESP_AVRC_CT_INFORM_CHARSET_RSP_EVT and ESP_AVRC_CT_SET_PLAYER_APP_VALUE_RSP_EVT
+     */
+    struct avrc_ct_ps_cmd_rsp_param {
+        uint8_t tl;                              /*!< transaction label of the request, 0 to 15 */
+        uint8_t status;                          /*!< 0 if the target accepted the command. A non-zero value below 0xFF is the
+                                                      AVRCP error status byte from the target's REJECT response. Values in
+                                                      esp_avrc_meta_status_t apply, except ESP_AVRC_META_STS_BAD_CMD; the target
+                                                      may also return a later non-zero General Reject status.
+                                                      ESP_AVRC_CT_RSP_STATUS_UNAVAILABLE means the status was missing or was
+                                                      ESP_AVRC_META_STS_BAD_CMD (0x00). No event is reported if the target
+                                                      does not respond */
+        esp_avrc_conn_hdl_t conn_hdl;            /*!< AVRCP connection handle of this peer */
+    } ps_cmd_rsp;                                /*!< inform charset or set player application value response */
+
 } esp_avrc_ct_cb_param_t;
 
 /// AVRC target callback parameters
@@ -488,10 +653,11 @@ typedef union {
      * @brief ESP_AVRC_TG_SET_PLAYER_APP_VALUE_EVT
      */
     struct avrc_tg_set_app_value_param {
-        uint8_t num_val;                        /*!< attribute num */
-        esp_avrc_set_app_value_param_t *p_vals; /*!< point to the id and value of player application attribute */
-        esp_avrc_conn_hdl_t conn_hdl;             /*!< AVRCP connection handle of this peer */
-    } set_app_value;                            /*!< set player application value */
+        uint16_t trans_id;                       /*!< transaction ID (low 4 bits are the AVCTP transaction label), pass it back in the response */
+        uint8_t num_val;                         /*!< attribute num */
+        esp_avrc_set_app_value_param_t *p_vals;  /*!< point to the id and value of player application attribute */
+        esp_avrc_conn_hdl_t conn_hdl;            /*!< AVRCP connection handle of this peer */
+    } set_app_value;                             /*!< set player application value */
 
     /**
      * @brief ESP_AVRC_TG_PROF_STATE_EVT
@@ -499,6 +665,91 @@ typedef union {
     struct avrc_tg_init_stat_param {
         esp_avrc_init_state_t state;            /*!< avrc tg initialization param */
     } avrc_tg_init_stat;                        /*!< status to indicate avrcp tg init or deinit */
+
+    /**
+     * @brief ESP_AVRC_TG_LIST_PLAYER_APP_ATTR_EVT
+     */
+    struct avrc_tg_list_app_attr_param {
+        uint16_t trans_id;                       /*!< transaction ID (low 4 bits are the AVCTP transaction label), pass it back in the response */
+        esp_avrc_conn_hdl_t conn_hdl;            /*!< AVRCP connection handle of this peer */
+    } list_app_attr;                             /*!< list player application setting attributes */
+
+    /**
+     * @brief ESP_AVRC_TG_LIST_PLAYER_APP_VALUES_EVT
+     */
+    struct avrc_tg_list_app_values_param {
+        uint16_t trans_id;                       /*!< transaction ID (low 4 bits are the AVCTP transaction label), pass it back in the response */
+        uint8_t attr_id;                         /*!< player application setting attribute, refer to esp_avrc_ps_attr_ids_t */
+        esp_avrc_conn_hdl_t conn_hdl;            /*!< AVRCP connection handle of this peer */
+    } list_app_values;                           /*!< list values of a player application setting attribute */
+
+    /**
+     * @brief ESP_AVRC_TG_GET_CUR_PLAYER_APP_VALUE_EVT
+     */
+    struct avrc_tg_get_cur_app_value_param {
+        uint16_t trans_id;                       /*!< transaction ID (low 4 bits are the AVCTP transaction label), pass it back in the response */
+        uint8_t num_attr;                        /*!< number of attributes requested */
+        uint8_t attr_ids[ESP_AVRC_PS_MAX_NUM];   /*!< requested attributes, refer to esp_avrc_ps_attr_ids_t */
+        esp_avrc_conn_hdl_t conn_hdl;            /*!< AVRCP connection handle of this peer */
+    } get_cur_app_value;                         /*!< get current player application setting values */
+
+    /**
+     * @brief ESP_AVRC_TG_GET_PLAYER_APP_ATTR_TEXT_EVT
+     */
+    struct avrc_tg_get_app_attr_text_param {
+        uint16_t trans_id;                       /*!< transaction ID (low 4 bits are the AVCTP transaction label), pass it back in the response */
+        uint8_t num_attr;                        /*!< number of attributes requested */
+        uint8_t attr_ids[ESP_AVRC_PS_MAX_NUM];   /*!< requested attributes, refer to esp_avrc_ps_attr_ids_t */
+        esp_avrc_conn_hdl_t conn_hdl;            /*!< AVRCP connection handle of this peer */
+    } get_app_attr_text;                         /*!< get displayable text of player application setting attributes */
+
+    /**
+     * @brief ESP_AVRC_TG_GET_PLAYER_APP_VALUE_TEXT_EVT
+     */
+    struct avrc_tg_get_app_value_text_param {
+        uint16_t trans_id;                       /*!< transaction ID (low 4 bits are the AVCTP transaction label), pass it back in the response */
+        uint8_t attr_id;                         /*!< attribute the values belong to, refer to esp_avrc_ps_attr_ids_t */
+        uint8_t num_val;                         /*!< number of values requested */
+        uint8_t val_ids[ESP_AVRC_PS_MAX_NUM];    /*!< requested values */
+        esp_avrc_conn_hdl_t conn_hdl;            /*!< AVRCP connection handle of this peer */
+    } get_app_value_text;                        /*!< get displayable text of player application setting values */
+
+    /**
+     * @brief ESP_AVRC_TG_INFORM_DISPLAY_CHARSET_EVT
+     */
+    struct avrc_tg_inform_charset_param {
+        uint8_t num_charset;                     /*!< number of character sets the controller can display */
+        uint16_t charsets[ESP_AVRC_CHARSET_MAX_NUM]; /*!< IANA character set IDs, e.g. ESP_AVRC_CHARSET_UTF8 */
+        esp_avrc_conn_hdl_t conn_hdl;            /*!< AVRCP connection handle of this peer */
+    } inform_charset;                            /*!< displayable character sets of the controller */
+
+    /**
+     * @brief ESP_AVRC_TG_GET_PLAY_STATUS_EVT
+     */
+    struct avrc_tg_get_play_status_param {
+        uint16_t trans_id;                       /*!< transaction ID (low 4 bits are the AVCTP transaction label), pass it back in the response */
+        esp_avrc_conn_hdl_t conn_hdl;            /*!< AVRCP connection handle of this peer */
+    } get_play_status;                           /*!< get play status */
+
+    /**
+     * @brief ESP_AVRC_TG_GET_ELEM_ATTR_EVT
+     */
+    struct avrc_tg_get_elem_attr_param {
+        uint16_t trans_id;                       /*!< transaction ID (low 4 bits are the AVCTP transaction label), pass it back in the response */
+        uint8_t num_attr;                        /*!< number of attributes requested, 0 means all attributes are requested */
+        uint32_t attr_ids[ESP_AVRC_MD_ATTR_MAX_NUM]; /*!< requested media attribute IDs, see esp_avrc_tg_elem_attr_t::attr_id */
+        esp_avrc_conn_hdl_t conn_hdl;            /*!< AVRCP connection handle of this peer */
+    } get_elem_attr;                             /*!< get attributes of the currently playing element */
+
+    /**
+     * @brief ESP_AVRC_TG_SEND_META_RSP_EVT
+     */
+    struct avrc_tg_send_meta_rsp_param {
+        esp_avrc_tg_rsp_stat_t status;           /*!< whether the response was sent, timed out, or dropped */
+        esp_avrc_tg_cb_event_t cmd_evt;          /*!< command event being answered (ESP_AVRC_TG_SET_PLAYER_APP_VALUE_EVT or ESP_AVRC_TG_LIST_PLAYER_APP_ATTR_EVT to ESP_AVRC_TG_GET_ELEM_ATTR_EVT), 0 if unknown */
+        uint16_t trans_id;                       /*!< transaction ID reported in the command event */
+        esp_avrc_conn_hdl_t conn_hdl;            /*!< AVRCP connection handle of this peer */
+    } meta_rsp_stat;                             /*!< result of answering or timing out on a metadata command */
 
 } esp_avrc_tg_cb_param_t;
 
@@ -803,6 +1054,75 @@ __attribute__((deprecated("Please use esp_avrc_ct_send_get_play_status_cmd_by_ha
 esp_err_t esp_avrc_ct_send_get_play_status_cmd_by_handle(esp_avrc_conn_hdl_t conn_hdl, uint8_t tl);
 
 /**
+ * @brief           Ask the target for its player application attribute ids.
+ *                  The result comes back as ESP_AVRC_CT_LIST_APP_ATTR_RSP_EVT.
+ *
+ * @param[in]       conn_hdl : AVRCP connection handle
+ * @param[in]       tl : transaction label, 0 to ESP_USER_AVRC_TRANS_LABEL_MAX
+ */
+esp_err_t esp_avrc_ct_send_list_player_app_attr_cmd_by_handle(esp_avrc_conn_hdl_t conn_hdl, uint8_t tl);
+
+/**
+ * @brief           Ask the target for the values of one player application attribute.
+ *                  The result comes back as ESP_AVRC_CT_LIST_APP_VALUES_RSP_EVT.
+ *
+ * @param[in]       conn_hdl : AVRCP connection handle
+ * @param[in]       tl : transaction label, 0 to ESP_USER_AVRC_TRANS_LABEL_MAX
+ * @param[in]       attr_id : attribute id, refer to esp_avrc_ps_attr_ids_t
+ */
+esp_err_t esp_avrc_ct_send_list_player_app_values_cmd_by_handle(esp_avrc_conn_hdl_t conn_hdl, uint8_t tl, uint8_t attr_id);
+
+/**
+ * @brief           Ask the target for the current value of the given attributes.
+ *                  The result comes back as ESP_AVRC_CT_GET_CUR_APP_VALUE_RSP_EVT.
+ *
+ * @param[in]       conn_hdl : AVRCP connection handle
+ * @param[in]       tl : transaction label, 0 to ESP_USER_AVRC_TRANS_LABEL_MAX
+ * @param[in]       num_attr : number of attributes, 1 to ESP_AVRC_PS_MAX_NUM
+ * @param[in]       attr_ids : attribute ids
+ */
+esp_err_t esp_avrc_ct_send_get_cur_player_app_value_cmd_by_handle(esp_avrc_conn_hdl_t conn_hdl, uint8_t tl,
+                                                                  uint8_t num_attr, const uint8_t *attr_ids);
+
+/**
+ * @brief           Ask the target for the display text of the given attributes.
+ *                  Each text comes back as ESP_AVRC_CT_GET_APP_ATTR_TEXT_RSP_EVT.
+ *
+ * @param[in]       conn_hdl : AVRCP connection handle
+ * @param[in]       tl : transaction label, 0 to ESP_USER_AVRC_TRANS_LABEL_MAX
+ * @param[in]       num_attr : number of attributes, 1 to ESP_AVRC_PS_MAX_NUM
+ * @param[in]       attr_ids : attribute ids
+ */
+esp_err_t esp_avrc_ct_send_get_player_app_attr_text_cmd_by_handle(esp_avrc_conn_hdl_t conn_hdl, uint8_t tl,
+                                                                  uint8_t num_attr, const uint8_t *attr_ids);
+
+/**
+ * @brief           Ask the target for the display text of the given values.
+ *                  Each text comes back as ESP_AVRC_CT_GET_APP_VALUE_TEXT_RSP_EVT.
+ *
+ * @param[in]       conn_hdl : AVRCP connection handle
+ * @param[in]       tl : transaction label, 0 to ESP_USER_AVRC_TRANS_LABEL_MAX
+ * @param[in]       attr_id : attribute these values belong to
+ * @param[in]       num_val : number of values, 1 to ESP_AVRC_PS_MAX_NUM
+ * @param[in]       val_ids : value ids
+ */
+esp_err_t esp_avrc_ct_send_get_player_app_value_text_cmd_by_handle(esp_avrc_conn_hdl_t conn_hdl, uint8_t tl,
+                                                                   uint8_t attr_id, uint8_t num_val,
+                                                                   const uint8_t *val_ids);
+
+/**
+ * @brief           Tell the target which character sets this controller can display.
+ *                  The accept or reject comes back as ESP_AVRC_CT_INFORM_CHARSET_RSP_EVT.
+ *
+ * @param[in]       conn_hdl : AVRCP connection handle
+ * @param[in]       tl : transaction label, 0 to ESP_USER_AVRC_TRANS_LABEL_MAX
+ * @param[in]       num_charset : number of character sets, 1 to ESP_AVRC_CHARSET_MAX_NUM
+ * @param[in]       charsets : IANA character set ids, e.g. ESP_AVRC_CHARSET_UTF8
+ */
+esp_err_t esp_avrc_ct_send_inform_display_charset_cmd_by_handle(esp_avrc_conn_hdl_t conn_hdl, uint8_t tl,
+                                                                uint8_t num_charset, const uint16_t *charsets);
+
+/**
  * @brief           Register application callbacks to AVRCP target module. This function should be
  *                  called after esp_bluedroid_enable() completes successfully.
  *
@@ -818,10 +1138,13 @@ esp_err_t esp_avrc_tg_register_callback(esp_avrc_tg_cb_t callback);
 
 /**
  *
- * @brief           Initialize the bluetooth AVRCP target module, This function should be called
+ * @brief           Initialize the bluetooth AVRCP target module with default configuration
+ *                  (ESP_AVRC_TG_CFG_DEFAULT()). This function should be called
  *                  after esp_bluedroid_enable() completes successfully. Note: AVRC cannot work independently,
  *                  AVRC should be used along with A2DP and AVRC should be initialized before A2DP.
  *                  ESP_AVRC_TG_PROF_STATE_EVT with ESP_AVRC_INIT_SUCCESS will reported to the APP layer.
+ *
+ * @deprecated      Please use esp_avrc_tg_init_with_cfg() instead.
  *
  * @return
  *                  - ESP_OK: success
@@ -829,7 +1152,27 @@ esp_err_t esp_avrc_tg_register_callback(esp_avrc_tg_cb_t callback);
  *                  - ESP_FAIL: others
  *
  */
-esp_err_t esp_avrc_tg_init(void);
+esp_err_t esp_avrc_tg_init(void)
+__attribute__((deprecated("Please use esp_avrc_tg_init_with_cfg() instead")));
+
+/**
+ *
+ * @brief           Initialize the bluetooth AVRCP target module with configuration.
+ *                  This function should be called after esp_bluedroid_enable() completes successfully
+ *                  and before initializing A2DP.
+ *                  ESP_AVRC_TG_PROF_STATE_EVT with ESP_AVRC_INIT_SUCCESS will be reported to the APP layer.
+ *
+ * @param[in]       cfg: initialization configuration. Start from ESP_AVRC_TG_CFG_DEFAULT() and set
+ *                       app_settings when the application supports Player Application Settings.
+ *
+ * @return
+ *                  - ESP_OK: if the initialization request is sent successfully
+ *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not yet enabled
+ *                  - ESP_ERR_INVALID_ARG: if cfg is NULL
+ *                  - ESP_FAIL: others
+ *
+ */
+esp_err_t esp_avrc_tg_init_with_cfg(const esp_avrc_tg_cfg_t *cfg);
 
 /**
  *
@@ -849,7 +1192,7 @@ esp_err_t esp_avrc_tg_deinit(void);
  *
  * @brief           Get the current filter of remote passthrough commands on AVRC target. Filter is given by
  *                  filter type and bit mask for the passthrough commands. This function should be called
- *                  after esp_avrc_tg_init().
+ *                  after esp_avrc_tg_init_with_cfg().
  *                  For filter type ESP_AVRC_PSTH_FILTER_ALLOWED_CMD, the retrieved command set is constant and
  *                  it covers all of the passthrough commands that can possibly be supported.
  *                  For filter type ESP_AVRC_PSTH_FILTER_SUPPORT_COMMANDS, the retrieved command set covers the
@@ -872,7 +1215,7 @@ esp_err_t esp_avrc_tg_get_psth_cmd_filter(esp_avrc_psth_filter_t filter, esp_avr
  *
  * @brief           Set the filter of remote passthrough commands on AVRC target. Filter is given by
  *                  filter type and bit mask for the passthrough commands. This function should be called
- *                  after esp_avrc_tg_init().
+ *                  after esp_avrc_tg_init_with_cfg().
  *
  *                  If filter type is ESP_AVRC_PSTH_FILTER_SUPPORT_CMD, the passthrough commands which
  *                  are set "1" as given in cmd_set will generate ESP_AVRC_CT_PASSTHROUGH_RSP_EVT callback
@@ -916,7 +1259,7 @@ bool esp_avrc_psth_bit_mask_operation(esp_avrc_bit_mask_op_t op, esp_avrc_psth_b
 /**
  *
  * @brief           Get the requested event notification capabilities on local AVRC target. The capability is returned
- *                  in a bit mask representation in evt_set. This function should be called after esp_avrc_tg_init().
+ *                  in a bit mask representation in evt_set. This function should be called after esp_avrc_tg_init_with_cfg().
  *
  *                  For capability type "ESP_AVRC_RN_CAP_ALLOWED_EVT, the retrieved event set is constant and
  *                  it covers all of the notification events that can possibly be supported with current
@@ -942,7 +1285,7 @@ esp_err_t esp_avrc_tg_get_rn_evt_cap(esp_avrc_rn_evt_cap_t cap, esp_avrc_rn_evt_
  *
  * @brief           Set the event notification capabilities on local AVRCP target. The capability is given in a
  *                  bit mask representation in evt_set and must be a subset of allowed event IDs with current
- *                  implementation. This function should be called after esp_avrc_tg_init().
+ *                  implementation. This function should be called after esp_avrc_tg_init_with_cfg().
  *
  * @param[in]       evt_set : A pointer to a bit mask representing the event notification capabilities to be set.
  *                            Each bit in the mask corresponds to a specific event. This parameter cannot be NULL.
@@ -978,7 +1321,14 @@ bool esp_avrc_rn_evt_bit_mask_operation(esp_avrc_bit_mask_op_t op, esp_avrc_rn_e
  *
  * @brief           Send RegisterNotification Response to remote AVRCP controller. Local event notification
  *                  capability can be set using esp_avrc_tg_set_rn_evt_cap(), in a bit mask representation
- *                  in evt_set. This function should be called after esp_avrc_tg_init().
+ *                  in evt_set. This function should be called after esp_avrc_tg_init_with_cfg().
+ *
+ *                  Send ESP_AVRC_RN_RSP_INTERIM with the current value within 1000 ms after
+ *                  ESP_AVRC_TG_REGISTER_NOTIFICATION_EVT, then ESP_AVRC_RN_RSP_CHANGED when the value changes.
+ *                  A CHANGED response ends the registration, the controller has to register again to get
+ *                  further notifications. For ESP_AVRC_RN_PLAY_POS_CHANGED, the event_parameter of
+ *                  ESP_AVRC_TG_REGISTER_NOTIFICATION_EVT is the requested playback interval in seconds,
+ *                  the application is responsible for timing the CHANGED response.
  *
  * @param[in]       event_id: notification event ID that remote AVRCP CT registers
  *
@@ -1010,6 +1360,149 @@ __attribute__((deprecated("Please use esp_avrc_tg_send_rn_rsp_by_handle() instea
  */
 esp_err_t esp_avrc_tg_send_rn_rsp_by_handle(esp_avrc_conn_hdl_t conn_hdl, esp_avrc_rn_event_ids_t event_id,
                                             esp_avrc_rn_rsp_t rsp, esp_avrc_rn_param_t *param);
+
+/**
+ * @brief           Reply to ESP_AVRC_TG_LIST_PLAYER_APP_ATTR_EVT with the player application setting
+ *                  attributes supported by the local player.
+ *
+ *                  Player Application Settings events (ESP_AVRC_TG_SET_PLAYER_APP_VALUE_EVT and
+ *                  ESP_AVRC_TG_LIST_PLAYER_APP_ATTR_EVT to ESP_AVRC_TG_GET_PLAYER_APP_VALUE_TEXT_EVT)
+ *                  are delivered when app_settings is set in esp_avrc_tg_init_with_cfg().
+ *                  ESP_AVRC_TG_INFORM_DISPLAY_CHARSET_EVT is always accepted by the stack and needs no reply.
+ *                  Each event that needs a reply must be answered once, either with the matching
+ *                  response API or with esp_avrc_tg_send_meta_reject(), within 1000 ms. The response can be sent from
+ *                  inside the event callback. ESP_AVRC_TG_SEND_META_RSP_EVT reports whether the response was sent
+ *                  (ESP_AVRC_TG_RSP_ACCEPTED) or dropped. If a command is still unanswered after about 800 ms, the stack
+ *                  rejects it with an internal error, reports ESP_AVRC_TG_SEND_META_RSP_EVT with
+ *                  ESP_AVRC_TG_RSP_REJECTED_TIMEOUT, and drops any later reply for that trans_id.
+ *
+ * @param[in]       conn_hdl : AVRCP connection handle reported in the event
+ * @param[in]       trans_id : transaction ID reported in the event
+ * @param[in]       num_attr : number of attributes, 0 to ESP_AVRC_PS_MAX_NUM
+ * @param[in]       attr_ids : attributes, refer to esp_avrc_ps_attr_ids_t, can be NULL if num_attr is 0
+ *
+ * @return
+ *                  - ESP_OK: response queued to the Bluetooth stack; check ESP_AVRC_TG_SEND_META_RSP_EVT for result
+ *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not enabled
+ *                  - ESP_ERR_INVALID_ARG: if parameters are invalid
+ *                  - ESP_FAIL: others
+ */
+esp_err_t esp_avrc_tg_send_list_app_attr_rsp(esp_avrc_conn_hdl_t conn_hdl, uint16_t trans_id, uint8_t num_attr,
+                                             const uint8_t *attr_ids);
+
+/**
+ * @brief           Reply to ESP_AVRC_TG_LIST_PLAYER_APP_VALUES_EVT with the values supported for the attribute.
+ *
+ * @param[in]       conn_hdl : AVRCP connection handle reported in the event
+ * @param[in]       trans_id : transaction ID reported in the event
+ * @param[in]       num_val : number of values, 1 to ESP_AVRC_PS_MAX_NUM
+ * @param[in]       val_ids : values, e.g. esp_avrc_ps_rpt_value_ids_t for ESP_AVRC_PS_REPEAT_MODE
+ *
+ * @return          see esp_avrc_tg_send_list_app_attr_rsp()
+ */
+esp_err_t esp_avrc_tg_send_list_app_values_rsp(esp_avrc_conn_hdl_t conn_hdl, uint16_t trans_id, uint8_t num_val,
+                                               const uint8_t *val_ids);
+
+/**
+ * @brief           Reply to ESP_AVRC_TG_GET_CUR_PLAYER_APP_VALUE_EVT with the current values of the attributes.
+ *
+ * @param[in]       conn_hdl : AVRCP connection handle reported in the event
+ * @param[in]       trans_id : transaction ID reported in the event
+ * @param[in]       num_val : number of attribute and value pairs, 1 to ESP_AVRC_PS_MAX_NUM
+ * @param[in]       vals : attribute and value pairs
+ *
+ * @return          see esp_avrc_tg_send_list_app_attr_rsp()
+ */
+esp_err_t esp_avrc_tg_send_cur_app_value_rsp(esp_avrc_conn_hdl_t conn_hdl, uint16_t trans_id, uint8_t num_val,
+                                             const esp_avrc_set_app_value_param_t *vals);
+
+/**
+ * @brief           Accept ESP_AVRC_TG_SET_PLAYER_APP_VALUE_EVT after validating and applying the requested
+ *                  player application setting values. Use esp_avrc_tg_send_meta_reject() with
+ *                  ESP_AVRC_META_STS_BAD_PARAM to reject unsupported attributes or values.
+ *
+ * @param[in]       conn_hdl : AVRCP connection handle reported in the event
+ * @param[in]       trans_id : transaction ID reported in the event
+ *
+ * @return          see esp_avrc_tg_send_list_app_attr_rsp()
+ */
+esp_err_t esp_avrc_tg_send_set_app_value_rsp(esp_avrc_conn_hdl_t conn_hdl, uint16_t trans_id);
+
+/**
+ * @brief           Reply to ESP_AVRC_TG_GET_PLAYER_APP_ATTR_TEXT_EVT with the displayable text of the attributes.
+ *
+ * @param[in]       conn_hdl : AVRCP connection handle reported in the event
+ * @param[in]       trans_id : transaction ID reported in the event
+ * @param[in]       num_attr : number of entries, 1 to ESP_AVRC_PS_MAX_NUM
+ * @param[in]       texts : entries, esp_avrc_app_setting_text_t::id is the attribute ID. The texts are copied
+ *                  before the function returns
+ *
+ * @return          ESP_ERR_INVALID_ARG if the complete response cannot fit in the internal AVRCP response buffer;
+ *                  otherwise see esp_avrc_tg_send_list_app_attr_rsp()
+ *
+ */
+esp_err_t esp_avrc_tg_send_app_attr_text_rsp(esp_avrc_conn_hdl_t conn_hdl, uint16_t trans_id, uint8_t num_attr,
+                                             const esp_avrc_app_setting_text_t *texts);
+
+/**
+ * @brief           Reply to ESP_AVRC_TG_GET_PLAYER_APP_VALUE_TEXT_EVT with the displayable text of the values.
+ *
+ * @param[in]       conn_hdl : AVRCP connection handle reported in the event
+ * @param[in]       trans_id : transaction ID reported in the event
+ * @param[in]       num_val : number of entries, 1 to ESP_AVRC_PS_MAX_NUM
+ * @param[in]       texts : entries, esp_avrc_app_setting_text_t::id is the value ID. The texts are copied
+ *                  before the function returns
+ *
+ * @return          ESP_ERR_INVALID_ARG if the complete response cannot fit in the internal AVRCP response buffer;
+ *                  otherwise see esp_avrc_tg_send_list_app_attr_rsp()
+ */
+esp_err_t esp_avrc_tg_send_app_value_text_rsp(esp_avrc_conn_hdl_t conn_hdl, uint16_t trans_id, uint8_t num_val,
+                                              const esp_avrc_app_setting_text_t *texts);
+
+/**
+ * @brief           Reply to ESP_AVRC_TG_GET_PLAY_STATUS_EVT.
+ *
+ * @param[in]       conn_hdl : AVRCP connection handle reported in the event
+ * @param[in]       trans_id : transaction ID reported in the event
+ * @param[in]       song_len : total length of the current track in milliseconds, 0xFFFFFFFF if not supported
+ * @param[in]       song_pos : elapsed position of the current track in milliseconds, 0xFFFFFFFF if not supported
+ * @param[in]       status : current playback status
+ *
+ * @return          see esp_avrc_tg_send_list_app_attr_rsp()
+ */
+esp_err_t esp_avrc_tg_send_play_status_rsp(esp_avrc_conn_hdl_t conn_hdl, uint16_t trans_id, uint32_t song_len,
+                                           uint32_t song_pos, esp_avrc_playback_stat_t status);
+
+/**
+ * @brief           Reply to ESP_AVRC_TG_GET_ELEM_ATTR_EVT with attributes of the currently playing track.
+ *                  Responses longer than one AVRCP packet are fragmented by the stack.
+ *
+ * @note            This version does not provide a Cover Art server, attribute ID 8 (cover art image handle)
+ *                  should not be included.
+ *
+ * @param[in]       conn_hdl : AVRCP connection handle reported in the event
+ * @param[in]       trans_id : transaction ID reported in the event
+ * @param[in]       num_attr : number of attributes, 0 to ESP_AVRC_MD_ATTR_MAX_NUM
+ * @param[in]       attrs : attributes, can be NULL if num_attr is 0. The values are copied before the
+ *                  function returns
+ *
+ * @return          ESP_ERR_INVALID_ARG if the complete response cannot fit in the internal AVRCP response buffer;
+ *                  otherwise see esp_avrc_tg_send_list_app_attr_rsp()
+ */
+esp_err_t esp_avrc_tg_send_elem_attr_rsp(esp_avrc_conn_hdl_t conn_hdl, uint16_t trans_id, uint8_t num_attr,
+                                         const esp_avrc_tg_elem_attr_t *attrs);
+
+/**
+ * @brief           Reject a metadata command reported by one of the events listed in
+ *                  esp_avrc_tg_send_list_app_attr_rsp(), e.g. because the requested attribute or value is not supported.
+ *
+ * @param[in]       conn_hdl : AVRCP connection handle reported in the event
+ * @param[in]       trans_id : transaction ID reported in the event
+ * @param[in]       status : reject reason
+ *
+ * @return          see esp_avrc_tg_send_list_app_attr_rsp()
+ */
+esp_err_t esp_avrc_tg_send_meta_reject(esp_avrc_conn_hdl_t conn_hdl, uint16_t trans_id, esp_avrc_meta_status_t status);
 
 /**
  *

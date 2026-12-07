@@ -329,6 +329,17 @@ void bt_avrc_common_ct_rn_play_pos_changed_by_handle(esp_avrc_conn_hdl_t conn_hd
     }
 }
 
+void bt_avrc_common_ct_rn_app_setting_changed_by_handle(esp_avrc_conn_hdl_t conn_hdl)
+{
+    esp_avrc_rn_evt_cap_mask_t cap = { .bits = avrc_common_peer_rn_bits(conn_hdl) };
+
+    /* register notification if peer support the event_id */
+    if (esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_TEST, &cap,
+                                           ESP_AVRC_RN_APP_SETTING_CHANGE)) {
+        esp_avrc_ct_send_register_notification_cmd_by_handle(conn_hdl, bt_avrc_common_alloc_tl(), ESP_AVRC_RN_APP_SETTING_CHANGE, 0);
+    }
+}
+
 void bt_avrc_common_ct_notify_evt_handler(uint8_t event_id, esp_avrc_rn_param_t *event_parameter)
 {
     bt_avrc_common_ct_notify_evt_handler_by_handle(s_ct_conn_hdl, event_id, event_parameter);
@@ -353,6 +364,20 @@ void bt_avrc_common_ct_notify_evt_handler_by_handle(esp_avrc_conn_hdl_t conn_hdl
         ESP_LOGI(BT_RC_CT_TAG, "Play position changed: %"PRIu32"-ms", event_parameter->play_pos);
         bt_avrc_common_ct_rn_play_pos_changed_by_handle(conn_hdl);
         break;
+    case ESP_AVRC_RN_APP_SETTING_CHANGE: {
+        uint8_t num_attr = event_parameter->app_setting.num_attr;
+
+        if (num_attr > ESP_AVRC_RN_APP_SETTING_MAX) {
+            num_attr = ESP_AVRC_RN_APP_SETTING_MAX;
+        }
+        ESP_LOGI(BT_RC_CT_TAG, "Player application setting changed: %d", num_attr);
+        for (int i = 0; i < num_attr; i++) {
+            ESP_LOGI(BT_RC_CT_TAG, "  attr %d = %d", event_parameter->app_setting.attrs[i].attr_id,
+                     event_parameter->app_setting.attrs[i].attr_val);
+        }
+        bt_avrc_common_ct_rn_app_setting_changed_by_handle(conn_hdl);
+        break;
+    }
     /* others */
     default:
         ESP_LOGI(BT_RC_CT_TAG, "unhandled event: %d", event_id);

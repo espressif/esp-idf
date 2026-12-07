@@ -65,7 +65,7 @@ const UINT16  bta_av_audio_flush_to[] = {
 /* Note: if AVRC_SUPF_TG_GROUP_NAVI is set, bta_av_cfg.avrc_group should be TRUE */
 #if AVRC_METADATA_INCLUDED == TRUE
 #define BTA_AV_RC_SNK_SUPF_TG       (AVRC_SUPF_TG_CAT2) /* TODO: | AVRC_SUPF_TG_APP_SETTINGS) */
-#define BTA_AV_RC_SRC_SUPF_TG       (AVRC_SUPF_TG_CAT1) /* TODO: | AVRC_SUPF_TG_APP_SETTINGS) */
+#define BTA_AV_RC_SRC_SUPF_TG       (AVRC_SUPF_TG_CAT1)
 #else
 #define BTA_AV_RC_SNK_SUPF_TG       (AVRC_SUPF_TG_CAT2)
 #define BTA_AV_RC_SRC_SUPF_TG       (AVRC_SUPF_TG_CAT1)
