@@ -218,6 +218,70 @@ TEST_CASE("test nvs encryption with HMAC-based scheme without toggling any confi
 #endif  // CONFIG_SOC_HMAC_SUPPORTED
 #endif  // !CONFIG_NVS_ENCRYPTION
 
+/* Fixed NVS encryption keys; they only need to differ from all-0xFF. */
+static void fill_test_sec_cfg(nvs_sec_cfg_t *cfg)
+{
+    memset(cfg->eky, 0x11, sizeof(cfg->eky));
+    memset(cfg->tky, 0x22, sizeof(cfg->tky));
+}
+
+/* Check the reported encryption of the default partition; the output starts at the
+ * opposite value, so an unset output fails too. */
+static void expect_encrypted(bool want)
+{
+    bool encrypted = !want;
+
+    TEST_ESP_OK(nvs_flash_partition_is_encrypted(NVS_DEFAULT_PART_NAME, &encrypted));
+    TEST_ASSERT_EQUAL(want, encrypted);
+}
+
+TEST_CASE("nvs_flash_partition_is_encrypted() reports the encryption of an initialized partition", "[nvs]")
+{
+    nvs_sec_cfg_t cfg;
+
+    fill_test_sec_cfg(&cfg);
+    TEST_ESP_OK(nvs_flash_erase_partition(NVS_DEFAULT_PART_NAME));
+    TEST_ESP_OK(nvs_flash_secure_init_partition(NVS_DEFAULT_PART_NAME, &cfg));
+    expect_encrypted(true);
+
+    /* A plain init of an initialized partition succeeds and does not change its encryption,
+     * which is why callers need this query */
+    TEST_ESP_OK(nvs_flash_init_partition(NVS_DEFAULT_PART_NAME));
+    expect_encrypted(true);
+    TEST_ESP_OK(nvs_flash_deinit_partition(NVS_DEFAULT_PART_NAME));
+
+    TEST_ESP_OK(nvs_flash_erase_partition(NVS_DEFAULT_PART_NAME));
+    TEST_ESP_OK(nvs_flash_init_partition(NVS_DEFAULT_PART_NAME));
+    expect_encrypted(false);
+
+    /* The other direction: a secure init of a plain partition succeeds and leaves it plain */
+    TEST_ESP_OK(nvs_flash_secure_init_partition(NVS_DEFAULT_PART_NAME, &cfg));
+    expect_encrypted(false);
+    TEST_ESP_OK(nvs_flash_deinit_partition(NVS_DEFAULT_PART_NAME));
+
+    /* A secure init without a security configuration gives a plain partition */
+    TEST_ESP_OK(nvs_flash_secure_init_partition(NVS_DEFAULT_PART_NAME, NULL));
+    expect_encrypted(false);
+    TEST_ESP_OK(nvs_flash_deinit_partition(NVS_DEFAULT_PART_NAME));
+}
+
+TEST_CASE("nvs_flash_partition_is_encrypted() rejects bad arguments and uninitialized partitions", "[nvs]")
+{
+    bool encrypted = true;
+
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, nvs_flash_partition_is_encrypted(NULL, &encrypted));
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, nvs_flash_partition_is_encrypted(NVS_DEFAULT_PART_NAME, NULL));
+
+    /* Deinitialized partition, then a label that names no partition; out_encrypted is not changed */
+    TEST_ESP_OK(nvs_flash_erase_partition(NVS_DEFAULT_PART_NAME));
+    TEST_ESP_OK(nvs_flash_init_partition(NVS_DEFAULT_PART_NAME));
+    TEST_ESP_OK(nvs_flash_deinit_partition(NVS_DEFAULT_PART_NAME));
+    TEST_ESP_ERR(ESP_ERR_NVS_NOT_INITIALIZED, nvs_flash_partition_is_encrypted(NVS_DEFAULT_PART_NAME, &encrypted));
+    TEST_ASSERT_TRUE(encrypted);
+    TEST_ESP_ERR(ESP_ERR_NVS_NOT_INITIALIZED, nvs_flash_partition_is_encrypted("no_such_part", &encrypted));
+    TEST_ASSERT_TRUE(encrypted);
+}
+
 // test could have different output on host tests
 TEST_CASE("nvs deinit with open handle", "[nvs]")
 {
