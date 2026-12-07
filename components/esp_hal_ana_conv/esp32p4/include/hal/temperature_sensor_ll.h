@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2023-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2023-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -16,6 +16,7 @@
 
 #include <stdbool.h>
 #include <stdlib.h>
+#include "hal/config.h"
 #include "hal/regi2c_ctrl.h"
 #include "soc/regi2c_saradc.h"
 #include "soc/tsens_struct.h"
@@ -273,9 +274,15 @@ static inline void temperature_sensor_ll_set_sample_rate(uint16_t rate)
 static inline int temperature_sensor_ll_load_calib_param(void)
 {
     uint32_t cal_temp = EFUSE.rd_sys_part2_data3.temperature_sensor;
-    // BIT(8) stands for sign: 1: negative, 0: positive
-    int tsens_cal = ((cal_temp & BIT(8)) != 0) ? -(uint8_t)cal_temp : (uint8_t)cal_temp;
-    return tsens_cal;
+#if HAL_CONFIG(CHIP_SUPPORT_MIN_REV) >= 300
+    // bit 9 :sign, bit 8-0: magnitude
+    const uint32_t sign_bit = BIT(9);
+#else
+    // bit 8 :sign, bit 7-0: magnitude
+    const uint32_t sign_bit = BIT(8);
+#endif
+    int magnitude = cal_temp & (sign_bit - 1);
+    return (cal_temp & sign_bit) ? -magnitude : magnitude;
 }
 
 #ifdef __cplusplus
