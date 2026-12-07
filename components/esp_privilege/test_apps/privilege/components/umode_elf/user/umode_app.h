@@ -11,6 +11,16 @@
 #include <stdint.h>
 #include "esp_privilege_abi.h"
 
+/* Numbers of the CSRs that the test programs access */
+#define MSTATUS_CSR       0x300
+#define MIE_CSR           0x304
+#define MINTTHRESH_CSR    0x347
+#define CYCLE_CSR         0xc00
+
+/* Read and write a CSR */
+#define CSR_READ(csr) ({ uint32_t value_; __asm__ volatile("csrr %0, %1" : "=r"(value_) : "i"(csr)); value_; })
+#define CSR_WRITE(csr, value) __asm__ volatile("csrw %0, %1" :: "i"(csr), "r"(value))
+
 /* Entry function of the program, called by _start in umode_start.S. Its return value ends the run. */
 int user_main(uint32_t arg0, uint32_t arg1);
 

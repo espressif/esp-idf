@@ -6,9 +6,9 @@
 #include "esp_private/privilege_trap.h"
 
 /* Read by the exception entry code in vectors.S */
-rv_user_ecall_handler_t rv_user_trap_ecall_handler;
+rv_user_exception_handler_t rv_user_trap_exception_handler;
 
-void rv_user_trap_set_handlers(rv_user_ecall_handler_t ecall)
+void rv_user_trap_set_handler(rv_user_exception_handler_t handler)
 {
-    rv_user_trap_ecall_handler = ecall;
+    rv_user_trap_exception_handler = handler;
 }

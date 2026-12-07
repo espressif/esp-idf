@@ -45,7 +45,6 @@ static esp_privilege_umode_domain_entry_t runtime(void)
 {
     return (esp_privilege_umode_domain_entry_t) {
         .entry = CODE_VA, .stack = STACK_VA, .stack_size = 4096,
-        .global_pointer = 123, .thread_pointer = 456,
     };
 }
 
@@ -82,10 +81,11 @@ TEST_CASE("the domain API refuses invalid pointers, handles and start values", "
     esp_privilege_umode_domain_handle_t domain = make_domain();
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, esp_privilege_umode_domain_map(domain, DATA_VA, NULL, 4096, ESP_PRIVILEGE_UMODE_DOMAIN_READ));
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, esp_privilege_umode_domain_finalize(domain, NULL));
-    /* The entry point is 2-byte aligned, and the stack is a nonzero multiple of 16 bytes at a 16-byte boundary */
+    /* The entry point is 2-byte aligned, the stack starts at a page, and its size is a nonzero multiple of 16 bytes */
     const esp_privilege_umode_domain_entry_t bad[] = {
         { .entry = CODE_VA + 1, .stack = STACK_VA, .stack_size = 4096 },
         { .entry = CODE_VA, .stack = STACK_VA + 8, .stack_size = 4080 },
+        { .entry = CODE_VA, .stack = STACK_VA + 2048, .stack_size = 2048 },
         { .entry = CODE_VA, .stack = STACK_VA, .stack_size = 4088 },
         { .entry = CODE_VA, .stack = STACK_VA, .stack_size = 0 },
         /* The whole stack must be mapped */
@@ -139,9 +139,6 @@ TEST_CASE("finalize rejects a stack that has writable memory right below it", "[
                                 NULL));
     /* A stack overflow would write into the page below the stack instead of raising an exception */
     esp_privilege_umode_domain_entry_t rt = runtime();
-    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, esp_privilege_umode_domain_finalize(domain, &rt));
-    rt.stack = STACK_VA + 2048;
-    rt.stack_size = 2048;
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, esp_privilege_umode_domain_finalize(domain, &rt));
     /* The whole writable region as the stack, with the read-only code page below it */
     rt.stack = STACK_VA - 4096;
@@ -242,6 +239,7 @@ TEST_CASE("the backtrace of a task that ran U-mode code is that of the caller", 
     const TickType_t start = xTaskGetTickCount();
     esp_privilege_umode_domain_result_t result;
     TEST_ESP_OK(esp_privilege_umode_domain_run(domain, APP_BASIC_SPIN_FOR, 10 * 1000 * 1000, &result));
+    TEST_ASSERT_EQUAL(ESP_PRIVILEGE_UMODE_DOMAIN_EXIT_RETURN, result.reason);
     TEST_ASSERT_EQUAL(0, result.value);
     TEST_ASSERT_GREATER_THAN(1, xTaskGetTickCount() - start);
     printf("Backtrace of the caller\n");
@@ -294,6 +292,7 @@ TEST_CASE("a loaded program runs and returns a value computed from its arguments
     TEST_ASSERT_EQUAL(16, first.value);
     /* The domain runs again */
     TEST_ESP_OK(esp_privilege_umode_domain_run(domain, APP_BASIC_RETURN, 0x7fffffffu / 3, &second));
+    TEST_ASSERT_EQUAL(ESP_PRIVILEGE_UMODE_DOMAIN_EXIT_RETURN, second.reason);
     TEST_ASSERT_EQUAL((int32_t)(0x7fffffffu / 3 * 3 + 1), second.value);
     /* An unknown selector is just a value that the program returns */
     TEST_ASSERT_EQUAL(APP_BASIC_ERROR_SELECTOR, run_app(domain, 99, 0));

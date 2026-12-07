@@ -8,8 +8,11 @@
  * checks the entry point and the stack, runs the domain code on the calling task and destroys domains. */
 
 #include <assert.h>
+#include <inttypes.h>
+#include <string.h>
 #include "esp_cache.h"
 #include "esp_heap_caps.h"
+#include "esp_log.h"
 #include "esp_memory_utils.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -21,6 +24,8 @@
 #define DOMAIN_PERMISSIONS (ESP_PRIVILEGE_UMODE_DOMAIN_READ | ESP_PRIVILEGE_UMODE_DOMAIN_WRITE | ESP_PRIVILEGE_UMODE_DOMAIN_EXECUTE)
 /* Largest region, which needs at most two second-level page tables */
 #define DOMAIN_MAX_REGION_SIZE (4u * 1024 * 1024)
+
+static const char *TAG = "esp_privilege";
 
 struct esp_privilege_umode_domain {
     privilege_domain_address_space_t *space;
@@ -87,7 +92,7 @@ static bool valid_region(uint32_t virtual_address, const void *memory, size_t si
     if (size == 0 || ((virtual_address | (uintptr_t)memory | size) & (ESP_PRIVILEGE_UMODE_DOMAIN_PAGE_SIZE - 1))) {
         return false;
     }
-    /* The region ends at or below the reserved page, and its memory does not wrap around */
+    /* The region ends at or below ESP_PRIVILEGE_UMODE_DOMAIN_ADDRESS_LIMIT, and its memory does not wrap around */
     if ((uint64_t)virtual_address + size > ESP_PRIVILEGE_UMODE_DOMAIN_ADDRESS_LIMIT || size - 1 > UINTPTR_MAX - (uintptr_t)memory) {
         return false;
     }
@@ -105,8 +110,9 @@ static bool valid_region(uint32_t virtual_address, const void *memory, size_t si
 /* Checks the entry point and the stack of esp_privilege_umode_domain_finalize() before the page tables are read */
 static bool valid_start(const esp_privilege_umode_domain_entry_t *start)
 {
-    /* RISC-V instructions are 2-byte aligned, and the calling convention keeps the stack 16-byte aligned */
-    if ((start->entry & 1) || (start->stack & 15) || (start->stack_size & 15)) {
+    /* RISC-V instructions are 2-byte aligned. The stack starts at a page, and its size keeps the top of the stack
+     * 16-byte aligned, as the calling convention requires. */
+    if ((start->entry & 1) || (start->stack & (ESP_PRIVILEGE_UMODE_DOMAIN_PAGE_SIZE - 1)) || (start->stack_size & 15)) {
         return false;
     }
     return start->stack_size != 0 && start->stack_size <= UINT32_MAX - start->stack;
@@ -193,19 +199,22 @@ esp_err_t esp_privilege_umode_domain_run(esp_privilege_umode_domain_handle_t dom
     if (!domain->finalized) {
         return ESP_ERR_INVALID_STATE;
     }
-    const privilege_domain_run_context_t context = {
-        .gp = domain->start.global_pointer,
-        .tp = domain->start.thread_pointer,
-        .return_address = PRIVILEGE_DOMAIN_RETURN_ADDRESS,
-    };
+    memset(result, 0, sizeof(*result));
+    privilege_domain_run_context_t context = {0};
     /* Runs the entry function in U-mode on this task and returns when the run ends */
-    uint64_t returned = esp_privilege_call_user_code((esp_privilege_user_fn_t)domain->start.entry, arg0, arg1,
-                                                     (void *)(domain->start.stack + domain->start.stack_size),
-                                                     privilege_domain_address_space_satp(domain->space), &context);
-    /* The high word reports a fault, and no run ends by a fault yet */
-    assert((returned >> 32) == 0);
-    result->reason = ESP_PRIVILEGE_UMODE_DOMAIN_EXIT_RETURN;
-    result->value = (int32_t)returned;
+    uint64_t returned = esp_privilege_umode_call_code((esp_privilege_umode_fn_t)domain->start.entry, arg0, arg1,
+                                                      (void *)(domain->start.stack + domain->start.stack_size),
+                                                      privilege_domain_address_space_satp(domain->space), &context);
+    if ((returned >> 32) == RV_UEXIT_FAULT) {
+        result->reason = ESP_PRIVILEGE_UMODE_DOMAIN_EXIT_FAULT;
+        result->fault = context.fault;
+        ESP_LOGE(TAG, "Run of domain %p ended: exception cause %" PRIu32 ", pc 0x%08" PRIx32 ", sp 0x%08" PRIx32
+                 ", tval 0x%08" PRIx32, domain, result->fault.cause, result->fault.pc, result->fault.regs[2],
+                 result->fault.tval);
+    } else {
+        result->reason = ESP_PRIVILEGE_UMODE_DOMAIN_EXIT_RETURN;
+        result->value = (int32_t)returned;
+    }
     return ESP_OK;
 }
 
