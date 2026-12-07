@@ -1,0 +1,11 @@
+# Same layout as partitions_two_ota_tee.csv, with larger TEE slots for signed images.
+# Name,         Type,  SubType,    Offset, Size,  Flags
+tee_0,          app,   tee_0,       ,      320K,
+tee_1,          app,   tee_1,       ,      320K,
+tee_otadata,    data,  tee_ota,     ,      8K,
+secure_storage, data,  nvs,         ,      56K,
+ota_0,          app,   ota_0,       ,      1536K,
+ota_1,          app,   ota_1,       ,      1536K,
+otadata,        data,  ota,         ,      8K,
+nvs,            data,  nvs,         ,      24K,
+phy_init,       data,  phy,         ,      4K,
