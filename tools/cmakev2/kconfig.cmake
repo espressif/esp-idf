@@ -57,6 +57,14 @@ function(__init_kconfig)
     idf_build_set_property(SDKCONFIG "${sdkconfig}")
     idf_build_set_property(__SDKCONFIG_ORIG "${sdkconfig}")
     idf_build_set_property(SDKCONFIG_DEFAULTS "${sdkconfig_defaults_checked}")
+
+    # 'idf.py set-target' generates the sdkconfig from scratch, as Build system
+    # v1 does. Move the existing sdkconfig aside before __init_idf_target()
+    # reads the target from it.
+    if("$ENV{_IDF_PY_SET_TARGET_ACTION}" STREQUAL "1")
+        __move_sdkconfig_aside("${sdkconfig}")
+    endif()
+
     idf_build_set_property(GENERATE_SDKCONFIG 1)
 
     # Setup ESP-IDF root Kconfig and sdkconfig.rename files.
@@ -68,6 +76,19 @@ function(__init_kconfig)
     set(config_dir "${build_dir}/config")
     file(MAKE_DIRECTORY "${config_dir}")
     idf_build_set_property(CONFIG_DIR "${config_dir}")
+endfunction()
+
+#[[
+    __move_sdkconfig_aside(<sdkconfig>)
+
+    Rename an existing <sdkconfig> to <sdkconfig>.old, so that the next
+    kconfgen run generates it from scratch.
+#]]
+function(__move_sdkconfig_aside sdkconfig)
+    if(EXISTS "${sdkconfig}")
+        file(RENAME "${sdkconfig}" "${sdkconfig}.old")
+        idf_msg("Existing sdkconfig '${sdkconfig}' renamed to '${sdkconfig}.old'.")
+    endif()
 endfunction()
 
 #[[
