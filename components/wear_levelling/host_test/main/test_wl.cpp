@@ -1047,6 +1047,11 @@ public:
     {
         return buff_trans_state_addr / flash_sector_size;
     }
+
+    size_t dump_sector()
+    {
+        return dump_addr / flash_sector_size;
+    }
 };
 
 static void fill_pattern(uint8_t *buf, size_t size, uint8_t base)
@@ -1113,4 +1118,62 @@ TEST_CASE("WL_Ext_Safe finishes a failed transaction before reusing the dump sec
     // The second erase never reached T
     REQUIRE(wl.read(addr_t, buf.data(), sector_size) == ESP_OK);
     CHECK(memcmp(buf.data(), data_t.data(), sector_size) == 0);
+}
+
+TEST_CASE("WL_Ext_Safe discards a torn transaction state without touching user data", "[wear_levelling][safe]")
+{
+    const esp_partition_t *partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "storage");
+    REQUIRE(partition != NULL);
+    REQUIRE(partition->erase_size == 4096);
+    Partition part(partition);
+    wl_ext_cfg_t cfg = ext_cfg_512(partition, 64 * 1024);
+    const size_t sector_size = 4096;
+    std::vector<uint8_t> data(sector_size), buf(sector_size);
+
+    // Number of 32-bit words of the state record that reached flash before the write was
+    // interrupted: only the sign, or the sign and sector_base_addr. The rest stays erased.
+    for (size_t written_words : {1u, 2u}) {
+        CAPTURE(written_words);
+        REQUIRE(esp_partition_erase_range(partition, 0, partition->size) == ESP_OK);
+        size_t user_sectors;
+        {
+            WL_Ext_Safe_Fault wl;
+            REQUIRE(wl.config(&cfg, &part) == ESP_OK);
+            REQUIRE(wl.init() == ESP_OK);
+            user_sectors = wl.get_flash_size() / sector_size;
+            REQUIRE(user_sectors >= 4);
+
+            for (size_t s = 0; s < user_sectors; s++) {
+                fill_pattern(data.data(), sector_size, s * 8);
+                REQUIRE(wl.erase_range(s * sector_size, sector_size) == ESP_OK);
+                REQUIRE(wl.write(s * sector_size, data.data(), sector_size) == ESP_OK);
+            }
+
+            // Dump sector left over from an earlier transaction
+            memset(data.data(), 0xA5, sector_size);
+            REQUIRE(wl.erase_range(wl.dump_sector() * sector_size, sector_size) == ESP_OK);
+            REQUIRE(wl.write(wl.dump_sector() * sector_size, data.data(), sector_size) == ESP_OK);
+
+            // Torn state record: sign = WL_EXT_SAFE_OK, sector_base_addr = 1, offset, count
+            const uint32_t record[4] = {0x12345678, 1, 0, 1};
+            REQUIRE(wl.erase_range(wl.state_sector() * sector_size, sector_size) == ESP_OK);
+            REQUIRE(wl.write(wl.state_sector() * sector_size, record, written_words * sizeof(uint32_t)) == ESP_OK);
+        }
+
+        // Next mount: the record must be discarded, not replayed
+        WL_Ext_Safe_Fault wl;
+        REQUIRE(wl.config(&cfg, &part) == ESP_OK);
+        REQUIRE(wl.init() == ESP_OK);
+
+        for (size_t s = 0; s < user_sectors; s++) {
+            CAPTURE(s);
+            fill_pattern(data.data(), sector_size, s * 8);
+            REQUIRE(wl.read(s * sector_size, buf.data(), sector_size) == ESP_OK);
+            CHECK(memcmp(buf.data(), data.data(), sector_size) == 0);
+        }
+
+        uint32_t sign = 0;
+        REQUIRE(wl.read(wl.state_sector() * sector_size, &sign, sizeof(sign)) == ESP_OK);
+        CHECK(sign == 0xFFFFFFFF);
+    }
 }
