@@ -470,13 +470,23 @@ send_resp:
     if (resp != sm->lastRespData) {
         wpabuf_free(sm->lastRespData);
     }
-    if (ret != ESP_OK) {
+    if (ret == WPA_ERR_INVALID_BSSID) {
+        /* Not associated anymore, nothing to retransmit to */
         wpabuf_free(resp);
         resp = NULL;
-        if (ret == WPA_ERR_INVALID_BSSID) {
-            ret = WPA2_ENT_EAP_STATE_FAIL;
-            wpa2_set_eap_state(WPA2_ENT_EAP_STATE_FAIL);
-        }
+        ret = WPA2_ENT_EAP_STATE_FAIL;
+        wpa2_set_eap_state(WPA2_ENT_EAP_STATE_FAIL);
+    } else if (ret != ESP_OK) {
+        /*
+         * Keep the response even though TX failed: the server will
+         * retransmit the request with the same identifier and the stored
+         * response is then sent again (RFC 3748, 4.1). Dropping it would
+         * make the method process the duplicate request, which breaks
+         * fragmented EAP-TLS/PEAP/TTLS exchanges.
+         */
+        wpa_printf(MSG_WARNING, "EAP: failed to send response id=%d (ret=%d), "
+                   "will resend on server retransmission",
+                   sm->current_identifier, ret);
     }
     sm->lastRespData = resp;
 out:
