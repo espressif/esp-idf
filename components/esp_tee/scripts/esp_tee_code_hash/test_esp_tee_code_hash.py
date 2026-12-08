@@ -27,7 +27,7 @@ ESP_APP_DESC_MAGIC = 0xABCD5432
 ESP_CHECKSUM_MAGIC = 0xEF
 
 
-def make_app_desc(version: bytes = b'1.2.0~v6.2.0', project: bytes = b'esp_tee', mmu_page_size: int = 16) -> bytes:
+def make_app_desc(version: bytes = b'1.4.0~v6.3.0', project: bytes = b'esp_tee', mmu_page_size: int = 16) -> bytes:
     desc = bytearray(APP_DESC_LEN)
     struct.pack_into('<II', desc, 0, ESP_APP_DESC_MAGIC, 3)  # magic, secure_version
     desc[0x10 : 0x10 + len(version)] = version
@@ -92,7 +92,7 @@ def test_code_hash_matches_reference() -> None:
     res = tool.compute_code_hash(img)
     assert res['code_hash_ver'] == CODE_HASH_VER
     assert res['code_hash'] == reference_hash(img)
-    assert res['info']['version'] == '1.2.0~v6.2.0'
+    assert res['info']['version'] == '1.4.0~v6.3.0'
     assert res['info']['image_len'] == len(img)
     assert res['info']['digest'] == img[-32:].hex()
     assert len(res['info']['segments']) == 1
