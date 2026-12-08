@@ -213,6 +213,70 @@ def test_ccache_used_to_build(test_app_copy: Path) -> None:
     assert 'ccache will be used' not in ret.stdout
 
 
+def _cmake_major_minor(env: EnvDict) -> tuple[int, int]:
+    # On Windows, subprocess searches the PATH of the parent process, not the one in env.
+    cmake = shutil.which('cmake', path=env['PATH'])
+    assert cmake is not None, 'CMake is not in the PATH of the test environment'
+    output = subprocess.check_output([cmake, '--version'], env=env, text=True)
+    match = re.search(r'cmake version (\d+)\.(\d+)', output)
+    assert match, f'Cannot parse the output of "cmake --version": {output}'
+    return int(match.group(1)), int(match.group(2))
+
+
+def test_cmake_warn_uninitialized_only_with_option(
+    idf_py: IdfPyFunc, test_app_copy: Path, default_idf_env: EnvDict
+) -> None:
+    logging.info('idf.py prints CMake uninitialized-variable warnings only when -w is given')
+    variable = 'IDF_PY_TEST_UNINITIALIZED_VARIABLE'
+    cmakelists = test_app_copy / 'CMakeLists.txt'
+    append_to_file(cmakelists, f'\nset(unused_value "${{{variable}}}")\n')
+    # CMake 4.4 and newer keep the setting in the cache. Older versions apply it to one run only.
+    cache_keeps_setting = _cmake_major_minor(default_idf_env) >= (4, 4)
+    cache = test_app_copy / 'build' / 'CMakeCache.txt'
+
+    def check(*args: str, warns: bool) -> None:
+        ret = idf_py(*args)
+        output = ret.stdout + ret.stderr
+        assert (f"uninitialized variable '{variable}'" in output) == warns, output
+        assert 'The --warn-uninitialized option is deprecated' not in output, output
+        if cache_keeps_setting:
+            assert file_contains(cache, f'CMD_UNINITIALIZED={"WARN" if warns else "IGNORE"}')
+
+    check('-w', 'reconfigure', warns=True)
+    check('-n', 'reconfigure', warns=False)
+    check('-w', 'reconfigure', warns=True)
+    # Without the reset by idf.py, the CMake run that the build starts for the
+    # changed CMakeLists.txt would print the warning.
+    cmakelists.touch()
+    check('build', warns=False)
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason="GNU Make doesn't work on Windows")
+def test_cmake_warn_uninitialized_reset_keeps_generator(
+    idf_py: IdfPyFunc, test_app_copy: Path, default_idf_env: EnvDict
+) -> None:
+    logging.info('idf.py turns off cached uninitialized-variable warnings without changing the generator')
+    cache = test_app_copy / 'build' / 'CMakeCache.txt'
+    idf_py('-G', 'Unix Makefiles', '-w', 'reconfigure')
+    idf_py('partition-table')
+    assert file_contains(cache, 'CMAKE_GENERATOR:INTERNAL=Unix Makefiles')
+    if _cmake_major_minor(default_idf_env) >= (4, 4):
+        assert file_contains(cache, 'CMD_UNINITIALIZED=IGNORE')
+
+
+def test_cmake_warn_uninitialized_from_preset(idf_py: IdfPyFunc, test_app_copy: Path) -> None:
+    logging.info('idf.py keeps the uninitialized-variable warnings that a CMake preset enables')
+    variable = 'IDF_PY_TEST_UNINITIALIZED_VARIABLE'
+    append_to_file(test_app_copy / 'CMakeLists.txt', f'\nset(unused_value "${{{variable}}}")\n')
+    presets = {
+        'version': 3,
+        'configurePresets': [{'name': 'default', 'binaryDir': 'build', 'warnings': {'uninitialized': True}}],
+    }
+    (test_app_copy / 'CMakePresets.json').write_text(json.dumps(presets))
+    ret = idf_py('reconfigure')
+    assert f"uninitialized variable '{variable}'" in ret.stdout + ret.stderr
+
+
 def test_toolchain_prefix_in_description_file(idf_py: IdfPyFunc, test_app_copy: Path) -> None:
     logging.info('Toolchain prefix is set in project description file')
     idf_py('reconfigure')

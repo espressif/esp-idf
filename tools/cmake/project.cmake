@@ -1,5 +1,13 @@
 # Designed to be included from an IDF app's CMakeLists.txt file
 cmake_minimum_required(VERSION 3.22)
+# With CMP0135 (CMake 3.24) NEW, files that ExternalProject or FetchContent extract from a URL
+# download get the extraction time as their timestamp, so a changed URL rebuilds what uses them.
+# Unset, CMake warns at every such download. The functions and macros defined after this point
+# record the setting and apply it when they are called, for example to project_include.cmake
+# files. Components get it from the root CMakeLists.txt, which sets it again.
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
 
 # When the IDF_BUILD_V2 environment variable is set, transparently delegate
 # to Build system v2 (cmakev2). This allows existing Build system v1 projects
@@ -152,7 +160,15 @@ endif()
 #
 # It's not possible to tell if CMake was called with --warn-uninitialized, so to also
 # have these warnings in sub-projects we set a cache variable as well and then check that.
-if(WARN_UNINITIALIZED)
+# CMake 4.4 deprecated --warn-uninitialized and keeps the -Wuninitialized setting in the
+# sub-project's cache, so only -Wno-uninitialized turns the warnings off again.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.4)
+    if(WARN_UNINITIALIZED)
+        idf_build_set_property(EXTRA_CMAKE_ARGS -Wuninitialized)
+    else()
+        idf_build_set_property(EXTRA_CMAKE_ARGS -Wno-uninitialized)
+    endif()
+elseif(WARN_UNINITIALIZED)
     idf_build_set_property(EXTRA_CMAKE_ARGS --warn-uninitialized)
 else()
     idf_build_set_property(EXTRA_CMAKE_ARGS "")
