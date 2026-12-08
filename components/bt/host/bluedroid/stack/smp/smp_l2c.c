@@ -113,10 +113,6 @@ static void smp_connect_callback (UINT16 channel, BD_ADDR bd_addr, BOOLEAN conne
     if (transport == BT_TRANSPORT_BR_EDR || memcmp(bd_addr, dummy_bda, BD_ADDR_LEN) == 0) {
         return;
     }
-    if(!connected) {
-        //free timer
-        btu_free_timer(&p_cb->rsp_timer_ent);
-    }
     if (memcmp(bd_addr, p_cb->pairing_bda, BD_ADDR_LEN) == 0) {
         SMP_TRACE_EVENT ("%s()  for pairing BDA: %08x%04x  Event: %s\n",
                          __FUNCTION__,
@@ -138,6 +134,9 @@ static void smp_connect_callback (UINT16 channel, BD_ADDR bd_addr, BOOLEAN conne
             }
         } else {
             int_data.reason = reason;
+            /* Only the link that owns the in-progress pairing may cancel its
+             * response timer. Another LE disconnect must leave it running. */
+            btu_free_timer(&p_cb->rsp_timer_ent);
             /* Disconnected while doing security */
             smp_sm_event(p_cb, SMP_L2CAP_DISCONN_EVT, &int_data);
         }
