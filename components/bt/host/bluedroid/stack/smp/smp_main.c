@@ -479,7 +479,7 @@ static const UINT8 smp_slave_wait_for_app_response_table [][SMP_SM_NUM_COLS] = {
 
     /* TK ready */
     /* KEY_READY */ {SMP_PROC_SL_KEY,   SMP_SM_NO_ACTION, SMP_STATE_WAIT_APP_RSP},
-    /* CONFIRM   */ {SMP_PROC_CONFIRM,   SMP_SM_NO_ACTION, SMP_STATE_CONFIRM}
+    /* CONFIRM   */ {SMP_PROC_CONFIRM,   SMP_SM_NO_ACTION, SMP_STATE_WAIT_APP_RSP}
     /* DHKey Check from master is received before phase 1 is completed - race */
     /* PAIR_DHKEY_CHCK      */, {SMP_PROCESS_DHKEY_CHECK, SMP_SM_NO_ACTION,  SMP_STATE_WAIT_APP_RSP},
     /* user confirms NC 'OK', i.e. phase 1 is completed */
@@ -500,7 +500,7 @@ static const UINT8 smp_slave_sec_request_table[][SMP_SM_NUM_COLS] = {
 
 static const UINT8 smp_slave_pair_request_response_table[][SMP_SM_NUM_COLS] = {
     /*                          Event                  Action                 Next State */
-    /* CONFIRM  */ {SMP_PROC_CONFIRM,       SMP_SM_NO_ACTION,   SMP_STATE_CONFIRM},
+    /* CONFIRM  */ {SMP_PROC_CONFIRM,       SMP_SM_NO_ACTION,   SMP_STATE_PAIR_REQ_RSP},
     /* TK_REQ   */ {SMP_SEND_APP_CBACK,     SMP_SM_NO_ACTION,   SMP_STATE_WAIT_APP_RSP},
     /* TK/Confirm ready */
     /* KEY_READY */{SMP_PROC_SL_KEY,        SMP_SM_NO_ACTION,   SMP_STATE_PAIR_REQ_RSP}
