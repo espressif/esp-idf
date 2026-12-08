@@ -9,7 +9,7 @@ set(srcs "cxx_exception_stubs.cpp")
 set(priv_requires)
 
 if(NOT esp_tee_build)
-    list(APPEND srcs "cxx_guards.cpp" "cxx_init.cpp")
+    list(APPEND srcs "cxx_guards.cpp" "cxx_init.cpp" "cxx_nothrow_new.cpp")
     # Make sure that pthread is in component list
     list(APPEND priv_requires pthread)
 endif()

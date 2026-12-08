@@ -61,6 +61,8 @@ Support for C++ Exceptions in ESP-IDF is disabled by default, but can be enabled
 
 If an exception is thrown, but there is no ``catch`` block, the program is terminated by the ``abort`` function, and the backtrace is printed. See :doc:`fatal-errors` for more information about backtraces.
 
+When C++ exceptions are disabled, any libstdc++ code that would throw an exception aborts instead. The one exception is ``new (std::nothrow)``: ESP-IDF provides its own nothrow forms of ``operator new``, which return ``nullptr`` when the allocation fails. The throwing forms of ``operator new`` still abort, and applications that define the nothrow forms themselves keep their own definitions.
+
 C++ Exceptions should **only** be used for exceptional cases, i.e., something happening unexpectedly and occurs rarely, such as events that happen less frequently than 1/100 times. **Do not** use them for control flow (see also the section about resource usage below). For more information on how to use C++ Exceptions, see the `ISO C++ FAQ <https://isocpp.org/wiki/faq/exceptions>`_ and `CPP Core Guidelines <https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#S-errors>`_.
 
 See :example:`cxx/exceptions` for an example of C++ exception handling. Specifically, this example demonstrates how to enable and use C++ exceptions in {IDF_TARGET_NAME}, with a class that throws an exception from the constructor if the provided argument is equal to 0.
