@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2022-2025 Espressif Systems (Shanghai) CO LTD
+# SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
 # SPDX-License-Identifier: Apache-2.0
 import asyncio
 import importlib
@@ -23,6 +23,7 @@ from typing import Union
 import click
 import yaml
 from esp_idf_monitor import get_ansi_converter
+
 from idf_py_actions.errors import NoSerialPortFoundError
 
 from .constants import GENERATORS
@@ -43,7 +44,7 @@ SHELL_COMPLETE_RUN = SHELL_COMPLETE_VAR in os.environ
 # https://docs.python.org/3/reference/compound_stmts.html#function-definitions
 # Default parameter values are evaluated from left to right
 # when the function definition is executed
-def get_build_context(ctx: Dict={}) -> Dict:
+def get_build_context(ctx: Dict = {}) -> Dict:
     """
     The build context is set in the ensure_build_directory function. It can be used
     in modules or other code, which don't have direct access to such information.
@@ -64,7 +65,7 @@ def _set_build_context(args: 'PropertyDict') -> None:
 
     proj_desc_fn = f'{args.build_dir}/project_description.json'
     try:
-        with open(proj_desc_fn, 'r', encoding='utf-8') as f:
+        with open(proj_desc_fn, encoding='utf-8') as f:
             ctx['proj_desc'] = json.load(f)
     except (OSError, ValueError) as e:
         raise FatalError(f'Cannot load {proj_desc_fn}: {e}')
@@ -92,13 +93,13 @@ def _idf_version_from_cmake() -> Optional[str]:
                 if m:
                     ver[m.group(1)] = m.group(2)
 
-        return 'v%s.%s.%s' % (ver['MAJOR'], ver['MINOR'], ver['PATCH'])
+        return 'v{}.{}.{}'.format(ver['MAJOR'], ver['MINOR'], ver['PATCH'])
     except (KeyError, OSError):
         sys.stderr.write('WARNING: Cannot find ESP-IDF version in version.cmake\n')
         return None
 
 
-def get_target(path: str, sdkconfig_filename: str='sdkconfig') -> Optional[str]:
+def get_target(path: str, sdkconfig_filename: str = 'sdkconfig') -> Optional[str]:
     path = os.path.join(path, sdkconfig_filename)
     return get_sdkconfig_value(path, 'CONFIG_IDF_TARGET')
 
@@ -108,12 +109,22 @@ def idf_version() -> Optional[str]:
 
     #  Try to get version from git:
     try:
-        version: Optional[str] = subprocess.check_output([
-            'git',
-            '--git-dir=%s' % os.path.join(os.environ['IDF_PATH'], '.git'),
-            '--work-tree=%s' % os.environ['IDF_PATH'],
-            'describe', '--tags', '--dirty', '--match', 'v*.*',
-        ]).decode('utf-8', 'ignore').strip()
+        version: Optional[str] = (
+            subprocess.check_output(
+                [
+                    'git',
+                    '--git-dir={}'.format(os.path.join(os.environ['IDF_PATH'], '.git')),
+                    '--work-tree={}'.format(os.environ['IDF_PATH']),
+                    'describe',
+                    '--tags',
+                    '--dirty',
+                    '--match',
+                    'v*.*',
+                ]
+            )
+            .decode('utf-8', 'ignore')
+            .strip()
+        )
     except Exception:
         # if failed, then try to parse cmake.version file
         sys.stderr.write('WARNING: Git version unavailable, reading from source\n')
@@ -128,13 +139,16 @@ def get_default_serial_port() -> Any:
     try:
         import esptool
         import serial.tools.list_ports
+
         ports = list(sorted(p.device for p in serial.tools.list_ports.comports()))
         # high baud rate could cause the failure of creation of the connection
-        esp = esptool.get_default_connected_device(serial_list=ports, port=None, connect_attempts=4,
-                                                   initial_baud=115200)
+        esp = esptool.get_default_connected_device(
+            serial_list=ports, port=None, connect_attempts=4, initial_baud=115200
+        )
         if esp is None:
             raise NoSerialPortFoundError(
-                "No serial ports found. Connect a device, or use '-p PORT' option to set a specific port.")
+                "No serial ports found. Connect a device, or use '-p PORT' option to set a specific port."
+            )
 
         serial_port = esp.serial_port
         esp._port.close()
@@ -144,29 +158,29 @@ def get_default_serial_port() -> Any:
     except NoSerialPortFoundError:
         raise
     except Exception as e:
-        raise FatalError('An exception occurred during detection of the serial port: {}'.format(e))
+        raise FatalError(f'An exception occurred during detection of the serial port: {e}')
 
 
 # function prints warning when autocompletion is not being performed
 # set argument stream to sys.stderr for errors and exceptions
-def print_warning(message: str, stream: Optional[TextIO]=None) -> None:
+def print_warning(message: str, stream: Optional[TextIO] = None) -> None:
     if not SHELL_COMPLETE_RUN:
         print(message, file=stream or sys.stderr)
 
 
-def color_print(message: str, color: str, newline: Optional[str]='\n') -> None:
-    """ Print a message to stderr with colored highlighting """
+def color_print(message: str, color: str, newline: Optional[str] = '\n') -> None:
+    """Print a message to stderr with colored highlighting"""
     ansi_normal = '\033[0m'
-    sys.stderr.write('%s%s%s%s' % (color, message, ansi_normal, newline))
+    sys.stderr.write(f'{color}{message}{ansi_normal}{newline}')
     sys.stderr.flush()
 
 
-def yellow_print(message: str, newline: Optional[str]='\n') -> None:
+def yellow_print(message: str, newline: Optional[str] = '\n') -> None:
     ansi_yellow = '\033[0;33m'
     color_print(message, ansi_yellow, newline)
 
 
-def red_print(message: str, newline: Optional[str]='\n') -> None:
+def red_print(message: str, newline: Optional[str] = '\n') -> None:
     ansi_red = '\033[1;31m'
     color_print(message, ansi_red, newline)
 
@@ -177,13 +191,10 @@ def debug_print_idf_version() -> None:
 
 def load_hints() -> Dict:
     """Helper function to load hints yml file"""
-    hints: Dict = {
-        'yml': [],
-        'modules': []
-    }
+    hints: Dict = {'yml': [], 'modules': []}
 
     current_module_dir = os.path.dirname(__file__)
-    with open(os.path.join(current_module_dir, 'hints.yml'), 'r', encoding='utf-8') as file:
+    with open(os.path.join(current_module_dir, 'hints.yml'), encoding='utf-8') as file:
         hints['yml'] = yaml.safe_load(file)
 
     hint_modules_dir = os.path.join(current_module_dir, 'hint_modules')
@@ -200,7 +211,7 @@ def load_hints() -> Dict:
             red_print(f'Failed to import "{name}" from "{hint_modules_dir}" as a module')
             raise SystemExit(1)
         except AttributeError:
-            red_print('Module "{}" does not have function generate_hint.'.format(name))
+            red_print(f'Module "{name}" does not have function generate_hint.')
             raise SystemExit(1)
 
     return hints
@@ -232,12 +243,12 @@ def generate_hints_buffer(output: str, hints: Dict) -> Generator:
                         try:
                             hint_list.append(hint['hint'].format(*hint_vars))
                         except KeyError as e:
-                            red_print('Argument {} missing in {}. Check hints.yml file.'.format(e, hint))
+                            red_print(f'Argument {e} missing in {hint}. Check hints.yml file.')
                             sys.exit(1)
             else:
                 match = re.compile(hint['re']).search(output)
         except KeyError as e:
-            red_print('Argument {} missing in {}. Check hints.yml file.'.format(e, hint))
+            red_print(f'Argument {e} missing in {hint}. Check hints.yml file.')
             sys.exit(1)
         except re.error as e:
             red_print('{} from hints.yml have {} problem. Check hints.yml file.'.format(hint['re'], e))
@@ -250,14 +261,14 @@ def generate_hints_buffer(output: str, hints: Dict) -> Generator:
             try:
                 yield ' '.join(['HINT:', hint['hint'].format(extra_info)])
             except KeyError:
-                raise KeyError("Argument 'hint' missing in {}. Check hints.yml file.".format(hint))
+                raise KeyError(f"Argument 'hint' missing in {hint}. Check hints.yml file.")
 
 
 def generate_hints(*filenames: str) -> Generator:
     """Getting output files and printing hints on how to resolve errors based on the output."""
     hints = load_hints()
     for file_name in filenames:
-        with open(file_name, 'r', encoding='utf-8') as file:
+        with open(file_name, encoding='utf-8') as file:
             yield from generate_hints_buffer(file.read(), hints)
 
 
@@ -273,7 +284,7 @@ def fit_text_in_terminal(out: str) -> str:
     if len(out) >= terminal_width:
         elide_size = (terminal_width - space_for_dots) // 2
         # cut out the middle part of the output if it does not fit in the terminal
-        return '...'.join([out[:elide_size], out[len(out) - elide_size:]])
+        return '...'.join([out[:elide_size], out[len(out) - elide_size :]])
     return out
 
 
@@ -307,15 +318,17 @@ class RunTool:
 
     def __call__(self) -> None:
         def quote_arg(arg: str) -> str:
-            """ Quote the `arg` with whitespace in them because it can cause problems when we call it from a subprocess."""
-            if re.match(r"^(?![\'\"]).*\s.*", arg):
+            """
+            Quote the `arg` with whitespace in them because it can cause problems when we call it from a subprocess.
+            """
+            if re.match(r'^(?![\'\"]).*\s.*', arg):
                 return ''.join(["'", arg, "'"])
             return arg
 
         self.args = [str(arg) for arg in self.args]
         display_args = ' '.join(quote_arg(arg) for arg in self.args)
-        print('Running %s in directory %s' % (self.tool_name, quote_arg(self.cwd)))
-        print('Executing "%s"...' % str(display_args))
+        print(f'Running {self.tool_name} in directory {quote_arg(self.cwd)}')
+        print(f'Executing "{display_args}"...')
 
         env_copy = dict(os.environ)
         env_copy.update(self.env or {})
@@ -338,14 +351,16 @@ class RunTool:
             if not self.interactive:
                 for hint in generate_hints(stderr_output_file, stdout_output_file):
                     yellow_print(hint)
-            raise FatalError('{} failed with exit code {}, output of the command is in the {} and {}'.format(self.tool_name, process.returncode,
-                             stderr_output_file, stdout_output_file))
+            raise FatalError(
+                f'{self.tool_name} failed with exit code {process.returncode}, output of the command is in the '
+                f'{stderr_output_file} and {stdout_output_file}'
+            )
 
-        raise FatalError('{} failed with exit code {}'.format(self.tool_name, process.returncode))
+        raise FatalError(f'{self.tool_name} failed with exit code {process.returncode}')
 
     async def run_command(self, cmd: List, env_copy: Dict) -> Tuple[Process, Optional[str], Optional[str]]:
-        """ Run the `cmd` command with capturing stderr and stdout from that function and return returncode
-        and of the command, the id of the process, paths to captured output """
+        """Run the `cmd` command with capturing stderr and stdout from that function and return returncode
+        and of the command, the id of the process, paths to captured output"""
         log_dir_name = 'log'
         try:
             os.mkdir(os.path.join(self.build_dir, log_dir_name))
@@ -363,10 +378,15 @@ class RunTool:
                 stderr=asyncio.subprocess.PIPE,
             )
         except NotImplementedError:
-            message = f'ERROR: {sys.executable} doesn\'t support asyncio. The issue can be worked around by re-running idf.py with the "--no-hints" argument.'
+            message = (
+                f"ERROR: {sys.executable} doesn't support asyncio. The issue can be worked around by re-running "
+                'idf.py with the "--no-hints" argument.'
+            )
             if sys.platform == 'win32':
-                message += ' To fix the issue use the Windows Installer for setting up your python environment, ' \
+                message += (
+                    ' To fix the issue use the Windows Installer for setting up your python environment, '
                     'available from: https://dl.espressif.com/dl/esp-idf/'
+                )
             sys.exit(message)
 
         stderr_output_file = os.path.join(self.build_dir, log_dir_name, f'idf_py_stderr_output_{p.pid}')
@@ -375,7 +395,8 @@ class RunTool:
             try:
                 await asyncio.gather(
                     self.read_and_write_stream(p.stderr, stderr_output_file, sys.stderr),
-                    self.read_and_write_stream(p.stdout, stdout_output_file, sys.stdout))
+                    self.read_and_write_stream(p.stdout, stdout_output_file, sys.stdout),
+                )
             except asyncio.CancelledError:
                 # The process we are trying to read from was terminated. Print the
                 # message here and let the asyncio to finish, because
@@ -388,9 +409,11 @@ class RunTool:
         await p.wait()  # added for avoiding None returncode
         return p, stderr_output_file, stdout_output_file
 
-    async def read_and_write_stream(self, input_stream: asyncio.StreamReader, output_filename: str,
-                                    output_stream: TextIO) -> None:
+    async def read_and_write_stream(
+        self, input_stream: asyncio.StreamReader, output_filename: str, output_stream: TextIO
+    ) -> None:
         """read the output of the `input_stream` and then write it into `output_filename` and `output_stream`"""
+
         def delete_ansi_escape(text: str) -> str:
             ansi_escape = re.compile(r'\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])')
             return ansi_escape.sub('', text)
@@ -480,9 +503,11 @@ class RunTool:
                                 for hint in generate_hints_buffer(last_line, hints):
                                     yellow_print(hint)
                                 last_line = ''
-        except (RuntimeError, EnvironmentError) as e:
-            yellow_print('WARNING: The exception {} was raised and we can\'t capture all your {} and '
-                         'hints on how to resolve errors can be not accurate.'.format(e, output_stream.name.strip('<>')))
+        except (OSError, RuntimeError) as e:
+            yellow_print(
+                "WARNING: The exception {} was raised and we can't capture all your {} and "
+                'hints on how to resolve errors can be not accurate.'.format(e, output_stream.name.strip('<>'))
+            )
 
 
 def run_tool(*args: Any, **kwargs: Any) -> None:
@@ -541,7 +566,7 @@ def run_target(
     )()
 
 
-def _strip_quotes(value: str, regexp: re.Pattern=re.compile(r"^\"(.*)\"$|^'(.*)'$|^(.*)$")) -> Optional[str]:
+def _strip_quotes(value: str, regexp: re.Pattern = re.compile(r"^\"(.*)\"$|^'(.*)'$|^(.*)$")) -> Optional[str]:
     """
     Strip quotes like CMake does during parsing cache entries
     """
@@ -592,18 +617,36 @@ def _new_cmakecache_entries(cache: Dict, cache_cmdl: Dict) -> bool:
     return False
 
 
+def _cmake_version(env: Optional[Dict]) -> Optional[Tuple[int, int]]:
+    """
+    Return the major and minor version of the CMake that RunTool runs with 'env', or None if it cannot be run.
+    """
+    # The lookup must match RunTool's, which on POSIX searches the PATH in the passed
+    # environment and on Windows the PATH of this process.
+    run_env = dict(os.environ)
+    run_env.update(env or {})
+    try:
+        output = subprocess.check_output(['cmake', '--version'], env=run_env).decode(errors='replace')
+    except Exception:
+        return None
+    match = re.search(r'(\d+)\.(\d+)', output)
+    # An unknown version gets the options that every supported CMake accepts.
+    return (int(match.group(1)), int(match.group(2))) if match else (0, 0)
+
+
 def _detect_cmake_generator(prog_name: str) -> Any:
     """
     Find the default cmake generator, if none was specified. Raises an exception if no valid generator is found.
     """
-    for (generator_name,  generator) in GENERATORS.items():
+    for generator_name, generator in GENERATORS.items():
         if executable_exists(generator['version']):
             return generator_name
-    raise FatalError("To use %s, either the 'ninja' or 'GNU make' build tool must be available in the PATH" % prog_name)
+    raise FatalError(f"To use {prog_name}, either the 'ninja' or 'GNU make' build tool must be available in the PATH")
 
 
-def ensure_build_directory(args: 'PropertyDict', prog_name: str, always_run_cmake: bool=False,
-                           env: Optional[Dict]=None) -> None:
+def ensure_build_directory(
+    args: 'PropertyDict', prog_name: str, always_run_cmake: bool = False, env: Optional[Dict] = None
+) -> None:
     """Check the build directory exists and that cmake has been run there.
 
     If this isn't the case, create the build directory (if necessary) and
@@ -614,19 +657,24 @@ def ensure_build_directory(args: 'PropertyDict', prog_name: str, always_run_cmak
     an auto-detected default generator or to the value already configured in the build directory.
     """
 
-    if not executable_exists(['cmake', '--version']):
+    cmake_version = _cmake_version(env)
+    if cmake_version is None:
         debug_print_idf_version()
         raise FatalError(f'"cmake" must be available on the PATH to use {PROG}')
+    # CMake 4.4 deprecated --warn-uninitialized. Its replacement -Wuninitialized is stored
+    # in the cache and stays on for every later CMake run in the build directory until
+    # -Wno-uninitialized is passed.
+    cmake_caches_warnings = cmake_version >= (4, 4)
 
     project_dir = args.project_dir
     # Verify the project directory
     if not os.path.isdir(project_dir):
         if not os.path.exists(project_dir):
-            raise FatalError('Project directory %s does not exist' % project_dir)
+            raise FatalError(f'Project directory {project_dir} does not exist')
         else:
-            raise FatalError('%s must be a project directory' % project_dir)
+            raise FatalError(f'{project_dir} must be a project directory')
     if not os.path.exists(os.path.join(project_dir, 'CMakeLists.txt')):
-        raise FatalError('CMakeLists.txt not found in project directory %s' % project_dir)
+        raise FatalError(f'CMakeLists.txt not found in project directory {project_dir}')
 
     # Verify/create the build directory
     build_dir = args.build_dir
@@ -637,14 +685,32 @@ def ensure_build_directory(args: 'PropertyDict', prog_name: str, always_run_cmak
     cache_path = os.path.join(build_dir, 'CMakeCache.txt')
     cache = _parse_cmakecache(cache_path) if os.path.exists(cache_path) else {}
 
-    args.define_cache_entry.append('CCACHE_ENABLE=%d' % args.ccache)
+    args.define_cache_entry.append(f'CCACHE_ENABLE={args.ccache:d}')
 
     cache_cmdl = _parse_cmdl_cmakecache(args.define_cache_entry)
 
     # Validate IDF_TARGET
     _check_idf_target(args, prog_name, cache, cache_cmdl, env)
 
-    if always_run_cmake or _new_cmakecache_entries(cache, cache_cmdl):
+    # Without this, a plain build after "idf.py -w reconfigure" would not run CMake, and
+    # the CMake runs that the build starts would keep printing the warnings.
+    cached_generator = cache.get('CMAKE_GENERATOR')
+    cached_home_dir = cache.get('CMAKE_HOME_DIRECTORY')
+    reset_warn_uninitialized = (
+        cmake_caches_warnings
+        and not args.cmake_warn_uninitialized
+        and 'CMD_UNINITIALIZED=WARN' in cache.get('CMAKE_DIAGNOSTIC_INIT', '').split(';')
+        # A CMake run with another generator or project would fail and delete the cache. Such
+        # a build directory is left to the checks below, which keep the cache and ask for fullclean.
+        and cached_generator is not None
+        and args.generator in (None, cached_generator)
+        and cached_home_dir is not None
+        and os.path.realpath(cached_home_dir) == os.path.realpath(project_dir)
+    )
+    if reset_warn_uninitialized:
+        args.generator = cached_generator
+
+    if always_run_cmake or reset_warn_uninitialized or _new_cmakecache_entries(cache, cache_cmdl):
         if args.generator is None:
             args.generator = _detect_cmake_generator(prog_name)
         try:
@@ -653,11 +719,13 @@ def ensure_build_directory(args: 'PropertyDict', prog_name: str, always_run_cmak
                 '-G',
                 args.generator,
                 '-DPYTHON_DEPS_CHECKED=1',
-                '-DPYTHON={}'.format(sys.executable),
+                f'-DPYTHON={sys.executable}',
                 '-DESP_PLATFORM=1',
             ]
             if args.cmake_warn_uninitialized:
-                cmake_args += ['--warn-uninitialized']
+                cmake_args += ['-Wuninitialized' if cmake_caches_warnings else '--warn-uninitialized']
+            elif cmake_caches_warnings:
+                cmake_args += ['-Wno-uninitialized']
 
             if args.define_cache_entry:
                 cmake_args += ['-D' + d for d in args.define_cache_entry]
@@ -680,17 +748,20 @@ def ensure_build_directory(args: 'PropertyDict', prog_name: str, always_run_cmak
     except KeyError:
         generator = _detect_cmake_generator(prog_name)
     if args.generator is None:
-        args.generator = (generator)  # reuse the previously configured generator, if none was given
+        args.generator = generator  # reuse the previously configured generator, if none was given
     if generator != args.generator:
-        raise FatalError("Build is configured for generator '%s' not '%s'. Run '%s fullclean' to start again." %
-                         (generator, args.generator, prog_name))
+        raise FatalError(
+            f"Build is configured for generator '{generator}' not '{args.generator}'. "
+            f"Run '{prog_name} fullclean' to start again."
+        )
 
     try:
         home_dir = cache['CMAKE_HOME_DIRECTORY']
         if os.path.realpath(home_dir) != os.path.realpath(project_dir):
             raise FatalError(
-                "Build directory '%s' configured for project '%s' not '%s'. Run '%s fullclean' to start again." %
-                (build_dir, os.path.realpath(home_dir), os.path.realpath(project_dir), prog_name))
+                f"Build directory '{build_dir}' configured for project '{os.path.realpath(home_dir)}' not "
+                f"'{os.path.realpath(project_dir)}'. Run '{prog_name} fullclean' to start again."
+            )
     except KeyError:
         pass  # if cmake failed part way, CMAKE_HOME_DIRECTORY may not be set yet
 
@@ -698,8 +769,10 @@ def ensure_build_directory(args: 'PropertyDict', prog_name: str, always_run_cmak
         python = cache['PYTHON']
         if os.path.normcase(python) != os.path.normcase(sys.executable):
             raise FatalError(
-                "'{}' is currently active in the environment while the project was configured with '{}'. "
-                "Run '{} fullclean' to start again.".format(sys.executable, python, prog_name))
+                f"'{sys.executable}' is currently active in the environment while the project was configured with "
+                f"'{python}'. "
+                f"Run '{prog_name} fullclean' to start again."
+            )
     except KeyError:
         pass
 
@@ -720,7 +793,7 @@ def merge_action_lists(*action_lists: Dict) -> Dict:
     return merged_actions
 
 
-def get_sdkconfig_filename(args: 'PropertyDict', cache_cmdl: Optional[Dict]=None) -> str:
+def get_sdkconfig_filename(args: 'PropertyDict', cache_cmdl: Optional[Dict] = None) -> str:
     """
     Get project's sdkconfig file name.
     """
@@ -732,7 +805,7 @@ def get_sdkconfig_filename(args: 'PropertyDict', cache_cmdl: Optional[Dict]=None
 
     proj_desc_path = os.path.join(args.build_dir, 'project_description.json')
     try:
-        with open(proj_desc_path, 'r', encoding='utf-8') as f:
+        with open(proj_desc_path, encoding='utf-8') as f:
             proj_desc = json.load(f)
         return str(proj_desc['config_file'])
     except (OSError, KeyError):
@@ -752,8 +825,8 @@ def get_sdkconfig_value(sdkconfig_file: str, key: str) -> Optional[str]:
     # keep track of the last seen value for the given key
     value = None
     # if the value is quoted, this excludes the quotes from the value
-    pattern = re.compile(r"^{}=\"?([^\"]*)\"?$".format(key))
-    with open(sdkconfig_file, 'r', encoding='utf-8') as f:
+    pattern = re.compile(rf'^{key}=\"?([^\"]*)\"?$')
+    with open(sdkconfig_file, encoding='utf-8') as f:
         for line in f:
             match = re.match(pattern, line)
             if match:
@@ -768,8 +841,9 @@ def is_target_supported(project_path: str, supported_targets: List) -> bool:
     return get_target(project_path) in supported_targets
 
 
-def _check_idf_target(args: 'PropertyDict', prog_name: str, cache: Dict,
-                      cache_cmdl: Dict, env: Optional[Dict]=None) -> None:
+def _check_idf_target(
+    args: 'PropertyDict', prog_name: str, cache: Dict, cache_cmdl: Dict, env: Optional[Dict] = None
+) -> None:
     """
     Cross-check the three settings (sdkconfig, CMakeCache, environment) and if there is
     mismatch, fail with instructions on how to fix this.
@@ -789,34 +863,46 @@ def _check_idf_target(args: 'PropertyDict', prog_name: str, cache: Dict,
     if idf_target_from_env:
         # Let's check that IDF_TARGET values are consistent
         if idf_target_from_sdkconfig and idf_target_from_sdkconfig != idf_target_from_env:
-            raise FatalError("Project sdkconfig '{cfg}' was generated for target '{t_conf}', but environment variable IDF_TARGET "
-                             "is set to '{t_env}'. Run '{prog} set-target {t_env}' to generate new sdkconfig file for target {t_env}."
-                             .format(cfg=sdkconfig, t_conf=idf_target_from_sdkconfig, t_env=idf_target_from_env, prog=prog_name))
+            raise FatalError(
+                f"Project sdkconfig '{sdkconfig}' was generated for target '{idf_target_from_sdkconfig}', "
+                f"but environment variable IDF_TARGET is set to '{idf_target_from_env}'. "
+                f"Run '{prog_name} set-target {idf_target_from_env}' to generate new sdkconfig file for target "
+                f'{idf_target_from_env}.'
+            )
 
         if idf_target_from_cache and idf_target_from_cache != idf_target_from_env:
-            raise FatalError("Target settings are not consistent: '{t_env}' in the environment, '{t_cache}' in CMakeCache.txt. "
-                             "Run '{prog} fullclean' to start again."
-                             .format(t_env=idf_target_from_env, t_cache=idf_target_from_cache, prog=prog_name))
+            raise FatalError(
+                f"Target settings are not consistent: '{idf_target_from_env}' in the environment, "
+                f"'{idf_target_from_cache}' in CMakeCache.txt. "
+                f"Run '{prog_name} fullclean' to start again."
+            )
 
         if idf_target_from_cache_cmdl and idf_target_from_cache_cmdl != idf_target_from_env:
-            raise FatalError("Target '{t_cmdl}' specified on command line is not consistent with "
-                             "target '{t_env}' in the environment."
-                             .format(t_cmdl=idf_target_from_cache_cmdl, t_env=idf_target_from_env))
+            raise FatalError(
+                f"Target '{idf_target_from_cache_cmdl}' specified on command line is not consistent with "
+                f"target '{idf_target_from_env}' in the environment."
+            )
     elif idf_target_from_cache_cmdl:
         # Check if -DIDF_TARGET is consistent with target in CMakeCache.txt
         if idf_target_from_cache and idf_target_from_cache != idf_target_from_cache_cmdl:
-            raise FatalError("Target '{t_cmdl}' specified on command line is not consistent with "
-                             "target '{t_cache}' in CMakeCache.txt. Run '{prog} set-target {t_cmdl}' to re-generate "
-                             'CMakeCache.txt.'
-                             .format(t_cache=idf_target_from_cache, t_cmdl=idf_target_from_cache_cmdl, prog=prog_name))
+            raise FatalError(
+                f"Target '{idf_target_from_cache_cmdl}' specified on command line is not consistent with "
+                f"target '{idf_target_from_cache}' in CMakeCache.txt. "
+                f"Run '{prog_name} set-target {idf_target_from_cache_cmdl}' to re-generate "
+                'CMakeCache.txt.'
+            )
 
     elif idf_target_from_cache:
         # This shouldn't happen, unless the user manually edits CMakeCache.txt or sdkconfig, but let's check anyway.
         if idf_target_from_sdkconfig and idf_target_from_cache != idf_target_from_sdkconfig:
-            raise FatalError("Project sdkconfig '{cfg}' was generated for target '{t_conf}', but CMakeCache.txt contains '{t_cache}'. "
-                             "To keep the setting in sdkconfig ({t_conf}) and re-generate CMakeCache.txt, run '{prog} fullclean'. "
-                             "To re-generate sdkconfig for '{t_cache}' target, run '{prog} set-target {t_cache}'."
-                             .format(cfg=sdkconfig, t_conf=idf_target_from_sdkconfig, t_cache=idf_target_from_cache, prog=prog_name))
+            raise FatalError(
+                f"Project sdkconfig '{sdkconfig}' was generated for target '{idf_target_from_sdkconfig}', "
+                f"but CMakeCache.txt contains '{idf_target_from_cache}'. "
+                f'To keep the setting in sdkconfig ({idf_target_from_sdkconfig}) and re-generate CMakeCache.txt, '
+                f"run '{prog_name} fullclean'. "
+                f"To re-generate sdkconfig for '{idf_target_from_cache}' target, "
+                f"run '{prog_name} set-target {idf_target_from_cache}'."
+            )
 
 
 class TargetChoice(click.Choice):
@@ -825,8 +911,9 @@ class TargetChoice(click.Choice):
     - ignores hyphens
     - not case sensitive
     """
+
     def __init__(self, choices: List) -> None:
-        super(TargetChoice, self).__init__(choices, case_sensitive=False)
+        super().__init__(choices, case_sensitive=False)
 
     def convert(self, value: Any, param: click.Parameter, ctx: click.Context) -> Any:
         def normalize(string: str) -> str:
@@ -836,7 +923,7 @@ class TargetChoice(click.Choice):
         ctx.token_normalize_func = normalize
 
         try:
-            return super(TargetChoice, self).convert(value, param, ctx)
+            return super().convert(value, param, ctx)
         finally:
             ctx.token_normalize_func = saved_token_normalize_func
 
@@ -846,7 +933,7 @@ class PropertyDict(dict):
         if name in self:
             return self[name]
         else:
-            raise AttributeError("'PropertyDict' object has no attribute '%s'" % name)
+            raise AttributeError(f"'PropertyDict' object has no attribute '{name}'")
 
     def __setattr__(self, name: str, value: Any) -> None:
         self[name] = value
@@ -855,4 +942,4 @@ class PropertyDict(dict):
         if name in self:
             del self[name]
         else:
-            raise AttributeError("'PropertyDict' object has no attribute '%s'" % name)
+            raise AttributeError(f"'PropertyDict' object has no attribute '{name}'")
