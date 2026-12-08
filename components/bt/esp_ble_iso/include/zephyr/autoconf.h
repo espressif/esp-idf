@@ -6,6 +6,13 @@
 
 #pragma once
 
+/* Checked by esp_ble_mesh_defs.h: the two header sets define the same names */
+#define ESP_BLE_ISO_ZEPHYR_HEADERS  1
+
+#ifdef _ESP_BLE_MESH_DEFS_H_
+#error "esp_ble_iso/audio and esp_ble_mesh headers cannot be included in the same file"
+#endif
+
 /* The lib maps CONFIG_* to its runtime values in its idf_port/include/config,
  * which its utils.h pulls in first; this file needs sdkconfig.h. */
 #ifndef BLE_AUDIO_LIB_BUILD

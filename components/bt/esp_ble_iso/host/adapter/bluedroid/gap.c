@@ -48,12 +48,13 @@ extern void btc_ble_5_gap_callback(tBTA_DM_BLE_5_GAP_EVENT event,
 static void bt_le_bluedroid_gap_post_event_bta(tBTA_DM_BLE_5_GAP_EVENT event,
                                                tBTA_DM_BLE_5_GAP_CB_PARAMS *params);
 
-static void gap_app_cb(tBTA_DM_BLE_5_GAP_EVENT event, tBTA_DM_BLE_5_GAP_CB_PARAMS *params)
+void bt_le_bluedroid_gap_5_event(uint32_t event, void *param)
 {
+    tBTA_DM_BLE_5_GAP_CB_PARAMS *params = param;
+
     /* Audio-critical data events: post directly to iso task here to keep
      * ordering with BIGINFO_ADV_REPORT (which iso_evt_handler also posts
-     * directly). The BTC dispatch below still runs for non-audio recipients
-     * of esp_ble_gap_register_callback. */
+     * directly). */
     switch (event) {
 #if (BLE_50_EXTEND_SCAN_EN == TRUE)
     case BTM_BLE_5_GAP_EXT_ADV_REPORT_EVT:
@@ -72,6 +73,11 @@ static void gap_app_cb(tBTA_DM_BLE_5_GAP_EVENT event, tBTA_DM_BLE_5_GAP_CB_PARAM
     default:
         break;
     }
+}
+
+static void gap_app_cb(tBTA_DM_BLE_5_GAP_EVENT event, tBTA_DM_BLE_5_GAP_CB_PARAMS *params)
+{
+    bt_le_bluedroid_gap_5_event(event, params);
 
     /* Forward to BTC so esp_ble_gap_register_callback() recipients see it. */
     btc_ble_5_gap_callback(event, params);

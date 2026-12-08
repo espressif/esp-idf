@@ -17,6 +17,8 @@ extern "C" {
 
 void bt_le_bluedroid_gap_post_event(uint16_t event, void *param);
 
+void bt_le_bluedroid_gap_5_event(uint32_t event, void *param);
+
 int bt_le_bluedroid_gap_init(void);
 
 uint32_t bt_le_bluedroid_gap_conn_interval_us_get(const bt_addr_le_t *dst);
