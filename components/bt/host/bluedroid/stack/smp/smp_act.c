@@ -1389,9 +1389,9 @@ void smp_proc_compare(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
         if (p_cb->role == HCI_ROLE_SLAVE) {
             smp_sm_event(p_cb, SMP_RAND_EVT, NULL);
         } else {
-            /* master device always use received i/r key as keys to distribute */
-            p_cb->local_i_key = p_cb->peer_i_key;
-            p_cb->local_r_key = p_cb->peer_r_key;
+            /* Distribute only the intersection of the keys both sides offered. */
+            p_cb->local_i_key &= p_cb->peer_i_key;
+            p_cb->local_r_key &= p_cb->peer_r_key;
 
             smp_sm_event(p_cb, SMP_ENC_REQ_EVT, NULL);
         }
@@ -2109,9 +2109,9 @@ void smp_match_dhkey_checks(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
     if (p_cb->role == HCI_ROLE_SLAVE) {
         smp_sm_event(p_cb, SMP_PAIR_DHKEY_CHCK_EVT, NULL);
     } else {
-        /* master device always use received i/r key as keys to distribute */
-        p_cb->local_i_key = p_cb->peer_i_key;
-        p_cb->local_r_key = p_cb->peer_r_key;
+        /* Distribute only the intersection of the keys both sides offered. */
+        p_cb->local_i_key &= p_cb->peer_i_key;
+        p_cb->local_r_key &= p_cb->peer_r_key;
         smp_sm_event(p_cb, SMP_ENC_REQ_EVT, NULL);
     }
 }
