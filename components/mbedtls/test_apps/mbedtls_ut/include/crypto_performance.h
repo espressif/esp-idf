@@ -28,12 +28,15 @@
  * As a result, RSA private operations are slightly slower on ESP32.
  * Example:
  *    Encryption took 46627 us, Decryption took 709813 us.
+ *
+ * Public ops with PSRAM swing by a few percent when unrelated code moves in
+ * flash; their limits are the worst CI value (47394, 170713 us) plus 10%.
  */
-#define IDF_PERFORMANCE_MAX_RSA_2048KEY_PUBLIC_OP                               47500
+#define IDF_PERFORMANCE_MAX_RSA_2048KEY_PUBLIC_OP                               52500
 #define IDF_PERFORMANCE_MAX_RSA_2048KEY_PRIVATE_OP                              750000
 #define IDF_PERFORMANCE_MAX_RSA_3072KEY_PUBLIC_OP                               33000
 #define IDF_PERFORMANCE_MAX_RSA_3072KEY_PRIVATE_OP                              950000
-#define IDF_PERFORMANCE_MAX_RSA_4096KEY_PUBLIC_OP                               170000
+#define IDF_PERFORMANCE_MAX_RSA_4096KEY_PUBLIC_OP                               188000
 #define IDF_PERFORMANCE_MAX_RSA_4096KEY_PRIVATE_OP                              3000000
 
 #elif CONFIG_IDF_TARGET_ESP32S2
