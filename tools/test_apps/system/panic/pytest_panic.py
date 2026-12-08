@@ -1408,6 +1408,12 @@ def test_non_cache_spiram_heap_execute_violation(dut: PanicTestDut, test_func_na
     dram_reg2_execute_violation(dut, test_func_name)
 
 
+@pytest.mark.generic
+@idf_parametrize('config, target', CONFIGS_MEMPROT_SPIRAM_HEAP_L2_NON_CACHE, indirect=['config', 'target'])
+def test_light_sleep_non_cache_spiram_heap_execute_violation(dut: PanicTestDut, test_func_name: str) -> None:
+    dram_reg2_execute_violation(dut, test_func_name)
+
+
 def memprot_core1_violation(dut: PanicTestDut, test_func_name: str, reason: str) -> None:
     dut.run_test_func(test_func_name)
     dut.expect_gme(reason, core=1)
