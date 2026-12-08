@@ -13,6 +13,7 @@
 
 #include "wear_levelling.h"
 #include "WL_Flash.h"
+#include "WL_Ext_Safe.h"
 #include "Partition.h"
 #include "crc32.h"
 
@@ -978,4 +979,46 @@ TEST_CASE("recoverPos finds dummy sector position", "[wear_levelling]")
 
     // All records valid: the position stays on the last sector
     CHECK(recover_pos_after_records(partition, max, false) == max - 1);
+}
+
+// Same configuration as wl_mount() in 512-byte sector mode, for the first 'size' bytes of the partition
+static wl_ext_cfg_t ext_cfg_512(const esp_partition_t *partition, uint32_t size)
+{
+    wl_ext_cfg_t cfg = {};
+    cfg.wl_partition_start_addr   = 0;
+    cfg.wl_partition_size         = size;
+    cfg.wl_page_size              = partition->erase_size;
+    cfg.flash_sector_size         = partition->erase_size;
+    cfg.wl_update_rate            = 16;
+    cfg.wl_pos_update_record_size = 16;
+    cfg.version                   = 2;
+    cfg.wl_temp_buff_size         = 32;
+    cfg.fat_sector_size           = 512;
+    return cfg;
+}
+
+TEST_CASE("WL_Ext_Safe rejects partitions too small for its reserved sectors", "[wear_levelling][safe]")
+{
+    const esp_partition_t *partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "storage");
+    REQUIRE(partition != NULL);
+    REQUIRE(partition->erase_size == 4096);
+    REQUIRE(esp_partition_erase_range(partition, 0, partition->size) == ESP_OK);
+    Partition part(partition);
+
+    // 20 KB: 4 KB left after WL overhead, less than the 8 KB safety sectors (used to underflow)
+    // 24 KB: 8 KB left, nothing remains for user data
+    for (uint32_t size : {20u * 1024, 24u * 1024}) {
+        CAPTURE(size);
+        WL_Ext_Safe wl;
+        wl_ext_cfg_t cfg = ext_cfg_512(partition, size);
+        CHECK(wl.config(&cfg, &part) == ESP_ERR_INVALID_ARG);
+        CHECK(wl.init() == ESP_ERR_INVALID_STATE);
+    }
+
+    // 28 KB is the documented minimum: one 4 KB page remains for user data
+    WL_Ext_Safe wl;
+    wl_ext_cfg_t cfg = ext_cfg_512(partition, 28 * 1024);
+    REQUIRE(wl.config(&cfg, &part) == ESP_OK);
+    REQUIRE(wl.init() == ESP_OK);
+    CHECK(wl.get_flash_size() == 4096);
 }
