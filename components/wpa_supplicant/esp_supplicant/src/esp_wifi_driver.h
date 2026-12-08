@@ -333,6 +333,8 @@ void esp_wifi_get_pmf_config_internal(wifi_pmf_config_t *pmf_cfg, uint8_t ifx);
 bool esp_wifi_is_ft_enabled_internal(uint8_t if_index);
 uint8_t esp_wifi_sta_get_config_sae_pk_internal(void);
 void esp_wifi_sta_disable_sae_pk_internal(void);
+/* Status code (0 / 126 H2E / 127 SAE-PK) of the SAE commit just built; call from wpa3_build_sae_msg() */
+void esp_wifi_sta_set_sae_commit_status_internal(uint16_t status);
 void esp_wifi_sta_disable_wpa2_authmode_internal(void);
 void esp_wifi_sta_disable_owe_trans_internal(void);
 void esp_wifi_sta_notify_dpp_config_set_internal(bool configured);
