@@ -484,19 +484,22 @@ void calculate_wl_state_address_info(const esp_partition_t *partition, size_t *o
     REQUIRE(result == ESP_OK);
 
     // rest of parameters
+    // WL keeps its state and config in flash sectors (wl_mount() sets flash_sector_size to the
+    // partition's erase size), also when CONFIG_WL_SECTOR_SIZE is 512
+    size_t flash_sector_size = partition->erase_size;
     size_t full_mem_size = partition->size;
     size_t start_addr = 0; // WL_DEFAULT_START_ADDR   0
     size_t wr_size = 16; // WL_DEFAULT_WRITE_SIZE   16
     size_t cfg_size = 0;
 
 
-    *state_size = sector_size;
-    if (*state_size < (sizeof(wl_state_t) + (full_mem_size / sector_size) * wr_size)) {
-        *state_size = ((sizeof(wl_state_t) + (full_mem_size / sector_size) * wr_size) + sector_size - 1) / sector_size;
-        *state_size = *state_size * sector_size;
+    *state_size = flash_sector_size;
+    if (*state_size < (sizeof(wl_state_t) + (full_mem_size / flash_sector_size) * wr_size)) {
+        *state_size = ((sizeof(wl_state_t) + (full_mem_size / flash_sector_size) * wr_size) + flash_sector_size - 1) / flash_sector_size;
+        *state_size = *state_size * flash_sector_size;
     }
-    cfg_size = (sizeof(wl_config_t) + sector_size - 1) / sector_size;
-    cfg_size = cfg_size * sector_size;
+    cfg_size = (sizeof(wl_config_t) + flash_sector_size - 1) / flash_sector_size;
+    cfg_size = cfg_size * flash_sector_size;
 
     *offset_state_1 = start_addr + full_mem_size - *state_size * 2 - cfg_size;
     *offset_state_2 = start_addr + full_mem_size - *state_size * 1 - cfg_size;
