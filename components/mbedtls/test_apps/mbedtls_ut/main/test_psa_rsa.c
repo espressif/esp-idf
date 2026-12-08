@@ -308,12 +308,7 @@ TEST_CASE("test performance RSA key operations", "[bignum]")
     }
 }
 
-/* With constant-time prime generation the RSA-2048 key generation below takes
- * over a minute on most targets (~86 s on ESP32-S3), exceeding the test
- * timeout and starving the task watchdog, so only run it with the faster
- * variable-time implementation.
- */
-#if CONFIG_MBEDTLS_HARDWARE_MPI && !CONFIG_MBEDTLS_CONSTANT_TIME_PRIME_GEN
+#if CONFIG_MBEDTLS_HARDWARE_MPI
 
 TEST_CASE("PSA RSA generate key", "[mbedtls][timeout=60]")
 {
@@ -348,4 +343,4 @@ TEST_CASE("PSA RSA generate key", "[mbedtls][timeout=60]")
     TEST_ASSERT_EQUAL(ESP_OK, esp_task_wdt_deinit());
 #endif // CONFIG_MBEDTLS_MPI_USE_INTERRUPT && CONFIG_ESP_TASK_WDT_EN && !CONFIG_ESP_TASK_WDT_INIT
 }
-#endif // CONFIG_MBEDTLS_HARDWARE_MPI && !CONFIG_MBEDTLS_CONSTANT_TIME_PRIME_GEN
+#endif // CONFIG_MBEDTLS_HARDWARE_MPI
