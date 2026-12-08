@@ -545,7 +545,7 @@ esp_err_t esp_ble_iso_common_deinit(const esp_ble_iso_deinit_info_t *info)
 
     err = bt_le_host_deinit();
     if (err) {
-        return ESP_ERR_TIMEOUT;
+        return (err == -EBUSY) ? ESP_ERR_INVALID_STATE : ESP_ERR_TIMEOUT;
     }
 
     if (reset_ext_adv) {

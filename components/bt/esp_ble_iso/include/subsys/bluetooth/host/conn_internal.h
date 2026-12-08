@@ -114,7 +114,9 @@ bool bt_conn_is_peer_addr_le(const struct bt_conn *conn, uint8_t id,
  */
 #define BT_CONN_INDEX_INVALID 0xff
 
-/* The lib build redirects this name to idf_ext_funcs with a macro, which would rewrite
+/* Look up an active connection by slot index; empty (BT_CONN_TYPE_NONE) and
+ * disconnected (deferred-delete) slots are skipped and return NULL.
+ * The lib build redirects this name to idf_ext_funcs with a macro, which would rewrite
  * the prototype; the same applies to the guards below.
  */
 #ifndef BLE_AUDIO_LIB_BUILD

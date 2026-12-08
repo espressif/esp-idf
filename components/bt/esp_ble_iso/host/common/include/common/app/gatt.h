@@ -85,14 +85,14 @@ void bt_le_gatts_app_subscribe_event(struct bt_le_gatts_subscribe_event *param);
 void bt_le_gattc_app_open_event(struct bt_le_gattc_open_event *param, uint8_t gattc_if);
 #endif /* CONFIG_BT_BLUEDROID_ENABLED */
 
-#if !CONFIG_BT_BLUEDROID_ENABLED
+#if CONFIG_BT_NIMBLE_ENABLED
 /* NimBLE-only: callers post the raw ble_gap_event so the adapter can
  * translate it into the host-agnostic bt_le_gatt_app_event. Bluedroid has
  * no analogous app-level event stream (BTA dispatches directly to BTC),
  * so this is hidden from the API surface to make misuse a compile error.
  */
 void bt_le_gatt_app_post_event(uint8_t type, void *param);
-#endif /* !CONFIG_BT_BLUEDROID_ENABLED */
+#endif /* CONFIG_BT_NIMBLE_ENABLED */
 
 #ifdef __cplusplus
 }

@@ -24,12 +24,37 @@
 
 #include "common/host.h"
 
+#include "nimble/hs_error.h"
+
 LOG_MODULE_REGISTER(ISO_NGDB, CONFIG_BT_ISO_LOG_LEVEL);
 
+#if MYNEWT_VAL(BLE_INCL_SVC_DISCOVERY) || MYNEWT_VAL(BLE_GATT_CACHING_INCLUDE_SERVICES)
+#define NIMBLE_INCL_SVC_HAS_HANDLE  1
+#else
+#define NIMBLE_INCL_SVC_HAS_HANDLE  0
+#endif
+
+/* Per-connection cap on total discovered nodes (services + included services
+ * + characteristics) to bound heap usage against malicious/oversized peers. */
+#define GATTC_DB_MAX_NODES          512
+
+struct gattc_db_disc_cmpl {
+    bool post;
+    uint16_t conn_handle;
+    uint8_t status;
+};
+
+#if NIMBLE_INCL_SVC_HAS_HANDLE
+static int gattc_db_find_inc_svcs_cb_safe(uint16_t conn_handle,
+                                          const struct ble_gatt_error *error,
+                                          const struct ble_gatt_incl_svc *inc_svc,
+                                          void *arg);
+#else /* NIMBLE_INCL_SVC_HAS_HANDLE */
 static int gattc_db_find_inc_svcs_cb_safe(uint16_t conn_handle,
                                           const struct ble_gatt_error *error,
                                           const struct ble_gatt_svc *svc,
                                           void *arg);
+#endif /* NIMBLE_INCL_SVC_HAS_HANDLE */
 
 static int gattc_db_disc_all_inc_chrs_cb_safe(uint16_t conn_handle,
                                               const struct ble_gatt_error *error,
@@ -92,6 +117,7 @@ struct gattc_db_chrc {
     struct ble_gatt_chr chrc;   /* Information of this characteristic */
 
     uint8_t cccd_write : 1;
+    uint8_t cccd_tried : 1;
 
     struct ble_gatt_dsc cccd;   /* For each characteristic, only store the CCCD information */
 
@@ -112,6 +138,7 @@ static BT_ISO_EXT_RAM_BSS_ATTR struct gattc_db {
         DISC_SUCCESS,
         DISC_FAIL,
     } status;
+    uint16_t node_cnt;
     sys_slist_t svc_list;       /* List of the GATT server database of the connection */
 } gattc_db[CONFIG_BT_MAX_CONN];
 
@@ -120,6 +147,7 @@ static struct gattc_db *gattc_db_add(uint16_t conn_handle)
     for (size_t i = 0; i < ARRAY_SIZE(gattc_db); i++) {
         if (gattc_db[i].conn_handle == UINT16_MAX) {
             gattc_db[i].conn_handle = conn_handle;
+            gattc_db[i].node_cnt = 0;
             sys_slist_init(&gattc_db[i].svc_list);
 
             return &gattc_db[i];
@@ -174,59 +202,94 @@ static void gattc_db_del(struct gattc_db *adb)
 
     adb->conn_handle = UINT16_MAX;
     adb->status = DISC_IDLE;
+    adb->node_cnt = 0;
     sys_slist_init(&adb->svc_list);
 }
 
-static void gattc_db_svc_insert(struct gattc_db *adb, const struct ble_gatt_svc *svc)
+static int gattc_db_svc_insert(struct gattc_db *adb, const struct ble_gatt_svc *svc)
 {
     struct gattc_db_svc *asvc;
 
+    if (adb->node_cnt >= GATTC_DB_MAX_NODES) {
+        LOG_WRN("[N]GattcDbNodeLimit[%u][%u]", adb->conn_handle, adb->node_cnt);
+        return -ENOMEM;
+    }
+
     asvc = bt_le_ext_calloc(1, sizeof(*asvc));
-    BT_LE_ASSERT(asvc);
+    if (asvc == NULL) {
+        LOG_WRN("[N]GattcDbSvcAllocFail[%u]", adb->conn_handle);
+        return -ENOMEM;
+    }
 
     memcpy(&asvc->svc, svc, sizeof(asvc->svc));
     sys_slist_init(&asvc->inc_svc_list);
     sys_slist_init(&asvc->chrc_list);
 
     sys_slist_append(&adb->svc_list, &asvc->node);
+    adb->node_cnt++;
 
     LOG_DBG("[N]GattcDbSvcInsert");
+    return 0;
 }
 
-static void gattc_db_inc_svc_insert(struct gattc_db_svc *asvc, const struct ble_gatt_svc *inc_svc)
+static int gattc_db_inc_svc_insert(struct gattc_db *adb,
+                                   struct gattc_db_svc *asvc,
+                                   const struct ble_gatt_svc *inc_svc,
+                                   uint16_t attr_handle)
 {
     struct gattc_db_inc_svc *ainc_svc;
 
+    if (adb->node_cnt >= GATTC_DB_MAX_NODES) {
+        LOG_WRN("[N]GattcDbNodeLimit[%u][%u]", adb->conn_handle, adb->node_cnt);
+        return -ENOMEM;
+    }
+
     ainc_svc = bt_le_ext_calloc(1, sizeof(*ainc_svc));
-    BT_LE_ASSERT(ainc_svc);
+    if (ainc_svc == NULL) {
+        LOG_WRN("[N]GattcDbIncSvcAllocFail[%u]", adb->conn_handle);
+        return -ENOMEM;
+    }
 
     memcpy(&ainc_svc->svc, inc_svc, sizeof(ainc_svc->svc));
     sys_slist_init(&ainc_svc->chrc_list);
 
     sys_slist_append(&asvc->inc_svc_list, &ainc_svc->node);
-    asvc->inc_svc_num += 1;
+    asvc->inc_svc_num++;
+    adb->node_cnt++;
 
-    /* Record the attribute handle of Include declaration.
-     * TODO:
-     * Update attr_handle properly when CONFIG_BT_NIMBLE_INCL_SVC_DISCOVERY is enabled.
-     */
-    ainc_svc->attr_handle = asvc->svc.start_handle + asvc->inc_svc_num;
+    /* Use the real Include declaration handle when NimBLE exposes it;
+     * otherwise estimate sequentially from the parent service start handle. */
+    ainc_svc->attr_handle = attr_handle ? attr_handle : (asvc->svc.start_handle + asvc->inc_svc_num);
 
-    LOG_DBG("[N]GattcDbIncSvcInsert[%u][%u]", asvc->svc.start_handle, asvc->inc_svc_num);
+    LOG_DBG("[N]GattcDbIncSvcInsert[%u][%u][%u]",
+            asvc->svc.start_handle, asvc->inc_svc_num, ainc_svc->attr_handle);
+    return 0;
 }
 
-static void gattc_db_chrc_insert(sys_slist_t *chrc_list, const struct ble_gatt_chr *chrc)
+static int gattc_db_chrc_insert(struct gattc_db *adb,
+                                sys_slist_t *chrc_list,
+                                const struct ble_gatt_chr *chrc)
 {
     struct gattc_db_chrc *achrc;
 
+    if (adb->node_cnt >= GATTC_DB_MAX_NODES) {
+        LOG_WRN("[N]GattcDbNodeLimit[%u][%u]", adb->conn_handle, adb->node_cnt);
+        return -ENOMEM;
+    }
+
     achrc = bt_le_ext_calloc(1, sizeof(*achrc));
-    BT_LE_ASSERT(achrc);
+    if (achrc == NULL) {
+        LOG_WRN("[N]GattcDbChrcAllocFail[%u]", adb->conn_handle);
+        return -ENOMEM;
+    }
 
     memcpy(&achrc->chrc, chrc, sizeof(achrc->chrc));
 
     sys_slist_append(chrc_list, &achrc->node);
+    adb->node_cnt++;
 
     LOG_DBG("[N]GattcDbChrcInsert");
+    return 0;
 }
 
 static void gattc_db_dsc_cccd_store(sys_slist_t *chrc_list,
@@ -293,9 +356,6 @@ static int gattc_db_disc_start(struct gattc_db *adb, struct gattc_db_svc *asvc)
     if (asvc->inc_svc_disc == 0) {
         LOG_DBG("[N]GattcDbIncSvcDisc[%u][%u]", asvc->svc.start_handle, asvc->svc.end_handle);
 
-        /* TODO:
-         * Enable CONFIG_BT_NIMBLE_INCL_SVC_DISCOVERY for discovering included services.
-         */
         rc = ble_gattc_find_inc_svcs(adb->conn_handle,
                                      asvc->svc.start_handle,
                                      asvc->svc.end_handle,
@@ -352,17 +412,16 @@ static int gattc_db_disc_start(struct gattc_db *adb, struct gattc_db_svc *asvc)
 
     SYS_SLIST_FOR_EACH_CONTAINER(&asvc->inc_svc_list, ainc_svc, node) {
         if (ainc_svc->dsc_disc == 0) {
-            /* If trying to discover CCCD of a characteristic, then the service
-             * end_handle must be not smaller than start_handle plus 4, i.e. at
-             * least 4 attributes shall exist in the service. They are:
-             * - Service declaration
-             * - Characteristic declaration
-             * - Characteristic value
-             * - Characteristic CCCD
+            /* A minimal service with one CCCD-bearing characteristic spans
+             * 4 handles (start..start+3):
+             * - Service declaration (start)
+             * - Characteristic declaration (start+1)
+             * - Characteristic value (start+2)
+             * - Characteristic CCCD (start+3)
              */
             LOG_DBG("[N]GattcDbIncDscDisc[%u][%u]", ainc_svc->svc.start_handle, ainc_svc->svc.end_handle);
 
-            if (ainc_svc->svc.end_handle >= ainc_svc->svc.start_handle + 4) {
+            if (ainc_svc->svc.end_handle >= ainc_svc->svc.start_handle + 3) {
                 rc = ble_gattc_disc_all_dscs(adb->conn_handle,
                                              ainc_svc->svc.start_handle,
                                              ainc_svc->svc.end_handle,
@@ -382,17 +441,16 @@ static int gattc_db_disc_start(struct gattc_db *adb, struct gattc_db_svc *asvc)
     }
 
     if (asvc->dsc_disc == 0) {
-        /* If trying to discover CCCD of a characteristic, then the service
-         * end_handle must be not smaller than start_handle plus 4, i.e. at
-         * least 4 attributes shall exist in the service. They are:
-         * - Service declaration
-         * - Characteristic declaration
-         * - Characteristic value
-         * - Characteristic CCCD
+        /* A minimal service with one CCCD-bearing characteristic spans
+         * 4 handles (start..start+3):
+         * - Service declaration (start)
+         * - Characteristic declaration (start+1)
+         * - Characteristic value (start+2)
+         * - Characteristic CCCD (start+3)
          */
         LOG_DBG("[N]GattcDbDscDisc[%u][%u]", asvc->svc.start_handle, asvc->svc.end_handle);
 
-        if (asvc->svc.end_handle >= asvc->svc.start_handle + 4) {
+        if (asvc->svc.end_handle >= asvc->svc.start_handle + 3) {
             rc = ble_gattc_disc_all_dscs(adb->conn_handle,
                                          asvc->svc.start_handle,
                                          asvc->svc.end_handle,
@@ -414,7 +472,7 @@ static int gattc_db_disc_start(struct gattc_db *adb, struct gattc_db_svc *asvc)
         SYS_SLIST_FOR_EACH_CONTAINER(&ainc_svc->chrc_list, achrc, node) {
             LOG_DBG("[N]GattcDbIncCccWr[%u][%u]", achrc->cccd.handle, achrc->cccd_write);
 
-            if (achrc->cccd.handle && achrc->cccd_write == 0) {
+            if (achrc->cccd.handle && achrc->cccd_write == 0 && achrc->cccd_tried == 0) {
                 /* Reset value for each characteristic */
                 value = 0;
 
@@ -444,7 +502,7 @@ static int gattc_db_disc_start(struct gattc_db *adb, struct gattc_db_svc *asvc)
     SYS_SLIST_FOR_EACH_CONTAINER(&asvc->chrc_list, achrc, node) {
         /* LOG_DBG("[N]GattcDbCccWr[%u][%u]", achrc->cccd.handle, achrc->cccd_write); */
 
-        if (achrc->cccd.handle && achrc->cccd_write == 0) {
+        if (achrc->cccd.handle && achrc->cccd_write == 0 && achrc->cccd_tried == 0) {
             /* Reset value for each characteristic */
             value = 0;
 
@@ -520,7 +578,8 @@ static void gattc_inc_svc_extra_check(struct gattc_db *adb)
     }
 }
 
-static void gattc_db_disc(struct gattc_db *adb, uint8_t status)
+static void gattc_db_disc(struct gattc_db *adb, uint8_t status,
+                          struct gattc_db_disc_cmpl *cmpl)
 {
     struct gattc_db_svc *asvc = NULL;
     int rc;
@@ -528,26 +587,31 @@ static void gattc_db_disc(struct gattc_db *adb, uint8_t status)
     /* LOG_DBG("[N]GattcDbDisc"); */
 
     /* Delete the gatt client database and notify the discovery failure
-     * to the upper layer.
+     * to the upper layer (posted by caller after releasing host_mutex).
      */
     if (status == DISC_FAIL) {
-        uint16_t conn_handle = adb->conn_handle;
+        cmpl->conn_handle = adb->conn_handle;
+        cmpl->status = 0x01;
+        cmpl->post = true;
 
         gattc_db_del(adb);
-
-        bt_le_nimble_gatt_post_disc_cmpl_event(conn_handle, 0x01);
         return;
     }
 
     while (1) {
         asvc = gattc_db_disc_find(adb);
         if (asvc == NULL) {
-            /* All the GATT server database is discovered */
+            /* All the GATT server database is discovered. Explicitly mark
+             * DISC_SUCCESS here too so peers with 0 primary services do not
+             * stay stuck in DISC_IDLE / DISC_IN_PROGRESS. */
+            adb->status = DISC_SUCCESS;
 
             /* Check if any included service is a primary service */
             gattc_inc_svc_extra_check(adb);
 
-            bt_le_nimble_gatt_post_disc_cmpl_event(adb->conn_handle, 0x00);
+            cmpl->conn_handle = adb->conn_handle;
+            cmpl->status = 0x00;
+            cmpl->post = true;
             break;
         }
 
@@ -557,11 +621,11 @@ static void gattc_db_disc(struct gattc_db *adb, uint8_t status)
              * we will delete the gatt client database and post the
              * discovery completion event.
              */
-            uint16_t conn_handle = adb->conn_handle;
+            cmpl->conn_handle = adb->conn_handle;
+            cmpl->status = 0x01;
+            cmpl->post = true;
 
             gattc_db_del(adb);
-
-            bt_le_nimble_gatt_post_disc_cmpl_event(conn_handle, 0x01);
             break;
         }
 
@@ -581,6 +645,7 @@ static int gattc_db_disc_all_svcs_cb_safe(uint16_t conn_handle,
                                           const struct ble_gatt_svc *svc,
                                           void *arg)
 {
+    struct gattc_db_disc_cmpl cmpl = {0};
     struct gattc_db *adb;
     int rc = 0;
 
@@ -588,9 +653,12 @@ static int gattc_db_disc_all_svcs_cb_safe(uint16_t conn_handle,
 
     bt_le_host_lock();
 
-    adb = arg;
-    BT_LE_ASSERT(adb);
-    BT_LE_ASSERT(adb->conn_handle == conn_handle);
+    adb = gattc_db_find(conn_handle);
+    if (adb == NULL) {
+        LOG_WRN("[N]GattcDbDiscAllSvcsCbNotFound[%u]", conn_handle);
+        rc = -ENODEV;
+        goto end;
+    }
 
     switch (error->status) {
     case 0:
@@ -600,7 +668,12 @@ static int gattc_db_disc_all_svcs_cb_safe(uint16_t conn_handle,
                 svc->uuid.u16.value,
                 svc->start_handle, svc->end_handle);
 
-        gattc_db_svc_insert(adb, svc);
+        if (gattc_db_svc_insert(adb, svc) != 0) {
+            gattc_db_disc(adb, DISC_FAIL, &cmpl);
+            rc = BLE_HS_ENOMEM;
+            goto end;
+        }
+
         break;
 
     case BLE_HS_EDONE:
@@ -614,22 +687,35 @@ static int gattc_db_disc_all_svcs_cb_safe(uint16_t conn_handle,
 
     if (error->status) {
         if (error->status == BLE_HS_EDONE) {
-            gattc_db_disc(adb, DISC_SUCCESS);
+            gattc_db_disc(adb, DISC_SUCCESS, &cmpl);
         } else {
-            gattc_db_disc(adb, DISC_FAIL);
+            gattc_db_disc(adb, DISC_FAIL, &cmpl);
         }
     }
 
+end:
     bt_le_host_unlock();
+
+    if (cmpl.post) {
+        bt_le_nimble_gatt_post_disc_cmpl_event(cmpl.conn_handle, cmpl.status);
+    }
 
     return rc;
 }
 
+#if NIMBLE_INCL_SVC_HAS_HANDLE
+static int gattc_db_find_inc_svcs_cb_safe(uint16_t conn_handle,
+                                          const struct ble_gatt_error *error,
+                                          const struct ble_gatt_incl_svc *inc_svc,
+                                          void *arg)
+#else /* NIMBLE_INCL_SVC_HAS_HANDLE */
 static int gattc_db_find_inc_svcs_cb_safe(uint16_t conn_handle,
                                           const struct ble_gatt_error *error,
                                           const struct ble_gatt_svc *svc,
                                           void *arg)
+#endif /* NIMBLE_INCL_SVC_HAS_HANDLE */
 {
+    struct gattc_db_disc_cmpl cmpl = {0};
     struct gattc_db_svc *asvc;
     struct gattc_db *adb;
     int rc = 0;
@@ -649,15 +735,39 @@ static int gattc_db_find_inc_svcs_cb_safe(uint16_t conn_handle,
     }
 
     switch (error->status) {
-    case 0:
-        BT_LE_ASSERT(svc);
+    case 0: {
+#if NIMBLE_INCL_SVC_HAS_HANDLE
+        struct ble_gatt_svc inc_as_svc = {0};
+        const struct ble_gatt_svc *svc_ptr;
+        uint16_t attr_handle;
+
+        BT_LE_ASSERT(inc_svc);
+
+        inc_as_svc.start_handle = inc_svc->start_handle;
+        inc_as_svc.end_handle = inc_svc->end_handle;
+        inc_as_svc.uuid = inc_svc->uuid;
+        attr_handle = inc_svc->handle;
+
+        svc_ptr = &inc_as_svc;
+#else /* NIMBLE_INCL_SVC_HAS_HANDLE */
+        const struct ble_gatt_svc *svc_ptr = svc;
+        uint16_t attr_handle = 0;
+
+        BT_LE_ASSERT(svc_ptr);
+#endif /* NIMBLE_INCL_SVC_HAS_HANDLE */
 
         LOG_DBG("[N]GattcDbFindIncSvcs[0x%04x][%u][%u]",
-                svc->uuid.u16.value,
-                svc->start_handle, svc->end_handle);
+                svc_ptr->uuid.u16.value,
+                svc_ptr->start_handle, svc_ptr->end_handle);
 
-        gattc_db_inc_svc_insert(asvc, svc);
+        if (gattc_db_inc_svc_insert(adb, asvc, svc_ptr, attr_handle) != 0) {
+            gattc_db_disc(adb, DISC_FAIL, &cmpl);
+            rc = BLE_HS_ENOMEM;
+            goto end;
+        }
+
         break;
+    }
 
     case BLE_HS_EDONE:
         break;
@@ -700,15 +810,19 @@ static int gattc_db_find_inc_svcs_cb_safe(uint16_t conn_handle,
              */
             asvc->inc_svc_disc = 1;
 
-            gattc_db_disc(adb, DISC_SUCCESS);
+            gattc_db_disc(adb, DISC_SUCCESS, &cmpl);
         } else {
             LOG_WRN("[N]GattcDbFindIncSvcsStatus[%04x]", error->status);
-            gattc_db_disc(adb, DISC_FAIL);
+            gattc_db_disc(adb, DISC_FAIL, &cmpl);
         }
     }
 
 end:
     bt_le_host_unlock();
+
+    if (cmpl.post) {
+        bt_le_nimble_gatt_post_disc_cmpl_event(cmpl.conn_handle, cmpl.status);
+    }
 
     return rc;
 }
@@ -718,6 +832,7 @@ static int gattc_db_disc_all_inc_chrs_cb_safe(uint16_t conn_handle,
                                               const struct ble_gatt_chr *chrc,
                                               void *arg)
 {
+    struct gattc_db_disc_cmpl cmpl = {0};
     struct gattc_db_inc_svc *ainc_svc;
     struct gattc_db *adb;
     int rc = 0;
@@ -742,7 +857,12 @@ static int gattc_db_disc_all_inc_chrs_cb_safe(uint16_t conn_handle,
 
         LOG_DBG("[N]GattcDbDiscAllIncChrs[%u][%u]", chrc->def_handle, chrc->val_handle);
 
-        gattc_db_chrc_insert(&ainc_svc->chrc_list, chrc);
+        if (gattc_db_chrc_insert(adb, &ainc_svc->chrc_list, chrc) != 0) {
+            gattc_db_disc(adb, DISC_FAIL, &cmpl);
+            rc = BLE_HS_ENOMEM;
+            goto end;
+        }
+
         break;
 
     case BLE_HS_EDONE:
@@ -759,14 +879,18 @@ static int gattc_db_disc_all_inc_chrs_cb_safe(uint16_t conn_handle,
             /* Mark the characteristic discovery as completed */
             ainc_svc->chrc_disc = 1;
 
-            gattc_db_disc(adb, DISC_SUCCESS);
+            gattc_db_disc(adb, DISC_SUCCESS, &cmpl);
         } else {
-            gattc_db_disc(adb, DISC_FAIL);
+            gattc_db_disc(adb, DISC_FAIL, &cmpl);
         }
     }
 
 end:
     bt_le_host_unlock();
+
+    if (cmpl.post) {
+        bt_le_nimble_gatt_post_disc_cmpl_event(cmpl.conn_handle, cmpl.status);
+    }
 
     return rc;
 }
@@ -776,6 +900,7 @@ static int gattc_db_disc_all_chrs_cb_safe(uint16_t conn_handle,
                                           const struct ble_gatt_chr *chrc,
                                           void *arg)
 {
+    struct gattc_db_disc_cmpl cmpl = {0};
     struct gattc_db_svc *asvc;
     struct gattc_db *adb;
     int rc = 0;
@@ -800,7 +925,12 @@ static int gattc_db_disc_all_chrs_cb_safe(uint16_t conn_handle,
 
         LOG_DBG("[N]GattcDbDiscAllChrs[%u][%u]", chrc->def_handle, chrc->val_handle);
 
-        gattc_db_chrc_insert(&asvc->chrc_list, chrc);
+        if (gattc_db_chrc_insert(adb, &asvc->chrc_list, chrc) != 0) {
+            gattc_db_disc(adb, DISC_FAIL, &cmpl);
+            rc = BLE_HS_ENOMEM;
+            goto end;
+        }
+
         break;
 
     case BLE_HS_EDONE:
@@ -817,14 +947,18 @@ static int gattc_db_disc_all_chrs_cb_safe(uint16_t conn_handle,
             /* Mark the characteristic discovery as completed */
             asvc->chrc_disc = 1;
 
-            gattc_db_disc(adb, DISC_SUCCESS);
+            gattc_db_disc(adb, DISC_SUCCESS, &cmpl);
         } else {
-            gattc_db_disc(adb, DISC_FAIL);
+            gattc_db_disc(adb, DISC_FAIL, &cmpl);
         }
     }
 
 end:
     bt_le_host_unlock();
+
+    if (cmpl.post) {
+        bt_le_nimble_gatt_post_disc_cmpl_event(cmpl.conn_handle, cmpl.status);
+    }
 
     return rc;
 }
@@ -835,6 +969,7 @@ static int gattc_db_disc_all_inc_dscs_cb_safe(uint16_t conn_handle,
                                               const struct ble_gatt_dsc *dsc,
                                               void *arg)
 {
+    struct gattc_db_disc_cmpl cmpl = {0};
     struct gattc_db_inc_svc *ainc_svc;
     struct gattc_db *adb;
     int rc = 0;
@@ -880,14 +1015,18 @@ static int gattc_db_disc_all_inc_dscs_cb_safe(uint16_t conn_handle,
             /* Mark the descriptor discovery as completed */
             ainc_svc->dsc_disc = 1;
 
-            gattc_db_disc(adb, DISC_SUCCESS);
+            gattc_db_disc(adb, DISC_SUCCESS, &cmpl);
         } else {
-            gattc_db_disc(adb, DISC_FAIL);
+            gattc_db_disc(adb, DISC_FAIL, &cmpl);
         }
     }
 
 end:
     bt_le_host_unlock();
+
+    if (cmpl.post) {
+        bt_le_nimble_gatt_post_disc_cmpl_event(cmpl.conn_handle, cmpl.status);
+    }
 
     return rc;
 }
@@ -898,6 +1037,7 @@ static int gattc_db_disc_all_dscs_cb_safe(uint16_t conn_handle,
                                           const struct ble_gatt_dsc *dsc,
                                           void *arg)
 {
+    struct gattc_db_disc_cmpl cmpl = {0};
     struct gattc_db_svc *asvc;
     struct gattc_db *adb;
     int rc = 0;
@@ -943,14 +1083,18 @@ static int gattc_db_disc_all_dscs_cb_safe(uint16_t conn_handle,
             /* Mark the descriptor discovery as completed */
             asvc->dsc_disc = 1;
 
-            gattc_db_disc(adb, DISC_SUCCESS);
+            gattc_db_disc(adb, DISC_SUCCESS, &cmpl);
         } else {
-            gattc_db_disc(adb, DISC_FAIL);
+            gattc_db_disc(adb, DISC_FAIL, &cmpl);
         }
     }
 
 end:
     bt_le_host_unlock();
+
+    if (cmpl.post) {
+        bt_le_nimble_gatt_post_disc_cmpl_event(cmpl.conn_handle, cmpl.status);
+    }
 
     return rc;
 }
@@ -960,6 +1104,7 @@ static int gattc_db_enable_notify_cb_safe(uint16_t conn_handle,
                                           struct ble_gatt_attr *attr,
                                           void *arg)
 {
+    struct gattc_db_disc_cmpl cmpl = {0};
     struct gattc_db_chrc *achrc;
     struct gattc_db *adb;
     int rc = 0;
@@ -982,31 +1127,39 @@ static int gattc_db_enable_notify_cb_safe(uint16_t conn_handle,
     case 0:
         BT_LE_ASSERT(attr);
         LOG_DBG("[N]GattcDbEnableNotify[%u]", attr->handle);
+        achrc->cccd_write = 1;
+        gattc_db_disc(adb, DISC_SUCCESS, &cmpl);
         break;
 
     case BLE_HS_EDONE:
+        achrc->cccd_write = 1;
+        gattc_db_disc(adb, DISC_SUCCESS, &cmpl);
         break;
 
     default:
         LOG_WRN("[N]GattcDbEnableNotifyStatus[%04x]", error->status);
-        rc = error->status;
-        break;
-    }
 
-    if (rc) {
-        /* Terminal failure (ENOTCONN/ETIMEOUT) — bail via DISC_FAIL so the
-         * next CCCD write isn't queued; it would otherwise sit on NimBLE's
-         * pending list and only resolve after the 30s ATT timeout, by which
-         * time the adb has been removed. */
-        gattc_db_disc(adb, DISC_FAIL);
-    } else {
-        /* Mark the CCCD write as completed */
-        achrc->cccd_write = 1;
-        gattc_db_disc(adb, DISC_SUCCESS);
+        if (nimble_is_att_err(error->status)) {
+            /* ATT error on one CCCD (e.g. insufficient auth/enc or vendor attr):
+             * keep cccd_write=0 so bt_gatt_subscribe() retries later, and set
+             * cccd_tried=1 so auto-disc moves on instead of wiping the DB. */
+            achrc->cccd_tried = 1;
+            gattc_db_disc(adb, DISC_SUCCESS, &cmpl);
+        } else {
+            /* Terminal link/host failure (ENOTCONN/ETIMEOUT) — bail via DISC_FAIL
+             * so the next CCCD write isn't queued behind a broken link. */
+            gattc_db_disc(adb, DISC_FAIL, &cmpl);
+            rc = error->status;
+        }
+        break;
     }
 
 end:
     bt_le_host_unlock();
+
+    if (cmpl.post) {
+        bt_le_nimble_gatt_post_disc_cmpl_event(cmpl.conn_handle, cmpl.status);
+    }
 
     return rc;
 }
@@ -1093,6 +1246,12 @@ static int handle_gattc_find_inc_svcs(struct bt_conn *conn,
                 continue;
             }
 
+            if (ainc_svc->svc.uuid.u.type != BLE_UUID_TYPE_16) {
+                LOG_WRN("[N]GattcDbIncSvcSkipUuid[%u][%u][%u]",
+                        conn->handle, ainc_svc->svc.uuid.u.type, ainc_svc->svc.start_handle);
+                continue;
+            }
+
             svc_uuid.uuid.type = BT_UUID_TYPE_16;
             svc_uuid.val = ainc_svc->svc.uuid.u16.value;
 
@@ -1104,10 +1263,11 @@ static int handle_gattc_find_inc_svcs(struct bt_conn *conn,
              * as the Bluedroid side: caller may dereference attr->uuid. */
             attr.uuid = BT_UUID_GATT_INCLUDE;
             attr.user_data = &inc_svc;
-            /* TODO:
-             * When CONFIG_BT_NIMBLE_INCL_SVC_DISCOVERY is enabled, use ainc_svc->attr_handle here.
-             */
+#if NIMBLE_INCL_SVC_HAS_HANDLE
+            attr.handle = ainc_svc->attr_handle;
+#else /* NIMBLE_INCL_SVC_HAS_HANDLE */
             attr.handle = params->start_handle; /* Include declaration handle */
+#endif /* NIMBLE_INCL_SVC_HAS_HANDLE */
 
             ret = params->func(conn, &attr, params);
 
@@ -1198,9 +1358,9 @@ static int handle_gattc_disc_chrs(struct bt_conn *conn, ble_uuid16_t *uuid,
                     continue;
                 }
 
-                /* Check if the characteristic value handle is within range */
-                if (achrc->chrc.val_handle < params->start_handle ||
-                        achrc->chrc.val_handle > params->end_handle) {
+                /* Check if the characteristic declaration handle is within range */
+                if (achrc->chrc.def_handle < params->start_handle ||
+                        achrc->chrc.def_handle > params->end_handle) {
                     continue;
                 }
 
@@ -1220,9 +1380,9 @@ static int handle_gattc_disc_chrs(struct bt_conn *conn, ble_uuid16_t *uuid,
                 continue;
             }
 
-            /* Check if the characteristic value handle is within range */
-            if (achrc->chrc.val_handle < params->start_handle ||
-                    achrc->chrc.val_handle > params->end_handle) {
+            /* Check if the characteristic declaration handle is within range */
+            if (achrc->chrc.def_handle < params->start_handle ||
+                    achrc->chrc.def_handle > params->end_handle) {
                 continue;
             }
 
@@ -1485,6 +1645,11 @@ int bt_le_nimble_gattc_db_auto_disc(uint16_t conn_handle)
 
     LOG_DBG("[N]GattcDbAutoDisc[%u]", conn_handle);
 
+    if (bt_le_host_is_stopping()) {
+        LOG_WRN("[N]GattcDbHostStopping[%u]", conn_handle);
+        return -ESHUTDOWN;
+    }
+
     adb = gattc_db_find(conn_handle);
     if (adb) {
         /* Idempotent: caller's goal (disc running for this conn) is
@@ -1499,6 +1664,8 @@ int bt_le_nimble_gattc_db_auto_disc(uint16_t conn_handle)
         LOG_ERR("[N]GattcDbFull");
         return -ENOMEM;
     }
+
+    adb->status = DISC_IN_PROGRESS;
 
     rc = ble_gattc_disc_all_svcs(conn_handle, gattc_db_disc_all_svcs_cb_safe, adb);
     if (rc) {
@@ -1538,6 +1705,22 @@ void bt_le_nimble_gattc_db_remove(uint16_t conn_handle)
     gattc_db_del(adb);
 }
 
+size_t bt_le_nimble_gattc_db_report_busy(void)
+{
+    size_t busy = 0;
+
+    for (size_t i = 0; i < ARRAY_SIZE(gattc_db); i++) {
+        if (gattc_db[i].conn_handle != UINT16_MAX &&
+                gattc_db[i].status != DISC_SUCCESS) {
+            LOG_ERR("DeinitBusyGattcDb[%u][conn=%u][status=%u]",
+                    i, gattc_db[i].conn_handle, gattc_db[i].status);
+            busy++;
+        }
+    }
+
+    return busy;
+}
+
 /* Runtime init (not static): the array is .bss (PSRAM-eligible), so a
  * deinit/init cycle must restart with every slot free. conn_handle 0 is a
  * valid handle, so the free marker is UINT16_MAX. */
@@ -1546,6 +1729,7 @@ void bt_le_nimble_gattc_db_init(void)
     for (size_t i = 0; i < ARRAY_SIZE(gattc_db); i++) {
         gattc_db[i].conn_handle = UINT16_MAX;
         gattc_db[i].status = DISC_IDLE;
+        gattc_db[i].node_cnt = 0;
         sys_slist_init(&gattc_db[i].svc_list);
     }
 }

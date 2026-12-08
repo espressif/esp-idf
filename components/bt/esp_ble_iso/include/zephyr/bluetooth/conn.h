@@ -66,9 +66,10 @@ struct bt_conn *bt_conn_ref(struct bt_conn *conn);
  */
 void bt_conn_unref(struct bt_conn *conn);
 
-/** @brief Iterate through all bt_conn objects.
+/** @brief Iterate through active bt_conn objects.
  *
- * Iterates through all bt_conn objects that are alive in the Host allocator.
+ * Iterates through active bt_conn objects in the Host allocator; disconnected
+ * (deferred-delete) slots are skipped.
  *
  * To find established connections, combine this with @ref bt_conn_get_info.
  * Check that @ref bt_conn_info.state is @ref BT_CONN_STATE_CONNECTED.

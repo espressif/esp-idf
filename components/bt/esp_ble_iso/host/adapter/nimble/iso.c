@@ -718,6 +718,17 @@ static int hci_cmd_remove_iso_data_path(struct net_buf *buf, struct net_buf **rs
     return status;
 }
 
+/* Map NimBLE status to negative POSIX errno, translating controller HCI
+ * errors (0x200..0x2FF) to -EIO to align with Bluedroid. */
+static int nimble_iso_err_to_errno(int rc)
+{
+    if (rc >= BLE_HS_ERR_HCI_BASE && rc < BLE_HS_ERR_HCI_BASE + 0x100) {
+        return -EIO;
+    }
+
+    return nimble_err_to_errno(rc);
+}
+
 int bt_le_nimble_iso_cmd_send_sync(uint16_t opcode,
                                    struct net_buf *buf,
                                    struct net_buf **rsp)
@@ -809,7 +820,7 @@ int bt_le_nimble_iso_cmd_send_sync(uint16_t opcode,
         return -ENOTSUP;
     }
 
-    return nimble_err_to_errno(rc);
+    return nimble_iso_err_to_errno(rc);
 }
 
 static void iso_evt_rx(uint8_t event, const void *data,
@@ -886,7 +897,7 @@ static int iso_disable_cis(void)
 int bt_le_nimble_iso_disconnect(uint16_t conn_handle, uint8_t reason)
 {
 #if CONFIG_BT_NIMBLE_ISO_CENTRAL || CONFIG_BT_NIMBLE_ISO_PERIPHERAL
-    return nimble_err_to_errno(ble_gap_iso_disconnect(conn_handle, reason));
+    return nimble_iso_err_to_errno(ble_gap_iso_disconnect(conn_handle, reason));
 #else
     (void)conn_handle;
     (void)reason;

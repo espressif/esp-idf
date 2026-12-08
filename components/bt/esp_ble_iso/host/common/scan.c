@@ -112,6 +112,7 @@ void bt_le_scan_recv_listener(uint16_t event_type,
     struct net_buf_simple_state state = {0};
     struct bt_le_scan_recv_info info = {0};
     struct bt_le_scan_cb *listener = NULL;
+    struct bt_le_scan_cb *tmp = NULL;
     struct net_buf_simple buf = {0};
     bt_addr_le_t addr = {0};
 
@@ -137,7 +138,7 @@ void bt_le_scan_recv_listener(uint16_t event_type,
 
     net_buf_simple_init_with_data(&buf, (void *)data, data_len);
 
-    SYS_SLIST_FOR_EACH_CONTAINER(&scan_cbs, listener, node) {
+    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&scan_cbs, listener, tmp, node) {
         if (listener->recv) {
             net_buf_simple_save(&buf, &state);
             listener->recv(&info, &buf);
@@ -362,6 +363,7 @@ int bt_le_per_adv_sync_establish_listener(uint16_t sync_handle)
     struct bt_le_per_adv_sync_synced_info info = {0};
     struct bt_le_per_adv_sync *per_adv_sync = NULL;
     struct bt_le_per_adv_sync_cb *listener = NULL;
+    struct bt_le_per_adv_sync_cb *tmp = NULL;
 
     LOG_DBG("PaSyncEstabListener[%u]", sync_handle);
 
@@ -386,7 +388,7 @@ int bt_le_per_adv_sync_establish_listener(uint16_t sync_handle)
         }
     }
 
-    SYS_SLIST_FOR_EACH_CONTAINER(&pa_sync_cbs, listener, node) {
+    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&pa_sync_cbs, listener, tmp, node) {
         if (listener->synced) {
             listener->synced(per_adv_sync, &info);
         }
@@ -401,6 +403,7 @@ int bt_le_per_adv_sync_lost_listener(uint16_t sync_handle)
     struct bt_le_per_adv_sync_term_info info = {0};
     struct bt_le_per_adv_sync *per_adv_sync = NULL;
     struct bt_le_per_adv_sync_cb *listener = NULL;
+    struct bt_le_per_adv_sync_cb *tmp = NULL;
 
     LOG_DBG("PaSyncLostListener[%u]", sync_handle);
 
@@ -413,7 +416,7 @@ int bt_le_per_adv_sync_lost_listener(uint16_t sync_handle)
     info.addr = &per_adv_sync->addr;
     info.sid = per_adv_sync->sid;
 
-    SYS_SLIST_FOR_EACH_CONTAINER(&pa_sync_cbs, listener, node) {
+    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&pa_sync_cbs, listener, tmp, node) {
         if (listener->term) {
             listener->term(per_adv_sync, &info);
         }
@@ -430,6 +433,7 @@ int bt_le_per_adv_sync_report_recv_listener(uint16_t sync_handle,
     struct bt_le_per_adv_sync_recv_info info = {0};
     struct bt_le_per_adv_sync *per_adv_sync = NULL;
     struct bt_le_per_adv_sync_cb *listener = NULL;
+    struct bt_le_per_adv_sync_cb *tmp = NULL;
     struct net_buf_simple_state state = {0};
     struct net_buf_simple buf = {0};
 
@@ -452,7 +456,7 @@ int bt_le_per_adv_sync_report_recv_listener(uint16_t sync_handle,
 
     net_buf_simple_init_with_data(&buf, (void *)data, data_length);
 
-    SYS_SLIST_FOR_EACH_CONTAINER(&pa_sync_cbs, listener, node) {
+    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&pa_sync_cbs, listener, tmp, node) {
         if (listener->recv) {
             net_buf_simple_save(&buf, &state);
             listener->recv(per_adv_sync, &info, &buf);
@@ -469,6 +473,7 @@ void hci_le_biginfo_adv_report(struct net_buf *buf)
     struct bt_hci_evt_le_biginfo_adv_report *evt = (void *)buf->data;
     struct bt_le_per_adv_sync *per_adv_sync = NULL;
     struct bt_le_per_adv_sync_cb *listener = NULL;
+    struct bt_le_per_adv_sync_cb *tmp = NULL;
     struct bt_iso_biginfo biginfo = {0};
 
     /* LOG_DBG("BigInfoRecvListener[%u]", evt->sync_handle); */
@@ -495,7 +500,7 @@ void hci_le_biginfo_adv_report(struct net_buf *buf)
     biginfo.framing = evt->framing;
     biginfo.encryption = (evt->encryption ? true : false);
 
-    SYS_SLIST_FOR_EACH_CONTAINER(&pa_sync_cbs, listener, node) {
+    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&pa_sync_cbs, listener, tmp, node) {
         if (listener->biginfo) {
             listener->biginfo(per_adv_sync, &biginfo);
         }

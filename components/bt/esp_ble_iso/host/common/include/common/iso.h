@@ -97,6 +97,8 @@ void bt_le_iso_handle_hci_event(uint8_t *data, size_t data_len);
 
 void bt_le_iso_handle_tx_comp(uint8_t *data, size_t data_len);
 
+void bt_le_iso_handle_tx_drain(void);
+
 void bt_le_iso_handle_rx_data(uint8_t *data, size_t data_len);
 
 int bt_le_iso_tx(struct bt_iso_chan *chan,
@@ -111,9 +113,9 @@ int bt_le_iso_rx(const uint8_t *data, uint16_t len, void *arg);
 
 int bt_le_iso_disconnect(uint16_t conn_handle, uint8_t reason);
 
-void bt_le_iso_state_reset(void);
+size_t bt_iso_report_busy(void);
 
-size_t bt_le_iso_report_busy(void);
+void bt_iso_state_init(void);
 
 int bt_le_iso_init(void);
 

@@ -45,6 +45,7 @@ struct gatt_conn {
     } peer;
 
     uint16_t mtu;
+    uint8_t  sec_level;         /* monotone BTU snapshot for read-security gate only */
 
     /* FIFO of in-flight GATTC read/write ops; mirrors BTA p_cmd_list ordering.
      * BTA EVTs deliver attr_handle/status only — we need this to recover the
@@ -67,7 +68,7 @@ struct gatt_conn {
      * writes on different links never collide. prep_buf is malloc'd to the write size
      * on demand and freed on execute/cancel/disconnect — idle links cost nothing. */
     bool      prep_active;
-    bool      prep_error;       /* sticky: a chunk overflowed or arrived out of order */
+    uint8_t   prep_status;      /* first prepare reject ATT status (0 = GATT_SUCCESS) */
     uint16_t  prep_attr_handle;
     uint16_t  prep_len;
     uint8_t  *prep_buf;
@@ -98,6 +99,8 @@ void bt_le_bluedroid_gatt_uuid_convert(const struct bt_uuid *uuid_in, void *uuid
 uint16_t bt_le_bluedroid_gatt_perm_convert(uint16_t perm_in);
 
 uint16_t bt_le_bluedroid_gatt_get_mtu(struct bt_conn *conn);
+
+uint8_t bt_le_bluedroid_gatt_get_sec_level(const struct bt_conn *conn);
 
 ssize_t bt_le_bluedroid_gatts_attr_read(struct bt_conn *conn, const struct bt_gatt_attr *attr,
                                         void *buf, uint16_t buf_len, uint16_t offset,

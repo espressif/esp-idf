@@ -45,11 +45,20 @@ extern void btc_ble_5_gap_callback(tBTA_DM_BLE_5_GAP_EVENT event,
  * order BTU received them. BIGINFO_ADV_REPORT already posts directly from
  * iso_evt_handler; routing PA_SYNC_ESTAB / PA_SYNC_LOST / EXT_ADV_REPORT /
  * PAST_RECV the same way keeps both event streams ordered. */
+#if (BLE_50_EXTEND_SCAN_EN == TRUE) || \
+    (BLE_50_EXTEND_SYNC_EN == TRUE) || \
+    (BLE_FEAT_PERIODIC_ADV_SYNC_TRANSFER == TRUE)
 static void bt_le_bluedroid_gap_post_event_bta(tBTA_DM_BLE_5_GAP_EVENT event,
                                                tBTA_DM_BLE_5_GAP_CB_PARAMS *params);
+#endif /* (BLE_50_EXTEND_SCAN_EN == TRUE) || \
+          (BLE_50_EXTEND_SYNC_EN == TRUE) || \
+          (BLE_FEAT_PERIODIC_ADV_SYNC_TRANSFER == TRUE) */
 
 void bt_le_bluedroid_gap_5_event(uint32_t event, void *param)
 {
+#if (BLE_50_EXTEND_SCAN_EN == TRUE) || \
+    (BLE_50_EXTEND_SYNC_EN == TRUE) || \
+    (BLE_FEAT_PERIODIC_ADV_SYNC_TRANSFER == TRUE)
     tBTA_DM_BLE_5_GAP_CB_PARAMS *params = param;
 
     /* Audio-critical data events: post directly to iso task here to keep
@@ -58,21 +67,29 @@ void bt_le_bluedroid_gap_5_event(uint32_t event, void *param)
     switch (event) {
 #if (BLE_50_EXTEND_SCAN_EN == TRUE)
     case BTM_BLE_5_GAP_EXT_ADV_REPORT_EVT:
-#endif
+#endif /* BLE_50_EXTEND_SCAN_EN == TRUE */
 #if (BLE_50_EXTEND_SYNC_EN == TRUE)
     case BTM_BLE_5_GAP_PERIODIC_ADV_SYNC_ESTAB_EVT:
     case BTM_BLE_5_GAP_PERIODIC_ADV_SYNC_LOST_EVT:
     case BTM_BLE_5_GAP_PERIODIC_ADV_SYNC_TERMINATE_COMPLETE_EVT:
     case BTM_BLE_5_GAP_PERIODIC_ADV_REPORT_EVT:
-#endif
+#endif /* BLE_50_EXTEND_SYNC_EN == TRUE */
 #if (BLE_FEAT_PERIODIC_ADV_SYNC_TRANSFER == TRUE)
     case BTM_BLE_GAP_PERIODIC_ADV_SYNC_TRANS_RECV_EVT:
-#endif
+#endif /* BLE_FEAT_PERIODIC_ADV_SYNC_TRANSFER == TRUE */
         bt_le_bluedroid_gap_post_event_bta(event, params);
         break;
     default:
         break;
     }
+#else /* (BLE_50_EXTEND_SCAN_EN == TRUE) || \
+         (BLE_50_EXTEND_SYNC_EN == TRUE) || \
+         (BLE_FEAT_PERIODIC_ADV_SYNC_TRANSFER == TRUE) */
+    ARG_UNUSED(event);
+    ARG_UNUSED(param);
+#endif /* (BLE_50_EXTEND_SCAN_EN == TRUE) || \
+          (BLE_50_EXTEND_SYNC_EN == TRUE) || \
+          (BLE_FEAT_PERIODIC_ADV_SYNC_TRANSFER == TRUE) */
 }
 
 static void gap_app_cb(tBTA_DM_BLE_5_GAP_EVENT event, tBTA_DM_BLE_5_GAP_CB_PARAMS *params)
@@ -168,12 +185,17 @@ void bt_le_bluedroid_gap_post_event(uint16_t event, void *param)
             qev->security_change.sec_level = sec_level;
             qev->security_change.bonded = (a->auth_mode & ESP_LE_AUTH_BOND) ? 1 : 0;
 
-            /* Attach the bonded LTK (CSIS SIRK-encryption key K). */
-            if (bd_read_bonded_ltk(a->bd_addr, qev->security_change.ltk)) {
-                qev->security_change.ltk_present = 1;
-                LOG_INF("[B]LtkFromStore");
-            } else {
-                LOG_WRN("[B]NoLtkForEnc");
+            /* Attach the bonded LTK (CSIS SIRK-encryption key K). Only read
+             * when bonded with LE SC: unbonded links must not pick up a stale
+             * bond record, and Bluedroid only exposes PENC (which equals the
+             * link LTK under LE SC). */
+            if (qev->security_change.bonded && (a->auth_mode & ESP_LE_AUTH_REQ_SC_ONLY)) {
+                if (bd_read_bonded_ltk(a->bd_addr, qev->security_change.ltk)) {
+                    qev->security_change.ltk_present = 1;
+                    LOG_INF("[B]LtkFromStore");
+                } else {
+                    LOG_WRN("[B]NoLtkForEnc");
+                }
             }
         }
 
@@ -193,6 +215,9 @@ void bt_le_bluedroid_gap_post_event(uint16_t event, void *param)
     }
 }
 
+#if (BLE_50_EXTEND_SCAN_EN == TRUE) || \
+    (BLE_50_EXTEND_SYNC_EN == TRUE) || \
+    (BLE_FEAT_PERIODIC_ADV_SYNC_TRANSFER == TRUE)
 static void bt_le_bluedroid_gap_post_event_bta(tBTA_DM_BLE_5_GAP_EVENT event,
                                                tBTA_DM_BLE_5_GAP_CB_PARAMS *params)
 {
@@ -370,6 +395,9 @@ static void bt_le_bluedroid_gap_post_event_bta(tBTA_DM_BLE_5_GAP_EVENT event,
 free:
     bt_le_gap_event_free(qev);
 }
+#endif /* (BLE_50_EXTEND_SCAN_EN == TRUE) || \
+          (BLE_50_EXTEND_SYNC_EN == TRUE) || \
+          (BLE_FEAT_PERIODIC_ADV_SYNC_TRANSFER == TRUE) */
 
 int bt_le_bluedroid_gap_init(void)
 {

@@ -61,10 +61,6 @@ static BT_ISO_EXT_RAM_BSS_ATTR sys_slist_t iso_cbs;
 static void hci_le_cis_disconnected(struct net_buf *buf);
 #endif /* CONFIG_BT_ISO_UNICAST */
 
-#if CONFIG_BT_ISO_TX
-static void iso_tx_sdu_clear(uint16_t conn_handle, bool is_big);
-#endif /* CONFIG_BT_ISO_TX */
-
 extern void hci_le_biginfo_adv_report(struct net_buf *buf);
 
 static struct bt_le_iso_cb iso_cb = {
@@ -132,12 +128,28 @@ void bt_le_iso_cb_unregister(struct bt_le_iso_cb *cb)
 static void hci_le_cis_disconnected(struct net_buf *buf)
 {
     struct bt_hci_evt_disconn_complete *evt = (void *)buf->data;
+    uint16_t handle = sys_le16_to_cpu(evt->handle);
     struct bt_conn *iso;
 
-    LOG_DBG("CisDisconnectedEvt[%u]", evt->handle);
+    LOG_DBG("CisDisconnectedEvt[%02x][%u]", evt->status, handle);
 
-    iso = bt_conn_lookup_handle(evt->handle, BT_CONN_TYPE_ISO);
-    BT_LE_ASSERT(iso);
+    if (evt->status != 0) {
+        LOG_WRN("CisDisconnFail[%02x][%u]", evt->status, handle);
+        return;
+    }
+
+    iso = bt_conn_lookup_handle(handle, BT_CONN_TYPE_ISO);
+    if (iso == NULL) {
+        LOG_WRN("CisDisconnNoConn[%u]", handle);
+        return;
+    }
+
+    if (iso->state != BT_CONN_CONNECTED &&
+            iso->state != BT_CONN_DISCONNECTING &&
+            iso->state != BT_CONN_INITIATING) {
+        LOG_WRN("CisDisconnInvState[%u][%u]", handle, iso->state);
+        return;
+    }
 
     iso->err = evt->reason;
 
@@ -147,22 +159,19 @@ static void hci_le_cis_disconnected(struct net_buf *buf)
 static int iso_cis_disconn_evt_listener_safe(uint8_t *data)
 {
     struct bt_le_iso_cb *listener = NULL;
+    struct bt_le_iso_cb *tmp = NULL;
     struct net_buf buf = {0};
 
     LOG_DBG("CisDisconnEvtListener");
 
     bt_le_host_lock();
 
-    SYS_SLIST_FOR_EACH_CONTAINER(&iso_cbs, listener, node) {
+    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&iso_cbs, listener, tmp, node) {
         if (listener->cis_dis) {
             buf.data = data;
             listener->cis_dis(&buf);
         }
     }
-
-#if CONFIG_BT_ISO_TX
-    iso_tx_sdu_clear(sys_get_le16(data + 1), false);
-#endif /* CONFIG_BT_ISO_TX */
 
     bt_le_host_unlock();
 
@@ -172,13 +181,14 @@ static int iso_cis_disconn_evt_listener_safe(uint8_t *data)
 static int iso_cis_est_evt_listener_safe(uint8_t *data)
 {
     struct bt_le_iso_cb *listener = NULL;
+    struct bt_le_iso_cb *tmp = NULL;
     struct net_buf buf = {0};
 
     LOG_DBG("CisEstEvtListener");
 
     bt_le_host_lock();
 
-    SYS_SLIST_FOR_EACH_CONTAINER(&iso_cbs, listener, node) {
+    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&iso_cbs, listener, tmp, node) {
         if (listener->cis_est) {
             buf.data = data + 1;    /* The first octet is subev_code */
             listener->cis_est(&buf);
@@ -193,13 +203,14 @@ static int iso_cis_est_evt_listener_safe(uint8_t *data)
 static int iso_cis_est_evt_v2_listener_safe(uint8_t *data)
 {
     struct bt_le_iso_cb *listener = NULL;
+    struct bt_le_iso_cb *tmp = NULL;
     struct net_buf buf = {0};
 
     LOG_DBG("CisEstEvtV2Listener");
 
     bt_le_host_lock();
 
-    SYS_SLIST_FOR_EACH_CONTAINER(&iso_cbs, listener, node) {
+    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&iso_cbs, listener, tmp, node) {
         if (listener->cis_est_v2) {
             buf.data = data + 1;    /* The first octet is subev_code */
             listener->cis_est_v2(&buf);
@@ -215,13 +226,14 @@ static int iso_cis_est_evt_v2_listener_safe(uint8_t *data)
 static int iso_cis_req_evt_listener_safe(uint8_t *data)
 {
     struct bt_le_iso_cb *listener = NULL;
+    struct bt_le_iso_cb *tmp = NULL;
     struct net_buf buf = {0};
 
     LOG_DBG("CisReqEvtListener");
 
     bt_le_host_lock();
 
-    SYS_SLIST_FOR_EACH_CONTAINER(&iso_cbs, listener, node) {
+    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&iso_cbs, listener, tmp, node) {
         if (listener->cis_req) {
             buf.data = data + 1;    /* The first octet is subev_code */
             listener->cis_req(&buf);
@@ -239,13 +251,14 @@ static int iso_cis_req_evt_listener_safe(uint8_t *data)
 static int iso_create_big_comp_evt_listener_safe(uint8_t *data)
 {
     struct bt_le_iso_cb *listener = NULL;
+    struct bt_le_iso_cb *tmp = NULL;
     struct net_buf buf = {0};
 
     LOG_DBG("CreateBigCompEvtListener");
 
     bt_le_host_lock();
 
-    SYS_SLIST_FOR_EACH_CONTAINER(&iso_cbs, listener, node) {
+    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&iso_cbs, listener, tmp, node) {
         if (listener->big_create) {
             buf.data = data + 1;    /* The first octet is subev_code */
             listener->big_create(&buf);
@@ -260,20 +273,19 @@ static int iso_create_big_comp_evt_listener_safe(uint8_t *data)
 static int iso_term_big_comp_evt_listener_safe(uint8_t *data)
 {
     struct bt_le_iso_cb *listener = NULL;
+    struct bt_le_iso_cb *tmp = NULL;
     struct net_buf buf = {0};
 
     LOG_DBG("TermBigCompEvtListener");
 
     bt_le_host_lock();
 
-    SYS_SLIST_FOR_EACH_CONTAINER(&iso_cbs, listener, node) {
+    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&iso_cbs, listener, tmp, node) {
         if (listener->big_term) {
             buf.data = data + 1;    /* The first octet is subev_code */
             listener->big_term(&buf);
         }
     }
-
-    iso_tx_sdu_clear(data[1], true);
 
     bt_le_host_unlock();
 
@@ -285,13 +297,14 @@ static int iso_term_big_comp_evt_listener_safe(uint8_t *data)
 static int iso_big_sync_est_evt_listener_safe(uint8_t *data)
 {
     struct bt_le_iso_cb *listener = NULL;
+    struct bt_le_iso_cb *tmp = NULL;
     struct net_buf buf = {0};
 
     LOG_DBG("BigSyncEstEvtListener");
 
     bt_le_host_lock();
 
-    SYS_SLIST_FOR_EACH_CONTAINER(&iso_cbs, listener, node) {
+    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&iso_cbs, listener, tmp, node) {
         if (listener->big_est) {
             buf.data = data + 1;    /* The first octet is subev_code */
             listener->big_est(&buf);
@@ -306,13 +319,14 @@ static int iso_big_sync_est_evt_listener_safe(uint8_t *data)
 static int iso_big_sync_lost_evt_listener_safe(uint8_t *data)
 {
     struct bt_le_iso_cb *listener = NULL;
+    struct bt_le_iso_cb *tmp = NULL;
     struct net_buf buf = {0};
 
     LOG_DBG("BigSyncLostEvtListener");
 
     bt_le_host_lock();
 
-    SYS_SLIST_FOR_EACH_CONTAINER(&iso_cbs, listener, node) {
+    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&iso_cbs, listener, tmp, node) {
         if (listener->big_lost) {
             buf.data = data + 1;    /* The first octet is subev_code */
             listener->big_lost(&buf);
@@ -327,13 +341,14 @@ static int iso_big_sync_lost_evt_listener_safe(uint8_t *data)
 static int iso_biginfo_adv_report_listener_safe(uint8_t *data)
 {
     struct bt_le_iso_cb *listener = NULL;
+    struct bt_le_iso_cb *tmp = NULL;
     struct net_buf buf = {0};
 
     /* LOG_DBG("BigInfoAdvReportEvtListener"); */
 
     bt_le_host_lock();
 
-    SYS_SLIST_FOR_EACH_CONTAINER(&iso_cbs, listener, node) {
+    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&iso_cbs, listener, tmp, node) {
         if (listener->biginfo) {
             buf.data = data + 1;    /* The first octet is subev_code */
             listener->biginfo(&buf);
@@ -433,10 +448,184 @@ struct iso_tx_sdu_node {
 };
 
 static BT_ISO_EXT_RAM_BSS_ATTR sys_slist_t iso_tx_sdu_list;
-#if !ISO_STD_FLOW_CTRL
 /* SDUs that waited in iso_tx_sdu_list for a controller buffer */
 static BT_ISO_EXT_RAM_BSS_ATTR uint32_t iso_tx_queued_cnt;
-#endif /* !ISO_STD_FLOW_CTRL */
+/* A drain request is pending on the iso task. With host_lock, like iso_tx_sdu_list. */
+static BT_ISO_EXT_RAM_BSS_ATTR bool iso_tx_drain_posted;
+static BT_ISO_EXT_RAM_BSS_ATTR bool iso_tx_draining;
+
+/* Flow control backend, chosen by Kconfig. Called with host_lock held. */
+#if ISO_STD_FLOW_CTRL
+/* Whether the controller can take the packet now.
+ * TODO: credits (LE Read Buffer Size v2, NOCP), fragmentation, standard ISO data path. */
+static bool iso_tx_be_can_send(uint16_t conn_handle, uint16_t pkt_len)
+{
+    ARG_UNUSED(conn_handle);
+    ARG_UNUSED(pkt_len);
+
+    return true;
+}
+#else /* ISO_STD_FLOW_CTRL */
+/* Whether the controller can take the packet now. ESP controller private
+ * interface, a freed buffer is reported by iso_tx_comp_cb(). */
+static bool iso_tx_be_can_send(uint16_t conn_handle, uint16_t pkt_len)
+{
+    ARG_UNUSED(pkt_len);
+
+    return (r_ble_ll_iso_free_buf_num_get(conn_handle) != 0);
+}
+#endif /* ISO_STD_FLOW_CTRL */
+
+/* Hand a complete-SDU HCI ISO data packet to the controller; always takes pkt. */
+static int iso_tx_be_tx(uint16_t conn_handle, uint8_t *pkt, uint16_t pkt_len)
+{
+    ARG_UNUSED(conn_handle);
+
+    /* err = -1: No BIS or CIS found;
+     * err = -2: Bad ISO packet;
+     * err = -3: Not able to send (e.g., CIS tx bn is 0, etc);
+     * err = -4: Not ready to send (e.g. BIS or CIS not established, DP not setup, etc.);
+     * err = -5: Last SDU fragment (generated over HCI) is failed to send;
+     *
+     * The controller frees pkt on failure too.
+     */
+    return r_ble_hci_trans_hs_iso_tx(pkt, pkt_len, NULL);
+}
+
+static bool iso_tx_handle_in(const uint16_t *handles, size_t cnt, uint16_t handle)
+{
+    for (size_t i = 0; i < cnt; i++) {
+        if (handles[i] == handle) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static bool iso_tx_sdu_queued(const struct bt_iso_chan *chan)
+{
+    struct iso_tx_sdu_node *sdu_node;
+
+    SYS_SLIST_FOR_EACH_CONTAINER(&iso_tx_sdu_list, sdu_node, node) {
+        if (sdu_node->chan == chan) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/* Drain on the iso task, never inside bt_iso_chan_send(). */
+static void iso_tx_kick(void)
+{
+    if (iso_tx_drain_posted) {
+        return;
+    }
+
+    if (bt_le_iso_task_post(ISO_QUEUE_ITEM_TYPE_ISO_TX_DRAIN, NULL, 0) == 0) {
+        iso_tx_drain_posted = true;
+    }
+}
+
+static void iso_tx_sdu_drain(void)
+{
+    /* Handles without a free buffer: skip their later SDUs to keep each channel's order. */
+    uint16_t blocked[CONFIG_BT_ISO_MAX_CHAN];
+    struct iso_tx_sdu_node *sdu_node;
+    struct bt_iso_chan *chan;
+    size_t blocked_cnt = 0;
+    sys_snode_t *prev;
+    sys_snode_t *node;
+    uint16_t handle;
+    int err;
+
+    /* Re-entered from a callback: defer. */
+    if (iso_tx_draining) {
+        iso_tx_kick();
+        return;
+    }
+
+    iso_tx_draining = true;
+
+    prev = NULL;
+    node = sys_slist_peek_head(&iso_tx_sdu_list);
+
+    while (node != NULL) {
+        sdu_node = CONTAINER_OF(node, struct iso_tx_sdu_node, node);
+        chan = sdu_node->chan;
+
+        /* Drop orphaned SDUs whose channel disconnected before drain ran. */
+        if (chan == NULL ||
+                chan->iso == NULL ||
+                chan->iso->state != BT_CONN_CONNECTED ||
+                chan->state != BT_ISO_STATE_CONNECTED) {
+            sys_slist_remove(&iso_tx_sdu_list, prev, node);
+
+            /* Release before send_failed(), which may reuse it. */
+            free((void *)sdu_node->sdu);
+            free(sdu_node);
+
+            if (chan && chan->ops && chan->ops->send_failed) {
+                chan->ops->send_failed(chan, -ESHUTDOWN);
+
+                /* The callback may have changed the list: rescan. */
+                prev = NULL;
+                node = sys_slist_peek_head(&iso_tx_sdu_list);
+                continue;
+            }
+
+            node = (prev ? sys_slist_peek_next(prev) : sys_slist_peek_head(&iso_tx_sdu_list));
+            continue;
+        }
+
+        handle = chan->iso->handle;
+
+        if (iso_tx_handle_in(blocked, blocked_cnt, handle)) {
+            prev = node;
+            node = sys_slist_peek_next(node);
+            continue;
+        }
+
+        /* No free buffer: wait for the backend, keep serving other handles. */
+        if (!iso_tx_be_can_send(handle, sdu_node->sdu_len)) {
+            if (blocked_cnt == ARRAY_SIZE(blocked)) {
+                /* Cannot happen (one handle per ISO conn); stop to keep order. */
+                break;
+            }
+
+            blocked[blocked_cnt++] = handle;
+            prev = node;
+            node = sys_slist_peek_next(node);
+            continue;
+        }
+
+        sys_slist_remove(&iso_tx_sdu_list, prev, node);
+
+        err = iso_tx_be_tx(handle, (uint8_t *)sdu_node->sdu, sdu_node->sdu_len);
+
+        /* The backend owns the SDU now; free the node before send_failed(). */
+        free(sdu_node);
+
+        if (err) {
+            LOG_WRN("IsoTxDrainFail[%d]", err);
+
+            /* bt_iso_chan_send() already returned 0 for this queued SDU */
+            if (chan->ops && chan->ops->send_failed) {
+                chan->ops->send_failed(chan, -EIO);
+
+                /* See above: rescan after a callback. */
+                prev = NULL;
+                node = sys_slist_peek_head(&iso_tx_sdu_list);
+                continue;
+            }
+        }
+
+        node = (prev ? sys_slist_peek_next(prev) : sys_slist_peek_head(&iso_tx_sdu_list));
+    }
+
+    iso_tx_draining = false;
+}
 
 static int iso_tx_sdu_insert(struct bt_iso_chan *chan, const uint8_t *sdu, uint16_t sdu_len)
 {
@@ -455,46 +644,6 @@ static int iso_tx_sdu_insert(struct bt_iso_chan *chan, const uint8_t *sdu, uint1
     sys_slist_append(&iso_tx_sdu_list, &sdu_node->node);
 
     return 0;
-}
-
-static void iso_tx_sdu_clear(uint16_t handle, bool is_big)
-{
-    struct iso_tx_sdu_node *sdu_node;
-    struct iso_tx_sdu_node *sdu_tmp;
-    struct bt_conn *iso;
-    sys_snode_t *prev;
-
-    LOG_DBG("IsoTxSduClear[%u][%u]", handle, is_big);
-
-    prev = NULL;
-
-    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&iso_tx_sdu_list, sdu_node, sdu_tmp, node) {
-        iso = sdu_node->chan->iso;
-
-        /* Peripheral CIS clears chan->iso during disconnect (before this runs);
-         * the SDU is orphaned — drop it instead of dereferencing NULL. */
-        if (iso == NULL) {
-            sys_slist_remove(&iso_tx_sdu_list, prev, &sdu_node->node);
-            free((void *)sdu_node->sdu);
-            free(sdu_node);
-            continue;
-        }
-
-        if ((is_big == false && iso->handle == handle) ||
-                (is_big && iso->iso.info.type == BT_ISO_CHAN_TYPE_BROADCASTER &&
-                 iso->iso.info.broadcaster.big_handle == handle)) {
-            LOG_DBG("IsoTxSduClearRem[%u]", sdu_node->sdu_len);
-
-            sys_slist_remove(&iso_tx_sdu_list, prev, &sdu_node->node);
-
-            free((void *)sdu_node->sdu);
-            free(sdu_node);
-
-            continue;
-        }
-
-        prev = &sdu_node->node;
-    }
 }
 
 void bt_le_iso_tx_sdu_flush(struct bt_iso_chan *chan)
@@ -522,6 +671,58 @@ void bt_le_iso_tx_sdu_flush(struct bt_iso_chan *chan)
             chan->ops->send_failed(chan, -ESHUTDOWN);
         }
     }
+
+    /* The channel's controller buffers go with it: let the others continue. */
+    if (sys_slist_is_empty(&iso_tx_sdu_list) == false) {
+        iso_tx_kick();
+    }
+}
+
+static void iso_tx_resume(void)
+{
+    if (sys_slist_is_empty(&iso_tx_sdu_list) == false) {
+        iso_tx_sdu_drain();
+    }
+}
+
+static void iso_tx_sent(uint16_t conn_handle, void *info)
+{
+    struct bt_iso_chan *chan;
+    struct bt_conn *iso;
+    bt_conn_tx_cb_t cb;
+    void *ud;
+
+    iso = bt_conn_lookup_handle(conn_handle, BT_CONN_TYPE_ISO);
+    if (iso == NULL ||
+            (iso->state != BT_CONN_CONNECTED &&
+             iso->state != BT_CONN_DISCONNECTING)) {
+        return;
+    }
+
+    chan = iso->iso.chan;
+    if (chan == NULL ||
+            (chan->state != BT_ISO_STATE_CONNECTED &&
+             chan->state != BT_ISO_STATE_DISCONNECTING)) {
+        return;
+    }
+
+    cb = NULL;
+    ud = NULL;
+    chan->iso->get_and_clear_cb(NULL, NULL, &cb, &ud);
+
+    if (cb) {
+        cb(chan->iso, info, 0);
+    }
+}
+
+void bt_le_iso_handle_tx_drain(void)
+{
+    bt_le_host_lock();
+
+    iso_tx_drain_posted = false;
+    iso_tx_sdu_drain();
+
+    bt_le_host_unlock();
 }
 
 static int validate_iso_send(struct bt_iso_chan *chan, struct net_buf *buf)
@@ -563,12 +764,19 @@ static int iso_tx_now(struct bt_iso_chan *chan, const uint8_t *sdu,
                       uint32_t time_stamp, bool ts_valid)
 {
     uint16_t data_total_len;
+    uint16_t pkt_len;
     uint8_t pb_flag;
     uint8_t *pkt;
     int err;
 
     pb_flag = ISO_PKT_COMP_SDU;
     data_total_len = (ts_valid ? 4 : 0) + 4 + sdu_len;
+    pkt_len = 4 + data_total_len;
+
+    /* Recovers from a lost buffer-freed report. */
+    if (sys_slist_is_empty(&iso_tx_sdu_list) == false) {
+        iso_tx_kick();
+    }
 
     /* From Spec:
      * In the Host to Controller direction, Data_Total_Length shall
@@ -580,9 +788,9 @@ static int iso_tx_now(struct bt_iso_chan *chan, const uint8_t *sdu,
      * Check if ISO SDU needs to be fragmented here.
      */
 
-    pkt = bt_le_int_malloc(4 + data_total_len);
+    pkt = bt_le_int_malloc(pkt_len);
     if (pkt == NULL) {
-        LOG_ERR("IsoTxNowNoMem[%u]", 4 + data_total_len);
+        LOG_ERR("IsoTxNowNoMem[%u]", pkt_len);
         return -ENOMEM;
     }
 
@@ -596,22 +804,10 @@ static int iso_tx_now(struct bt_iso_chan *chan, const uint8_t *sdu,
 
     memcpy(pkt + (ts_valid ? 12 : 8), sdu, sdu_len);
 
-#if ISO_STD_FLOW_CTRL
-    /* TODO:
-     * - Use variables to record the ISO buffer size & count;
-     * - Check if the available ISO buffers are enough to hold the SDU;
-     */
-#else /* ISO_STD_FLOW_CTRL */
-    /* If the list is not empty, which means some ISO SDUs ahead of this
-     * one are still waiting to be transmitted. In this case, this SDU
-     * must be appended in the list.
-     *
-     * If the list is empty, but no free buffer exists in the controller,
-     * then ISO flow control is triggered.
-     */
-    if (sys_slist_is_empty(&iso_tx_sdu_list) == false ||
-            r_ble_ll_iso_free_buf_num_get(chan->iso->handle) == 0) {
-        err = iso_tx_sdu_insert(chan, pkt, 4 + data_total_len);
+    /* Queue behind this channel's queued SDUs, or when the controller is full. */
+    if (iso_tx_sdu_queued(chan) ||
+            !iso_tx_be_can_send(chan->iso->handle, pkt_len)) {
+        err = iso_tx_sdu_insert(chan, pkt, pkt_len);
         if (err) {
             free(pkt);
             return err;
@@ -621,44 +817,23 @@ static int iso_tx_now(struct bt_iso_chan *chan, const uint8_t *sdu,
          *
          * WARNING:
          * The count is cumulative, not the list depth. The list is drained
-         * only on TX complete, as controller buffers free up, so a backlog
-         * left by one stall of the iso task (e.g. INFO logs written to a slow
-         * UART) never clears while SDUs arrive at the drain rate: every later
-         * SDU queues, the count climbs at the SDU rate and the extra latency
-         * stays. Look at what stalled the iso task, not the controller.
+         * as controller buffers free up, so a backlog left by one stall of
+         * the iso task (e.g. INFO logs written to a slow UART) never clears
+         * while SDUs arrive at the drain rate: every later SDU queues, the
+         * count climbs at the SDU rate and the extra latency stays. Look at
+         * what stalled the iso task, not the controller.
          */
         if (iso_tx_queued_cnt++ % ISO_DROP_REPORT_STEP == 0) {
             LOG_WRN("IsoFlowCtrl[queued=%u]", iso_tx_queued_cnt);
         }
         return 0;
     }
-#endif /* ISO_STD_FLOW_CTRL */
 
-    err = r_ble_hci_trans_hs_iso_tx(pkt, 4 + data_total_len, NULL);
+    err = iso_tx_be_tx(chan->iso->handle, pkt, pkt_len);
     if (err) {
-        /* err = -1: No BIS or CIS found;
-         * err = -2: Bad ISO packet;
-         * err = -3: Not able to send (e.g., CIS tx bn is 0, etc);
-         * err = -4: Not ready to send (e.g. BIS or CIS not established, DP not setup, etc.);
-         * err = -5: Last SDU fragment (generated over HCI) is failed to send;
-         *
-         * Note:
-         * The allocated pkt buffer will be freed in our controller.
-         *
-         * TODO:
-         * If using controller from other vendors, the pkt buffer may
-         * needs to be freed here.
-         */
         LOG_WRN("IsoTxNowFail[%d]", err);
         return err;
     }
-
-#if ISO_STD_FLOW_CTRL
-    /* TODO:
-     * - Decrease the available ISO buffer count;
-     * - Increase the available ISO buffer count once NoCP is received;
-     */
-#endif /* ISO_STD_FLOW_CTRL */
 
     return 0;
 }
@@ -679,6 +854,9 @@ int bt_le_iso_tx(struct bt_iso_chan *chan,
     return iso_tx_now(chan, buf->data, buf->len, seq_num, time_stamp, ts_valid);
 }
 
+/* Controller TX completion: posted from the controller task, handled on the iso
+ * task. The same for both flow control modes. */
+
 struct iso_tx_comp_event {
     uint16_t conn_handle;
     struct bt_iso_tx_cb_info info;
@@ -692,14 +870,7 @@ static BT_ISO_CTRL_BSS_ATTR uint32_t iso_tx_comp_reported;
 void bt_le_iso_handle_tx_comp(uint8_t *data, size_t data_len)
 {
     struct iso_tx_comp_event *evt = (struct iso_tx_comp_event *)data;
-    struct iso_tx_sdu_node *sdu_node;
-    struct bt_iso_chan *chan;
-    struct bt_conn *iso;
-    bt_conn_tx_cb_t cb;
-    sys_snode_t *node;
     uint32_t dropped;
-    void *ud;
-    int err;
 
     BT_LE_ASSERT(data && data_len == sizeof(*evt));
 
@@ -712,64 +883,12 @@ void bt_le_iso_handle_tx_comp(uint8_t *data, size_t data_len)
 
     bt_le_host_lock();
 
-    while (1) {
-        /* If no free buffer exists, no need to check if any SDU is pending */
-        if (r_ble_ll_iso_free_buf_num_get(evt->conn_handle) == 0) {
-            break;
-        }
+    iso_tx_resume();
 
-        /* Fetch and remove the first ISO SDU from list if list is not empty */
-        node = sys_slist_get(&iso_tx_sdu_list);
-        if (node == NULL) {
-            break;
-        }
+    iso_tx_sent(evt->conn_handle, &evt->info);
 
-        sdu_node = CONTAINER_OF(node, struct iso_tx_sdu_node, node);
-
-        err = r_ble_hci_trans_hs_iso_tx(sdu_node->sdu, sdu_node->sdu_len, NULL);
-        if (err) {
-            /* err = -1: No BIS or CIS found;
-             * err = -2: Bad ISO packet;
-             * err = -3: Not able to send (e.g., CIS tx bn is 0, etc);
-             * err = -4: Not ready to send (e.g. BIS or CIS not established, DP not setup, etc.);
-             * err = -5: Last SDU fragment (generated over HCI) is failed to send;
-             *
-             * Note:
-             * The allocated pkt buffer will be freed in our controller.
-             *
-             * TODO:
-             * If using controller from other vendors, the pkt buffer may
-             * needs to be freed here.
-             */
-            LOG_WRN("IsoTxCompFail[%d]", err);
-
-            /* bt_iso_chan_send() already returned 0 for this queued SDU */
-            if (sdu_node->chan->ops && sdu_node->chan->ops->send_failed) {
-                sdu_node->chan->ops->send_failed(sdu_node->chan, -EIO);
-            }
-        }
-
-        free(sdu_node);
-    }
-
-    iso = bt_conn_lookup_handle(evt->conn_handle, BT_CONN_TYPE_ISO);
-    if (iso == NULL) {
-        goto end;
-    }
-
-    chan = iso->iso.chan;
-    BT_LE_ASSERT(chan);
-
-    cb = NULL;
-    ud = NULL;
-    chan->iso->get_and_clear_cb(NULL, NULL, &cb, &ud);
-
-    if (cb) {
-        cb(chan->iso, &evt->info, 0);
-    }
-
-end:
     bt_le_host_unlock();
+
     free(data);
 }
 
@@ -809,6 +928,10 @@ void bt_le_iso_handle_tx_comp(uint8_t *data, size_t data_len)
 {
     ARG_UNUSED(data);
     ARG_UNUSED(data_len);
+}
+
+void bt_le_iso_handle_tx_drain(void)
+{
 }
 #endif /* CONFIG_BT_ISO_TX */
 
@@ -948,6 +1071,9 @@ int bt_le_iso_init(void)
     }
 
 #if CONFIG_BT_ISO_TX
+    /* Clear a request dropped by the previous deinit. */
+    iso_tx_drain_posted = false;
+
     r_ble_ll_isoal_tx_comp_cb_set(iso_tx_comp_cb);
 #endif /* CONFIG_BT_ISO_TX */
 
