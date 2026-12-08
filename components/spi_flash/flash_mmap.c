@@ -613,10 +613,21 @@ uint32_t spi_flash_mmap_get_free_pages(spi_flash_mmap_memory_t memory)
     esp_mmu_map_get_max_consecutive_free_block_size(caps, MMU_TARGET_FLASH0, &len);
     return len / CONFIG_MMU_PAGE_SIZE;
 }
+#endif
 
+#if !MMAP_ROM_IMPL_ENABLED || CONFIG_SPIRAM
 static bool IRAM_ATTR is_page_mapped_in_cache(uint32_t phys_addr, const void **out_ptr)
 {
     *out_ptr = NULL;
+#if MMAP_ROM_IMPL_ENABLED
+    uint32_t vaddr = 0;
+    if (!mmu_hal_check_valid_paddr_region(0, phys_addr, 1) ||
+            !mmu_hal_paddr_to_vaddr(0, phys_addr, MMU_TARGET_FLASH0, MMU_VADDR_DATA, &vaddr)) {
+        return false;
+    }
+    *out_ptr = (void *)vaddr;
+    return true;
+#else
     mmu_mem_caps_t caps = 0;
 
     esp_err_t err = esp_mmu_paddr_find_caps(phys_addr, &caps);
@@ -634,6 +645,7 @@ static bool IRAM_ATTR is_page_mapped_in_cache(uint32_t phys_addr, const void **o
         return true;
     }
     return false;
+#endif
 }
 
 /* Validates if given flash address has corresponding cache mapping, if yes, flushes cache memories */
@@ -667,7 +679,7 @@ IRAM_ATTR bool spi_flash_check_and_flush_cache(size_t start_addr, size_t length)
     }
     return ret;
 }
-#endif //!MMAP_ROM_IMPL_ENABLED
+#endif
 
 #if !MMAP_ROM_IMPL_ENABLED || CONFIG_SPIRAM_FETCH_INSTRUCTIONS || CONFIG_SPIRAM_RODATA
 /* ROM and patch information
