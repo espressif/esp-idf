@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <algorithm>
 #include <vector>
 
 #include "esp_partition.h"
@@ -1021,4 +1022,92 @@ TEST_CASE("WL_Ext_Safe rejects partitions too small for its reserved sectors", "
     REQUIRE(wl.config(&cfg, &part) == ESP_OK);
     REQUIRE(wl.init() == ESP_OK);
     CHECK(wl.get_flash_size() == 4096);
+}
+
+// WL_Ext_Safe whose next erase of one chosen sector fails, simulating a flash error or a power loss
+class WL_Ext_Safe_Fault : public WL_Ext_Safe
+{
+public:
+    static const size_t NO_FAULT = SIZE_MAX;
+    size_t fail_erase_sector = NO_FAULT;
+
+    esp_err_t erase_sector(size_t sector) override
+    {
+        if (sector == fail_erase_sector) {
+            fail_erase_sector = NO_FAULT;
+            return ESP_FAIL;
+        }
+        return WL_Ext_Safe::erase_sector(sector);
+    }
+
+    size_t state_sector()
+    {
+        return buff_trans_state_addr / flash_sector_size;
+    }
+};
+
+static void fill_pattern(uint8_t *buf, size_t size, uint8_t base)
+{
+    // A different value in every 512-byte virtual sector
+    for (size_t i = 0; i < size; i++) {
+        buf[i] = base + i / 512;
+    }
+}
+
+TEST_CASE("WL_Ext_Safe finishes a failed transaction before reusing the dump sector", "[wear_levelling][safe]")
+{
+    const esp_partition_t *partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "storage");
+    REQUIRE(partition != NULL);
+    REQUIRE(partition->erase_size == 4096);
+    REQUIRE(esp_partition_erase_range(partition, 0, partition->size) == ESP_OK);
+    Partition part(partition);
+    wl_ext_cfg_t cfg = ext_cfg_512(partition, 64 * 1024);
+
+    const size_t sector_size = 4096;
+    const size_t addr_s = 0;            // first target sector
+    const size_t addr_t = sector_size;  // second target sector
+    std::vector<uint8_t> data_s(sector_size), data_t(sector_size), buf(sector_size);
+    fill_pattern(data_s.data(), sector_size, 0x10);
+    fill_pattern(data_t.data(), sector_size, 0x80);
+
+    {
+        WL_Ext_Safe_Fault wl;
+        REQUIRE(wl.config(&cfg, &part) == ESP_OK);
+        REQUIRE(wl.init() == ESP_OK);
+        REQUIRE(wl.erase_range(addr_s, 2 * sector_size) == ESP_OK);
+        REQUIRE(wl.write(addr_s, data_s.data(), sector_size) == ESP_OK);
+        REQUIRE(wl.write(addr_t, data_t.data(), sector_size) == ESP_OK);
+
+        // Erasing virtual sector 1 of S fails after the transaction state was written,
+        // so the state stays set and the dump holds the data of S
+        wl.fail_erase_sector = addr_s / sector_size;
+        CHECK(wl.erase_range(addr_s + 512, 512) != ESP_OK);
+
+        // The next partial erase, in T, is interrupted by a power loss right before the
+        // transaction state is rewritten, i.e. after the dump was overwritten with data of T
+        wl.fail_erase_sector = wl.state_sector();
+        CHECK(wl.erase_range(addr_t + 512, 512) != ESP_OK);
+    }
+
+    // Next mount: recovery must not restore data of T into S
+    WL_Ext_Safe wl;
+    REQUIRE(wl.config(&cfg, &part) == ESP_OK);
+    REQUIRE(wl.init() == ESP_OK);
+
+    REQUIRE(wl.read(addr_s, buf.data(), sector_size) == ESP_OK);
+    for (size_t slot = 0; slot < sector_size / 512; slot++) {
+        CAPTURE(slot);
+        if (slot == 1) {
+            // The first erase was completed
+            CHECK(std::all_of(&buf[slot * 512], &buf[(slot + 1) * 512], [](uint8_t b) {
+                return b == 0xFF;
+            }));
+        } else {
+            CHECK(memcmp(&buf[slot * 512], &data_s[slot * 512], 512) == 0);
+        }
+    }
+
+    // The second erase never reached T
+    REQUIRE(wl.read(addr_t, buf.data(), sector_size) == ESP_OK);
+    CHECK(memcmp(buf.data(), data_t.data(), sector_size) == 0);
 }
