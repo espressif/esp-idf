@@ -872,7 +872,7 @@ void smp_process_pairing_public_key(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 
         if (status != PSA_SUCCESS) {
             SMP_TRACE_ERROR("%s, Invalid Public key. psa_import_key failed: %d\n", __func__, status);
-            reason = SMP_INVALID_PARAMETERS;
+            reason = SMP_DHKEY_CHK_FAIL;
             smp_sm_event(p_cb, SMP_AUTH_CMPL_EVT, &reason);
             return;
         }
@@ -899,7 +899,7 @@ void smp_process_pairing_public_key(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
         /* uECC_valid_public_key returns 0 if valid, negative value if invalid */
         if (uECC_valid_public_key(pub_be, uECC_secp256r1()) < 0) {
             SMP_TRACE_ERROR("%s, Invalid Public key. uECC_valid_public_key failed\n", __func__);
-            reason = SMP_INVALID_PARAMETERS;
+            reason = SMP_DHKEY_CHK_FAIL;
             smp_sm_event(p_cb, SMP_AUTH_CMPL_EVT, &reason);
             memset(pub_be, 0, sizeof(pub_be));
             return;
@@ -911,6 +911,7 @@ void smp_process_pairing_public_key(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 #else
     if (!ECC_CheckPointIsInElliCur_P256((Point *)&p_cb->peer_publ_key)) {
         SMP_TRACE_ERROR("%s, Invalid Public key.", __func__);
+        reason = SMP_DHKEY_CHK_FAIL;
         smp_sm_event(p_cb, SMP_AUTH_CMPL_EVT, &reason);
         return;
     }
