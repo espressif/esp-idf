@@ -160,6 +160,7 @@ enum {
     SMP_SET_LOCAL_OOB_RAND_COMMITMENT,
     SMP_IDLE_TERMINATE,
     SMP_FAST_CONN_PARAM,
+    SMP_LE_IDLE_DISCONNECT,
     SMP_SM_NO_ACTION
 };
 
@@ -225,7 +226,8 @@ static const tSMP_ACT smp_sm_action[SMP_SM_NO_ACTION] = {
     smp_set_local_oob_keys,
     smp_set_local_oob_random_commitment,
     smp_idle_terminate,
-    smp_fast_conn_param
+    smp_fast_conn_param,
+    smp_le_idle_disconnect
 };
 #else
 static const tSMP_ACT smp_sm_action[SMP_SM_NO_ACTION] = {NULL};
@@ -288,7 +290,7 @@ static const UINT8 smp_master_idle_table[][SMP_SM_NUM_COLS] = {
     /*                   Event                  Action               Next State */
     /* L2C_CONN */      {SMP_SEND_APP_CBACK,     SMP_SM_NO_ACTION,   SMP_STATE_WAIT_APP_RSP},
     /* SEC_REQ  */      {SMP_PROC_SEC_REQ,       SMP_SEND_APP_CBACK, SMP_STATE_WAIT_APP_RSP},
-    /* L2C_DISC  */     {SMP_IDLE_TERMINATE,     SMP_SM_NO_ACTION, SMP_STATE_IDLE},
+    /* L2C_DISC  */     {SMP_LE_IDLE_DISCONNECT, SMP_SM_NO_ACTION, SMP_STATE_IDLE},
     /* AUTH_CMPL */     {SMP_PAIRING_CMPL,       SMP_SM_NO_ACTION, SMP_STATE_IDLE}
     /* CR_LOC_SC_OOB_DATA   */ , {SMP_CREATE_PRIVATE_KEY, SMP_SM_NO_ACTION, SMP_STATE_CREATE_LOCAL_SEC_CONN_OOB_DATA}
 
@@ -441,7 +443,7 @@ static const UINT8 smp_slave_entry_map[][SMP_STATE_MAX] = {
     /* KEY_READY            */{ 0,    3,     0,      3,     2,   2,    1,   0,      4,      0,    0,    0,      0,     0,     2,    1,     0   },
     /* ENC_CMPL             */{ 0,    0,     2,      0,     0,   0,    0,   0,      0,      0,    0,    0,      0,     0,     3,    0,     0   },
     /* L2C_CONN             */{ 1,    0,     0,      0,     0,   0,    0,   0,      0,      0,    0,    0,      0,     0,     0,    0,     0   },
-    /* L2C_DISC             */{ 0,    0x83,  0x83,   0x83,  0x83, 0x83, 0x83, 0x83,   0x83,   0x83, 0x83, 0x83,   0x83,  0x83,  0x83, 0x83,  0   },
+    /* L2C_DISC             */{ 5,    0x83,  0x83,   0x83,  0x83, 0x83, 0x83, 0x83,   0x83,   0x83, 0x83, 0x83,   0x83,  0x83,  0x83, 0x83,  0   },
     /* IO_RSP               */{ 0,    1,     0,      0,     0,   0,    0,   0,      0,      0,    0,    0,      0,     0,     0,    0,     0   },
     /* SEC_GRANT            */{ 0,    2,     0,      0,     0,   0,    0,   0,      0,      0,    0,    0,      0,     0,     0,    0,     0   },
     /* TK_REQ               */{ 0,    0,     0,      2,     0,   0,    0,   0,      3,      0,    0,    0,      0,     0,     0,    0,     0   },
@@ -470,7 +472,8 @@ static const UINT8 smp_slave_idle_table[][SMP_SM_NUM_COLS] = {
     /* L2C_CONN */      {SMP_SEND_APP_CBACK,  SMP_SM_NO_ACTION,      SMP_STATE_WAIT_APP_RSP},
     /* PAIR_REQ */      {SMP_PROC_PAIR_CMD,   SMP_SEND_APP_CBACK,     SMP_STATE_WAIT_APP_RSP},
     /* CR_LOC_SC_OOB_DATA   */ {SMP_CREATE_PRIVATE_KEY, SMP_SM_NO_ACTION, SMP_STATE_CREATE_LOCAL_SEC_CONN_OOB_DATA},
-    /* AUTH_CMPL */     {SMP_PAIRING_CMPL,    SMP_SM_NO_ACTION,       SMP_STATE_IDLE}
+    /* AUTH_CMPL */     {SMP_PAIRING_CMPL,    SMP_SM_NO_ACTION,       SMP_STATE_IDLE},
+    /* L2C_DISC */      {SMP_LE_IDLE_DISCONNECT, SMP_SM_NO_ACTION,    SMP_STATE_IDLE}
 };
 
 static const UINT8 smp_slave_wait_for_app_response_table [][SMP_SM_NUM_COLS] = {

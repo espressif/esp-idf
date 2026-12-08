@@ -1850,6 +1850,32 @@ void smp_idle_terminate(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
     }
 }
 
+/*******************************************************************************
+** Function         smp_le_idle_disconnect
+** Description      LE idle disconnect for both roles. Completes a pairing
+**                  whose Pairing Failed is still queued, including a central
+**                  that continued from Security Request and never set
+**                  SMP_PAIR_FLAGS_WE_STARTED_DD. The fixed channel is released
+**                  without a TX complete, so the wait latch would otherwise
+**                  stay set. An already recorded failure is kept. BR/EDR keeps
+**                  using smp_idle_terminate().
+*******************************************************************************/
+void smp_le_idle_disconnect(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
+{
+    UNUSED(p_data);
+    if (p_cb->smp_over_br ||
+            (!(p_cb->flags & SMP_PAIR_FLAGS_WE_STARTED_DD) &&
+             !p_cb->wait_for_authorization_complete &&
+             p_cb->total_tx_unacked == 0)) {
+        return;
+    }
+    if (p_cb->status == SMP_SUCCESS) {
+        p_cb->status = (p_cb->flags & SMP_PAIR_FLAGS_WE_STARTED_DD) ?
+                       SMP_FAIL : SMP_CONN_TOUT;
+    }
+    smp_proc_pairing_cmpl(p_cb);
+}
+
 #if (BLE_INCLUDED == TRUE)
 /*******************************************************************************
 ** Function     smp_fast_conn_param
