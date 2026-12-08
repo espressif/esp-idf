@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2015-2022 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2015-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -27,6 +27,11 @@ protected:
     // Dump Sector
     uint32_t dump_addr;            // dump buffer address
     uint32_t buff_trans_state_addr;// sector address where state of buffer transaction will be stored
+
+    // Set while a transaction state may be on flash but its erase_sector_fit() has not
+    // completed, e.g. because a flash operation failed. The next erase_sector_fit()
+    // must finish that transaction before it overwrites the dump sector.
+    bool transaction_pending = false;
 
     esp_err_t recover();
 };

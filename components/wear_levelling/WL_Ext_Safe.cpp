@@ -138,6 +138,15 @@ esp_err_t WL_Ext_Safe::erase_sector_fit(uint32_t first_erase_sector, uint32_t co
     uint32_t flash_sector_base_addr = first_erase_sector / this->flash_fat_sector_size_factor;
     uint32_t pre_check_start = first_erase_sector % this->flash_fat_sector_size_factor;
 
+    // A previous call failed after its transaction state may have been written. Finish that
+    // transaction while its dump is still intact; overwriting the dump first would make a
+    // recovery after power loss restore this call's data into the previous target sector.
+    if (this->transaction_pending) {
+        result = this->recover();
+        WL_EXT_RESULT_CHECK(result);
+        this->transaction_pending = false;
+    }
+
     // Except pre check and post check data area, read and store all other data to sector_buffer
     ESP_LOGV(TAG, "%s first_erase_sector=0x%08" PRIx32 ", count = %" PRIu32, __func__, first_erase_sector, count);
     for (int i = 0; i < this->flash_fat_sector_size_factor; i++) {
@@ -164,6 +173,8 @@ esp_err_t WL_Ext_Safe::erase_sector_fit(uint32_t first_erase_sector, uint32_t co
 
     result = this->erase_sector(this->buff_trans_state_addr / this->flash_sector_size);
     WL_EXT_RESULT_CHECK(result);
+    // Even a failed write may have programmed the marker
+    this->transaction_pending = true;
     result = this->write(this->buff_trans_state_addr + 0, &state, sizeof(WL_Ext_Safe_State));
     WL_EXT_RESULT_CHECK(result);
 
@@ -185,6 +196,7 @@ esp_err_t WL_Ext_Safe::erase_sector_fit(uint32_t first_erase_sector, uint32_t co
     // clear the buffer transaction state after data is restored properly.
     result = this->erase_sector(this->buff_trans_state_addr / this->flash_sector_size);
     WL_EXT_RESULT_CHECK(result);
+    this->transaction_pending = false;
 
     return ESP_OK;
 }
