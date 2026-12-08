@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2015-2023 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2015-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -56,6 +56,15 @@ esp_err_t WL_Ext_Safe::config(WL_Config_s *cfg, Flash_Access *partition)
 
     result = WL_Ext_Perf::config(cfg, partition);
     WL_EXT_RESULT_CHECK(result);
+
+    // The two reserved sectors are taken from the WL_Ext_Perf space. Reject partitions
+    // that leave no sector for user data, otherwise the sizes below underflow.
+    if (WL_Ext_Perf::get_flash_size() <= 2 * this->flash_sector_size) {
+        ESP_LOGE(TAG, "%s: partition too small for safety mode, wl size = %" PRIu32 ", needs > %" PRIu32, __func__,
+                 (uint32_t) WL_Ext_Perf::get_flash_size(), (uint32_t) (2 * this->flash_sector_size));
+        this->configured = false;
+        return ESP_ERR_INVALID_ARG;
+    }
     /* two extra sectors will be reserved to store buffer transaction state WL_Ext_Safe_State
      and temporary storage of the actual sector data from the sector which is to be erased*/
     this->buff_trans_state_addr = WL_Ext_Perf::get_flash_size() - 2 * this->flash_sector_size;
