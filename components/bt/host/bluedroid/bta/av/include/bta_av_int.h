@@ -731,6 +731,7 @@ extern void bta_av_dup_audio_buf(tBTA_AV_SCB *p_scb, BT_HDR *p_buf);
 extern void bta_av_sm_execute(tBTA_AV_CB *p_cb, UINT16 event, tBTA_AV_DATA *p_data);
 extern void bta_av_ssm_execute(tBTA_AV_SCB *p_scb, UINT16 event, tBTA_AV_DATA *p_data);
 extern BOOLEAN bta_av_hdl_event(BT_HDR *p_msg);
+extern void bta_av_free_nested(BT_HDR *p_msg);
 extern BOOLEAN bta_av_switch_if_needed(tBTA_AV_SCB *p_scb);
 extern BOOLEAN bta_av_link_role_ok(tBTA_AV_SCB *p_scb, UINT8 bits);
 extern BOOLEAN bta_av_is_rcfg_sst(tBTA_AV_SCB *p_scb);

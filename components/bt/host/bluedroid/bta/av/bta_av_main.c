@@ -1421,6 +1421,47 @@ void bta_av_sm_execute(tBTA_AV_CB *p_cb, UINT16 event, tBTA_AV_DATA *p_data)
 
 /*******************************************************************************
 **
+** Function         bta_av_free_nested
+**
+** Description      Free the buffers an AV event owns beyond its BT_HDR. Called
+**                  by BTA SYS for the messages no AV handler will receive: the
+**                  AV subsystem is already deregistered, or the message was
+**                  dropped before the BTA task got to it.
+**
+**                  The layouts live in bta_av_int.h, so the release lives next
+**                  to bta_av_rc_free_rsp(), which frees the same packet on the
+**                  delivered path. An AV event that starts carrying a pointer
+**                  of its own has to be released here too.
+**
+** Returns          void
+**
+*******************************************************************************/
+void bta_av_free_nested(BT_HDR *p_msg)
+{
+    if (p_msg->event == BTA_AV_API_META_RSP_EVT) {
+        tBTA_AV_API_META_RSP *meta_rsp = (tBTA_AV_API_META_RSP *)p_msg;
+
+        if (meta_rsp->p_pkt != NULL) {
+            osi_free(meta_rsp->p_pkt);
+            meta_rsp->p_pkt = NULL;
+        }
+    }
+#if (BTA_AV_CA_INCLUDED == TRUE)
+    else if ((p_msg->event == BTA_AV_CA_RESPONSE_EVT) ||
+             (p_msg->event == BTA_AV_CA_RESPONSE_FINAL_EVT)) {
+        tBTA_AV_CA_RESPONSE *ca_rsp = (tBTA_AV_CA_RESPONSE *)p_msg;
+
+        if (ca_rsp->pkt != NULL) {
+            osi_free(ca_rsp->pkt);
+            ca_rsp->pkt = NULL;
+        }
+    }
+#endif
+}
+
+
+/*******************************************************************************
+**
 ** Function         bta_av_hdl_event
 **
 ** Description      Advanced audio/video main event handling function.

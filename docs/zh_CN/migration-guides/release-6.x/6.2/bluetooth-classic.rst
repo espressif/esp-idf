@@ -109,6 +109,8 @@ Bluedroid
 
         - ``esp_a2d_sink_set_active_device()`` 先检查协议栈状态，再检查 ``conn_hdl``。协议栈未启用或正在反初始化时，非法句柄返回 ``ESP_ERR_INVALID_STATE``。原先返回 ``ESP_ERR_INVALID_ARG``。
 
+        - 使用内部编解码器时（未启用 ``CONFIG_BT_A2DP_USE_EXTERNAL_CODEC``），``esp_a2d_sink_register_stream_endpoint()`` 和 ``esp_a2d_source_register_stream_endpoint()`` 返回 ``ESP_ERR_NOT_SUPPORTED``。同一配置下，``esp_a2d_sink_register_audio_data_callback()`` 也返回 ``ESP_ERR_NOT_SUPPORTED``，因为协议栈不会上交编码帧。启用外部编解码器时，``esp_a2d_sink_register_data_callback()`` 和 ``esp_a2d_source_register_data_callback()`` 返回 ``ESP_ERR_NOT_SUPPORTED``，因为协议栈里没有 PCM 编解码。这些调用原先返回 ``ESP_OK``，且不会保存回调或端点。检查返回值的代码现在会看到 ``ESP_ERR_NOT_SUPPORTED``。
+
     - :component_file:`/bt/host/bluedroid/api/include/api/esp_avrc_api.h`
 
         - ``*_by_handle`` AVRCP Controller 发送接口的事务标签为 ``0`` 到 ``ESP_USER_AVRC_TRANS_LABEL_MAX`` （13）。``14`` 和 ``15`` 保留给协议栈（A2DP Sink 切换活动设备时的 Play/Pause）。向这些接口传入 14 或 15 会返回 ``ESP_ERR_INVALID_ARG``。已废弃的发送接口仍接受 ``0`` 到 ``ESP_AVRC_TRANS_LABEL_MAX`` （15）。
@@ -268,7 +270,7 @@ Bluedroid
 
         - 不再单独上报“连接正在建立”。连接未能建立时，只通过 ``status`` 为 ``ESP_PAN_FAILURE`` 的 ``ESP_PAN_OPEN_EVT`` 上报。连接建立完成时，仍通过 ``status`` 为 ``ESP_PAN_SUCCESS`` 的 ``ESP_PAN_OPEN_EVT`` 上报。
 
-    函数签名未改。原先合法的参数在请求成功下发时仍返回 ``ESP_OK``。只判断返回值是否等于 ``ESP_OK`` 的代码无需修改。把空指针失败当成 ``ESP_FAIL`` 来比较的代码需要同时接受 ``ESP_ERR_INVALID_ARG``。
+    函数签名未改。原先合法的参数在请求成功下发时仍返回 ``ESP_OK``。只判断返回值是否等于 ``ESP_OK`` 的代码无需修改，但上面改为返回 ``ESP_ERR_NOT_SUPPORTED`` 的 A2DP 注册调用除外。把空指针失败当成 ``ESP_FAIL`` 来比较的代码需要同时接受 ``ESP_ERR_INVALID_ARG``。
 
     建议替换：
 

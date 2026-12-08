@@ -36,14 +36,24 @@ static void queue_int_add(connect_node_t *p_param)
         assert(connect_queue != NULL);
     }
 
-    // Sanity check to make sure we're not leaking connection requests
-    assert(list_length(connect_queue) < MAX_REASONABLE_REQUESTS);
-
     for (const list_node_t *node = list_begin(connect_queue); node != list_end(connect_queue); node = list_next(node)) {
-        if (((connect_node_t *)list_node(node))->uuid == p_param->uuid) {
+        connect_node_t *p_node = (connect_node_t *)list_node(node);
+
+        /* One sink can be asked to connect to several sources under the same
+         * UUID. Only the same peer is a duplicate. */
+        if (p_node->uuid == p_param->uuid &&
+                memcmp(&p_node->bda, &p_param->bda, sizeof(bt_bdaddr_t)) == 0) {
             BTC_TRACE_DEBUG("%s dropping duplicate connect request for uuid: %04x", __func__, p_param->uuid);
             return;
         }
+    }
+
+    /* This is a shared queue, and different peers can legitimately use the
+     * same profile UUID. Do not abort the Bluetooth stack when it is full. */
+    if (list_length(connect_queue) >= MAX_REASONABLE_REQUESTS) {
+        BTC_TRACE_WARNING("%s dropping connect request because the queue is full, uuid: %04x",
+                          __func__, p_param->uuid);
+        return;
     }
 
     connect_node_t *p_node = osi_malloc(sizeof(connect_node_t));
@@ -59,18 +69,23 @@ static void queue_int_advance(void)
     }
 }
 
+/* Remove every request for this UUID. A sink keeps one UUID for all of its
+ * sources, so more than one node can match. */
 static void queue_int_remove_uuid(uint16_t uuid)
 {
     if (!connect_queue || list_is_empty(connect_queue)) {
         return;
     }
 
-    for (const list_node_t *node = list_begin(connect_queue); node != list_end(connect_queue); node = list_next(node)) {
+    /* list_remove() frees the node, so save the next one first. */
+    for (list_node_t *node = list_begin(connect_queue); node != NULL; ) {
+        list_node_t *next = list_next(node);
         connect_node_t *p_node = (connect_node_t *)list_node(node);
+
         if (p_node->uuid == uuid) {
             list_remove(connect_queue, p_node);
-            return;
         }
+        node = next;
     }
 }
 
@@ -123,9 +138,10 @@ void btc_profile_queue_handler(btc_msg_t *msg)
 ** Function         btc_queue_connect
 **
 ** Description      Add a new connection to the queue and trigger the next
-**                  scheduled connection.
+**                  scheduled connection. The request is posted to the BTC
+**                  task, which owns the queue.
 **
-** Returns          BT_STATUS_SUCCESS if successful
+** Returns          bt_status_t from btc_transfer_context()
 **
 *******************************************************************************/
 bt_status_t btc_queue_connect(uint16_t uuid, const bt_bdaddr_t *bda, btc_connect_cb_t connect_cb)

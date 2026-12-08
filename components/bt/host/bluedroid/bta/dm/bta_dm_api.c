@@ -39,12 +39,14 @@
 
 static const tBTA_SYS_REG bta_dm_reg = {
     bta_dm_sm_execute,
-    bta_dm_sm_disable
+    bta_dm_sm_disable,
+    NULL
 };
 
 static const tBTA_SYS_REG bta_dm_search_reg = {
     bta_dm_search_sm_execute,
-    bta_dm_search_sm_disable
+    bta_dm_search_sm_disable,
+    NULL
 };
 
 /*******************************************************************************

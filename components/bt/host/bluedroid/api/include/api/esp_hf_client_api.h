@@ -361,6 +361,10 @@ esp_err_t esp_hf_client_deinit(void);
  * @brief           Establish a Service Level Connection to remote bluetooth HFP audio gateway(AG) device.
  *                  This function must be called after esp_hf_client_init() and before esp_hf_client_deinit().
  *
+ * @note            Only one connect request can be outstanding at a time, because the client
+ *                  supports a single AG connection. Submit another connect request only when the
+ *                  previous request has completed.
+ *
  * @param[in]       remote_bda: remote bluetooth device address
  *
  * @return

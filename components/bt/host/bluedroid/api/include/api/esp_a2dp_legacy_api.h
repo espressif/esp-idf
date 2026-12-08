@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2025-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -46,11 +46,16 @@ typedef int32_t (* esp_a2d_source_data_cb_t)(uint8_t *buf, int32_t len);
  *                  completes successfully, used only by A2DP sink. The callback is invoked in the context
  *                  of A2DP sink task whose stack size is configurable through menuconfig.
  *
+ * @note            Available only when the internal codec is used, i.e. CONFIG_BT_A2DP_USE_EXTERNAL_CODEC
+ *                  is disabled. With the external codec there is no decoder in the stack, use
+ *                  esp_a2d_sink_register_audio_data_callback() to receive the encoded frames instead.
+ *
  * @param[in]       callback: A2DP sink data callback function
  *
  * @return
  *                  - ESP_OK: success
  *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not yet enabled
+ *                  - ESP_ERR_NOT_SUPPORTED: if the external codec is enabled
  *                  - ESP_FAIL: if callback is a NULL function pointer
  *
  */
@@ -62,11 +67,16 @@ esp_err_t esp_a2d_sink_register_data_callback(esp_a2d_sink_data_cb_t callback);
  *                  successfully. The callback is invoked in the context of A2DP source task whose
  *                  stack size is configurable through menuconfig.
  *
+ * @note            Available only when the internal codec is used, i.e. CONFIG_BT_A2DP_USE_EXTERNAL_CODEC
+ *                  is disabled. With the external codec the stack does not encode PCM, use
+ *                  esp_a2d_source_audio_data_send() to send encoded audio instead.
+ *
  * @param[in]       callback: A2DP source data callback function
  *
  * @return
  *                  - ESP_OK: success
  *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not yet enabled
+ *                  - ESP_ERR_NOT_SUPPORTED: if the external codec is enabled
  *                  - ESP_FAIL: if callback is a NULL function pointer
  *
  */

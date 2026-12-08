@@ -1140,6 +1140,32 @@ static void handle_rc_disconnect (tBTA_AV_RC_CLOSE *p_rc_close)
     }
 }
 
+void btc_rc_drop_connection(void)
+{
+#if AVRC_DYNAMIC_MEMORY == TRUE
+    if (btc_rc_cb_arr == NULL) {
+        return;
+    }
+#endif
+    /* Same path as BTA_AV_RC_CLOSE_EVT. Do not touch CT/TG init magic.
+     * Walk a snapshot of handles: disconnect clears rc_connected. */
+    UINT8 handles[BTC_RC_MAX_CONN];
+    int n = 0;
+
+    for (int i = 0; i < BTC_RC_MAX_CONN; i++) {
+        if (btc_rc_cb_arr[i].rc_connected) {
+            handles[n++] = btc_rc_cb_arr[i].rc_handle;
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        tBTA_AV_RC_CLOSE rc_close;
+
+        memset(&rc_close, 0, sizeof(rc_close));
+        rc_close.rc_handle = handles[i];
+        handle_rc_disconnect(&rc_close);
+    }
+}
+
 static void handle_rc_attributes_rsp (tAVRC_MSG_VENDOR *vendor_msg, btc_rc_cb_t *p_cb)
 {
     uint8_t attr_count = 0;

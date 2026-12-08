@@ -69,6 +69,7 @@ typedef union {
 } tBTA_OPP_CLIENT_DATA;
 
 BOOLEAN bta_opp_client_hdl_event(BT_HDR *p_msg);
+void bta_opp_client_free_nested(BT_HDR *p_msg);
 
 BOOLEAN bta_opp_client_do_disc(tBTA_OPP_CCB *p_ccb);
 BOOLEAN bta_opp_client_sdp_find_attr(tBTA_OPP_CCB *p_ccb);

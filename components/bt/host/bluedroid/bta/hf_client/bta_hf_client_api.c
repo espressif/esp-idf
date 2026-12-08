@@ -35,7 +35,8 @@
 *****************************************************************************/
 static const tBTA_SYS_REG bta_hf_client_reg = {
     bta_hf_client_hdl_event,
-    BTA_HfClientDisable
+    BTA_HfClientDisable,
+    NULL
 };
 
 static const uint8_t bta_hf_client_cb_data_size[] = {
