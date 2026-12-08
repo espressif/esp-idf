@@ -141,3 +141,25 @@ def test_build_generate_flasher_args(idf_py: IdfPyFunc) -> None:
     assert 'flash_settings' in flasher_args, 'flasher_args.json should contain flash_settings key'
     assert 'extra_esptool_args' in flasher_args, 'flasher_args.json should contain extra_esptool_args'
     assert 'chip' in flasher_args.get('extra_esptool_args', {}), 'extra_esptool_args should contain chip information'
+
+
+@pytest.mark.usefixtures('test_app_copy')
+def test_project_include_all_components(idf_py: IdfPyFunc) -> None:
+    """With IDF_INCLUDE_ALL_COMPONENTS set, a component that nothing requires is included."""
+    logging.info('Testing IDF_INCLUDE_ALL_COMPONENTS includes a component that nothing requires')
+
+    comp_dir = Path('components/unused_comp')
+    comp_dir.mkdir(parents=True)
+    (comp_dir / 'CMakeLists.txt').write_text('idf_component_register(SRCS "unused_comp.c")\n')
+    (comp_dir / 'unused_comp.c').write_text('void unused_comp_func(void) {}\n')
+
+    idf_py('reconfigure')
+    proj_desc = json.loads(Path('build/project_description.json').read_text())
+    component_info = proj_desc['all_component_info']['unused_comp']
+    assert component_info['type'] == '', f'unused_comp should not be included by default: {component_info}'
+
+    idf_py('-DIDF_INCLUDE_ALL_COMPONENTS=1', 'reconfigure')
+    proj_desc = json.loads(Path('build/project_description.json').read_text())
+    component_info = proj_desc['all_component_info']['unused_comp']
+    assert component_info['type'] == 'LIBRARY', f'unused_comp was not included: {component_info}'
+    assert 'unused_comp' not in proj_desc['build_components'], 'unused_comp must not be linked to the executable'
