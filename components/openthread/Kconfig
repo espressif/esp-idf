@@ -438,6 +438,177 @@ menu "OpenThread"
                 Select this option to enable the radio statistics feature, you can use radio
                 command to print some radio Statistics information.
 
+        config OPENTHREAD_HISTORY_TRACKER_ENABLE
+            bool "Enable History Tracker"
+            depends on OPENTHREAD_FTD || OPENTHREAD_MTD
+            default n
+            help
+                Select this option to enable the History Tracker module.
+                It records network role, IPv6 addresses, neighbors, routers, Network Data,
+                and TX/RX message history. List entries are allocated statically.
+                MTDs record only network info, IPv6 addresses, and neighbors by default.
+
+        menu "History Tracker Configurations"
+            depends on OPENTHREAD_HISTORY_TRACKER_ENABLE
+
+            config OPENTHREAD_HISTORY_TRACKER_SERVER_ENABLE
+                bool "Allow Thread peers to query local history"
+                default n
+                help
+                    Enable the History Tracker Server to answer TMF queries for local
+                    Network Info history. Local recording does not require the server.
+
+            config OPENTHREAD_HISTORY_TRACKER_CLIENT_ENABLE
+                bool "Enable History Tracker Client"
+                default y
+                help
+                    Select this option to enable History Tracker Client, which queries
+                    history info from other devices.
+
+            config OPENTHREAD_HISTORY_TRACKER_NET_INFO_LIST_SIZE
+                int "Maximum number of Network Info history entries"
+                range 0 64
+                default 8 if OPENTHREAD_MTD
+                default 32
+                help
+                    Maximum number of entries in the Network Info history list (role, mode,
+                    partition ID, RLOC16). Set to zero to not collect any entries.
+
+            config OPENTHREAD_HISTORY_TRACKER_UNICAST_ADDR_LIST_SIZE
+                int "Maximum number of unicast address history entries"
+                range 0 40
+                default 4 if OPENTHREAD_MTD
+                default 20
+                help
+                    Maximum number of entries in the unicast IPv6 address history list.
+                    Set to zero to not collect any entries.
+
+            config OPENTHREAD_HISTORY_TRACKER_MCAST_ADDR_LIST_SIZE
+                int "Maximum number of multicast address history entries"
+                range 0 40
+                default 4 if OPENTHREAD_MTD
+                default 20
+                help
+                    Maximum number of entries in the multicast IPv6 address history list.
+                    Set to zero to not collect any entries.
+
+            config OPENTHREAD_HISTORY_TRACKER_RX_LIST_SIZE
+                int "Maximum number of RX history entries"
+                range 0 256
+                default 0 if OPENTHREAD_MTD
+                default 32
+                help
+                    Maximum number of entries in the RX history list.
+                    Set to zero to not collect any RX history.
+
+            config OPENTHREAD_HISTORY_TRACKER_TX_LIST_SIZE
+                int "Maximum number of TX history entries"
+                range 0 256
+                default 0 if OPENTHREAD_MTD
+                default 32
+                help
+                    Maximum number of entries in the TX history list.
+                    Set to zero to not collect any TX history.
+
+            config OPENTHREAD_HISTORY_TRACKER_EXCLUDE_CTRL_MSGS
+                bool "Exclude Thread control messages from TX/RX history"
+                default y
+                help
+                    Select this option to exclude Thread control messages (for example MLE
+                    and TMF) from TX and RX history.
+
+            config OPENTHREAD_HISTORY_TRACKER_NEIGHBOR_LIST_SIZE
+                int "Maximum number of neighbor table history entries"
+                range 0 128
+                default 8 if OPENTHREAD_MTD
+                default 64
+                help
+                    Maximum number of entries in the neighbor table history list.
+                    Set to zero to not collect any neighbor table history.
+
+            config OPENTHREAD_HISTORY_TRACKER_ROUTER_LIST_SIZE
+                int "Maximum number of router table history entries"
+                depends on OPENTHREAD_FTD
+                range 0 512
+                default 256
+                help
+                    Maximum number of entries in the router table history list.
+                    Set to zero to not collect any router table history.
+
+            config OPENTHREAD_HISTORY_TRACKER_MESH_PREFIX_LIST_SIZE
+                int "Maximum number of on-mesh prefix history entries"
+                range 0 64
+                default 0 if OPENTHREAD_MTD
+                default 32
+                help
+                    Maximum number of entries in the Network Data on-mesh prefix history list.
+                    Set to zero to not collect prefix info.
+
+            config OPENTHREAD_HISTORY_TRACKER_EXT_ROUTE_LIST_SIZE
+                int "Maximum number of external route history entries"
+                range 0 64
+                default 0 if OPENTHREAD_MTD
+                default 32
+                help
+                    Maximum number of entries in the Network Data external route history list.
+                    Set to zero to not collect route info.
+
+            config OPENTHREAD_HISTORY_TRACKER_DNSSRP_ADDR_LIST_SIZE
+                int "Maximum number of DNS/SRP address history entries"
+                range 0 64
+                default 0 if OPENTHREAD_MTD
+                default 32
+                help
+                    Maximum number of entries in the Network Data DNS/SRP address history list.
+                    Set to zero to not collect this info.
+
+            config OPENTHREAD_HISTORY_TRACKER_EPSKC_EVENT_SIZE
+                int "Maximum number of Border Agent ePSKc history entries"
+                depends on OPENTHREAD_FTD && OPENTHREAD_BORDER_AGENT_ENABLE
+                range 0 128
+                default 64
+                help
+                    Maximum number of entries in the Border Agent ePSKc history list.
+                    Collected when Border Agent ephemeral key is enabled. Set to zero to
+                    not collect any ePSKc journey info.
+
+            config OPENTHREAD_HISTORY_TRACKER_OMR_PREFIX_LIST_SIZE
+                int "Maximum number of OMR prefix history entries"
+                depends on OPENTHREAD_BORDER_ROUTER
+                range 0 32
+                default 16
+                help
+                    Maximum number of entries in the OMR prefix history list.
+                    Set to zero to not collect any OMR prefix info.
+
+            config OPENTHREAD_HISTORY_TRACKER_ONLINK_PREFIX_LIST_SIZE
+                int "Maximum number of on-link prefix history entries"
+                depends on OPENTHREAD_BORDER_ROUTER
+                range 0 32
+                default 16
+                help
+                    Maximum number of entries in the on-link prefix (on AIL) history list.
+                    Set to zero to not collect any on-link prefix info.
+
+            config OPENTHREAD_HISTORY_TRACKER_DHCP6_PD_LIST_SIZE
+                int "Maximum number of DHCPv6-PD history entries"
+                depends on OPENTHREAD_BORDER_ROUTER
+                range 0 32
+                default 16
+                help
+                    Maximum number of entries in the DHCPv6-PD history list.
+                    Set to zero to not collect any DHCPv6-PD info.
+
+            config OPENTHREAD_HISTORY_TRACKER_AIL_ROUTER_LIST_SIZE
+                int "Maximum number of BR AIL router history entries"
+                depends on OPENTHREAD_BORDER_ROUTER
+                range 0 64
+                default 32
+                help
+                    Maximum number of entries in the Border Router AIL router history list.
+                    Set to zero to not collect any BR AIL router info.
+        endmenu
+
         config OPENTHREAD_RX_ON_WHEN_IDLE
             bool "Enable OpenThread radio capability rx on when idle"
             default y if !ESP_COEX_SW_COEXIST_ENABLE && !ESP_COEX_EXTERNAL_COEXIST_ENABLE
