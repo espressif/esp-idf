@@ -45,12 +45,14 @@ Now you are ready to prepare your application for {IDF_TARGET_NAME}. You can sta
 
     The ESP-IDF build system does not support spaces in the paths to either ESP-IDF or to projects.
 
-Copy the project :example:`get-started/hello_world` to ``~/esp`` directory:
+Choose a project directory that you can write to and whose full path contains no spaces. A Windows user profile path can contain spaces. The following PowerShell commands use ``C:\esp-projects`` as an example. Set ``$projectRoot`` to a different path if needed:
 
 .. code-block:: powershell
 
-    cd $env:USERPROFILE\esp
-    xcopy /e /i $env:IDF_PATH\examples\get-started\hello_world hello_world
+    $projectRoot = 'C:\esp-projects'
+    New-Item -ItemType Directory -Force -Path $projectRoot | Out-Null
+    Set-Location -LiteralPath $projectRoot
+    xcopy /e /i "$env:IDF_PATH\examples\get-started\hello_world" hello_world
 
 .. note:: There is a range of example projects in the :idf:`examples` directory in ESP-IDF. You can copy any project in the same way as presented above and run it. It is also possible to build examples in-place without copying them first.
 
@@ -81,7 +83,7 @@ Windows
 
 .. code-block:: powershell
 
-    cd $env:USERPROFILE\esp\hello_world
+    Set-Location -LiteralPath (Join-Path $projectRoot 'hello_world')
     idf.py set-target {IDF_TARGET_PATH_NAME}
     idf.py menuconfig
 
