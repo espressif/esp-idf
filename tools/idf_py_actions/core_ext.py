@@ -358,6 +358,11 @@ def action_extensions(base_actions: dict, project_path: str) -> Any:
             if generator and not args.generator:
                 args.generator = generator
 
+            # Without -w, idf.py passes -Wno-uninitialized to CMake 4.4 or newer, which overrides the preset.
+            warnings = selected_preset_info.get('warnings')
+            if isinstance(warnings, dict) and warnings.get('uninitialized') is True:
+                args.cmake_warn_uninitialized = True
+
             # Store preset name for cmake (we still need to pass --preset to cmake)
             args.preset = preset_name
 

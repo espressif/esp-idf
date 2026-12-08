@@ -4,6 +4,13 @@
 include_guard(GLOBAL)
 
 cmake_minimum_required(VERSION 3.22)
+# With CMP0135 (CMake 3.24) NEW, files that ExternalProject or FetchContent extract from a URL
+# download get the extraction time as their timestamp, so a changed URL rebuilds what uses them.
+# Unset, CMake warns at every such download in a component. The functions and macros defined
+# after this point record the setting and apply it when they are called.
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
 
 # Update the CMAKE_MODULE_PATH to ensure that additional cmakev2 build system
 # modules can be included. The third_party directory from cmakev1 is also
@@ -600,6 +607,17 @@ idf_build_set_property(BUILD_DIR "${CMAKE_BINARY_DIR}")
 
 # Enable the generation of compile_commands.json.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# CMake 4.2 and newer read the intermediate directory strategy from the
+# environment or the cache. The SHORT strategy replaces object file names with
+# hashes, so ldgen cannot parse the archives and the object names in linker
+# fragments no longer match. Forcing the cache entry overrides the environment
+# and -D values of this run and of every subproject, which includes this file
+# again. INTERNAL without FORCE would keep a value given as -D without a type.
+# CMake reads the entry at generate time, so setting it here is early enough.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.2)
+    set(CMAKE_INTERMEDIATE_DIR_STRATEGY FULL CACHE INTERNAL "Required by ESP-IDF linker fragments" FORCE)
+endif()
 
 # Initialize build system version.
 __init_build_version()
