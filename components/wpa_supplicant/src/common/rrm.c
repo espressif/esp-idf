@@ -813,7 +813,8 @@ wpas_rm_handle_beacon_req(struct wpa_supplicant *wpa_s,
 	elems_len = len - sizeof(*req);
 	rand_interval = le_to_host16(req->rand_interval);
 
-	os_memset(data, 0, sizeof(*data));
+	/* A request still waiting for its scan owns data->eids */
+	wpas_clear_beacon_rep_data(wpa_s);
 
 	data->token = elem_token;
 
