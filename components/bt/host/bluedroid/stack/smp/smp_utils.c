@@ -618,13 +618,33 @@ static BT_HDR *smp_build_id_addr_cmd(UINT8 cmd_code, tSMP_CB *p_cb)
     UINT8         *p;
     tBLE_ADDR_TYPE id_type = BLE_ADDR_PUBLIC;
     BD_ADDR        id_addr = {0};
+    BOOLEAN        id_from_conn_snapshot = FALSE;
 
     UNUSED(cmd_code);
     UNUSED(p_cb);
     SMP_TRACE_EVENT("smp_build_id_addr_cmd\n");
 
-
+#if (BLE_INCLUDED == TRUE && SMP_INCLUDED == TRUE && BLE_PERIPH_PSEUDO_ADDR_BOND == TRUE)
+    /* The pseudo bond was computed from the local identity captured when
+     * the connection was finalized. Re-reading the live advertising set
+     * can distribute a different address if that set changed. */
     {
+        tACL_CONN *p_acl = btm_bda_to_acl(p_cb->pairing_bda, BT_TRANSPORT_LE);
+        if (p_acl != NULL) {
+            tBTM_BLE_CONN_IDENTITY ent;
+            const UINT8 zero_addr[BD_ADDR_LEN] = {0};
+            if (btm_ble_conn_identity_get_by_handle(p_acl->hci_handle, &ent) &&
+                    ent.local_ready &&
+                    memcmp(ent.id.local, zero_addr, BD_ADDR_LEN) != 0) {
+                id_type = (ent.id.local_type == BLE_ADDR_RANDOM) ?
+                          BLE_ADDR_RANDOM : BLE_ADDR_PUBLIC;
+                memcpy(id_addr, ent.id.local, BD_ADDR_LEN);
+                id_from_conn_snapshot = TRUE;
+            }
+        }
+    }
+#endif
+    if (!id_from_conn_snapshot) {
 #if (BLE_INCLUDED == TRUE)
         tBLE_ADDR_TYPE policy_type = btm_cb.ble_ctr_cb.addr_mgnt_cb.own_addr_type;
         const UINT8   *policy_rand = NULL;
