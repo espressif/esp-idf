@@ -322,6 +322,13 @@ menu "TX Power Level settings"
             will try to use it as the initial TX power on the ACL link upon connection establishment from
             page scan substate.
 
+    config BT_CTRL_BR_EDR_TX_PWR_INQ
+        int "Default TX power level for Inquiry"
+        default 4
+        range -24 20
+        help
+            BR/EDR transmission power level for Inquiry.
+
     config BT_CTRL_BR_EDR_TX_PWR_ISCAN
         int "Default TX power level for Inquiry Scan"
         default 4

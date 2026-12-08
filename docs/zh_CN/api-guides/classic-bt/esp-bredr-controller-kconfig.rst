@@ -155,8 +155,9 @@ HCI 名称与 Opcode 遵循 Bluetooth Core Specification。表中标准命令以
        | :ref:`CONFIG_BT_CTRL_BR_EDR_TX_PWR_ACL_MAX`
        | :ref:`CONFIG_BT_CTRL_BR_EDR_TX_PWR_PAGE`
        | :ref:`CONFIG_BT_CTRL_BR_EDR_TX_PWR_PSCAN`
+       | :ref:`CONFIG_BT_CTRL_BR_EDR_TX_PWR_INQ`
        | :ref:`CONFIG_BT_CTRL_BR_EDR_TX_PWR_ISCAN`
-     - | ACL、Page、Page Scan、Inquiry Scan 的默认发射功率 (dBm)。
+     - | ACL、Page、Page Scan、Inquiry、Inquiry Scan 的默认发射功率 (dBm)。
        | 芯片实际支持的发射功率范围可通过函数 :cpp:func:`esp_bredr_tx_power_range_get` 获取；超出该范围的配置会被拒绝。
        | ACL 链路功率可随对端 LMP 功率控制请求调整。ACL 初始功率继承自 ``TX_PWR_PAGE`` (Central) 或 ``TX_PWR_PSCAN`` (Peripheral)，建议将二者配置在 ACL 最小/最大范围内。
    * - :ref:`CONFIG_BT_CTRL_BR_EDR_DYNAMIC_TX_PWR_EN`
