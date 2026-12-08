@@ -302,10 +302,18 @@ static void btc_thread_handler(void *arg)
      * reaches this handler is guaranteed to carry a valid pid. */
     switch (msg->sig) {
     case BTC_SIG_API_CALL:
-        profile_tab[msg->pid].btc_call(msg);
+        if (profile_tab[msg->pid].btc_call) {
+            profile_tab[msg->pid].btc_call(msg);
+        } else {
+            BTC_TRACE_WARNING("%s no call handler, pid %u\n", __func__, msg->pid);
+        }
         break;
     case BTC_SIG_API_CB:
-        profile_tab[msg->pid].btc_cb(msg);
+        if (profile_tab[msg->pid].btc_cb) {
+            profile_tab[msg->pid].btc_cb(msg);
+        } else {
+            BTC_TRACE_WARNING("%s no cb handler, pid %u\n", __func__, msg->pid);
+        }
         break;
     default:
         break;
@@ -407,15 +415,21 @@ bt_status_t btc_transfer_context_nb(btc_msg_t *msg, void *arg, int arg_len, btc_
  */
 bt_status_t btc_inter_profile_call(btc_msg_t *msg)
 {
-    if (msg == NULL) {
+    if (msg == NULL || msg->pid >= BTC_PID_NUM) {
         return BT_STATUS_PARM_INVALID;
     }
 
     switch (msg->sig) {
     case BTC_SIG_API_CALL:
+        if (profile_tab[msg->pid].btc_call == NULL) {
+            return BT_STATUS_UNSUPPORTED;
+        }
         profile_tab[msg->pid].btc_call(msg);
         break;
     case BTC_SIG_API_CB:
+        if (profile_tab[msg->pid].btc_cb == NULL) {
+            return BT_STATUS_UNSUPPORTED;
+        }
         profile_tab[msg->pid].btc_cb(msg);
         break;
     default:
