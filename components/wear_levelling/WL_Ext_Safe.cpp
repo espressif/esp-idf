@@ -101,8 +101,17 @@ esp_err_t WL_Ext_Safe::recover()
     WL_EXT_RESULT_CHECK(result);
     ESP_LOGV(TAG, "%s recover, start_addr = 0x%08" PRIx32 ", sector_base_addr = 0x%08" PRIx32 ",  sector_base_addr_offset= %" PRIu32 ", count=%" PRIu32, __func__, state.sector_restore_sign, state.sector_base_addr, state.sector_base_addr_offset, state.count);
 
+    // A failed or interrupted write of the state can leave the sign set while the other fields
+    // are incomplete. The target sector is only erased after the state was written successfully,
+    // so such a record is discarded without touching user data.
+    const bool record_ok =
+        state.sector_base_addr < this->get_flash_size() / this->flash_sector_size
+        && state.sector_base_addr_offset < this->flash_fat_sector_size_factor
+        && state.count >= 1
+        && state.count <= this->flash_fat_sector_size_factor - state.sector_base_addr_offset;
+
     // check if we have any incomplete transaction pending.
-    if (state.sector_restore_sign == WL_EXT_SAFE_OK) {
+    if (state.sector_restore_sign == WL_EXT_SAFE_OK && record_ok) {
 
         // recover data from dump_addr and store it to temporary storage sector_buffer.
         result = this->read(this->dump_addr, this->sector_buffer, this->flash_sector_size);
@@ -122,6 +131,10 @@ esp_err_t WL_Ext_Safe::recover()
         }
 
         // clear the buffer transaction state after the data recovery.
+        result = this->erase_range(this->buff_trans_state_addr, this->flash_sector_size);
+    } else if (state.sector_restore_sign == WL_EXT_SAFE_OK) {
+        ESP_LOGW(TAG, "%s: discarding invalid transaction state, sector_base_addr = 0x%08" PRIx32 ", sector_base_addr_offset = %" PRIu32 ", count = %" PRIu32,
+                 __func__, state.sector_base_addr, state.sector_base_addr_offset, state.count);
         result = this->erase_range(this->buff_trans_state_addr, this->flash_sector_size);
     }
     return result;
