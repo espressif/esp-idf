@@ -49,20 +49,22 @@ The root descriptor contains the ABI version, chip ID, chip revision, capture
 reason, and a `write_seq` counter. The `write_seq` counter is odd while the
 snapshot is being updated and even when stable. `cores_addr` points to an array of
 per-core records. Each record stores the trace buffer address, size, head offset,
-encoder parameters, wire format, memory mode, and head offset.
+wire format, memory mode, and the FIFO and interrupt status. `encoder_params_addr`
+points to the encoder parameters, which all cores share.
 
 ```text
 g_esp_riscv_trace_snapshot
-  `-- cores_addr --> core_desc[core_count]
-        |-- buffer_addr --> raw encoder packets
-        `-- encoder_params_addr --> encoder params
+  |-- cores_addr --> core_desc[core_count]
+  |     `-- buffer_addr --> raw encoder packets
+  `-- encoder_params_addr --> encoder params
 ```
 
 ## How Coredump Reads the Snapshot
 
 On panic, the driver freezes the snapshot. The coredump writer copies a
-core buffer when that core is stopped or frozen, `head_valid` is set, and
-the encoder FIFO is empty.
+core buffer when that core is stopped or frozen and `head_valid` is set. If the
+encoder FIFO was not empty, the buffer is still copied, but its tail may be
+truncated.
 
 The coredump writer adds those buffers as `PT_LOAD` segments and writes
 metadata into an `ESP_RISCV_TRACE` ELF note (type 680). The `esp-riscv-trace` tool
