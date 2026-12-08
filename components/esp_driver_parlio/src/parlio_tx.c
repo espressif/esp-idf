@@ -102,8 +102,8 @@ static esp_err_t parlio_tx_unit_configure_gpio(parlio_tx_unit_t *tx_unit, const 
             // connect the signal to the GPIO by matrix, it will also enable the output path properly
             esp_rom_gpio_connect_out_signal(config->data_gpio_nums[i],
                                             soc_parlio_signals[group_id].tx_units[unit_id].data_sigs[i], false, false);
-            tx_unit->data_gpio_nums[i] = config->data_gpio_nums[i];
         }
+        tx_unit->data_gpio_nums[i] = config->data_gpio_nums[i];
     }
 
     if (config->valid_gpio_num >= 0) {
@@ -123,21 +123,21 @@ static esp_err_t parlio_tx_unit_configure_gpio(parlio_tx_unit_t *tx_unit, const 
                                         soc_parlio_signals[group_id].tx_units[unit_id].data_sigs[PARLIO_LL_TX_DATA_LINE_AS_VALID_SIG],
                                         config->flags.invert_valid_out, false);
 #endif // !PARLIO_LL_TX_DATA_LINE_AS_VALID_SIG
-        tx_unit->valid_gpio_num = config->valid_gpio_num;
     }
+    tx_unit->valid_gpio_num = config->valid_gpio_num;
     if (config->clk_out_gpio_num >= 0) {
         gpio_func_sel(config->clk_out_gpio_num, PIN_FUNC_GPIO);
         // connect the signal to the GPIO by matrix, it will also enable the output path properly
         esp_rom_gpio_connect_out_signal(config->clk_out_gpio_num,
                                         soc_parlio_signals[group_id].tx_units[unit_id].clk_out_sig, false, false);
-        tx_unit->clk_out_gpio_num = config->clk_out_gpio_num;
     }
+    tx_unit->clk_out_gpio_num = config->clk_out_gpio_num;
     if (config->clk_in_gpio_num >= 0) {
         gpio_input_enable(config->clk_in_gpio_num);
         esp_rom_gpio_connect_in_signal(config->clk_in_gpio_num,
                                        soc_parlio_signals[group_id].tx_units[unit_id].clk_in_sig, false);
-        tx_unit->clk_in_gpio_num = config->clk_in_gpio_num;
     }
+    tx_unit->clk_in_gpio_num = config->clk_in_gpio_num;
     return ESP_OK;
 }
 
