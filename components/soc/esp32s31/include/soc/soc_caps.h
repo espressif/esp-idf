@@ -170,6 +170,7 @@
 #define SOC_DAC_HS_RESOLUTION                   (10)
 #define SOC_DAC_RESOLUTION                      (12)
 #define SOC_DAC_SUPPORT_BUFFER_CFG              1
+#define SOC_DAC_SUPPORT_SAMPLE_HOLD             1
 
 /*-------------------------- CACHE CAPS --------------------------------------*/
 #define SOC_CACHE_WRITEBACK_SUPPORTED           1

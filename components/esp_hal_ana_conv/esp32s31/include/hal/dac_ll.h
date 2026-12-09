@@ -276,6 +276,8 @@ static inline void dac_ll_enable_adc_mux(dac_channel_t channel, bool enable)
                     Sample-hold setting
 ---------------------------------------------------------------*/
 
+#define DAC_LL_SH_PHASE_CYCLES_MAX    DAC_WAIT_TARGET_SAMPLE_PAD_0_V
+
 /**
  * @brief Enable/disable the sample-hold mode of a DAC pad.
  *

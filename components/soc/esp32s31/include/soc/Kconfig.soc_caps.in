@@ -519,6 +519,10 @@ config SOC_DAC_SUPPORT_BUFFER_CFG
     bool
     default y
 
+config SOC_DAC_SUPPORT_SAMPLE_HOLD
+    bool
+    default y
+
 config SOC_CACHE_WRITEBACK_SUPPORTED
     bool
     default y

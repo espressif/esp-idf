@@ -78,6 +78,28 @@ esp_err_t dac_priv_channel_enable(dac_channel_t chan_id, dac_channel_config_t ch
     (void)chan_cfg;  // ignore chan_cfg
 #endif
 
+#if SOC_DAC_SUPPORT_SAMPLE_HOLD
+    const dac_sample_hold_config_t *sh_cfg = &chan_cfg.sample_hold;
+    const bool sample_hold_enabled = dac_priv_is_sample_hold_enabled(sh_cfg);
+    uint64_t sample_cycles = 0;
+    uint64_t hold_cycles = 0;
+    uint64_t refresh_cycles = 0;
+    if (sample_hold_enabled) {
+        /**
+         * phase time = phase cycles / LS clock frequency
+         */
+        uint32_t ls_freq_hz;
+        ESP_RETURN_ON_ERROR(dac_priv_clk_get_ls_freq_hz(&ls_freq_hz), TAG, "get DAC LS clock frequency failed");
+        sample_cycles = DAC_DIV_CEIL((uint64_t)sh_cfg->sample_time_us * ls_freq_hz, 1000000);
+        hold_cycles = DAC_DIV_CEIL((uint64_t)sh_cfg->hold_time_us * ls_freq_hz, 1000000);
+        refresh_cycles = DAC_DIV_CEIL((uint64_t)sh_cfg->refresh_time_us * ls_freq_hz, 1000000);
+        ESP_RETURN_ON_FALSE(sample_cycles <= DAC_LL_SH_PHASE_CYCLES_MAX &&
+                            hold_cycles <= DAC_LL_SH_PHASE_CYCLES_MAX &&
+                            refresh_cycles <= DAC_LL_SH_PHASE_CYCLES_MAX, ESP_ERR_INVALID_ARG, TAG,
+                            "DAC sample-hold timing exceeds the wait counter range");
+    }
+#endif
+
     dac_channel_fsm_t expected_fsm = DAC_CHAN_FSM_REGISTERED;
     if (atomic_compare_exchange_strong(&s_dac_chan_fsm[chan_id], &expected_fsm, DAC_CHAN_FSM_WAIT)) {
         gpio_num_t gpio_num = (gpio_num_t)dac_periph_signal.dac_channel_io_num[chan_id];
@@ -91,6 +113,14 @@ esp_err_t dac_priv_channel_enable(dac_channel_t chan_id, dac_channel_config_t ch
         dac_ll_pad_set_data_source(chan_id, source);
         dac_ll_sync_by_adc(false);
         dac_ll_pad_power_on(chan_id);
+#if SOC_DAC_SUPPORT_SAMPLE_HOLD
+        if (sample_hold_enabled) {
+            dac_ll_sh_set_sample_cycle(chan_id, (uint16_t)sample_cycles);
+            dac_ll_sh_set_hold_cycle(chan_id, (uint16_t)hold_cycles);
+            dac_ll_sh_set_refresh_cycle(chan_id, (uint16_t)refresh_cycles);
+            dac_ll_sh_enable(chan_id, true);
+        }
+#endif
         DAC_EXIT_CRITICAL();
         atomic_store(&s_dac_chan_fsm[chan_id], DAC_CHAN_FSM_ENABLED);
         return ESP_OK;
@@ -107,6 +137,9 @@ esp_err_t dac_priv_channel_disable(dac_channel_t chan_id)
     dac_channel_fsm_t expected_fsm = DAC_CHAN_FSM_ENABLED;
     if (atomic_compare_exchange_strong(&s_dac_chan_fsm[chan_id], &expected_fsm, DAC_CHAN_FSM_WAIT)) {
         DAC_ENTER_CRITICAL();
+#if SOC_DAC_SUPPORT_SAMPLE_HOLD
+        dac_ll_sh_enable(chan_id, false);
+#endif
         dac_ll_pad_power_down(chan_id);
         DAC_EXIT_CRITICAL();
         atomic_store(&s_dac_chan_fsm[chan_id], DAC_CHAN_FSM_REGISTERED);

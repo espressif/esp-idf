@@ -113,10 +113,11 @@ esp_err_t dac_cosine_new_channel(const dac_cosine_config_t *cos_cfg, dac_cosine_
     handle->cfg = *cos_cfg;
     handle->cfg.clk_src = clk_src;
     atomic_store(&handle->fsm, DAC_COS_FSM_REGISTERED);
+    const dac_ls_clk_constraint_t clk_constraint = dac_priv_get_clk_constraint(&handle->cfg.chan_cfg);
 
     /* Acquire the generator clock and resolve its frequency */
     uint32_t clk_freq = 0;
-    ESP_GOTO_ON_ERROR(dac_priv_clk_acquire_unified((soc_module_clk_t)clk_src, DAC_LS_CLK_CONSTRAINT_DEFAULT, &clk_freq),
+    ESP_GOTO_ON_ERROR(dac_priv_clk_acquire_unified((soc_module_clk_t)clk_src, clk_constraint, &clk_freq),
                       err_handle, TAG, "acquire DAC clock failed");
 
     /* Acquire the analog channel */
@@ -194,7 +195,7 @@ err_sintx:
 err_chan:
     dac_priv_channel_deregister(cos_cfg->chan_id);
 err_clk:
-    dac_priv_clk_release_unified((soc_module_clk_t)clk_src, DAC_LS_CLK_CONSTRAINT_DEFAULT);
+    dac_priv_clk_release_unified((soc_module_clk_t)clk_src, clk_constraint);
 err_handle:
     free(handle);
     return ret;
@@ -214,7 +215,8 @@ esp_err_t dac_cosine_del_channel(dac_cosine_handle_t handle)
     ESP_RETURN_ON_ERROR(dac_priv_sintx_release(), TAG, "release dac sintx generator failed");
     ESP_RETURN_ON_ERROR(dac_priv_channel_deregister(handle->cfg.chan_id), TAG,
                         "deregister dac channel %d failed", handle->cfg.chan_id);
-    ESP_RETURN_ON_ERROR(dac_priv_clk_release_unified((soc_module_clk_t)handle->cfg.clk_src, DAC_LS_CLK_CONSTRAINT_DEFAULT),
+    const dac_ls_clk_constraint_t clk_constraint = dac_priv_get_clk_constraint(&handle->cfg.chan_cfg);
+    ESP_RETURN_ON_ERROR(dac_priv_clk_release_unified((soc_module_clk_t)handle->cfg.clk_src, clk_constraint),
                         TAG, "release DAC clock failed");
     free(handle);
 
