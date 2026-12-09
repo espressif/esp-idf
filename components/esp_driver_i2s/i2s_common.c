@@ -599,6 +599,18 @@ uint32_t i2s_get_buf_size(i2s_chan_handle_t handle, uint32_t data_bit_width, uin
     return bufsize;
 }
 
+void i2s_reset_dma_state(i2s_chan_handle_t handle)
+{
+    if (!handle) {
+        return;
+    }
+    if (handle->msg_queue) {
+        xQueueReset(handle->msg_queue);
+    }
+    handle->dma.curr_ptr = NULL;
+    handle->dma.rw_pos = 0;
+}
+
 esp_err_t i2s_free_dma_desc(i2s_chan_handle_t handle)
 {
     I2S_NULL_POINTER_CHECK(TAG, handle);
@@ -626,6 +638,7 @@ esp_err_t i2s_free_dma_desc(i2s_chan_handle_t handle)
         handle->dma.bufs = NULL;
     }
 
+    i2s_reset_dma_state(handle);
     return ESP_OK;
 }
 
