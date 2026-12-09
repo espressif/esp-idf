@@ -314,6 +314,13 @@ esp_err_t i2s_alloc_dma_desc(i2s_chan_handle_t handle, uint32_t bufsize);
 uint32_t i2s_get_buf_size(i2s_chan_handle_t handle, uint32_t data_bit_width, uint32_t dma_frame_num);
 
 /**
+ * @brief Reset the channel's internal DMA buffer pointers and message queue
+ *
+ * @param handle        I2S channel handle
+ */
+void i2s_reset_dma_state(i2s_chan_handle_t handle);
+
+/**
  * @brief Get the frequency of the source clock
  *
  * @param clk_src       clock source
