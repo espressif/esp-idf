@@ -259,12 +259,18 @@ static esp_err_t sd_host_slot_sdmmc_configure(sd_host_slot_handle_t slot, const 
 #endif
 
     sd_host_sdmmc_slot_t *slot_ctx = __containerof(slot, sd_host_sdmmc_slot_t, drv);
+    if (config->width != 0) {
+        ESP_RETURN_ON_FALSE((config->width == SD_BUS_WIDTH_1_BIT || config->width == SD_BUS_WIDTH_4_BIT ||
+                             config->width == SD_BUS_WIDTH_8_BIT) && (int)config->width <= slot_ctx->width.width,
+                            ESP_ERR_INVALID_ARG, TAG, "invalid bus width %d (slot width %d)", (int)config->width, slot_ctx->width.width);
+    }
     portENTER_CRITICAL(&slot_ctx->ctlr->spinlock);
     if (config->freq_hz != 0) {
         slot_ctx->freq.freq_hz = config->freq_hz;
         slot_ctx->freq.freq_state = SD_HOST_SLOT_STATE_READY;
     }
     if (config->width != 0) {
+        slot_ctx->width.config_width = config->width;
         slot_ctx->width.width_state = SD_HOST_SLOT_STATE_READY;
     }
     if (config->sampling_mode != 0) {
@@ -676,7 +682,7 @@ esp_err_t sd_host_slot_set_bus_width(sd_host_sdmmc_slot_t *slot)
 {
     ESP_RETURN_ON_FALSE(slot, ESP_ERR_INVALID_ARG, TAG, "invalid argument: null pointer");
 
-    int width = slot->width.width_state == SD_HOST_SLOT_STATE_READY ? slot->width.width : 1;
+    int width = slot->width.width_state == SD_HOST_SLOT_STATE_READY ? slot->width.config_width : 1;
     ESP_LOGD(TAG, "width: %d, state: %d", width, slot->width.width_state);
     sd_host_sdmmc_slot_io_cfg_t *slot_gpio = &slot->io_config;
 
