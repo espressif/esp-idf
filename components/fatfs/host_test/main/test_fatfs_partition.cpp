@@ -412,6 +412,19 @@ TEST_CASE("Stale VBR is not a fallback after identifying a valid MBR", "[fatfs][
     test.read_file();
 }
 
+TEST_CASE("Disk error on a partition stops the automatic search", "[fatfs][partition]")
+{
+    PartitionTest test;
+    test.disk.sector_count = 262144;
+    test.partition(0, 0x0c, 32, 100000);
+    test.partition(1, 0x0c, 130000, 100000);
+    test.volume(32, 100000);
+    test.volume(130000, 100000);
+    test.disk.failed_read = 32;
+    REQUIRE(f_mount(&test.fs, test.path, 1) == FR_DISK_ERR);
+    CHECK(test.disk.reads[130000] == 0); // The second partition must not be probed.
+}
+
 TEST_CASE("Automatic and explicit selection across multiple primary partitions", "[fatfs][partition]")
 {
     const bool explicit_partition = GENERATE(false, true);
