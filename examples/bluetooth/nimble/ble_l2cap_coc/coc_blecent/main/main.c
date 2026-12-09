@@ -8,6 +8,8 @@
 #include "nvs_flash.h"
 #include <stdio.h>
 #include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 /* BLE */
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
@@ -42,14 +44,50 @@ static char *esp_ble_l2cap_coc_get_example_name(void)
 #define COC_BUF_COUNT          (3 * MYNEWT_VAL(BLE_L2CAP_COC_MAX_NUM))
 #define L2CAP_COC_UUID         0x1812
 #define MTU                    512
+/* Usable payload is block size minus the mbuf and packet headers. */
+#define COC_SDU_BLOCK_SIZE     OS_ALIGN(sizeof(struct os_mbuf) + \
+                                        sizeof(struct os_mbuf_pkthdr) + MTU, \
+                                        OS_ALIGNMENT)
 
 static uint16_t conn_handle_coc ;
-static os_membuf_t sdu_coc_mem[OS_MEMPOOL_SIZE(COC_BUF_COUNT, MTU * 2)];
+static os_membuf_t sdu_coc_mem[OS_MEMPOOL_SIZE(COC_BUF_COUNT, COC_SDU_BLOCK_SIZE)];
 static struct os_mempool sdu_coc_mbuf_mempool;
 static struct os_mbuf_pool sdu_os_mbuf_pool;
 static int blecent_l2cap_coc_event_cb(struct ble_l2cap_event *event, void *arg);
 
-struct ble_l2cap_chan *coc_chan = NULL;
+static struct ble_l2cap_chan *volatile coc_chan = NULL;
+static portMUX_TYPE coc_chan_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static struct ble_l2cap_chan *
+coc_chan_get(void)
+{
+    struct ble_l2cap_chan *chan;
+
+    taskENTER_CRITICAL(&coc_chan_mux);
+    chan = coc_chan;
+    taskEXIT_CRITICAL(&coc_chan_mux);
+    return chan;
+}
+
+static void
+coc_chan_set(struct ble_l2cap_chan *chan)
+{
+    taskENTER_CRITICAL(&coc_chan_mux);
+    coc_chan = chan;
+    taskEXIT_CRITICAL(&coc_chan_mux);
+}
+
+/* Clear only if this burst still owns the slot. A reconnect may have
+ * published a new channel between the check and the store. */
+static void
+coc_chan_clear_if(struct ble_l2cap_chan *chan)
+{
+    taskENTER_CRITICAL(&coc_chan_mux);
+    if (coc_chan == chan) {
+        coc_chan = NULL;
+    }
+    taskEXIT_CRITICAL(&coc_chan_mux);
+}
 
 /**
  * This API is used to send data over L2CAP connection oriented channel.
@@ -59,7 +97,7 @@ blecent_l2cap_coc_send_data(struct ble_l2cap_chan *chan)
 {
     struct os_mbuf *sdu_rx_data;
     int rc = 0;
-    int len = 512;
+    int len = MTU;
     uint8_t value[len];
     int retry = 0;
     const int max_retry = 10;
@@ -79,24 +117,37 @@ blecent_l2cap_coc_send_data(struct ble_l2cap_chan *chan)
         MODLOG_DFLT(ERROR, "Failed to alloc mbuf after %d retries", max_retry);
         return;
     }
-    os_mbuf_append(sdu_rx_data, value, len);
+    rc = os_mbuf_append(sdu_rx_data, value, len);
+    if (rc != 0) {
+        MODLOG_DFLT(ERROR, "Failed to append SDU, rc=%d", rc);
+        os_mbuf_free_chain(sdu_rx_data);
+        return;
+    }
 
     print_mbuf_data(sdu_rx_data);
+
+    /* Host task clears coc_chan on disconnect while this SDU is built. */
+    if (coc_chan_get() != chan) {
+        os_mbuf_free_chain(sdu_rx_data);
+        return;
+    }
 
     rc = ble_l2cap_send(chan, sdu_rx_data);
 
     if (rc == BLE_HS_ESTALLED) {
-        /* Stack took ownership of sdu_rx_data; wait for BLE_L2CAP_EVENT_COC_TX_UNSTALLED */
-        MODLOG_DFLT(INFO, "Send stalled, waiting for credits");
+        /* Stack owns sdu_rx_data and finishes it when a credit or ACL buffer frees. */
+        MODLOG_DFLT(INFO, "Send accepted, waiting for credits or an ACL buffer");
         return;
     }
 
     if (rc == 0) {
         MODLOG_DFLT(INFO, "Data sent successfully");
-    } else {
-        MODLOG_DFLT(INFO, "Data sending failed, rc = %d", rc);
-        os_mbuf_free_chain(sdu_rx_data);
+        return;
     }
+
+    MODLOG_DFLT(INFO, "Data sending failed, rc = %d", rc);
+    /* Only 0 and BLE_HS_ESTALLED consume the SDU. */
+    os_mbuf_free_chain(sdu_rx_data);
 }
 
 
@@ -167,13 +218,13 @@ blecent_l2cap_coc_event_cb(struct ble_l2cap_event *event, void *arg)
                        chan_info.our_l2cap_mtu, chan_info.our_coc_mtu,
                        chan_info.peer_l2cap_mtu, chan_info.peer_coc_mtu);
 
-        coc_chan = event->connect.chan;
+        coc_chan_set(event->connect.chan);
         return 0;
 
     case BLE_L2CAP_EVENT_COC_DISCONNECTED:
         console_printf("LE CoC disconnected, chan: %p\n",
                        event->disconnect.chan);
-        coc_chan = NULL;
+        coc_chan_set(NULL);
         return 0;
 
     default:
@@ -185,11 +236,11 @@ static void
 blecent_l2cap_coc_mem_init(void)
 {
     int rc;
-    rc = os_mempool_init(&sdu_coc_mbuf_mempool, COC_BUF_COUNT, MTU, sdu_coc_mem,
-                         "coc_sdu_pool");
+    rc = os_mempool_init(&sdu_coc_mbuf_mempool, COC_BUF_COUNT, COC_SDU_BLOCK_SIZE,
+                         sdu_coc_mem, "coc_sdu_pool");
     assert(rc == 0);
-    rc = os_mbuf_pool_init(&sdu_os_mbuf_pool, &sdu_coc_mbuf_mempool, MTU,
-                           COC_BUF_COUNT);
+    rc = os_mbuf_pool_init(&sdu_os_mbuf_pool, &sdu_coc_mbuf_mempool,
+                           COC_SDU_BLOCK_SIZE, COC_BUF_COUNT);
     assert(rc == 0);
 }
 #endif // #if  MYNEWT_VAL(BLE_L2CAP_COC_MAX_NUM) >= 1
@@ -547,7 +598,7 @@ blecent_gap_event(struct ble_gap_event *event, void *arg)
         MODLOG_DFLT(INFO, "\n");
 
 #if MYNEWT_VAL(BLE_L2CAP_COC_MAX_NUM) >= 1
-        coc_chan = NULL;
+        coc_chan_set(NULL);
 #endif
 
         /* Forget about peer. */
@@ -580,12 +631,18 @@ void
 ble_coc_cent_task(void *pvParameters)
 {
     while (1) {
-        if (coc_chan) {
+        struct ble_l2cap_chan *chan = coc_chan_get();
+
+        if (chan != NULL) {
             for (int i = 0; i < 5; i++) {
-                blecent_l2cap_coc_send_data(coc_chan);
+                chan = coc_chan_get();
+                if (chan == NULL) {
+                    break;
+                }
+                blecent_l2cap_coc_send_data(chan);
                 vTaskDelay(500 / portTICK_PERIOD_MS);
             }
-            coc_chan = NULL;
+            coc_chan_clear_if(chan);
         }
         vTaskDelay(1000 / portTICK_PERIOD_MS);
     }
@@ -596,7 +653,7 @@ blecent_on_reset(int reason)
 {
     MODLOG_DFLT(ERROR, "Resetting state; reason=%d\n", reason);
 #if MYNEWT_VAL(BLE_L2CAP_COC_MAX_NUM) >= 1
-    coc_chan = NULL;
+    coc_chan_set(NULL);
 #endif
 }
 
