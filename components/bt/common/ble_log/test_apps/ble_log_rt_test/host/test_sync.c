@@ -53,6 +53,7 @@ static uint32_t xTaskGetTickCountFromISR(void)
 #define ESP_FAIL (-1)
 #define ESP_LOGE(tag, ...) record_error(__VA_ARGS__)
 #define GPIO_IS_VALID_OUTPUT_GPIO(n) (!s_invalid_gpio)
+#define GPIO_MODE_INPUT 1
 #define UART_NUM_1 1
 #define UART_SIGNAL_TXD_INV (1U << 5)
 #define UART_DATA_8_BITS 8
@@ -86,8 +87,11 @@ static void record_error(const char *format, ...)
     va_end(args);
 }
 static int gpio_get_level(int pin) { assert(s_pin_connected); return s_level; }
-static int gpio_input_enable(int pin)
+static int gpio_set_direction(int pin, int mode)
 {
+    /* Direction changes after UART routing would disconnect TX on v5.3. */
+    assert(pin == CONFIG_BLE_LOG_SYNC_IO_NUM && mode == GPIO_MODE_INPUT);
+    assert(!s_pin_connected);
     if (s_fail_gpio_input) {
         return ESP_FAIL;
     }
@@ -145,6 +149,7 @@ static int uart_param_config(int uart, const uart_config_t *config)
 static int uart_set_pin(int uart, int tx, int rx, int rts, int cts)
 {
     assert(!s_critical_depth && !s_transmitting && !s_pin_connected);
+    assert(s_input_enabled);
     assert(tx == CONFIG_BLE_LOG_SYNC_IO_NUM && rx == -1 && rts == -1 && cts == -1);
     assert(++s_pin_configs == 1); /* Routing is configured once, never per marker. */
     s_pin_connected = true;

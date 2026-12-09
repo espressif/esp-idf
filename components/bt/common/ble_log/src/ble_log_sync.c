@@ -70,11 +70,16 @@ bool ble_log_sync_init(void)
         ESP_LOGE(TAG, "UART1 configuration failed: %s", esp_err_to_name(ret));
         goto failed;
     }
+    /* v5.3 enables input through direction; do this before routing UART TX. */
+    if ((ret = gpio_set_direction(SYNC_GPIO, GPIO_MODE_INPUT)) != ESP_OK) {
+        ESP_LOGE(TAG, "Sync GPIO %d input enable failed: %s", SYNC_GPIO, esp_err_to_name(ret));
+        goto failed;
+    }
+    s_gpio_owned = true;
     if ((ret = uart_set_pin(SYNC_UART, SYNC_GPIO, -1, -1, -1)) != ESP_OK) {
         ESP_LOGE(TAG, "UART1 sync GPIO %d routing failed: %s", SYNC_GPIO, esp_err_to_name(ret));
         goto failed;
     }
-    s_gpio_owned = true;
     if ((ret = uart_disable_rx_intr(SYNC_UART)) != ESP_OK) {
         ESP_LOGE(TAG, "UART1 RX interrupt disable failed: %s", esp_err_to_name(ret));
         goto failed;
@@ -85,10 +90,6 @@ bool ble_log_sync_init(void)
     }
     if ((ret = uart_set_line_inverse(SYNC_UART, 0)) != ESP_OK) {
         ESP_LOGE(TAG, "UART1 TX polarity configuration failed: %s", esp_err_to_name(ret));
-        goto failed;
-    }
-    if ((ret = gpio_input_enable(SYNC_GPIO)) != ESP_OK) {
-        ESP_LOGE(TAG, "Sync GPIO %d input enable failed: %s", SYNC_GPIO, esp_err_to_name(ret));
         goto failed;
     }
     s_initial_idle_until = esp_timer_get_time() + SYNC_IDLE_US;
