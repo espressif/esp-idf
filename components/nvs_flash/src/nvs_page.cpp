@@ -33,11 +33,8 @@ esp_err_t Page::load(Partition *partition, uint32_t sectorNumber, bool allowRepa
         return ESP_ERR_INVALID_ARG;
     }
 
-    mPartition = partition;
-    mSectorNumber = static_cast<uint16_t>(sectorNumber);
-    mUsedEntryCount = 0;
-    mErasedEntryCount = 0;
-    std::fill_n(mInconsistentEntries.data(), mInconsistentEntries.byteSize() / sizeof(uint32_t), 0);
+    // The object may be reused from another sector
+    loadErased(partition, sectorNumber);
 
     Header header;
     auto rc = mPartition->read_raw(baseAddress(), &header, sizeof(header));
@@ -1230,13 +1227,28 @@ esp_err_t Page::erase()
         mState = PageState::INVALID;
         return rc;
     }
+    resetToErased();
+    return ESP_OK;
+}
+
+void Page::loadErased(Partition *partition, uint32_t sectorNumber)
+{
+    mPartition = partition;
+    mSectorNumber = static_cast<uint16_t>(sectorNumber);
+    mSeqNumber = UINT32_MAX;
+    mVersion = NVS_VERSION;
+    resetToErased();
+}
+
+void Page::resetToErased()
+{
     mUsedEntryCount = 0;
     mErasedEntryCount = 0;
+    std::fill_n(mInconsistentEntries.data(), mInconsistentEntries.byteSize() / sizeof(uint32_t), 0);
     mFirstUsedEntry = INVALID_ENTRY_BYTE;
     mNextFreeEntry = INVALID_ENTRY_BYTE;
     mState = PageState::UNINITIALIZED;
     mHashList.clear();
-    return ESP_OK;
 }
 
 esp_err_t Page::markFreeing()

@@ -74,6 +74,14 @@ public:
 
     esp_err_t load(Partition *partition, uint32_t sectorNumber, bool allowRepair = true);
 
+    // Sets the page up for a sector that is known to be erased, without reading it
+    void loadErased(Partition *partition, uint32_t sectorNumber);
+
+    uint32_t getSectorNumber() const
+    {
+        return mSectorNumber;
+    }
+
     esp_err_t getSeqNumber(uint32_t& seqNumber) const;
 
     esp_err_t setSeqNumber(uint32_t seqNumber);
@@ -175,6 +183,8 @@ protected:
     esp_err_t mLoadEntryTable(bool allowRepair);
 
     esp_err_t initialize();
+
+    void resetToErased();
 
     esp_err_t alterEntryState(size_t index, EntryState state);
 
