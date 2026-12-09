@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2022-2025 Espressif Systems (Shanghai) CO LTD
+# SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
 # SPDX-License-Identifier: CC0-1.0
 import pytest
 from pytest_embedded import Dut
@@ -21,3 +21,14 @@ def test_cxx_noexcept_bad_alloc(dut: Dut) -> None:
     dut.write('2')
     dut.expect_exact('abort() was called')
     dut.expect_exact('Rebooting...')
+
+
+@pytest.mark.generic
+@idf_parametrize('target', ['esp32', 'esp32c3', 'esp32c61', 'esp32p4'], indirect=['target'])
+def test_cxx_noexcept_nothrow_new(dut: Dut) -> None:
+    dut.run_all_single_board_cases(
+        name=[
+            'new (std::nothrow) returns nullptr when -fno-exceptions',
+            'new (std::nothrow) runs the new_handler when -fno-exceptions',
+        ]
+    )
