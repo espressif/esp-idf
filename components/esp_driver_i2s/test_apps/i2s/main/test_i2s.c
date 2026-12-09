@@ -1804,6 +1804,7 @@ TEST_CASE("i2s_destination_test", "[i2s]")
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, i2s_channel_preload_data(tx, buf, sizeof(buf), &loaded));
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, i2s_channel_clear_data(tx));
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, i2s_channel_write(tx, buf, sizeof(buf), &written, 0));
+    TEST_ESP_OK(i2s_channel_reconfig_std_slot(tx, &std_cfg.slot_cfg));
     TEST_ESP_OK(i2s_del_channel(tx));
     tx = NULL;
     chan_cfg.tx_destination = I2S_DESTINATION_DMA;
@@ -1817,6 +1818,7 @@ TEST_CASE("i2s_destination_test", "[i2s]")
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, i2s_channel_register_event_callback(rx, &rx_dma_cbs, NULL));
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, i2s_channel_clear_data(rx));
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, i2s_channel_read(rx, buf, sizeof(buf), &read_bytes, 0));
+    TEST_ESP_OK(i2s_channel_reconfig_std_slot(rx, &std_cfg.slot_cfg));
     TEST_ESP_OK(i2s_del_channel(rx));
     rx = NULL;
     chan_cfg.rx_destination = I2S_DESTINATION_DMA;
@@ -1914,4 +1916,91 @@ TEST_CASE("I2S_channel_clear_data_test", "[i2s]")
 #if SOC_PSRAM_DMA_CAPABLE && CONFIG_SPIRAM
     i2s_channel_clear_data_test(true);
 #endif
+}
+
+TEST_CASE("I2S_reconfig_slot_reset_dma_state_test", "[i2s]")
+{
+    i2s_chan_handle_t tx_handle = NULL;
+    i2s_chan_handle_t rx_handle = NULL;
+    i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    chan_cfg.dma_desc_num = 4;
+    chan_cfg.dma_frame_num = 128;
+
+    TEST_ESP_OK(i2s_new_channel(&chan_cfg, &tx_handle, &rx_handle));
+
+    i2s_std_config_t std_cfg = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(SAMPLE_RATE),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(SAMPLE_BITS, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = I2S_TEST_MASTER_DEFAULT_PIN,
+    };
+    std_cfg.gpio_cfg.din = std_cfg.gpio_cfg.dout;  // GPIO loopback
+
+    TEST_ESP_OK(i2s_channel_init_std_mode(tx_handle, &std_cfg));
+    TEST_ESP_OK(i2s_channel_init_std_mode(rx_handle, &std_cfg));
+
+    i2s_chan_info_t tx_info = {};
+    TEST_ESP_OK(i2s_channel_get_info(tx_handle, &tx_info));
+    size_t stereo_total_size = tx_info.total_dma_buf_size;
+    size_t stereo_buf_size = stereo_total_size / chan_cfg.dma_desc_num;
+    TEST_ASSERT_GREATER_THAN(0, stereo_buf_size);
+
+    uint8_t *tx_buf = calloc(1, stereo_total_size);
+    uint8_t *rx_buf = calloc(1, stereo_total_size);
+    TEST_ASSERT_NOT_NULL(tx_buf);
+    TEST_ASSERT_NOT_NULL(rx_buf);
+
+    /* Case 1: Preload past the first DMA buffer so curr_ptr != NULL and rw_pos > new mono buf_size,
+     * then shrink DMA buffers via STEREO -> MONO slot reconfig. Reconfig must reset curr_ptr/rw_pos/msg_queue
+     * so subsequent preload and enable/write operate on the newly allocated buffers. */
+    size_t loaded = 0;
+    size_t partial_preload = stereo_buf_size + (stereo_buf_size * 3) / 4;
+    memset(tx_buf, 0x5A, partial_preload);
+    TEST_ESP_OK(i2s_channel_preload_data(tx_handle, tx_buf, partial_preload, &loaded));
+    TEST_ASSERT_EQUAL(partial_preload, loaded);
+
+    i2s_std_slot_config_t mono_slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(SAMPLE_BITS, I2S_SLOT_MODE_MONO);
+    TEST_ESP_OK(i2s_channel_reconfig_std_slot(tx_handle, &mono_slot_cfg));
+    TEST_ESP_OK(i2s_channel_reconfig_std_slot(rx_handle, &mono_slot_cfg));
+
+    TEST_ESP_OK(i2s_channel_get_info(tx_handle, &tx_info));
+    size_t mono_total_size = tx_info.total_dma_buf_size;
+    TEST_ASSERT_LESS_THAN(stereo_total_size, mono_total_size);
+
+    memset(tx_buf, 0xA5, mono_total_size);
+    TEST_ESP_OK(i2s_channel_preload_data(tx_handle, tx_buf, mono_total_size, &loaded));
+    TEST_ASSERT_EQUAL(mono_total_size, loaded);
+
+    TEST_ESP_OK(i2s_channel_enable(rx_handle));
+    TEST_ESP_OK(i2s_channel_enable(tx_handle));
+    size_t read_bytes = 0;
+    TEST_ESP_OK(i2s_channel_read(rx_handle, rx_buf, mono_total_size, &read_bytes, 1000));
+    TEST_ASSERT_EQUAL(mono_total_size, read_bytes);
+
+    bool found_pattern = false;
+    for (size_t i = 0; i < mono_total_size; i++) {
+        TEST_ASSERT_NOT_EQUAL_UINT8(0x5A, rx_buf[i]);
+        if (rx_buf[i] == 0xA5) {
+            found_pattern = true;
+        }
+    }
+    TEST_ASSERT_TRUE(found_pattern);
+
+    TEST_ESP_OK(i2s_channel_disable(tx_handle));
+    TEST_ESP_OK(i2s_channel_disable(rx_handle));
+
+    /* Case 2: Reconfiguring slot without changing DMA buffer size also resets preload state. */
+    TEST_ESP_OK(i2s_channel_preload_data(tx_handle, tx_buf, mono_total_size, &loaded));
+    TEST_ASSERT_EQUAL(mono_total_size, loaded);
+    TEST_ESP_OK(i2s_channel_preload_data(tx_handle, tx_buf, mono_total_size, &loaded));
+    TEST_ASSERT_EQUAL(0, loaded);
+
+    mono_slot_cfg.slot_mask = I2S_STD_SLOT_RIGHT;
+    TEST_ESP_OK(i2s_channel_reconfig_std_slot(tx_handle, &mono_slot_cfg));
+    TEST_ESP_OK(i2s_channel_preload_data(tx_handle, tx_buf, mono_total_size, &loaded));
+    TEST_ASSERT_EQUAL(mono_total_size, loaded);
+
+    free(tx_buf);
+    free(rx_buf);
+    TEST_ESP_OK(i2s_del_channel(tx_handle));
+    TEST_ESP_OK(i2s_del_channel(rx_handle));
 }
