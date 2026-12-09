@@ -396,12 +396,22 @@ void smp_send_keypress_notification(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 void smp_send_enc_info(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 {
     tBTM_LE_LENC_KEYS   le_key;
+    UINT32              cmpl_seq;
 
     SMP_TRACE_DEBUG("%s loc_enc_size = %d", __func__, p_cb->loc_enc_size);
     smp_update_key_mask (p_cb, SMP_SEC_KEY_TYPE_ENC, FALSE);
 
+    /* A failed send completes the pairing before returning. The control
+     * block may then belong to a pairing the callback just started. */
+    cmpl_seq = smp_get_pairing_cmpl_seq();
     smp_send_cmd(SMP_OPCODE_ENCRYPT_INFO, p_cb);
+    if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+        return;
+    }
     smp_send_cmd(SMP_OPCODE_MASTER_ID, p_cb);
+    if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+        return;
+    }
 
     /* save the DIV and key size information when acting as slave device */
     memcpy(le_key.ltk, p_cb->ltk, BT_OCTET16_LEN);
@@ -1986,6 +1996,8 @@ void smp_start_secure_connection_phase1(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 *******************************************************************************/
 void smp_process_local_nonce(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 {
+    UINT32 cmpl_seq;
+
     SMP_TRACE_DEBUG("%s\n", __func__);
 
     switch (p_cb->selected_association_model) {
@@ -1994,9 +2006,13 @@ void smp_process_local_nonce(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
         if (p_cb->role == HCI_ROLE_SLAVE) {
             /* slave calculates and sends local commitment */
             smp_calculate_local_commitment(p_cb);
+            cmpl_seq = smp_get_pairing_cmpl_seq();
             smp_send_commitment(p_cb, NULL);
-            /* Ensure the connection is still active */
-            if (smp_get_state() == SMP_STATE_IDLE) return;
+            /* A failed send completes this pairing. Idle is the wrong check:
+             * the callback may already have started another one. */
+            if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+                return;
+            }
             /* slave has to wait for peer nonce */
             smp_set_state(SMP_STATE_WAIT_NONCE);
         } else { /* i.e. master */
@@ -2006,9 +2022,11 @@ void smp_process_local_nonce(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
                     already rcvd slave commitment - race condition\n",
                                 p_cb->selected_association_model);
                 p_cb->flags &= ~SMP_PAIR_FLAG_HAVE_PEER_COMM;
+                cmpl_seq = smp_get_pairing_cmpl_seq();
                 smp_send_rand(p_cb, NULL);
-                /* Ensure the connection is still active */
-                if (smp_get_state() == SMP_STATE_IDLE) return;
+                if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+                    return;
+                }
                 smp_set_state(SMP_STATE_WAIT_NONCE);
             }
         }
@@ -2022,18 +2040,22 @@ void smp_process_local_nonce(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
         } else { /* slave */
             if (p_cb->flags & SMP_PAIR_FLAG_HAVE_PEER_COMM) {
                 /* master commitment is already received */
+                cmpl_seq = smp_get_pairing_cmpl_seq();
                 smp_send_commitment(p_cb, NULL);
-                /* Ensure the connection is still active */
-                if (smp_get_state() == SMP_STATE_IDLE) return;
+                if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+                    return;
+                }
                 smp_set_state(SMP_STATE_WAIT_NONCE);
             }
         }
         break;
     case SMP_MODEL_SEC_CONN_OOB:
         if (p_cb->role == HCI_ROLE_MASTER) {
+            cmpl_seq = smp_get_pairing_cmpl_seq();
             smp_send_rand(p_cb, NULL);
-            /* Ensure the connection is still active */
-            if (smp_get_state() == SMP_STATE_IDLE) return;
+            if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+                return;
+            }
         }
 
         smp_set_state(SMP_STATE_WAIT_NONCE);
