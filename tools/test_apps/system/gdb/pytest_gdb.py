@@ -48,6 +48,9 @@ def test_idf_gdb(openocd_dut: 'OpenOCD', dut: IdfDut) -> None:
     soc_filtered_targets('SOC_USB_SERIAL_JTAG_SUPPORTED == 1'),
     indirect=['target'],
 )
-@pytest.mark.disable_test(targets=['esp32p4'], reason='not supported yet # TODO: IDF-13142')
+@pytest.mark.disable_test(
+    targets=['esp32p4', 'esp32c5'],
+    reason='missing ELF files (for ROM revision in the runners) # TODO: IDF-13142',
+)
 def test_idf_gdb_usj(openocd_dut: 'OpenOCD', dut: IdfDut) -> None:
     _test_idf_gdb(openocd_dut, dut)
