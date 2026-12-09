@@ -63,6 +63,8 @@ bool clock_domain_pd_allowed(void)
     const sleep_retention_module_bitmap_t inited_modules = sleep_retention_get_inited_modules();
     const sleep_retention_module_bitmap_t created_modules = sleep_retention_get_created_modules();
     const sleep_retention_module_bitmap_t retained_modules = sleep_retention_get_retained_modules();
+    /* Use effective_inited only to decide if CLOCK_* must join the PD mask */
+    const sleep_retention_module_bitmap_t effective_inited = sleep_retention_pd_constraint_filter(inited_modules);
     const sleep_retention_module_bitmap_t sys_clk_dep_modules = (sleep_retention_module_bitmap_t){ .bitmap[SLEEP_RETENTION_MODULE_SYS_PERIPH >> 5] = BIT(SLEEP_RETENTION_MODULE_SYS_PERIPH % 32) };
 
     /* The clock and reset of MODEM (BLE and 15.4) modules are managed
@@ -79,16 +81,18 @@ bool clock_domain_pd_allowed(void)
     modem_clk_dep_modules.bitmap[SLEEP_RETENTION_MODULE_802154_MAC >> 5] |= BIT(SLEEP_RETENTION_MODULE_802154_MAC % 32);
     modem_clk_dep_modules.bitmap[SLEEP_RETENTION_MODULE_BT_BB >> 5] |= BIT(SLEEP_RETENTION_MODULE_BT_BB % 32);
 #endif
+    modem_clk_dep_modules.bitmap[SLEEP_RETENTION_MODULE_PHY_FE >> 5] |= BIT(SLEEP_RETENTION_MODULE_PHY_FE % 32);
 
     const sleep_retention_module_bitmap_t null_module = (sleep_retention_module_bitmap_t){ .bitmap = { 0 } };
 
     sleep_retention_module_bitmap_t mask = (sleep_retention_module_bitmap_t){ .bitmap = { 0 } };
-    const sleep_retention_module_bitmap_t system_modules = sleep_retention_module_bitmap_and(inited_modules, sys_clk_dep_modules);
+    const sleep_retention_module_bitmap_t system_modules = sleep_retention_module_bitmap_and(effective_inited, sys_clk_dep_modules);
     if (!sleep_retention_module_bitmap_eq(system_modules, null_module)) {
         mask.bitmap[SLEEP_RETENTION_MODULE_CLOCK_SYSTEM >> 5] |= BIT(SLEEP_RETENTION_MODULE_CLOCK_SYSTEM % 32);
     }
 #if SOC_BT_SUPPORTED || SOC_IEEE802154_SUPPORTED
-    const sleep_retention_module_bitmap_t modem_modules = sleep_retention_module_bitmap_and(inited_modules, modem_clk_dep_modules);
+    /* No effective modem consumer => do not require CLOCK_MODEM attached */
+    const sleep_retention_module_bitmap_t modem_modules = sleep_retention_module_bitmap_and(effective_inited, modem_clk_dep_modules);
     if (!sleep_retention_module_bitmap_eq(modem_modules, null_module)) {
         mask.bitmap[SLEEP_RETENTION_MODULE_CLOCK_MODEM >> 5] |= BIT(SLEEP_RETENTION_MODULE_CLOCK_MODEM % 32);
     }

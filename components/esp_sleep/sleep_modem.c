@@ -227,6 +227,11 @@ bool modem_domain_pd_allowed(void)
     const sleep_retention_module_bitmap_t inited_modules = sleep_retention_get_inited_modules();
     const sleep_retention_module_bitmap_t created_modules = sleep_retention_get_created_modules();
     const sleep_retention_module_bitmap_t retained_modules = sleep_retention_get_retained_modules();
+    /* effective_*: inited/created after dropping detached KEEP_DOMAIN_WHILE_ATTACHED modules */
+    const sleep_retention_module_bitmap_t effective_inited =
+            sleep_retention_pd_constraint_filter(inited_modules);
+    const sleep_retention_module_bitmap_t effective_created =
+            sleep_retention_pd_constraint_filter(created_modules);
 
     sleep_retention_module_bitmap_t mask = (sleep_retention_module_bitmap_t){ .bitmap = { 0 } };
 #if SOC_WIFI_SUPPORTED
@@ -241,9 +246,12 @@ bool modem_domain_pd_allowed(void)
     mask.bitmap[SLEEP_RETENTION_MODULE_802154_MAC >> 5] |= BIT(SLEEP_RETENTION_MODULE_802154_MAC % 32);
     mask.bitmap[SLEEP_RETENTION_MODULE_BT_BB >> 5] |= BIT(SLEEP_RETENTION_MODULE_BT_BB % 32);
 #endif
+#if SOC_PM_SUPPORT_REGDMA_TRIGGERED_PHY
+    mask.bitmap[SLEEP_RETENTION_MODULE_PHY_FE >> 5] |= BIT(SLEEP_RETENTION_MODULE_PHY_FE % 32);
+#endif
 
-    const sleep_retention_module_bitmap_t modem_domain_inited_modules = sleep_retention_module_bitmap_and(inited_modules, mask);
-    const sleep_retention_module_bitmap_t modem_domain_created_modules = sleep_retention_module_bitmap_and(created_modules, mask);
+    const sleep_retention_module_bitmap_t modem_domain_inited_modules = sleep_retention_module_bitmap_and(effective_inited, mask);
+    const sleep_retention_module_bitmap_t modem_domain_created_modules = sleep_retention_module_bitmap_and(effective_created, mask);
     const sleep_retention_module_bitmap_t modem_domain_retained_modules = sleep_retention_module_bitmap_and(retained_modules, mask);
     bool ic = sleep_retention_module_bitmap_eq(modem_domain_inited_modules, modem_domain_created_modules);
     bool cr = sleep_retention_module_bitmap_eq(modem_domain_created_modules, modem_domain_retained_modules);

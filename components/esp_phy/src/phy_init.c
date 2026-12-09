@@ -536,6 +536,8 @@ static uint32_t* s_mac_bb_pd_mem = NULL;
 static uint8_t s_macbb_backup_mem_ref = 0;
 /* Reference of powering down MAC and BB */
 static bool s_mac_bb_pu = true;
+#elif SOC_PM_MODEM_RETENTION_BY_REGDMA
+static bool s_phy_fe_sleep_data_inited = false;
 #endif // SOC_PM_MODEM_RETENTION_BY_BACKUPDMA
 
 void esp_mac_bb_pd_mem_init(void)
@@ -548,7 +550,7 @@ void esp_mac_bb_pd_mem_init(void)
     }
     _lock_release(&s_phy_access_lock);
 #elif SOC_PM_MODEM_RETENTION_BY_REGDMA
-    esp_phy_fe_sleep_data_init();
+    s_phy_fe_sleep_data_inited = (esp_phy_fe_sleep_data_init() == ESP_OK);
     esp_phy_sleep_data_init();
 #endif
 }
@@ -565,7 +567,10 @@ void esp_mac_bb_pd_mem_deinit(void)
     _lock_release(&s_phy_access_lock);
 #elif SOC_PM_MODEM_RETENTION_BY_REGDMA
     esp_phy_sleep_data_deinit();
-    esp_phy_fe_sleep_data_deinit();
+    if (s_phy_fe_sleep_data_inited) {
+        esp_phy_fe_sleep_data_deinit();
+        s_phy_fe_sleep_data_inited = false;
+    }
 #endif
 }
 

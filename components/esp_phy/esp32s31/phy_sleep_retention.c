@@ -73,13 +73,15 @@ void esp_phy_sleep_data_init(void)
 {
     sleep_retention_module_init_param_t init_param = {
         .cbs     = { .create = { .handle = sleep_retention_wifi_bb_init, .arg = NULL } },
-        .attribute = SLEEP_RETENTION_MODULE_ATTR_ATTACH,
+        .attribute = SLEEP_RETENTION_MODULE_ATTR_ATTACH | SLEEP_RETENTION_MODULE_ATTR_KEEP_DOMAIN_WHILE_ATTACHED,
         .depends = RETENTION_MODULE_BITMAP_INIT(CLOCK_MODEM)
     };
-    RETENTION_MODULE_BITMAP_SET(&init_param.depends, SLEEP_RETENTION_MODULE_PHY_FE);
     esp_err_t err = sleep_retention_module_init(SLEEP_RETENTION_MODULE_WIFI_BB, &init_param);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "WiFi BB sleep retention init failed");
+        return;
+    }
+    if (!sleep_retention_is_module_attached(SLEEP_RETENTION_MODULE_PHY_FE)) {
         return;
     }
     err = sleep_retention_module_allocate(SLEEP_RETENTION_MODULE_WIFI_BB);
@@ -90,12 +92,14 @@ void esp_phy_sleep_data_init(void)
 
 void esp_phy_sleep_data_deinit(void)
 {
-    esp_err_t err = sleep_retention_module_free(SLEEP_RETENTION_MODULE_WIFI_BB);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "failed to free sleep retention linked list for wifi bb retention");
-        return;
+    if (sleep_retention_is_module_created(SLEEP_RETENTION_MODULE_WIFI_BB)) {
+        esp_err_t err = sleep_retention_module_free(SLEEP_RETENTION_MODULE_WIFI_BB);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "failed to free sleep retention linked list for wifi bb retention");
+            return;
+        }
     }
-    err = sleep_retention_module_deinit(SLEEP_RETENTION_MODULE_WIFI_BB);
+    esp_err_t err = sleep_retention_module_deinit(SLEEP_RETENTION_MODULE_WIFI_BB);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "WiFi BB sleep retention deinit failed");
     }
@@ -128,22 +132,41 @@ static esp_err_t sleep_retention_phy_fe_init(void *arg)
 
 esp_err_t esp_phy_fe_sleep_data_init(void)
 {
+    esp_err_t err = ESP_OK;
     _lock_acquire(&s_phy_fe_retention_lock);
     if (s_phy_fe_retention_ref++ == 0) {
         sleep_retention_module_init_param_t init_param = {
             .cbs     = { .create = { .handle = sleep_retention_phy_fe_init, .arg = NULL } },
-            .attribute = SLEEP_RETENTION_MODULE_ATTR_PASSIVE | SLEEP_RETENTION_MODULE_ATTR_ATTACH
+            .attribute = SLEEP_RETENTION_MODULE_ATTR_ATTACH,
+            .depends = RETENTION_MODULE_BITMAP_INIT(CLOCK_MODEM),
         };
-        esp_err_t err = sleep_retention_module_init(SLEEP_RETENTION_MODULE_PHY_FE, &init_param);
+        err = sleep_retention_module_init(SLEEP_RETENTION_MODULE_PHY_FE, &init_param);
         if (err != ESP_OK) {
             ESP_LOGW(TAG, "PHY FE sleep retention init failed");
-            s_phy_fe_retention_ref --;
-            _lock_release(&s_phy_fe_retention_lock);
-            return err;
+            goto err_init;
+        }
+        err = sleep_retention_module_allocate(SLEEP_RETENTION_MODULE_PHY_FE);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "failed to allocate sleep retention linked list for phy fe retention");
+            goto err_alloc;
+        }
+        err = sleep_retention_module_attach(SLEEP_RETENTION_MODULE_PHY_FE);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "failed to attach sleep retention linked list for phy fe retention");
+            goto err_attach;
         }
     }
     _lock_release(&s_phy_fe_retention_lock);
     return ESP_OK;
+
+err_attach:
+    sleep_retention_module_free(SLEEP_RETENTION_MODULE_PHY_FE);
+err_alloc:
+    sleep_retention_module_deinit(SLEEP_RETENTION_MODULE_PHY_FE);
+err_init:
+    s_phy_fe_retention_ref--;
+    _lock_release(&s_phy_fe_retention_lock);
+    return err;
 }
 
 void esp_phy_fe_sleep_data_deinit(void)
@@ -155,7 +178,15 @@ void esp_phy_fe_sleep_data_deinit(void)
     }
 
     if (--s_phy_fe_retention_ref == 0) {
-        esp_err_t err = sleep_retention_module_deinit(SLEEP_RETENTION_MODULE_PHY_FE);
+        esp_err_t err = sleep_retention_module_detach(SLEEP_RETENTION_MODULE_PHY_FE);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "failed to detach sleep retention linked list for phy fe retention");
+        }
+        err = sleep_retention_module_free(SLEEP_RETENTION_MODULE_PHY_FE);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "failed to free sleep retention linked list for phy fe retention");
+        }
+        err = sleep_retention_module_deinit(SLEEP_RETENTION_MODULE_PHY_FE);
         if (err != ESP_OK) {
             ESP_LOGW(TAG, "PHY FE sleep retention deinit failed");
         }
