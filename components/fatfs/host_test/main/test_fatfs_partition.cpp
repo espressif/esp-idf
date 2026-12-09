@@ -167,6 +167,9 @@ public:
         path[0] = '0' + drive;
         path[1] = ':';
         path[2] = '/';
+#if FF_USE_DYN_BUFFER
+        fs.win = win;
+#endif
     }
 
     /** @brief Unmount, reset the mapping, release drive slots, and verify no writes occurred. */
@@ -274,6 +277,10 @@ public:
         char filename[] = "0:/FOUND.TXT";
         filename[0] = path[0];
         FIL file = {};
+#if !FF_FS_TINY && FF_USE_DYN_BUFFER
+        BYTE file_buf[FF_MAX_SS];
+        file.buf = file_buf;
+#endif
         REQUIRE(f_open(&file, filename, FA_READ) == FR_OK);
         char buffer[32] = {};
         UINT received;
@@ -285,6 +292,9 @@ public:
 
     TestDisk disk;                     /**< Synthetic media owned by this fixture. */
     FATFS fs = {};                     /**< Filesystem object retained until unmount. */
+#if FF_USE_DYN_BUFFER
+    BYTE win[FF_MAX_SS];               /**< Sector window used when FatFs buffers are dynamic. */
+#endif
     BYTE drive = FF_DRV_NOT_USED;       /**< Physical and logical drive allocated to this fixture. */
     char path[4] = {};                 /**< Null-terminated root path, such as 0:/. */
     bool reserve_first;                /**< Whether drive zero must also be released. */
