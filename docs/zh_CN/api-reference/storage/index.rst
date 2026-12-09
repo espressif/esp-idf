@@ -89,6 +89,8 @@
       - 演示了在外部 flash 上使用带有磨损均衡功能的 FATFS。
     * - :example:`fatfs_wl_bdl <storage/bdl/basic>`
       - 演示了在内部 flash 上通过 BDL 磨损均衡堆栈使用 FATFS。
+    * - :example:`fatfs_ext_flash_bdl <storage/bdl/advanced/fatfs_ext_flash>`
+      - 外部 NOR 上的 FatFS，整片或 1 MiB 切片，带磨损均衡。
     * - :example:`wear_leveling <storage/wear_levelling>`
       - 演示了在内部 flash 上使用带有磨损均衡功能的 FATFS。
 
