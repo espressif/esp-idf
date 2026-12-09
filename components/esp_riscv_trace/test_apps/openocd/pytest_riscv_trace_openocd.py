@@ -87,7 +87,10 @@ def trace_ocd_test(config: str) -> typing.Callable[[TestFunc], TestFunc]:
         test = idf_parametrize('port', [FLASH_PORT], indirect=['port'])(test)
         test = idf_parametrize('target', TRACE_TARGETS, indirect=['target'])(test)
         test = idf_parametrize('config', [config], indirect=['config'])(test)
-        test = pytest.mark.disable_test(targets=TRACE_TARGETS, reason='needs OpenOCD with esp riscv_trace')(test)
+        # TODO remove once the OpenOCD release with RVOC ABI 2 is in tools.json
+        test = pytest.mark.disable_test(
+            targets=TRACE_TARGETS, reason='needs an OpenOCD release with RISC-V trace streaming'
+        )(test)
         return typing.cast(TestFunc, pytest.mark.usb_serial_jtag(test))
 
     return decorate
