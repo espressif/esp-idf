@@ -995,8 +995,10 @@ static void SPI_MASTER_ISR_ATTR spi_new_trans(spi_device_t *dev, spi_trans_priv_
     if (call_pre_cb && dev->cfg.pre_cb) {
         dev->cfg.pre_cb(trans);
     }
+    if (host->bus_attr->dma_enabled) {
+        spi_hal_clear_intr_mask(hal, SPI_LL_INTR_IN_FULL | SPI_LL_INTR_OUT_EMPTY);
+    }
 #if CONFIG_SPIRAM && SOC_PSRAM_DMA_CAPABLE
-    spi_hal_clear_intr_mask(hal, SPI_LL_INTR_IN_FULL | SPI_LL_INTR_OUT_EMPTY);
 #if !SPI_LL_SUPPORT_FD_TX_WAIT_DMA
     if (esp_ptr_dma_ext_capable(hal_trans.send_buffer)) {
         // ! Delay here is required for EDMA to pass data from PSRAM to GPSPI
@@ -1100,22 +1102,20 @@ static void SPI_MASTER_ISR_ATTR spi_post_sct_trans(spi_host_t *host)
 
 static void SPI_MASTER_ISR_ATTR spi_trans_dma_error_check(spi_host_t *host)
 {
-#if SOC_PSRAM_DMA_CAPABLE && CONFIG_SPIRAM   //error checks only for psram dma
-    if (!host->sct_mode_enabled) {
-        if (esp_ptr_external_ram(host->cur_trans_buf.buffer_to_rcv) && spi_hal_get_intr_mask(&host->hal, SPI_LL_INTR_IN_FULL)) {
+    if (host->bus_attr->dma_enabled && !host->sct_mode_enabled) {
+        if (host->cur_trans_buf.buffer_to_rcv && spi_hal_get_intr_mask(&host->hal, SPI_LL_INTR_IN_FULL)) {
             host->cur_trans_buf.trans->flags |= SPI_TRANS_DMA_RX_FAIL;
             ESP_DRAM_LOGE(SPI_TAG, "DMA RX overflow detected");
         } else {
             host->cur_trans_buf.trans->flags &= ~SPI_TRANS_DMA_RX_FAIL;
         }
-        if (esp_ptr_external_ram(host->cur_trans_buf.buffer_to_send) && spi_hal_get_intr_mask(&host->hal, SPI_LL_INTR_OUT_EMPTY)) {
+        if (host->cur_trans_buf.buffer_to_send && spi_hal_get_intr_mask(&host->hal, SPI_LL_INTR_OUT_EMPTY)) {
             host->cur_trans_buf.trans->flags |= SPI_TRANS_DMA_TX_FAIL;
             ESP_DRAM_LOGE(SPI_TAG, "DMA TX underflow detected");
         } else {
             host->cur_trans_buf.trans->flags &= ~SPI_TRANS_DMA_TX_FAIL;
         }
     }
-#endif
 }
 
 // This is run in interrupt context.
