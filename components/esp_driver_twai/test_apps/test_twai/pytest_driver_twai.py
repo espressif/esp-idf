@@ -144,6 +144,31 @@ def test_driver_twai_remote_request(dut: Dut, socket_can: Bus) -> None:
         esp_enter_flash_mode(dut)
 
 
+@pytest.mark.twai_adapter
+@pytest.mark.parametrize('config', ['release'], indirect=True)
+@idf_parametrize(
+    'target', soc_filtered_targets('SOC_TWAI_SUPPORTED == 1 and SOC_TWAI_FD_SUPPORTED != 1'), indirect=['target']
+)
+@pytest.mark.temp_skip_ci(targets=['esp32h21'], reason='no runner')  # TODO: IDFCI-11110, IDF-16188
+def test_driver_twai_rx_overrun(dut: Dut, socket_can: Bus) -> None:
+    try:
+        dut.expect_exact('Press ENTER to see the list of tests')
+        dut.write('"twai_rx_overrun"')
+        dut.expect_exact('Waiting 20 frames')
+
+        for index in range(20):
+            message = Message(
+                arbitration_id=0x6688,
+                is_extended_id=True,
+                data=[index, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88],
+            )
+            socket_can.send(message, timeout=0.2)
+        print('USB Socket CAN sent 20 frames')
+        dut.expect_unity_test_output(timeout=10)
+    finally:
+        esp_enter_flash_mode(dut)
+
+
 # Test send 100 random frames and ESP echo them back with data + 2
 # Verify the frame is received correctly
 @pytest.mark.twai_adapter

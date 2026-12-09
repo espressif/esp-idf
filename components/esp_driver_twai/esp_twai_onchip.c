@@ -284,8 +284,11 @@ static void _node_isr_main(void *arg)
                     atomic_store(&twai_ctx->rx_isr, false);
                 }
             } else {    // failed to read from RX fifo because message is overrun
-#if !TWAI_LL_SUPPORT(RX_STATUS)
-                twai_hal_clear_rx_fifo_overrun(twai_ctx->hal);
+#if TWAI_LL_SUPPORT(RX_STATUS)
+                twai_ctx->history.rx_overrun_num ++;    // only this overrun frame is released
+#else
+                // all frames left in the fifo are dropped together
+                twai_ctx->history.rx_overrun_num += twai_hal_clear_rx_fifo_overrun(twai_ctx->hal);
                 break;
 #endif
             }
