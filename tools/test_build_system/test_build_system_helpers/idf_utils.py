@@ -104,16 +104,39 @@ def find_python(path_var: str) -> str:
     return res
 
 
+def _drop_exported_cmake(exported_path: str) -> str:
+    """
+    Remove the directories holding CMake from the PATH value exported by idf_tools.py
+    when the caller's PATH already provides CMake.
+    :param exported_path: PATH value from 'idf_tools.py export', before expanding the reference to the caller's PATH
+    :return: the PATH value without those directories
+    """
+    # The export puts the recommended CMake first, which would replace a CMake the
+    # caller chose, such as the minimum supported version in CI. Prepending the
+    # caller's CMake directory instead would not work when it is a system directory
+    # such as /usr/bin, because its Python would then shadow the IDF Python environment.
+    if shutil.which('cmake') is None:
+        return exported_path
+    caller_path_refs = ('$PATH', '%PATH%')
+    return os.pathsep.join(
+        entry
+        for entry in exported_path.split(os.pathsep)
+        if entry in caller_path_refs or shutil.which('cmake', path=entry) is None
+    )
+
+
 def get_idf_build_env(idf_path: str) -> EnvDict:
     """
-    Get environment variables (as set by export.sh) for the specific IDF copy
+    Get environment variables (as set by export.sh) for the specific IDF copy.
+    The CMake found first in the caller's PATH is kept.
     :param idf_path: path of the IDF copy to use
     :return: dictionary of environment variables and their values
     """
     cmd = [sys.executable, os.path.join(idf_path, 'tools', 'idf_tools.py'), 'export', '--format=key-value']
     keys_values = subprocess.check_output(cmd, stderr=subprocess.PIPE).decode()
     idf_tool_py_env = {
-        key: os.path.expandvars(value) for key, value in [line.split('=') for line in keys_values.splitlines()]
+        key: os.path.expandvars(_drop_exported_cmake(value) if key == 'PATH' else value)
+        for key, value in [line.split('=') for line in keys_values.splitlines()]
     }
     env_vars = {}  # type: EnvDict
     env_vars.update(os.environ)
