@@ -694,6 +694,8 @@ Kconfig 选项
 
 - :example:`peripherals/i2c/i2c_u8g2` 演示了如何使用 I2C 主机模式与 U8G2 库对接，以控制 OLED 显示器。
 
+- :example:`peripherals/i2c/i2c_tps55288` 演示如何用 I2C 主机控制 TPS55288 升降压转换器，并通过控制台设置电压、电流限制和输出使能。
+
 API 参考
 --------
 

@@ -176,6 +176,20 @@ examples/peripherals/i2c/i2c_tools:
     - console
     - soc
 
+examples/peripherals/i2c/i2c_tps55288:
+  disable:
+    - if: SOC_I2C_SUPPORTED != 1
+  disable_test:
+    - if: IDF_TARGET != "esp32p4"
+      temporary: true
+      reason: the TPS55288 runner is an ESP32-P4
+  depends_components:
+    - console
+    - esp_driver_i2c
+    - esp_hal_i2c
+    - esp_driver_gpio
+    - soc
+
 examples/peripherals/i2c/i2c_u8g2:
   disable:
     - if: SOC_I2C_SUPPORTED != 1

@@ -1,0 +1,4 @@
+## IDF Component Manager Manifest File
+dependencies:
+  idf: ">=5.3"
+  espressif/tps55288: "^0.1.0"
