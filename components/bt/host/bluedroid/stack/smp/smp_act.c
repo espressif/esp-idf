@@ -304,10 +304,15 @@ void smp_send_pair_rsp(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
     SMP_TRACE_DEBUG("%s", __func__);
 
 #if (BLE_INCLUDED == TRUE)
+    UINT32 cmpl_seq;
+
     p_cb->local_i_key &= p_cb->peer_i_key;
     p_cb->local_r_key &= p_cb->peer_r_key;
 
-    if (smp_send_cmd (SMP_OPCODE_PAIRING_RSP, p_cb)) {
+    /* TX complete can finish the pairing inside a send that was accepted. */
+    cmpl_seq = smp_get_pairing_cmpl_seq();
+    if (smp_send_cmd (SMP_OPCODE_PAIRING_RSP, p_cb) &&
+            smp_get_pairing_cmpl_seq() == cmpl_seq) {
         if (p_cb->selected_association_model == SMP_MODEL_SEC_CONN_OOB) {
             smp_use_oob_private_key(p_cb, NULL);
         } else {
@@ -435,11 +440,22 @@ void smp_send_enc_info(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 *******************************************************************************/
 void smp_send_id_info(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 {
+    UINT32 cmpl_seq;
+
     SMP_TRACE_DEBUG("%s", __func__);
     smp_update_key_mask (p_cb, SMP_SEC_KEY_TYPE_ID, FALSE);
 
+    /* A failed send completes the pairing before returning. The control
+     * block may then belong to a pairing the callback just started. */
+    cmpl_seq = smp_get_pairing_cmpl_seq();
     smp_send_cmd(SMP_OPCODE_IDENTITY_INFO, p_cb);
+    if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+        return;
+    }
     smp_send_cmd(SMP_OPCODE_ID_ADDR, p_cb);
+    if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+        return;
+    }
 
 #if (BLE_INCLUDED == TRUE)
     tBTM_LE_KEY_VALUE   le_key = {0};
@@ -460,10 +476,20 @@ void smp_send_id_info(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 void smp_send_csrk_info(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 {
     tBTM_LE_LCSRK_KEYS  key;
+    UINT32              cmpl_seq;
+    BOOLEAN             sent;
+
     SMP_TRACE_DEBUG("%s", __func__);
     smp_update_key_mask (p_cb, SMP_SEC_KEY_TYPE_CSRK, FALSE);
 
-    if (smp_send_cmd(SMP_OPCODE_SIGN_INFO, p_cb)) {
+    /* A failed send completes the pairing before returning. The control
+     * block may then belong to a pairing the callback just started. */
+    cmpl_seq = smp_get_pairing_cmpl_seq();
+    sent = smp_send_cmd(SMP_OPCODE_SIGN_INFO, p_cb);
+    if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+        return;
+    }
+    if (sent) {
         key.div = p_cb->div;
         key.sec_level = p_cb->sec_level;
         key.counter = 0; /* initialize the local counter */
@@ -1937,7 +1963,12 @@ void smp_both_have_public_keys(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 
     /* on slave side invokes sending local public key to the peer */
     if (p_cb->role == HCI_ROLE_SLAVE) {
+        UINT32 cmpl_seq = smp_get_pairing_cmpl_seq();
         smp_send_pair_public_key(p_cb, NULL);
+        /* A failed send completes this pairing. */
+        if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+            return;
+        }
     }
 
     smp_sm_event(p_cb, SMP_SC_DHKEY_CMPLT_EVT, NULL);
@@ -2077,6 +2108,7 @@ void smp_process_local_nonce(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 void smp_process_peer_nonce(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 {
     UINT8   reason;
+    UINT32  cmpl_seq;
 
     SMP_TRACE_DEBUG("%s start \n", __func__);
 
@@ -2092,7 +2124,13 @@ void smp_process_peer_nonce(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
             }
         } else {
             /* slave sends local nonce */
+            cmpl_seq = smp_get_pairing_cmpl_seq();
             smp_send_rand(p_cb, NULL);
+            /* A failed send completes this pairing. The control block may
+             * already be reset or belong to a pairing the callback started. */
+            if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+                break;
+            }
         }
 
         if (p_cb->selected_association_model == SMP_MODEL_SEC_CONN_JUSTWORKS) {
@@ -2112,7 +2150,11 @@ void smp_process_peer_nonce(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
         }
 
         if (p_cb->role == HCI_ROLE_SLAVE) {
+            cmpl_seq = smp_get_pairing_cmpl_seq();
             smp_send_rand(p_cb, NULL);
+            if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+                break;
+            }
         }
 
         if (++p_cb->round < 20) {
@@ -2126,7 +2168,11 @@ void smp_process_peer_nonce(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
         break;
     case SMP_MODEL_SEC_CONN_OOB:
         if (p_cb->role == HCI_ROLE_SLAVE) {
+            cmpl_seq = smp_get_pairing_cmpl_seq();
             smp_send_rand(p_cb, NULL);
+            if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+                break;
+            }
         }
 
         smp_sm_event(p_cb, SMP_SC_PHASE1_CMPLT_EVT, NULL);
