@@ -56,14 +56,14 @@ class OtatoolTarget:
         esptool_erase_args=[],
     ):
         self.target = ParttoolTarget(
-            port,
-            baud,
-            partition_table_offset,
-            partition_table_file,
-            esptool_args,
-            esptool_write_args,
-            esptool_read_args,
-            esptool_erase_args,
+            port=port,
+            baud=baud,
+            partition_table_offset=partition_table_offset,
+            partition_table_file=partition_table_file,
+            esptool_args=esptool_args,
+            esptool_write_args=esptool_write_args,
+            esptool_read_args=esptool_read_args,
+            esptool_erase_args=esptool_erase_args,
         )
         self.spi_flash_sec_size = spi_flash_sec_size
 
