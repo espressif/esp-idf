@@ -92,7 +92,7 @@ typedef struct {
 } spi_slave_hd_slot_t;
 
 static spi_slave_hd_slot_t *spihost[SOC_SPI_PERIPH_NUM];
-static const char TAG[] = "slave_hd";
+ESP_LOG_ATTR_TAG_DRAM(TAG, "slave_hd");
 
 #if SOC_GDMA_SUPPORTED
 // for which dma is provided by gdma driver

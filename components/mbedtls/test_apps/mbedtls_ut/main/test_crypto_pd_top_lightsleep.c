@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "esp_sleep.h"
 #include "esp_private/esp_sleep_internal.h"
 #include "esp_private/sleep_cpu.h"
@@ -28,9 +29,6 @@
 #include "mbedtls/psa_util.h"
 #include "psa/crypto.h"
 
-#if CONFIG_MBEDTLS_HARDWARE_SHA
-#include "sha/sha_parallel_engine.h"
-#endif
 #if CONFIG_MBEDTLS_HARDWARE_ECDSA_VERIFY && SOC_ECDSA_SUPPORTED
 #include "hal/ecdsa_ll.h"
 #endif
@@ -53,6 +51,8 @@ static void enter_pd_top_lightsleep(void)
 }
 
 #if CONFIG_MBEDTLS_HARDWARE_AES
+#define AES_ECB_TEST_BLOCKS 64
+
 static void verify_aes_ecb(void)
 {
     /* NIST AES-128-ECB sample */
@@ -68,7 +68,15 @@ static void verify_aes_ecb(void)
         0x3a, 0xd7, 0x7b, 0xb4, 0x0d, 0x7a, 0x36, 0x60,
         0xa8, 0x9e, 0xca, 0xf3, 0x24, 0x66, 0xef, 0x97,
     };
-    uint8_t ciphertext[16] = {0};
+    const size_t len = AES_ECB_TEST_BLOCKS * sizeof(plaintext);
+    const uint32_t caps = MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    uint8_t *input = heap_caps_malloc(len, caps);
+    uint8_t *ciphertext = heap_caps_calloc(1, len, caps);
+    TEST_ASSERT_NOT_NULL(input);
+    TEST_ASSERT_NOT_NULL(ciphertext);
+    for (int i = 0; i < AES_ECB_TEST_BLOCKS; i++) {
+        memcpy(input + i * sizeof(plaintext), plaintext, sizeof(plaintext));
+    }
     size_t out_len = 0;
 
     psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
@@ -81,27 +89,43 @@ static void verify_aes_ecb(void)
     TEST_ASSERT_EQUAL(PSA_SUCCESS, psa_import_key(&attributes, key, sizeof(key), &key_id));
     TEST_ASSERT_EQUAL(PSA_SUCCESS,
                       psa_cipher_encrypt(key_id, PSA_ALG_ECB_NO_PADDING,
-                                         plaintext, sizeof(plaintext),
-                                         ciphertext, sizeof(ciphertext), &out_len));
-    TEST_ASSERT_EQUAL(sizeof(expected), out_len);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, ciphertext, sizeof(expected));
+                                         input, len, ciphertext, len, &out_len));
+    TEST_ASSERT_EQUAL(len, out_len);
+    for (int i = 0; i < AES_ECB_TEST_BLOCKS; i++) {
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, ciphertext + i * sizeof(expected), sizeof(expected));
+    }
     psa_destroy_key(key_id);
     psa_reset_key_attributes(&attributes);
+    heap_caps_free(input);
+    heap_caps_free(ciphertext);
 }
 #endif
 
 #if CONFIG_MBEDTLS_HARDWARE_SHA
+#define SHA1_TEST_CHUNK_LEN 1000
+#define SHA1_TEST_CHUNKS    1000
+
 static void verify_sha1(void)
 {
-    const uint8_t input[] = "abc";
     const uint8_t expected[20] = {
-        0xa9, 0x99, 0x3e, 0x36, 0x47, 0x06, 0x81, 0x6a, 0xba, 0x3e,
-        0x25, 0x71, 0x78, 0x50, 0xc2, 0x6c, 0x9c, 0xd0, 0xd8, 0x9d,
+        0x34, 0xaa, 0x97, 0x3c, 0xd4, 0xc4, 0xda, 0xa4, 0xf6, 0x1e,
+        0xeb, 0x2b, 0xdb, 0xad, 0x27, 0x31, 0x65, 0x34, 0x01, 0x6f,
     };
+    uint8_t *chunk = heap_caps_malloc(SHA1_TEST_CHUNK_LEN, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    TEST_ASSERT_NOT_NULL(chunk);
+    memset(chunk, 'a', SHA1_TEST_CHUNK_LEN);
     uint8_t digest[20] = {0};
+    size_t digest_len = 0;
 
-    esp_sha(SHA1, input, sizeof(input) - 1, digest);
+    psa_hash_operation_t operation = PSA_HASH_OPERATION_INIT;
+    TEST_ASSERT_EQUAL(PSA_SUCCESS, psa_hash_setup(&operation, PSA_ALG_SHA_1));
+    for (int i = 0; i < SHA1_TEST_CHUNKS; i++) {
+        TEST_ASSERT_EQUAL(PSA_SUCCESS, psa_hash_update(&operation, chunk, SHA1_TEST_CHUNK_LEN));
+    }
+    TEST_ASSERT_EQUAL(PSA_SUCCESS, psa_hash_finish(&operation, digest, sizeof(digest), &digest_len));
+    TEST_ASSERT_EQUAL(sizeof(expected), digest_len);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(expected, digest, sizeof(expected));
+    heap_caps_free(chunk);
 }
 #endif
 
@@ -237,11 +261,18 @@ TEST_CASE("Crypto peripherals work after PD_TOP lightsleep", "[hw_crypto][pd_top
     TEST_ASSERT_EQUAL(PSA_SUCCESS, psa_crypto_init());
 
     for (int i = 0; i < 5; ++i) {
+#if CONFIG_MBEDTLS_HARDWARE_SHA
+        if (i % 2 == 0) {
+            verify_sha1();
+        }
+#endif
 #if CONFIG_MBEDTLS_HARDWARE_AES
         verify_aes_ecb();
 #endif
 #if CONFIG_MBEDTLS_HARDWARE_SHA
-        verify_sha1();
+        if (i % 2 == 1) {
+            verify_sha1();
+        }
 #endif
 #if CONFIG_MBEDTLS_HARDWARE_MPI
         verify_mpi_mod_mul();

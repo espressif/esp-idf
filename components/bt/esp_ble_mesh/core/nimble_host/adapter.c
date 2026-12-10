@@ -1135,6 +1135,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
 }
 #endif /* CONFIG_BLE_MESH_NODE */
 
+#if !CONFIG_BLE_MESH_USE_BLE_50
 static size_t get_buf_len(const struct bt_mesh_adv_data *ad, size_t ad_len)
 {
     size_t len = 0;
@@ -1145,6 +1146,7 @@ static size_t get_buf_len(const struct bt_mesh_adv_data *ad, size_t ad_len)
 
     return len;
 }
+#endif /* !CONFIG_BLE_MESH_USE_BLE_50 */
 
 static int set_ad(const struct bt_mesh_adv_data *ad, size_t ad_len, uint8_t *buf, uint8_t *buf_len)
 {
@@ -2429,6 +2431,7 @@ void bt_mesh_conn_unref(struct bt_mesh_conn *conn)
 }
 
 #if CONFIG_BLE_MESH_NODE
+#if CONFIG_BLE_MESH_GATT_PROXY_SERVER || CONFIG_BLE_MESH_PB_GATT
 static int proxy_char_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                                 struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
@@ -2477,6 +2480,7 @@ static int dummy_access_cb(uint16_t conn_handle, uint16_t attr_handle,
     assert(0);
     return 0;
 }
+#endif /* CONFIG_BLE_MESH_GATT_PROXY_SERVER || CONFIG_BLE_MESH_PB_GATT */
 
 static const struct ble_gatt_svc_def svc_defs [] = {
 #ifdef CONFIG_BLE_MESH_GATT_PROXY_SERVER
@@ -2538,15 +2542,17 @@ void gatt_register_cb(struct ble_gatt_register_ctxt *ctxt,
 }
 
 #if CONFIG_BLE_MESH_USE_BLE_50
-void bt_mesh_gatts_svcs_add(void)
+static void gatts_svcs_add(bool gap_gatt_svcs)
 {
     ble_hs_cfg.gatts_register_cb = gatt_register_cb;
 
 #if CONFIG_BLE_MESH_NODE
     int rc = 0;
 
-    ble_svc_gap_init();
-    ble_svc_gatt_init();
+    if (gap_gatt_svcs) {
+        ble_svc_gap_init();
+        ble_svc_gatt_init();
+    }
 
     rc = ble_gatts_count_cfg(svc_defs);
     assert(rc == 0);
@@ -2555,7 +2561,20 @@ void bt_mesh_gatts_svcs_add(void)
     assert(rc == 0);
 
     g_gatts_svcs_add = true;
+#else
+    ARG_UNUSED(gap_gatt_svcs);
 #endif
+}
+
+void bt_mesh_gatts_svcs_add(void)
+{
+    gatts_svcs_add(true);
+}
+
+/* For a host whose GAP and GATT services another module adds */
+void bt_mesh_gatts_own_svcs_add(void)
+{
+    gatts_svcs_add(false);
 }
 
 void bt_mesh_gatt_init(void)

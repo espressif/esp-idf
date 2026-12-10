@@ -171,18 +171,24 @@ nimble_port_freertos_init(blecent_host_task);
 void ble_coc_cent_task(void *pvParameters)
 {
     while (1) {
-        if (coc_chan) {
+        struct ble_l2cap_chan *chan = coc_chan_get();
+
+        if (chan != NULL) {
             for (int i = 0; i < 5; i++) {
-                blecent_l2cap_coc_send_data(coc_chan);
+                chan = coc_chan_get();
+                if (chan == NULL) {
+                    break;
+                }
+                blecent_l2cap_coc_send_data(chan);
                 vTaskDelay(500 / portTICK_PERIOD_MS);
             }
-            coc_chan = NULL;
+            coc_chan_clear_if(chan);
         }
         vTaskDelay(1000 / portTICK_PERIOD_MS);
     }
 }
 ```
-This task runs indefinitely and is responsible for periodically sending data over a Connection-Oriented Channel (COC) established using L2CAP.This task continuously checks for the presence of an L2CAP COC represented by the coc_chan variable. If such a channel exists, it sends data over the channel multiple times with a 500-millisecond delay between each transmission. After sending the data, it resets the coc_chan to NULL to indicate that the channel is available for a new connection. This loop then repeats, with a 1-second pause between iterations, effectively allowing the task to periodically attempt data transmissions over an L2CAP COC when available.
+This task runs indefinitely and sends over the L2CAP CoC. It reads `coc_chan` under the portMUX (`coc_chan_get`) and reads it again before each SDU, because the host task clears the pointer on disconnect. After the burst it clears the pointer only if it still names this channel (`coc_chan_clear_if`). The loop then waits one second and repeats.
 
 ## L2CAP_COC memory initialization (mempool and mbuf_pool)
 The purpose of the above function is to initialize memory pools and buffer pools used for managing memory buffers for be_l2cap_coc.It inlvoes 2 impoertant allocations i.e mempool_init and mbuf_pool_init
@@ -228,19 +234,18 @@ static void blecent_l2cap_coc_send_data(struct ble_l2cap_chan *chan)
 ```
 
 2. **Variable Declarations**:
-    - `struct os_mbuf *sdu_rx_data;`: Declares a pointer to an OS mbuf, which is a data structure typically used for managing memory buffers.
-    - `int rc = 0;`: Initializes an integer variable `rc` to 0, which will be used to store the return code of various operations.
-    - `int len = 512;`: Sets the variable `len` to 512, which represents the length of the data buffer to be sent.
-    - `uint8_t value[len];`: Declares an array `value` of type `uint8_t` with a length of `len` (512 in this case).
+    - `struct os_mbuf *sdu_rx_data;`: the SDU buffer.
+    - `int len = MTU;`: the payload is `MTU` (512) bytes, the example's SDU size. It must not exceed the channel MTU the peer negotiated.
+    - `uint8_t value[len];`: the bytes copied into the SDU.
     ```c
     struct os_mbuf *sdu_rx_data;
     int rc = 0;
-    int len = 512;
+    int len = MTU;
     uint8_t value[len];
     ```
 
 3. **Data Preparation**:
-    - A loop initializes the `value` array with values from 0 to 511. This loop fills the `value` array with consecutive numbers starting from 0.
+    - A loop fills `value` with consecutive bytes, `len` of them.
     ```c
      for (int i = 0; i < len; i++) {
         value[i] = i;
@@ -248,35 +253,25 @@ static void blecent_l2cap_coc_send_data(struct ble_l2cap_chan *chan)
     ```
 
 4. **Memory Allocation and Data Copying**:
-    - A `do-while` loop is used to allocate an OS mbuf from a pool named `sdu_os_mbuf_pool`. If the allocation fails (sdu_rx_data is `NULL`), the code waits for 10 milliseconds (`vTaskDelay`) and tries again.
-    - Once a valid mbuf (`sdu_rx_data`) is obtained, the data from the `value` array is appended to this mbuf using `os_mbuf_append`.
+    - The function allocates an SDU from `sdu_os_mbuf_pool`, retrying a limited number of times.
+    - `os_mbuf_append` is checked. On failure the SDU is freed and the function returns. The stack does not own that buffer.
     ```c
-     do {
-        sdu_rx_data = os_mbuf_get_pkthdr(&sdu_os_mbuf_pool, 0);
-        if (sdu_rx_data == NULL) {
-            vTaskDelay(10 / portTICK_PERIOD_MS);
-            sdu_rx_data = os_mbuf_get_pkthdr(&sdu_os_mbuf_pool, 0);
-        }
-    } while (sdu_rx_data == NULL);
-
-    os_mbuf_append(sdu_rx_data, value, len);
+    rc = os_mbuf_append(sdu_rx_data, value, len);
+    if (rc != 0) {
+        os_mbuf_free_chain(sdu_rx_data);
+        return;
+    }
     ```
 
 5. **Printing Mbuf Data**: The function `print_mbuf_data` is called to print the data contained in the `sdu_rx_data` mbuf. This is likely a debugging or logging step to verify the content.
 
 
 6. **Data Transmission**:
-    - The code attempts to send the data using the `ble_l2cap_send` function, passing the `chan` (L2CAP channel) and the mbuf (`sdu_rx_data`) as arguments.
-    - If the initial send operation returns `BLE_HS_ESTALLED`, indicating that the channel is stalled or busy, the code enters a loop where it waits for 100 milliseconds (`vTaskDelay`) and retries the send operation until it succeeds or encounters an error other than `BLE_HS_ESTALLED`.
+    - The channel pointer is read again (`coc_chan_get`) before the send. If the host task cleared it while the SDU was built, the function frees the SDU and returns.
+    - `ble_l2cap_send` consumes the SDU on `0` and `BLE_HS_ESTALLED`. `ESTALLED` means the stack kept it and will finish it later. The function does not free that buffer and does not send it again.
+    - Any other return leaves the SDU with the caller, so the function frees it.
 
-7. **Result Reporting**:
-    - After exiting the loop, the code checks the value of `rc`:
-        - If `rc` is 0, it logs a message indicating that the data was sent successfully.
-        - If `rc` is not 0, it logs a message indicating that data sending failed and includes the value of `rc` for further debugging.
-
-8. **Memory Cleanup**: Finally, the allocated mbuf (`sdu_rx_data`) is freed using `os_mbuf_free` to release the memory.
-
-This code is essentially preparing data in the `value` array, encapsulating it in an OS mbuf, attempting to send it over an L2CAP channel, handling stalls, and reporting the success or failure of the operation. It is part of a BLE application running on an embedded system.
+The function fills `value`, copies it into an SDU, and sends it. On `0` or `BLE_HS_ESTALLED` the stack owns the SDU. On any other return the function frees it.
 
 ## BLECENT_GAP_EVENT ( setting discovery callback as `blecent_l2cap_coc_on_disc_complete` )
 Below is an explanation of  `GAP_CONNECT_EVENT` where the application sets the discovery call back as `blecent_l2cap_coc_on_disc_complete` if the maximum number of BLE Connection-Oriented Channels is greater than 0.

@@ -62,6 +62,26 @@ I (81740) RC_CT: AVRC metadata rsp: attribute id 0x4,
 I (81750) RC_CT: AVRC metadata rsp: attribute id 0x20,
 ```
 
+After the Target reports its notification capabilities, the example also queries playback status and player application settings. Against the `a2dp_source` example, which advertises repeat mode, the responses look like this. `status 0x0` means the Target accepted the command:
+
+```
+I (81800) RC_CT: GetPlayStatus: length 600000 ms, position 0 ms, status 0x0
+I (81810) RC_CT: InformDisplayCharset: status 0x0
+I (81820) RC_CT: ListPlayerAppAttr: status 0x0, count 1
+I (81820) RC_CT:   id 0x2
+I (81830) RC_CT: ListPlayerAppValues: status 0x0, count 2
+I (81830) RC_CT:   id 0x1
+I (81830) RC_CT:   id 0x2
+I (81840) RC_CT: GetCurPlayerAppValue: status 0x0, count 1
+I (81840) RC_CT:   attr 2 = 1
+I (81850) RC_CT: GetAppAttrText: status 0x0, id 2, charset 0x6a, text Repeat
+I (81860) RC_CT: GetAppValueText: status 0x0, id 1, charset 0x6a, text Off
+I (81860) RC_CT: GetAppValueText: status 0x0, id 2, charset 0x6a, text Single Track
+I (81870) RC_CT: SetPlayerAppValue: status 0x0
+```
+
+`GetPlayStatus` position and status follow the Target's playback. `SetPlayerAppValue` is sent once, to set repeat mode to single track, and only when that value is in the list above.
+
 ## Troubleshooting
 
 For any technical queries, please open an [issue](https://github.com/espressif/esp-idf/issues) on GitHub. We will get back to you soon.

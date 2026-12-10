@@ -10,6 +10,7 @@
     - downloadable-tools
   included_in:
     - build:check
+    - labels:build_check_win
 
 # -------------------
 # Specific Build Jobs
@@ -46,6 +47,21 @@
     - build_check
   included_in:
     - build:check
+    - labels:build_check_win
+
+# named with the "labels:" prefix (rather than "build:check_win") so
+# generate_rules.py skips the protected-branch/tag trigger - keeps this off
+# the scarcer Windows runners on every master/release push, relying on the
+# schedule/labels/patterns below instead.
+# The "labels:" prefix also means generate_rules.py won't emit the
+# if-label-build-only guard here - deliberate, not an oversight: build:check
+# (the Linux category this mirrors) is not "test:"-prefixed either, so it
+# never had that guard, and there's nothing lost by omitting it here too.
+"labels:build_check_win":
+  labels:
+    - windows
+  specific_rules:
+    - if-schedule-test-build-system-windows
 
 # check_soc_headers: only run when the soc component or the checker changes.
 "soc_component":
@@ -83,6 +99,25 @@
     - host_test
   patterns:
     - host_test_tools
+  included_in:
+    - labels:host_test_tools_win
+
+# named with the "labels:" prefix (rather than "test:host_test_tools_win") so
+# generate_rules.py skips the protected-branch/tag trigger - keeps this off
+# the scarcer Windows runners on every master/release push, relying on the
+# schedule/labels/patterns below instead.
+# The "labels:" prefix also means generate_rules.py won't emit the
+# if-label-build-only guard here - deliberate, not an oversight. Unlike
+# build:check above, test:host_test_tools *is* "test:"-prefixed and does get
+# that guard, but it's a no-op there too: if-label-build-only only matches
+# when $CI_JOB_STAGE == "target_test", and host_test-stage jobs (test_tools/
+# test_tools_win included) never run in that stage. So omitting it here
+# doesn't create a behavioral gap vs. Linux
+"labels:host_test_tools_win":
+  labels:
+    - windows
+  specific_rules:
+    - if-schedule-test-build-system-windows
 
 "test:submodule":
   labels:

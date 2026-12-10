@@ -8,8 +8,13 @@
  * This header is included by the VFS component (and any other component
  * that needs to call the cooperative I/O functions directly).
  *
- * Internal helpers (LINUX_COOP_IO_LOOP, LINUX_COOP_RESOLVE, FD state
- * table functions, etc.) live in linux_port_coop_internal.h.
+ * The functions behave like their libc counterpart. When called from a
+ * FreeRTOS task, a call which would block (blocking FD, i.e. O_NONBLOCK not
+ * set, and no MSG_DONTWAIT) waits cooperatively for the FD to be ready
+ * instead of blocking the scheduler. The file status flags of the FD are
+ * never modified.
+ *
+ * Internal helpers live in linux_port_coop_internal.h.
  */
 
 #pragma once
@@ -28,7 +33,7 @@ extern "C" {
 #endif
 
 /**
- * @brief Cooperative read — retries on EAGAIN when user-visible mode is blocking.
+ * @brief Cooperative read — waits cooperatively while the FD is not ready.
  *
  * @param fd    File descriptor to read from.
  * @param buf   Destination buffer.
@@ -38,7 +43,7 @@ extern "C" {
 ssize_t freertos_linux_coop_read(int fd, void *buf, size_t count);
 
 /**
- * @brief Cooperative write — retries on EAGAIN when user-visible mode is blocking.
+ * @brief Cooperative write — on a blocking FD, waits cooperatively until all the data is written.
  *
  * @param fd    File descriptor to write to.
  * @param buf   Source buffer.
@@ -48,7 +53,7 @@ ssize_t freertos_linux_coop_read(int fd, void *buf, size_t count);
 ssize_t freertos_linux_coop_write(int fd, const void *buf, size_t count);
 
 /**
- * @brief Cooperative pread — retries on EAGAIN when user-visible mode is blocking.
+ * @brief Cooperative pread — waits cooperatively while the FD is not ready.
  *
  * @param fd     File descriptor to read from.
  * @param buf    Destination buffer.
@@ -59,7 +64,7 @@ ssize_t freertos_linux_coop_write(int fd, const void *buf, size_t count);
 ssize_t freertos_linux_coop_pread(int fd, void *buf, size_t count, off_t offset);
 
 /**
- * @brief Cooperative pwrite — retries on EAGAIN when user-visible mode is blocking.
+ * @brief Cooperative pwrite — waits cooperatively while the FD is not ready.
  *
  * @param fd     File descriptor to write to.
  * @param buf    Source buffer.
@@ -70,7 +75,7 @@ ssize_t freertos_linux_coop_pread(int fd, void *buf, size_t count, off_t offset)
 ssize_t freertos_linux_coop_pwrite(int fd, const void *buf, size_t count, off_t offset);
 
 /**
- * @brief Cooperative readv — retries on EAGAIN when user-visible mode is blocking.
+ * @brief Cooperative readv — waits cooperatively while the FD is not ready.
  *
  * @param fd     File descriptor to read from.
  * @param iov    Array of iovec structures describing the buffers.
@@ -80,7 +85,7 @@ ssize_t freertos_linux_coop_pwrite(int fd, const void *buf, size_t count, off_t 
 ssize_t freertos_linux_coop_readv(int fd, const struct iovec *iov, int iovcnt);
 
 /**
- * @brief Cooperative writev — retries on EAGAIN when user-visible mode is blocking.
+ * @brief Cooperative writev — on a blocking FD, waits cooperatively until all the data is written.
  *
  * @param fd     File descriptor to write to.
  * @param iov    Array of iovec structures describing the buffers.
@@ -90,7 +95,7 @@ ssize_t freertos_linux_coop_readv(int fd, const struct iovec *iov, int iovcnt);
 ssize_t freertos_linux_coop_writev(int fd, const struct iovec *iov, int iovcnt);
 
 /**
- * @brief Cooperative recv — retries on EAGAIN when user-visible mode is blocking.
+ * @brief Cooperative recv — waits cooperatively while the FD is not ready.
  *
  * @param sockfd Socket file descriptor.
  * @param buf    Destination buffer.
@@ -101,7 +106,7 @@ ssize_t freertos_linux_coop_writev(int fd, const struct iovec *iov, int iovcnt);
 ssize_t freertos_linux_coop_recv(int sockfd, void *buf, size_t len, int flags);
 
 /**
- * @brief Cooperative send — retries on EAGAIN when user-visible mode is blocking.
+ * @brief Cooperative send — on a blocking FD, waits cooperatively until all the data is written.
  *
  * @param sockfd Socket file descriptor.
  * @param buf    Source buffer.
@@ -112,7 +117,7 @@ ssize_t freertos_linux_coop_recv(int sockfd, void *buf, size_t len, int flags);
 ssize_t freertos_linux_coop_send(int sockfd, const void *buf, size_t len, int flags);
 
 /**
- * @brief Cooperative recvfrom — retries on EAGAIN when user-visible mode is blocking.
+ * @brief Cooperative recvfrom — waits cooperatively while the FD is not ready.
  *
  * @param sockfd   Socket file descriptor.
  * @param buf      Destination buffer.
@@ -126,7 +131,7 @@ ssize_t freertos_linux_coop_recvfrom(int sockfd, void *buf, size_t len, int flag
                                      struct sockaddr *src_addr, socklen_t *addrlen);
 
 /**
- * @brief Cooperative sendto — retries on EAGAIN when user-visible mode is blocking.
+ * @brief Cooperative sendto — on a blocking FD, waits cooperatively until all the data is written.
  *
  * @param sockfd    Socket file descriptor.
  * @param buf       Source buffer.
@@ -140,7 +145,7 @@ ssize_t freertos_linux_coop_sendto(int sockfd, const void *buf, size_t len, int 
                                    const struct sockaddr *dest_addr, socklen_t addrlen);
 
 /**
- * @brief Cooperative recvmsg — retries on EAGAIN when user-visible mode is blocking.
+ * @brief Cooperative recvmsg — waits cooperatively while the FD is not ready.
  *
  * @param sockfd Socket file descriptor.
  * @param msg    Message header describing buffers and ancillary data.
@@ -150,7 +155,7 @@ ssize_t freertos_linux_coop_sendto(int sockfd, const void *buf, size_t len, int 
 ssize_t freertos_linux_coop_recvmsg(int sockfd, struct msghdr *msg, int flags);
 
 /**
- * @brief Cooperative sendmsg — retries on EAGAIN when user-visible mode is blocking.
+ * @brief Cooperative sendmsg — on a blocking FD, waits cooperatively until all the data is written.
  *
  * @param sockfd Socket file descriptor.
  * @param msg    Message header describing buffers and ancillary data.
@@ -160,7 +165,7 @@ ssize_t freertos_linux_coop_recvmsg(int sockfd, struct msghdr *msg, int flags);
 ssize_t freertos_linux_coop_sendmsg(int sockfd, const struct msghdr *msg, int flags);
 
 /**
- * @brief Cooperative connect — retries on EINPROGRESS with cooperative yield.
+ * @brief Cooperative connect — waits cooperatively for the connection to complete.
  *
  * @param sockfd  Socket file descriptor.
  * @param addr    Destination address.
@@ -170,9 +175,7 @@ ssize_t freertos_linux_coop_sendmsg(int sockfd, const struct msghdr *msg, int fl
 int freertos_linux_coop_connect(int sockfd, const struct sockaddr *addr, socklen_t addrlen);
 
 /**
- * @brief Cooperative accept — retries on EAGAIN when user-visible mode is blocking.
- *
- * Sets the accepted socket to non-blocking and starts tracking it.
+ * @brief Cooperative accept — waits cooperatively while the FD is not ready.
  *
  * @param sockfd  Listening socket file descriptor.
  * @param addr    Peer address (may be NULL).
@@ -180,89 +183,6 @@ int freertos_linux_coop_connect(int sockfd, const struct sockaddr *addr, socklen
  * @return New socket file descriptor on success, or -1 on error (errno is set).
  */
 int freertos_linux_coop_accept(int sockfd, struct sockaddr *addr, socklen_t *addrlen);
-
-/**
- * @brief Cooperative open — sets the new FD to non-blocking and tracks it.
- *
- * @param path  Path of the file to open.
- * @param flags Open flags (O_RDONLY, O_WRONLY, O_CREAT, etc.).
- * @param mode  File creation mode (used when O_CREAT is set).
- * @return File descriptor on success, or -1 on error (errno is set).
- */
-int freertos_linux_coop_open(const char *path, int flags, int mode);
-
-/**
- * @brief Cooperative close — untracks the FD, retries on EINTR.
- *
- * @param fd File descriptor to close.
- * @return 0 on success, or -1 on error (errno is set).
- */
-int freertos_linux_coop_close(int fd);
-
-/**
- * @brief Cooperative fcntl — intercepts F_GETFL/F_SETFL for shadow mode.
- *
- * @param fd  File descriptor.
- * @param cmd fcntl command (F_GETFL, F_SETFL, etc.).
- * @param arg Command argument.
- * @return Command-dependent value on success, or -1 on error (errno is set).
- */
-int freertos_linux_coop_fcntl(int fd, int cmd, int arg);
-
-/**
- * @brief Cooperative socket — sets the new socket to non-blocking and tracks it.
- *
- * @param domain   Communication domain (AF_INET, AF_UNIX, etc.).
- * @param type     Socket type (SOCK_STREAM, SOCK_DGRAM, etc.).
- * @param protocol Protocol number (0 for default).
- * @return Socket file descriptor on success, or -1 on error (errno is set).
- */
-int freertos_linux_coop_socket(int domain, int type, int protocol);
-
-/**
- * @brief Cooperative socketpair — sets both sockets to non-blocking and tracks them.
- *
- * @param domain   Communication domain.
- * @param type     Socket type.
- * @param protocol Protocol number.
- * @param sv       Array of two ints to receive the file descriptors.
- * @return 0 on success, or -1 on error (errno is set).
- */
-int freertos_linux_coop_socketpair(int domain, int type, int protocol, int *sv);
-
-/**
- * @brief Cooperative pipe — sets both ends to non-blocking and tracks them.
- *
- * @param fds Array of two ints: fds[0] is the read end, fds[1] is the write end.
- * @return 0 on success, or -1 on error (errno is set).
- */
-int freertos_linux_coop_pipe(int *fds);
-
-/**
- * @brief Cooperative pipe2 — sets both ends to non-blocking and tracks them.
- *
- * @param fds   Array of two ints: fds[0] is the read end, fds[1] is the write end.
- * @param flags Pipe flags (O_CLOEXEC, O_NONBLOCK, etc.).
- * @return 0 on success, or -1 on error (errno is set).
- */
-int freertos_linux_coop_pipe2(int *fds, int flags);
-
-/**
- * @brief Cooperative dup — duplicates a FD, sets the new FD to non-blocking and tracks it.
- *
- * @param oldfd File descriptor to duplicate.
- * @return New file descriptor on success, or -1 on error (errno is set).
- */
-int freertos_linux_coop_dup(int oldfd);
-
-/**
- * @brief Cooperative dup2 — duplicates a FD to a specific number, sets non-blocking and tracks it.
- *
- * @param oldfd File descriptor to duplicate.
- * @param newfd Desired file descriptor number.
- * @return New file descriptor on success, or -1 on error (errno is set).
- */
-int freertos_linux_coop_dup2(int oldfd, int newfd);
 
 /**
  * @brief Cooperative select — polls with cooperative yield.
@@ -301,13 +221,6 @@ int freertos_linux_coop_pselect(int nfds, fd_set *readfds, fd_set *writefds,
  * @return Number of ready descriptors, 0 on timeout, or -1 on error (errno is set).
  */
 int freertos_linux_coop_poll(struct pollfd *fds, nfds_t nfds, int timeout);
-
-/**
- * @brief Set stdin/stdout/stderr to non-blocking and start tracking them.
- *
- * Must be called early during system init.
- */
-void freertos_linux_coop_syscalls_init(void);
 
 #ifdef __cplusplus
 }

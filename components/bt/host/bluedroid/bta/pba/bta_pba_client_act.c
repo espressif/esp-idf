@@ -798,11 +798,15 @@ void bta_pba_client_free_response(tBTA_PBA_CLIENT_CCB *p_ccb, tBTA_PBA_CLIENT_DA
 
 void bta_pba_client_free_req(tBTA_PBA_CLIENT_CCB *p_ccb, tBTA_PBA_CLIENT_DATA *p_data)
 {
+    UNUSED(p_ccb);
+
     if (p_data->api_req.name != NULL) {
         osi_free(p_data->api_req.name);
+        p_data->api_req.name = NULL;
     }
     if (p_data->api_req.app_param != NULL) {
         osi_free(p_data->api_req.app_param);
+        p_data->api_req.app_param = NULL;
     }
 }
 

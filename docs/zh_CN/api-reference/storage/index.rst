@@ -65,6 +65,8 @@
       - 演示了如何使用基于 Python 的 NVS 镜像生成工具，根据 CSV 文件内容创建 NVS 分区镜像。
     * - :example:`nvs_partition_bdl <storage/bdl/nvs_partition>`
       - 通过块设备在 IDF 分区上使用 NVS。NVS 自己做磨损均衡。
+    * - :example:`nvs_ext_flash_bdl <storage/bdl/advanced/nvs_ext_flash>`
+      - 外部 NOR 的 24 KB 切片上的 NVS。没有日志，NVS 自己做磨损均衡。
     * - :example:`nvs_console <storage/nvs/nvs_console>`
       - 演示了如何通过交互式控制台界面使用 NVS。
 

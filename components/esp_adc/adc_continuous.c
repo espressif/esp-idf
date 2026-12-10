@@ -180,6 +180,12 @@ esp_err_t adc_continuous_new_handle(const adc_continuous_handle_cfg_t *hdl_confi
         ESP_ERR_INVALID_ARG, ADC_TAG,
         "conv_frame_size should be a non-zero multiple of SOC_ADC_DIGI_DATA_BYTES_PER_CONV");
 
+    ESP_RETURN_ON_FALSE(
+        hdl_config->max_store_buf_size != 0 &&
+        hdl_config->max_store_buf_size % SOC_ADC_DIGI_RESULT_BYTES == 0,
+        ESP_ERR_INVALID_ARG, ADC_TAG,
+        "max_store_buf_size should be a non-zero multiple of SOC_ADC_DIGI_RESULT_BYTES");
+
     adc_continuous_ctx_t *adc_ctx = heap_caps_calloc(1, sizeof(adc_continuous_ctx_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (adc_ctx == NULL) {
         ret = ESP_ERR_NO_MEM;
@@ -462,7 +468,7 @@ esp_err_t adc_continuous_read(adc_continuous_handle_t handle, uint8_t *buf, uint
 
     memcpy(buf, data, size);
     vRingbufferReturnItem(handle->ringbuf_hdl, data);
-    assert((size % 4) == 0);
+    assert((size % SOC_ADC_DIGI_RESULT_BYTES) == 0);
     *out_length = size;
 
     return ret;
@@ -655,35 +661,41 @@ esp_err_t adc_continuous_parse_data(adc_continuous_handle_t handle,
     }
 
     // Calculate number of samples
-    uint32_t samples_to_parse = raw_data_size / SOC_ADC_DIGI_RESULT_BYTES;
+    const size_t samples_to_parse = raw_data_size / SOC_ADC_DIGI_RESULT_BYTES;
+#if CONFIG_IDF_TARGET_ESP32S2
+    // Avoid repeated reads within the loop.
+    const adc_digi_output_format_t format = handle->format;
+#endif
 
-    for (uint32_t i = 0; i < samples_to_parse; i++) {
-        adc_digi_output_data_t *p = (adc_digi_output_data_t*)&raw_data[i * SOC_ADC_DIGI_RESULT_BYTES];
+    for (size_t i = 0; i < samples_to_parse; i++) {
+        // Load the entire raw record before writing the potentially overlapping output.
+        adc_digi_output_data_t s;
+        __builtin_memcpy(&s, &raw_data[i * SOC_ADC_DIGI_RESULT_BYTES], sizeof(s));
 #if CONFIG_IDF_TARGET_ESP32
         parsed_data[i].unit = ADC_UNIT_1;
-        parsed_data[i].channel = p->type1.channel;
-        parsed_data[i].raw_data = p->type1.data;
+        parsed_data[i].channel = s.type1.channel;
+        parsed_data[i].raw_data = s.type1.data;
         parsed_data[i].valid = (parsed_data[i].channel < ADC_LL_CHANNEL_NUM(parsed_data[i].unit));
 #elif CONFIG_IDF_TARGET_ESP32S2
-        if (handle->format == ADC_DIGI_OUTPUT_FORMAT_TYPE2) {
-            parsed_data[i].unit = p->type2.unit ? ADC_UNIT_2 : ADC_UNIT_1;
-            parsed_data[i].channel = p->type2.channel;
-            parsed_data[i].raw_data = p->type2.data;
+        if (format == ADC_DIGI_OUTPUT_FORMAT_TYPE2) {
+            parsed_data[i].unit = s.type2.unit ? ADC_UNIT_2 : ADC_UNIT_1;
+            parsed_data[i].channel = s.type2.channel;
+            parsed_data[i].raw_data = s.type2.data;
             parsed_data[i].valid = (parsed_data[i].channel < ADC_LL_CHANNEL_NUM(parsed_data[i].unit));
-        } else if (handle->format == ADC_DIGI_OUTPUT_FORMAT_TYPE1) {
+        } else if (format == ADC_DIGI_OUTPUT_FORMAT_TYPE1) {
             parsed_data[i].unit = handle->use_adc1 ? ADC_UNIT_1 : ADC_UNIT_2;
-            parsed_data[i].channel = p->type1.channel;
-            parsed_data[i].raw_data = p->type1.data;
+            parsed_data[i].channel = s.type1.channel;
+            parsed_data[i].raw_data = s.type1.data;
             parsed_data[i].valid = (parsed_data[i].channel < ADC_LL_CHANNEL_NUM(parsed_data[i].unit));
         }
 #else
 #if CONFIG_SOC_ADC_PERIPH_NUM == 1
         parsed_data[i].unit = ADC_UNIT_1;
 #else
-        parsed_data[i].unit = p->type2.unit ? ADC_UNIT_2 : ADC_UNIT_1;
-#endif
-        parsed_data[i].channel = (parsed_data[i].unit == ADC_UNIT_2) ? p->type2.channel - ADC_LL_UNIT2_CHANNEL_SUBSTRATION : p->type2.channel;
-        parsed_data[i].raw_data = p->type2.data;
+        parsed_data[i].unit = s.type2.unit ? ADC_UNIT_2 : ADC_UNIT_1;
+#endif  // CONFIG_SOC_ADC_PERIPH_NUM == 1
+        parsed_data[i].channel = (parsed_data[i].unit == ADC_UNIT_2) ? s.type2.channel - ADC_LL_UNIT2_CHANNEL_SUBSTRATION : s.type2.channel;
+        parsed_data[i].raw_data = s.type2.data;
         parsed_data[i].valid = (parsed_data[i].channel < ADC_LL_CHANNEL_NUM(parsed_data[i].unit));
 #endif
     }
@@ -699,27 +711,20 @@ esp_err_t adc_continuous_read_parse(adc_continuous_handle_t handle,
                                     uint32_t timeout_ms)
 {
     // Parameter validation
-    ESP_RETURN_ON_FALSE(handle && parsed_data && num_samples, ESP_ERR_INVALID_ARG, ADC_TAG, "invalid argument");
+    ESP_RETURN_ON_FALSE(handle && parsed_data && max_samples && num_samples, ESP_ERR_INVALID_ARG, ADC_TAG, "invalid argument");
 
-    // Allocate raw data buffer based on max_samples
-    uint32_t raw_buffer_size = max_samples * SOC_ADC_DIGI_RESULT_BYTES;
-    uint8_t *raw_data = malloc(raw_buffer_size);
-    if (raw_data == NULL) {
-        *num_samples = 0;
-        return ESP_ERR_NO_MEM;
-    }
+    *num_samples = 0;
+
+    _Static_assert(SOC_ADC_DIGI_RESULT_BYTES <= sizeof(adc_continuous_data_t), "To reuse the buffer, the intermediate data must not be larger than the resulting data");
+    const size_t raw_buffer_size = max_samples * SOC_ADC_DIGI_RESULT_BYTES;
+    const size_t parsed_buffer_size = max_samples * sizeof(adc_continuous_data_t);
+    // Put raw records at the end so forward parsing cannot overwrite later records.
+    uint8_t *raw_data = (uint8_t *)parsed_data + (parsed_buffer_size - raw_buffer_size);
 
     uint32_t out_length = 0;
-    esp_err_t read_ret = adc_continuous_read(handle, raw_data, raw_buffer_size, &out_length, timeout_ms);
-    if (read_ret != ESP_OK) {
-        free(raw_data);
-        *num_samples = 0;
-        return read_ret;
+    esp_err_t ret = adc_continuous_read(handle, raw_data, raw_buffer_size, &out_length, timeout_ms);
+    if (ret != ESP_OK) {
+        return ret;
     }
-
-    esp_err_t parse_ret = adc_continuous_parse_data(handle, raw_data, out_length, parsed_data, num_samples);
-
-    free(raw_data);
-
-    return parse_ret;
+    return adc_continuous_parse_data(handle, raw_data, out_length, parsed_data, num_samples);
 }

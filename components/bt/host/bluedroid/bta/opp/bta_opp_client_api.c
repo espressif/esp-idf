@@ -14,7 +14,8 @@
 
 static const tBTA_SYS_REG bta_opp_client_reg = {
     bta_opp_client_hdl_event,
-    BTA_OppClientDisable
+    BTA_OppClientDisable,
+    bta_opp_client_free_nested
 };
 
 void BTA_OppClientEnable(tBTA_OPP_CBACK *p_cback)
