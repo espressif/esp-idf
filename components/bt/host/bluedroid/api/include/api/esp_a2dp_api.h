@@ -437,11 +437,15 @@ esp_err_t esp_a2d_register_callback(esp_a2d_cb_t callback);
  *                  frame in esp_a2d_audio_buff_t, user shall call esp_a2d_audio_buff_free to free the buff
  *                  when the data is consumed.
  *
+ * @note            Returns ESP_ERR_NOT_SUPPORTED when the internal codec is used, because the stack then
+ *                  does not deliver encoded frames.
+ *
  * @param[in]       callback: A2DP sink audio data callback function
  *
  * @return
  *                  - ESP_OK: success
  *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not yet enabled
+ *                  - ESP_ERR_NOT_SUPPORTED: if the external codec is not enabled
  *                  - ESP_FAIL: others
  *
  */
@@ -476,6 +480,7 @@ esp_err_t esp_a2d_sink_init(void);
  *                  - ESP_OK: success
  *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not yet enabled
  *                  - ESP_ERR_INVALID_ARG: invalid parameter
+ *                  - ESP_ERR_NOT_SUPPORTED: if the external codec is not enabled
  *                  - ESP_FAIL: others
  *
  */
@@ -627,6 +632,7 @@ esp_err_t esp_a2d_source_init(void);
  *                  - ESP_OK: success
  *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not yet enabled
  *                  - ESP_ERR_INVALID_ARG: invalid parameter
+ *                  - ESP_ERR_NOT_SUPPORTED: if the external codec is not enabled
  *                  - ESP_FAIL: others
  *
  */
