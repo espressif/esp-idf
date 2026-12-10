@@ -4,6 +4,36 @@ import os
 import typing
 
 import pytest
+from _pytest.config import Config
+from _pytest.nodes import Item
+
+
+def _round_robin_reorder(items: list[Item], group_count: int) -> list[Item]:
+    """Interleave ``items`` round-robin across ``group_count`` groups.
+
+    pytest-embedded's ``--parallel-count``/``--parallel-index`` splits the collected
+    item list into N *contiguous* equal-sized chunks, in whatever order ``items`` is
+    in by the time its (hookwrapper) ``pytest_collection_modifyitems`` resumes after
+    yielding to hooks like this one. Test files/functions vary a lot in cost, and
+    pytest collects tests file-by-file, so a plain contiguous slice tends to cluster
+    the expensive ones into the same shard - this is especially bad on Windows,
+    where per-test overhead is higher and amplifies the imbalance (some CI shards
+    finished in a few minutes while others took over half an hour for the exact
+    same job). Reordering into `item[i] -> group[i % group_count]` before that
+    slice runs spreads consecutive (often similarly-themed/costed) tests across
+    every shard instead of concentrating them in one.
+    """
+    if group_count <= 1:
+        return items
+
+    groups: list[list[Item]] = [[] for _ in range(group_count)]
+    for i, item in enumerate(items):
+        groups[i % group_count].append(item)
+    return [item for group in groups for item in group]
+
+
+def pytest_collection_modifyitems(config: Config, items: list[Item]) -> None:
+    items[:] = _round_robin_reorder(items, config.getoption('parallel_count', 1))
 
 
 @pytest.fixture(autouse=True, scope='session')

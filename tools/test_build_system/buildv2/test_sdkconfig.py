@@ -132,3 +132,11 @@ def test_sdkconfig_preserves_managed_component_options(idf_py: IdfPyFunc, test_a
     idf_py('reconfigure')
 
     assert file_contains(test_app_copy / 'sdkconfig', 'CONFIG_MANAGED_COMP_TEST_OPTION=30')
+
+
+def test_settarget_keeps_sdkconfig_without_generation(idf_py: IdfPyFunc, test_app_copy: Path) -> None:
+    logging.info('set-target does not move the sdkconfig away when no new one would be written')
+    idf_py('set-target', 'esp32')
+    idf_py('-DGENERATE_SDKCONFIG=0', 'set-target', 'esp32s2')
+    assert (test_app_copy / 'sdkconfig').exists()
+    assert not (test_app_copy / 'sdkconfig.old').exists()

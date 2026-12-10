@@ -1,0 +1,74 @@
+menu "Example Configuration"
+
+    orsource "$IDF_PATH/examples/common_components/env_caps/$IDF_TARGET/Kconfig.env_caps"
+
+    config TPS55288_I2C_SCL
+        int "SCL GPIO Num"
+        range ENV_GPIO_RANGE_MIN ENV_GPIO_OUT_RANGE_MAX
+        default 5 if IDF_TARGET_ESP32P4
+        default 4
+        help
+            GPIO number for I2C Master clock line.
+
+    config TPS55288_I2C_SDA
+        int "SDA GPIO Num"
+        range ENV_GPIO_RANGE_MIN ENV_GPIO_OUT_RANGE_MAX
+        default 6 if IDF_TARGET_ESP32P4
+        default 5
+        help
+            GPIO number for I2C Master data line.
+            GPIO6 is the SPI flash clock on ESP32, so this default stays clear of it.
+
+    config TPS55288_I2C_FREQUENCY
+        int "Master Frequency"
+        default 400000
+        help
+            I2C Speed of Master device.
+
+    config TPS55288_SENSE_RESISTOR_MOHM
+        int "Sense resistor (mOhm)"
+        range 1 1000
+        default 10
+        help
+            Current-sense resistor in milliohms.
+            The output current limit step is 500 / R(mOhm) mA.
+
+    config TPS55288_HAS_LOAD_PATH_SWITCHES
+        bool "Board has the current-range switch network"
+        default n
+        help
+            Drive the 10 mA to 1 A enable, the 1 uA to 10 mA enable, and the shunt select at boot.
+            Leave this disabled when the converter output connects straight to the load.
+            The VDDBAT runner enables this in sdkconfig.ci.factory_test_board.
+            GPIO9, GPIO10, and GPIO11 are SPI flash or PSRAM pins on ESP32 and ESP32-H4, so leave this disabled there.
+
+    config TPS55288_PATH_10MA_1A_GPIO
+        int "10 mA to 1 A path enable GPIO"
+        range ENV_GPIO_RANGE_MIN ENV_GPIO_OUT_RANGE_MAX
+        default 10
+        depends on TPS55288_HAS_LOAD_PATH_SWITCHES
+        help
+            Active-high enable for the 80 milliohm path from the converter to the module.
+            This is the path that powers a running module.
+
+    config TPS55288_PATH_1UA_10MA_GPIO
+        int "1 uA to 10 mA path enable GPIO"
+        range ENV_GPIO_RANGE_MIN ENV_GPIO_OUT_RANGE_MAX
+        default 11
+        depends on TPS55288_HAS_LOAD_PATH_SWITCHES
+        help
+            Active-high enable for the 2 ohm measurement path.
+            Boot drives this low so that path does not feed the module.
+
+    config TPS55288_DPDT_GPIO
+        int "Current-range select GPIO"
+        range ENV_GPIO_RANGE_MIN ENV_GPIO_OUT_RANGE_MAX
+        default 9
+        depends on TPS55288_HAS_LOAD_PATH_SWITCHES
+        help
+            This GPIO drives DPDT_CTRL and selects which current-sense resistor is measured.
+            Drive it low to measure the 80 milliohm shunt on the 10 mA to 1 A path.
+            Drive it high to measure the 2 ohm shunt on the 1 uA to 10 mA path.
+            Boot drives it low, matching the path that powers a module.
+
+endmenu

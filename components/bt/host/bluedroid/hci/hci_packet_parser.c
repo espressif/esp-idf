@@ -280,7 +280,7 @@ static uint8_t *read_command_complete_header(
 
     // Check the event header values against what we expect
     assert(event_code == HCI_COMMAND_COMPLETE_EVT);
-    assert(parameter_length >= (parameter_bytes_we_read_here + minimum_bytes_after));
+    assert(parameter_length >= parameter_bytes_we_read_here);
 
     // Read the command complete header
     command_opcode_t opcode __attribute__((unused));
@@ -301,6 +301,7 @@ static uint8_t *read_command_complete_header(
         return NULL;
     }
 
+    assert(parameter_length >= (parameter_bytes_we_read_here + minimum_bytes_after));
     return stream;
 }
 

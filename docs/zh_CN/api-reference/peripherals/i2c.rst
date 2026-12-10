@@ -604,7 +604,7 @@ I2C 主机事件回调函数列表见 :cpp:type:`i2c_master_event_callbacks_t`�
 
     I2C 主机异步传输仍然是一个实验性功能（问题在于当异步传输量过大时，会导致内存异常。）
 
-- :cpp:member:`i2c_master_event_callbacks_t::on_recv_done` 可设置用于主机“传输完成”事件的回调函数。该函数原型在 :cpp:type:`i2c_master_callback_t` 中声明。
+- :cpp:member:`i2c_master_event_callbacks_t::on_trans_done` 可设置用于主机“传输完成”事件的回调函数。该函数原型在 :cpp:type:`i2c_master_callback_t` 中声明。
 
 I2C 从机回调
 ~~~~~~~~~~~~
@@ -693,6 +693,8 @@ Kconfig 选项
 - :example:`peripherals/i2c/i2c_slave_network_sensor` 演示如何使用 I2C 从机开发 I2C 相关应用程序，提供 I2C 从机如何充当网络传感器，以及如何使用事件回调接收和发送数据。
 
 - :example:`peripherals/i2c/i2c_u8g2` 演示了如何使用 I2C 主机模式与 U8G2 库对接，以控制 OLED 显示器。
+
+- :example:`peripherals/i2c/i2c_tps55288` 演示如何用 I2C 主机控制 TPS55288 升降压转换器，并通过控制台设置电压、电流限制和输出使能。
 
 API 参考
 --------

@@ -660,6 +660,9 @@ bt_status_t btc_init(void)
 void btc_deinit(void)
 {
     if (!btc_thread) {
+#if (CLASSIC_BT_INCLUDED == TRUE) && (BTC_PRF_QUEUE_INCLUDED == TRUE)
+        btc_queue_release();
+#endif
         return;
     }
 
@@ -688,6 +691,10 @@ void btc_deinit(void)
 #if (BTC_SPP_INCLUDED == TRUE)
     /* Session events are freed below. Drop the cached pointer before that. */
     btc_spp_clear_tx_drain_evt();
+#endif
+#if (CLASSIC_BT_INCLUDED == TRUE) && (BTC_PRF_QUEUE_INCLUDED == TRUE)
+    /* The worker is gone, so nothing else can mutate the connect list. */
+    btc_queue_release();
 #endif
 
     /* Tear down the osi_event subsystem last: btc_gap_ble_deinit() above may

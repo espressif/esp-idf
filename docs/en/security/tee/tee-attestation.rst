@@ -207,7 +207,7 @@ Sample EAT in JSON Format
       "sw_claims": {
         "tee": {
           "type": 1,
-          "ver": "1.2.0~v6.2.0",
+          "ver": "1.4.0~v6.3.0",
           "idf_ver": "v6.2-dev-3162-g9aa4f93857d",
           "secure_ver": 0,
           "secure_ver_efuse": 0,

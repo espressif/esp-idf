@@ -128,3 +128,22 @@ def test_esp_privilege_backtrace_after_umode(dut: Dut) -> None:
     pc = re.search(rb'(?:Backtrace: ?|MEPC\s+: )(0x[0-9a-f]{8})', output)
     assert pc is not None
     assert symbol_at(dut.app.elf_file, int(pc.group(1), 16)) == 'esp_backtrace_print'
+
+
+def start_case(dut: Dut, case_name: str) -> None:
+    """Writes the name of a case until the case starts"""
+    dut.confirm_write(f'"{case_name}"', expect_str=f'Running {case_name}...')
+
+
+@pytest.mark.generic
+@pytest.mark.parametrize('config', ['default', 'release', 'unicore'], indirect=True)
+@idf_parametrize('target', UMODE_TARGETS, indirect=['target'])
+def test_esp_privilege_fault_log(dut: Dut) -> None:
+    dut.expect_exact('Press ENTER to see the list of tests')
+    start_case(dut, 'a fault ends the run of a program, which can run again')
+    # Exception cause 13 is a load page fault, and cause 2 an illegal instruction
+    dut.expect(
+        r'Run of domain 0x[0-9a-f]+ ended: exception cause 13, pc 0x[0-9a-f]{8}, sp 0x[0-9a-f]{8}, tval 0x10000000'
+    )
+    dut.expect(r'Run of domain 0x[0-9a-f]+ ended: exception cause 2, pc 0x[0-9a-f]{8}, sp 0x[0-9a-f]{8}')
+    dut.expect(r'\d+ Tests 0 Failures 0 Ignored')

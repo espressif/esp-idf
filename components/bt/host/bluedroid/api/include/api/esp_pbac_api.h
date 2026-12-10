@@ -239,6 +239,10 @@ esp_err_t esp_pbac_deinit(void);
 /**
  * @brief           Start the process to establish a connection to PBA server.
  *
+ * @note            Multiple connect requests can be outstanding simultaneously, up to the maximum
+ *                  number of connections supported by the client (two). Submit additional connect
+ *                  requests only when previous requests have completed.
+ *
  * @param[in]       bd_addr: peer bluetooth device address
  *
  * @return

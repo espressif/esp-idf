@@ -285,6 +285,7 @@ Application Examples
 
 - :example:`storage/bdl/basic` (``fatfs_wl_bdl``) demonstrates the basic BDL stack for a read-write FAT volume on internal SPI flash: ``esp_partition`` → wear levelling → FatFS via ``esp_vfs_fat_bdl_mount()``.
 - :example:`storage/bdl/fatfs_sdmmc` (``fatfs_sdmmc_bdl``) mounts FatFS on a whole SD card: ``sdmmc_get_blockdev()`` → ``esp_vfs_fat_bdl_mount()``.
+- :example:`storage/bdl/advanced/nvs_ext_flash` (``nvs_ext_flash_bdl``) keeps NVS on a 24 KB slice of external NOR: ``esp_flash_get_blockdev()`` → ``esp_blockdev_generic_partition_get()`` → ``nvs_flash_init_partition_bdl()``.
 - :example:`storage/generic_partition_bdl` demonstrates how to partition a raw block device at run time using only the Block Device Layer, by writing an MBR partition table onto a whole-disk BDL (a SPI flash data partition or an SD/eMMC card) and mounting FATFS and LittleFS on generic-partition BDL slices.
 
 API Reference

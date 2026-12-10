@@ -6,6 +6,13 @@
 
 #pragma once
 
+/* Checked by esp_ble_mesh_defs.h: the two header sets define the same names */
+#define ESP_BLE_ISO_ZEPHYR_HEADERS  1
+
+#ifdef _ESP_BLE_MESH_DEFS_H_
+#error "esp_ble_iso/audio and esp_ble_mesh headers cannot be included in the same file"
+#endif
+
 /* The lib maps CONFIG_* to its runtime values in its idf_port/include/config,
  * which its utils.h pulls in first; this file needs sdkconfig.h. */
 #ifndef BLE_AUDIO_LIB_BUILD
@@ -48,11 +55,11 @@
 #define CONFIG_BT_MAX_PAIRED                        CONFIG_BT_SMP_MAX_BONDS
 
 #if CONFIG_BT_ISO_UNICAST && CONFIG_BT_ISO_BROADCAST
-_Static_assert(CONFIG_BT_ISO_MAX_CHAN <= CONFIG_BT_BLE_ISO_CIS_MAX_COUNT + CONFIG_BT_BLE_ISO_BIS_MAX_COUNT, "Too large ISO channels");
+_Static_assert(CONFIG_BT_ISO_MAX_CHAN <= CONFIG_BT_BLE_ISO_CIS + CONFIG_BT_BLE_ISO_BIS, "Too large ISO channels");
 #elif CONFIG_BT_ISO_UNICAST && !CONFIG_BT_ISO_BROADCAST
-_Static_assert(CONFIG_BT_ISO_MAX_CHAN <= CONFIG_BT_BLE_ISO_CIS_MAX_COUNT, "Too large ISO channels");
+_Static_assert(CONFIG_BT_ISO_MAX_CHAN <= CONFIG_BT_BLE_ISO_CIS, "Too large ISO channels");
 #elif !CONFIG_BT_ISO_UNICAST && CONFIG_BT_ISO_BROADCAST
-_Static_assert(CONFIG_BT_ISO_MAX_CHAN <= CONFIG_BT_BLE_ISO_BIS_MAX_COUNT, "Too large ISO channels");
+_Static_assert(CONFIG_BT_ISO_MAX_CHAN <= CONFIG_BT_BLE_ISO_BIS, "Too large ISO channels");
 #else /* CONFIG_BT_ISO_UNICAST && CONFIG_BT_ISO_BROADCAST */
 _Static_assert(CONFIG_BT_ISO_MAX_CHAN == 0, "Too large ISO channels");
 #endif /* CONFIG_BT_ISO_UNICAST && CONFIG_BT_ISO_BROADCAST */

@@ -98,12 +98,19 @@ function(__setup_ulp_project app_name project_path prefix prefix_append_bin_name
 
         set(ulp_project_args)
         if(IDF_BUILD_V2)
+            # CMake 4.4 deprecated --no-warn-unused-cli and older versions ignore
+            # -Wno-unused-cli. The ULP child runs the same CMake as this project.
+            if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.4)
+                set(no_warn_unused_cli -Wno-unused-cli)
+            else()
+                set(no_warn_unused_cli --no-warn-unused-cli)
+            endif()
             set(ulp_project_args
                 # The parent passes a superset of variables that different ULP
                 # subproject styles consume (e.g. ULP_VAR_PREFIX only by
                 # ulp_project_default, COMPONENT_INCLUDES only by hand-written
                 # subprojects). Do not warn about the ones a given child ignores.
-                --no-warn-unused-cli
+                ${no_warn_unused_cli}
                 -DIDF_DEFAULT_PROJECT_NAME=${app_name}
                 -DULP_APP_NAME=${app_name}
                 -DIDF_BUILD_V2=y
