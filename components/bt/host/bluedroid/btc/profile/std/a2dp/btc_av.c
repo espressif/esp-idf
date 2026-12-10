@@ -1187,6 +1187,9 @@ static BOOLEAN btc_av_state_opening_handler(btc_sm_event_t event, void *p_data, 
     case BTA_AV_REJECT_EVT:
         BTC_TRACE_WARNING(" Received  BTA_AV_REJECT_EVT \n");
         btc_report_connection_state(p_cb, ESP_A2D_CONNECTION_STATE_DISCONNECTED, &(p_cb->peer_bda), 0, 0);
+        /* Only the outgoing connect for this peer and profile owns the busy
+         * queue head. An incoming setconfig reject does not match it. */
+        btc_a2d_advance_queued_connect(p_cb);
         btc_sm_change_state(p_cb->sm_handle, BTC_AV_STATE_IDLE);
         break;
 
@@ -1470,6 +1473,13 @@ static BOOLEAN btc_av_state_closing_handler(btc_sm_event_t event, void *p_data, 
 #endif /* BTC_AV_SINK_INCLUDED */
         break;
 
+    case BTC_AV_CONNECT_REQ_EVT:
+        /* Closing cannot take another open. The close is still in progress,
+         * so the disconnect is reported once by BTA_AV_CLOSE_EVT. Only release
+         * the busy queue head here. */
+        btc_a2d_advance_queued_connect(p_cb);
+        break;
+
     default:
         BTC_TRACE_WARNING("%s : unhandled event:%s\n", __FUNCTION__, dump_av_sm_event_name(event));
         return FALSE;
@@ -1685,7 +1695,7 @@ static BOOLEAN btc_av_state_opened_handler(btc_sm_event_t event, void *p_data, v
             break;
         }
         BTC_TRACE_DEBUG("Ignore BTC_AVCONNECT_REQ_EVT for same device\n");
-        btc_queue_advance();
+        btc_a2d_advance_queued_connect(p_cb);
         break;
     }
 
@@ -1931,6 +1941,12 @@ static BOOLEAN btc_av_state_started_handler(btc_sm_event_t event, void *p_data, 
 #endif /* BTC_AV_SINK_INCLUDED */
         break;
 
+    case BTC_AV_CONNECT_REQ_EVT:
+        /* Streaming cannot take another open. The link stays up, so do not
+         * report it disconnected. Only release the busy queue head. */
+        btc_a2d_advance_queued_connect(p_cb);
+        break;
+
     default:
         BTC_TRACE_WARNING("%s : unhandled event:%s\n", __FUNCTION__,
                  dump_av_sm_event_name(event));
@@ -2168,7 +2184,8 @@ static bt_status_t connect_int(bt_bdaddr_t *bd_addr, uint16_t uuid)
     if (p_cb == NULL) {
         BTC_TRACE_WARNING("all a2dp connections are in use");
         btc_report_connection_state(NULL, ESP_A2D_CONNECTION_STATE_DISCONNECTED, bd_addr, 0, 0);
-        btc_queue_advance();
+        /* This function is the queued connect callback. A non-success return
+         * makes the queue retire this head once. Do not also advance here. */
         return BT_STATUS_BUSY;
     }
 
@@ -2201,6 +2218,17 @@ static void btc_a2d_advance_queued_connect(btc_av_cb_t *p_cb)
 }
 
 #if BTC_AV_SINK_INCLUDED || BTC_AV_SRC_INCLUDED
+/* A connect this stack cannot attempt is reported the way the other A2DP
+ * refusal paths do, but stay quiet for a peer that already has a link or an
+ * open attempt: a DISCONNECTED there would look like a dropped link. */
+static void btc_a2d_report_rejected_connect(bt_bdaddr_t *bd_addr)
+{
+    if (btc_a2d_is_deinit_ongoing() || btc_av_find_cb_by_addr(bd_addr) != NULL) {
+        return;
+    }
+    btc_report_connection_state(NULL, ESP_A2D_CONNECTION_STATE_DISCONNECTED, bd_addr, 0, 0);
+}
+
 /* Abort any in-progress AVDT/AVCTP link and ask BTA to disable immediately.
  * Do not wait for IDLE: BTA_AvDisable already closes remaining streams, and
  * waiting for CLOSE_EVT can stall deinit if the peer never answers. Nothing is
@@ -2285,6 +2313,10 @@ static void clean_up(void)
             btc_av_common.service_id == BTA_A2DP_SOURCE_SERVICE_ID) {
         btc_a2d_drop_queued_connect();
     }
+
+    /* Disable closes every RC channel. If that close is dropped after the
+     * AV callback is detached, rc_connected would stay set. Clear it here. */
+    btc_rc_drop_connection();
 
     /* Also shut down the AV state machines */
     for (UINT8 i = 0; i < BTC_AV_MAX_CONN; i++) {
@@ -3054,11 +3086,14 @@ bt_status_t btc_av_execute_service(BOOLEAN b_enable, UINT8 tsep)
          * auto-suspend av streaming on AG events(SCO or Call). The suspend shall
          * be initiated by the app/audioflinger layers */
         if (g_av_with_rc) {
+            tBTA_AV_FEAT av_feat = BTA_AV_FEAT_NO_SCO_SSPD |
+                                   BTA_AV_FEAT_RCTG | BTA_AV_FEAT_METADATA | BTA_AV_FEAT_VENDOR |
+                                   BTA_AV_FEAT_RCCT | BTA_AV_FEAT_ADV_CTRL | BTA_AV_FEAT_DELAY_RPT;
+            if (btc_avrc_tg_app_settings_enabled()) {
+                av_feat |= BTA_AV_FEAT_APP_SETTING;
+            }
             BTC_TRACE_WARNING("A2DP Enable with AVRC")
-            BTA_AvEnable(BTA_SEC_AUTHENTICATE, BTA_AV_FEAT_NO_SCO_SSPD |
-                        BTA_AV_FEAT_RCTG | BTA_AV_FEAT_METADATA | BTA_AV_FEAT_VENDOR |
-                        BTA_AV_FEAT_RCCT | BTA_AV_FEAT_ADV_CTRL | BTA_AV_FEAT_DELAY_RPT,
-                        bte_av_callback);
+            BTA_AvEnable(BTA_SEC_AUTHENTICATE, av_feat, bte_av_callback);
         } else {
             BTC_TRACE_WARNING("A2DP Enable without AVRC")
             BTA_AvEnable(BTA_SEC_AUTHENTICATE, BTA_AV_FEAT_NO_SCO_SSPD | BTA_AV_FEAT_DELAY_RPT, bte_av_callback);
@@ -3550,7 +3585,7 @@ void btc_a2dp_call_handler(btc_msg_t *msg)
             BTC_TRACE_WARNING("all a2dp connections are in use");
             btc_report_connection_state(NULL, ESP_A2D_CONNECTION_STATE_DISCONNECTED,
                                         &connect_req->target_bda, 0, 0);
-            btc_queue_advance();
+            /* This request was not placed on the shared connect queue. */
             break;
         }
         btc_sm_dispatch(p_cb->sm_handle, msg->act, (char *)msg->arg);
@@ -3683,8 +3718,11 @@ static btc_av_cb_t *btc_av_route_cb_event(uint8_t act, tBTA_AV *p_data)
     case BTA_AV_VENDOR_RSP_EVT:
     case BTA_AV_META_MSG_EVT:
     case BTA_AV_RC_FEAT_EVT:
-        /* AVRCP messages only carry the AVRCP handle, ask the AVRCP layer which
-         * peer it belongs to so the matching A2DP state machine sees it */
+    case BTA_AV_CA_STATUS_EVT:
+    case BTA_AV_CA_DATA_EVT:
+        /* AVRCP / Cover Art messages only carry the AVRCP handle, ask the
+         * AVRCP layer which peer it belongs to so the matching A2DP state
+         * machine sees it. rc_handle is the first field of these structs. */
         if (btc_rc_get_peer_by_handle(p_data->remote_cmd.rc_handle, bd_addr.address)) {
             p_cb = btc_av_find_cb_by_addr(&bd_addr);
         }
@@ -3787,6 +3825,15 @@ static bt_status_t btc_a2d_sink_connect(bt_bdaddr_t *remote_bda)
 {
     BTC_TRACE_DEBUG("%s\n", __FUNCTION__);
     CHECK_BTAV_INIT_STATUS();
+
+    /* Only the role this stack was initialized for can be opened. A request for
+     * the other UUID would be queued but never retired: the OPENED, REJECT and
+     * CLOSE paths all retire the head by the initialized role's UUID. */
+    if (btc_av_common.service_id != BTA_A2DP_SINK_SERVICE_ID) {
+        BTC_TRACE_WARNING("%s: A2DP sink is not initialized\n", __FUNCTION__);
+        btc_a2d_report_rejected_connect(remote_bda);
+        return BT_STATUS_FAIL;
+    }
 
     return btc_queue_connect(UUID_SERVCLASS_AUDIO_SINK, remote_bda, connect_int);
 }
@@ -3961,6 +4008,13 @@ static bt_status_t btc_a2d_src_connect(bt_bdaddr_t *remote_bda)
 {
     BTC_TRACE_DEBUG("%s\n", __FUNCTION__);
     CHECK_BTAV_INIT_STATUS();
+
+    /* See btc_a2d_sink_connect(). */
+    if (btc_av_common.service_id != BTA_A2DP_SOURCE_SERVICE_ID) {
+        BTC_TRACE_WARNING("%s: A2DP source is not initialized\n", __FUNCTION__);
+        btc_a2d_report_rejected_connect(remote_bda);
+        return BT_STATUS_FAIL;
+    }
 
     return btc_queue_connect(UUID_SERVCLASS_AUDIO_SOURCE, remote_bda, connect_int);
 }

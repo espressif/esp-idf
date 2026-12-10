@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2022-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -315,6 +315,94 @@ TEST_CASE("rmt rx boundary conditions", "[rmt]")
     test_rmt_partial_receive(SOC_RMT_MEM_WORDS_PER_CHANNEL, SOC_RMT_MEM_WORDS_PER_CHANNEL - 1, false, RMT_CLK_SRC_DEFAULT);
     test_rmt_partial_receive(SOC_RMT_MEM_WORDS_PER_CHANNEL, SOC_RMT_MEM_WORDS_PER_CHANNEL, false, RMT_CLK_SRC_DEFAULT);
     test_rmt_partial_receive(SOC_RMT_MEM_WORDS_PER_CHANNEL, SOC_RMT_MEM_WORDS_PER_CHANNEL + 1, false, RMT_CLK_SRC_DEFAULT);
+}
+
+static void test_rmt_partial_receive_short_buffer(void)
+{
+    const size_t mem_block_symbols = SOC_RMT_MEM_WORDS_PER_CHANNEL;
+    const size_t ping_pong_symbols = mem_block_symbols / 2;
+    // The frame ends inside the first ping-pong block, so RX-done arrives with received_symbol_num still zero.
+    const size_t frame_symbols = ping_pong_symbols - 1;
+    // The user buffer is smaller than that first batch, which is the overflow condition.
+    const size_t buffer_symbols = ping_pong_symbols / 2;
+    const size_t guard_symbols = 8;
+    const size_t alloc_symbols = frame_symbols + guard_symbols;
+
+    rmt_symbol_word_t *storage = heap_caps_calloc(alloc_symbols, sizeof(rmt_symbol_word_t),
+                                                  MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    TEST_ASSERT_NOT_NULL(storage);
+    memset(storage, 0xA5, alloc_symbols * sizeof(rmt_symbol_word_t));
+
+    gpio_config_t sig_simulator_io_conf = {
+        .mode = GPIO_MODE_OUTPUT,
+        .pin_bit_mask = 1ULL << TEST_RMT_GPIO_NUM_A,
+    };
+    TEST_ESP_OK(gpio_config(&sig_simulator_io_conf));
+    TEST_ESP_OK(gpio_set_level(TEST_RMT_GPIO_NUM_A, 0));
+
+    rmt_rx_channel_config_t rx_channel_cfg = {
+        .clk_src = RMT_CLK_SRC_DEFAULT,
+        .resolution_hz = 1000000, // 1MHz, 1 tick = 1us
+        .mem_block_symbols = mem_block_symbols,
+        .gpio_num = TEST_RMT_GPIO_NUM_A,
+    };
+    printf("install rx channel\r\n");
+    rmt_channel_handle_t rx_channel = NULL;
+    TEST_ESP_OK(rmt_new_rx_channel(&rx_channel_cfg, &rx_channel));
+
+    printf("register rx event callbacks\r\n");
+    rmt_rx_event_callbacks_t cbs = {
+        .on_recv_done = test_rmt_partial_receive_done,
+    };
+    test_rx_user_data_t test_user_data = {
+        .task_to_notify = xTaskGetCurrentTaskHandle(),
+        .received_symbol_num = 0,
+    };
+    TEST_ESP_OK(rmt_rx_register_event_callbacks(rx_channel, &cbs, &test_user_data));
+
+    printf("enable rx channel\r\n");
+    TEST_ESP_OK(rmt_enable(rx_channel));
+
+    rmt_receive_config_t rx_config = {
+        .signal_range_min_ns = 1250,
+        .signal_range_max_ns = 12000000,
+        .flags.en_partial_rx = true,
+    };
+    // Only the first buffer_symbols are handed to the driver. The rest of the allocation is a canary.
+    TEST_ESP_OK(rmt_receive(rx_channel, storage, buffer_symbols * sizeof(rmt_symbol_word_t), &rx_config));
+
+    pwm_bit_bang(TEST_RMT_GPIO_NUM_A, frame_symbols);
+
+    TEST_ASSERT_NOT_EQUAL(0, ulTaskNotifyTake(pdFALSE, pdMS_TO_TICKS(2000)));
+    printf("received %zu symbols into a %zu-symbol buffer, frame %zu\r\n",
+           test_user_data.received_symbol_num, buffer_symbols, frame_symbols);
+    // Bytes past the user buffer are a canary and must stay at the fill pattern.
+    for (size_t i = buffer_symbols; i < alloc_symbols; i++) {
+        uint8_t *symbol_bytes = (uint8_t *)&storage[i];
+        for (size_t b = 0; b < sizeof(rmt_symbol_word_t); b++) {
+            TEST_ASSERT_EQUAL_HEX8(0xA5, symbol_bytes[b]);
+        }
+    }
+    // The copy must stop at the user buffer, so the driver reports only buffer_symbols.
+    TEST_ASSERT_EQUAL(buffer_symbols, test_user_data.received_symbol_num);
+    for (size_t i = 0; i < 4; i++) {
+        TEST_ASSERT_EQUAL(1, storage[i].level0);
+        TEST_ASSERT_INT_WITHIN(30, 50, storage[i].duration0);
+        TEST_ASSERT_EQUAL(0, storage[i].level1);
+        TEST_ASSERT_INT_WITHIN(30, 50, storage[i].duration1);
+    }
+
+    printf("disable rx channels\r\n");
+    TEST_ESP_OK(rmt_disable(rx_channel));
+    printf("delete channels and encoder\r\n");
+    TEST_ESP_OK(rmt_del_channel(rx_channel));
+    TEST_ESP_OK(gpio_reset_pin(TEST_RMT_GPIO_NUM_A));
+    free(storage);
+}
+
+TEST_CASE("rmt rx partial short user buffer", "[rmt]")
+{
+    test_rmt_partial_receive_short_buffer();
 }
 
 #endif // SOC_RMT_SUPPORT_RX_PINGPONG

@@ -14,4 +14,5 @@ endif()
 # the component can be registered as WHOLE_ARCHIVE
 idf_component_register(SRCS ${srcs}
                        PRIV_REQUIRES unity esp_partition spi_flash esp_mm esp_timer test_mm_utils test_utils
+                                     esp_driver_dma
                        WHOLE_ARCHIVE)

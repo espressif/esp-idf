@@ -1,0 +1,88 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Espressif Systems (Shanghai) CO LTD
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#pragma once
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define TEST_SERIAL_RGB_H_RES  320
+#define TEST_SERIAL_RGB_V_RES  480
+
+#if CONFIG_IDF_TARGET_ESP32S3
+
+// These ST77903 pins match the ESP32-S3-LCD-EV-Board.
+#define TEST_LCD_ST77903_PCLK_GPIO     9
+#define TEST_LCD_ST77903_HSYNC_GPIO    46
+#define TEST_LCD_ST77903_VSYNC_GPIO    3
+#define TEST_LCD_ST77903_DE_GPIO       17
+#define TEST_LCD_ST77903_DATA0_GPIO    10
+#define TEST_LCD_ST77903_DATA1_GPIO    11
+#define TEST_LCD_ST77903_DATA2_GPIO    12
+#define TEST_LCD_ST77903_DATA3_GPIO    13
+#define TEST_LCD_ST77903_DATA4_GPIO    14
+#define TEST_LCD_ST77903_DATA5_GPIO    21
+#define TEST_LCD_ST77903_DATA6_GPIO    8
+#define TEST_LCD_ST77903_DATA7_GPIO    18
+#define TEST_LCD_ST77903_SPI_CS_GPIO   45
+#define TEST_LCD_ST77903_SPI_SCK_GPIO  40
+#define TEST_LCD_ST77903_SPI_SDO_GPIO  42
+#define TEST_LCD_ST77903_RST_GPIO      2
+#define TEST_LCD_ST77903_BL_GPIO       0
+#define TEST_LCD_ST77903_BL_ON_LEVEL   1
+
+#elif CONFIG_IDF_TARGET_ESP32P4
+
+// P4 has no ST77903 board yet, so these RGB pins match the normal LCD test.
+// The command and backlight pins use the unused upper data lines of that same bus.
+#define TEST_LCD_ST77903_PCLK_GPIO     33
+#define TEST_LCD_ST77903_HSYNC_GPIO    39
+#define TEST_LCD_ST77903_VSYNC_GPIO    41
+#define TEST_LCD_ST77903_DE_GPIO       43
+#define TEST_LCD_ST77903_DATA0_GPIO    40
+#define TEST_LCD_ST77903_DATA1_GPIO    42
+#define TEST_LCD_ST77903_DATA2_GPIO    27
+#define TEST_LCD_ST77903_DATA3_GPIO    29
+#define TEST_LCD_ST77903_DATA4_GPIO    31
+#define TEST_LCD_ST77903_DATA5_GPIO    21
+#define TEST_LCD_ST77903_DATA6_GPIO    23
+#define TEST_LCD_ST77903_DATA7_GPIO    26
+#define TEST_LCD_ST77903_SPI_CS_GPIO   28
+#define TEST_LCD_ST77903_SPI_SCK_GPIO  30
+#define TEST_LCD_ST77903_SPI_SDO_GPIO  32
+#define TEST_LCD_ST77903_RST_GPIO      6
+#define TEST_LCD_ST77903_BL_GPIO       0
+#define TEST_LCD_ST77903_BL_ON_LEVEL   1
+
+#elif CONFIG_IDF_TARGET_ESP32S31
+
+// These ST77903 pins are wired to the ESP32-S31 function coreboard J2 header.
+#define TEST_LCD_ST77903_PCLK_GPIO     48
+#define TEST_LCD_ST77903_HSYNC_GPIO    49
+#define TEST_LCD_ST77903_VSYNC_GPIO    1
+#define TEST_LCD_ST77903_DE_GPIO       0
+#define TEST_LCD_ST77903_DATA0_GPIO    47
+#define TEST_LCD_ST77903_DATA1_GPIO    46
+#define TEST_LCD_ST77903_DATA2_GPIO    45
+#define TEST_LCD_ST77903_DATA3_GPIO    44
+#define TEST_LCD_ST77903_DATA4_GPIO    43
+#define TEST_LCD_ST77903_DATA5_GPIO    42
+#define TEST_LCD_ST77903_DATA6_GPIO    40
+#define TEST_LCD_ST77903_DATA7_GPIO    38
+#define TEST_LCD_ST77903_SPI_CS_GPIO   39
+#define TEST_LCD_ST77903_SPI_SCK_GPIO  35
+#define TEST_LCD_ST77903_SPI_SDO_GPIO  21
+#define TEST_LCD_ST77903_RST_GPIO      22
+#define TEST_LCD_ST77903_BL_GPIO       3
+#define TEST_LCD_ST77903_BL_ON_LEVEL   1
+
+#else
+#error "Unsupported target"
+#endif
+
+#ifdef __cplusplus
+}
+#endif

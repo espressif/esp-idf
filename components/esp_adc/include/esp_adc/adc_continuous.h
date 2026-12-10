@@ -50,7 +50,7 @@ typedef struct adc_continuous_ctx_t *adc_continuous_handle_t;
  * @brief ADC continuous mode driver initial configurations
  */
 typedef struct {
-    uint32_t max_store_buf_size;    ///< Max length of the conversion results that driver can store, in bytes.
+    uint32_t max_store_buf_size;    ///< Conversion result pool capacity in bytes. Must be a nonzero multiple of `SOC_ADC_DIGI_RESULT_BYTES`.
     uint32_t conv_frame_size;       ///< Conversion frame size, in bytes. This should be in multiples of `SOC_ADC_DIGI_DATA_BYTES_PER_CONV`.
     struct {
         uint32_t flush_pool: 1;     ///< Flush the internal pool when the pool is full.
@@ -284,20 +284,18 @@ esp_err_t adc_continuous_parse_data(adc_continuous_handle_t handle,
  * @brief Read and parse ADC continuous mode data in one call
  *
  * @param[in] handle        ADC continuous mode driver handle
- * @param[out] parsed_data  Parsed data array
- * @param[in] max_samples   Maximum number of samples that can be stored in parsed_data array
+ * @param[out] parsed_data  Output array with room for @p max_samples entries.
+ *                          On success, the first `*num_samples` entries hold parsed results.
+ *                          Note that the remaining entries may also be modified.
+ * @param[in] max_samples   Capacity of the parsed_data array in samples. Must be nonzero.
  * @param[out] num_samples  Number of samples actually parsed and stored in parsed_data
  * @param[in] timeout_ms    Timeout in milliseconds
- *
- * @note This function automatically handles raw data buffer allocation and cleanup.
- *       User only needs to provide parsed_data array and specify max_samples.
  *
  * @return
  *         - ESP_OK: Success
  *         - ESP_ERR_INVALID_ARG: Invalid arguments
- *         - ESP_ERR_INVALID_SIZE: Buffer size issues or overflow detected
+ *         - ESP_ERR_INVALID_STATE: ADC continuous mode is stopped
  *         - ESP_ERR_TIMEOUT: Operation timed out
- *         - ESP_ERR_NO_MEM: Memory allocation failed
  */
 esp_err_t adc_continuous_read_parse(adc_continuous_handle_t handle,
                                     adc_continuous_data_t *parsed_data,

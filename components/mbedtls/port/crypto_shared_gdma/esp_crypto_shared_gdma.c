@@ -24,6 +24,8 @@ static const char *TAG = "crypto_shared_gdma";
 
 static gdma_channel_handle_t s_rx_channel;
 static gdma_channel_handle_t s_tx_channel;
+static bool s_tx_connected;
+static crypto_dma_user_t s_tx_periph;
 
 /* Allocate a new GDMA channel, will keep trying until NEW_CHANNEL_TIMEOUT_MS */
 static inline esp_err_t crypto_shared_gdma_new_channel(gdma_channel_alloc_config_t *channel_config,
@@ -90,9 +92,6 @@ static esp_err_t crypto_shared_gdma_init(void)
 
 #ifdef SOC_AES_SUPPORTED
     gdma_connect(s_rx_channel, GDMA_MAKE_TRIGGER(GDMA_TRIG_PERIPH_AES, 0));
-    gdma_connect(s_tx_channel, GDMA_MAKE_TRIGGER(GDMA_TRIG_PERIPH_AES, 0));
-#elif SOC_SHA_SUPPORTED
-    gdma_connect(s_tx_channel, GDMA_MAKE_TRIGGER(GDMA_TRIG_PERIPH_SHA, 0));
 #endif
 
     return ESP_OK;
@@ -119,21 +118,33 @@ esp_err_t esp_crypto_shared_gdma_start_axi_ahb(const crypto_dma_desc_t *input, c
         }
     }
 
-    /* Tx channel is shared between AES and SHA, need to connect to peripheral every time */
-    gdma_disconnect(s_tx_channel);
-
+    /* Tx channel is shared between AES and SHA, reconnect it when the peripheral changes */
+    if (!s_tx_connected || peripheral != s_tx_periph) {
+        gdma_trigger_t trigger;
 #ifdef SOC_SHA_SUPPORTED
-    if (peripheral == CRYPTO_DMA_USER_SHA) {
-        gdma_connect(s_tx_channel, GDMA_MAKE_TRIGGER(GDMA_TRIG_PERIPH_SHA, 0));
-    } else
+        if (peripheral == CRYPTO_DMA_USER_SHA) {
+            trigger = GDMA_MAKE_TRIGGER(GDMA_TRIG_PERIPH_SHA, 0);
+        } else
 #endif // SOC_SHA_SUPPORTED
 #ifdef SOC_AES_SUPPORTED
-    if (peripheral == CRYPTO_DMA_USER_AES) {
-        gdma_connect(s_tx_channel, GDMA_MAKE_TRIGGER(GDMA_TRIG_PERIPH_AES, 0));
-    } else
+        if (peripheral == CRYPTO_DMA_USER_AES) {
+            trigger = GDMA_MAKE_TRIGGER(GDMA_TRIG_PERIPH_AES, 0);
+        } else
 #endif // SOC_AES_SUPPORTED
-    {
-        return ESP_ERR_INVALID_ARG;
+        {
+            return ESP_ERR_INVALID_ARG;
+        }
+
+        if (s_tx_connected) {
+            gdma_disconnect(s_tx_channel);
+            s_tx_connected = false;
+        }
+        esp_err_t ret = gdma_connect(s_tx_channel, trigger);
+        if (ret != ESP_OK) {
+            return ret;
+        }
+        s_tx_connected = true;
+        s_tx_periph = peripheral;
     }
 
     // Reset both rx and tx channels
@@ -183,10 +194,13 @@ void esp_crypto_shared_gdma_free()
     }
 
     if (s_tx_channel != NULL) {
-        gdma_disconnect(s_tx_channel);
+        if (s_tx_connected) {
+            gdma_disconnect(s_tx_channel);
+        }
         gdma_del_channel(s_tx_channel);
         s_tx_channel = NULL;
     }
+    s_tx_connected = false;
 
     esp_crypto_sha_aes_lock_release();
 }

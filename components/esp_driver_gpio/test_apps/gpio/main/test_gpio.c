@@ -534,6 +534,32 @@ TEST_CASE("GPIO_set_output_level_get_input_level_test", "[gpio]")
     TEST_ASSERT_EQUAL_INT_MESSAGE(1, gpio_get_level(TEST_GPIO_EXT_IN_IO), "get level error! the level should be high!");
 }
 
+TEST_CASE("GPIO_config_output_init_level_test", "[gpio]")
+{
+    // Use input/output mode so the level can be read back reliably.
+    gpio_config_t output_io = test_init_io(TEST_GPIO_EXT_OUT_IO);
+    output_io.mode = GPIO_MODE_INPUT_OUTPUT;
+    // Configure the pin with an explicit initial high level.
+    output_io.output_init_level = GPIO_OUTPUT_INIT_LEVEL_HIGH;
+    TEST_ESP_OK(gpio_config(&output_io));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, gpio_get_level(TEST_GPIO_EXT_OUT_IO), "initial output level should be high");
+
+    // Reconfigure with an explicit initial low level.
+    output_io.output_init_level = GPIO_OUTPUT_INIT_LEVEL_LOW;
+    TEST_ESP_OK(gpio_config(&output_io));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, gpio_get_level(TEST_GPIO_EXT_OUT_IO), "initial output level should be low");
+
+    // UNSPECIFIED (0, the default) must not change the level that was previously set.
+    TEST_ESP_OK(gpio_set_level(TEST_GPIO_EXT_OUT_IO, 1));
+    output_io.output_init_level = GPIO_OUTPUT_INIT_LEVEL_UNSPECIFIED;
+    TEST_ESP_OK(gpio_config(&output_io));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, gpio_get_level(TEST_GPIO_EXT_OUT_IO), "UNSPECIFIED should not change the output level");
+
+    // An out-of-range value must be rejected.
+    output_io.output_init_level = (gpio_output_init_level_t)GPIO_OUTPUT_INIT_LEVEL_MAX;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, gpio_config(&output_io));
+}
+
 // This test routes constant-high/low signal to pins, another way is to directly connect TEST_GPIO_EXT_IN_IO to
 // 3.3v or GND pin
 TEST_CASE("GPIO_get_level_from_fixed_voltage_test", "[gpio]")

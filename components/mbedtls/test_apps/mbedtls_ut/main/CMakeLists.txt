@@ -13,7 +13,7 @@ idf_component_register(
                     SRC_DIRS "."
                     PRIV_INCLUDE_DIRS "." "../include"
                     PRIV_REQUIRES efuse cmock test_utils mbedtls esp_timer unity
-                                  spi_flash esp_psram esp_security esp_hw_support
+                                  spi_flash esp_psram esp_security esp_hw_support esp_pm esp_driver_dma
                     EMBED_TXTFILES ${TEST_CRTS}
                     WHOLE_ARCHIVE)
 

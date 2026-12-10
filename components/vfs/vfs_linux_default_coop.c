@@ -15,9 +15,8 @@
  * stdin/stdout/stderr are registered with VFS here, and all other
  * kernel FDs are registered by the strong POSIX overrides in vfs_linux.c.
  *
- * Non-blocking syscalls (lseek, fstat, ioctl, fsync) are resolved directly
- * via dlsym and bypass the cooperative interposition layer because they
- * complete synchronously and never return EAGAIN/EWOULDBLOCK.
+ * Syscalls which never block (open, close, fcntl, lseek, fstat, ioctl, fsync)
+ * are resolved directly via dlsym and bypass the cooperative layer.
  */
 
 #include <dlfcn.h>
@@ -32,6 +31,11 @@
 esp_vfs_id_t s_linux_host_vfs_id = -1;
 
 /* Real libc entry points for non-blocking syscalls, resolved at startup */
+typedef int (*real_open_fn_t)(const char *, int, ...);
+typedef int (*real_fcntl_fn_t)(int, int, ...);
+static real_open_fn_t real_open;
+static int   (*real_close)(int);
+static real_fcntl_fn_t real_fcntl;
 static off_t (*real_lseek)(int, off_t, int);
 static int   (*real_fstat)(int, struct stat *);
 static int   (*real_fsync)(int);
@@ -66,19 +70,19 @@ static ssize_t default_pwrite(void *ctx, int fd, const void *src, size_t size, o
 static int default_open(void *ctx, const char *path, int flags, int mode)
 {
     (void)ctx;
-    return freertos_linux_coop_open(path, flags, mode);
+    return real_open(path, flags, mode);
 }
 
 static int default_close(void *ctx, int fd)
 {
     (void)ctx;
-    return freertos_linux_coop_close(fd);
+    return real_close(fd);
 }
 
 static int default_fcntl(void *ctx, int fd, int cmd, int arg)
 {
     (void)ctx;
-    return freertos_linux_coop_fcntl(fd, cmd, arg);
+    return real_fcntl(fd, cmd, arg);
 }
 
 /* lseek never blocks — call real libc directly, no cooperative retry needed */
@@ -127,12 +131,13 @@ static const esp_vfs_fs_ops_t s_linux_host_ops = {
 ESP_SYSTEM_INIT_FN(init_vfs_linux_coop, CORE, BIT(0), 99)
 {
     /* Resolve real libc symbols for non-blocking syscalls */
+    real_open  = (real_open_fn_t) dlsym(RTLD_NEXT, "open");
+    real_close = dlsym(RTLD_NEXT, "close");
+    real_fcntl = (real_fcntl_fn_t) dlsym(RTLD_NEXT, "fcntl");
     real_lseek = dlsym(RTLD_NEXT, "lseek");
     real_fstat = dlsym(RTLD_NEXT, "fstat");
     real_ioctl = dlsym(RTLD_NEXT, "ioctl");
     real_fsync = dlsym(RTLD_NEXT, "fsync");
-
-    freertos_linux_coop_syscalls_init();
 
     /* Register the Linux host FS with VFS (id-based, no path prefix) */
     esp_err_t err = esp_vfs_register_fs_with_id(&s_linux_host_ops,

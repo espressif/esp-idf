@@ -4,13 +4,16 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* Memory of domains that the tests allocate, map and free */
+/* Helpers that map and free the memory of test domains, load programs and run the programs on separate tasks */
 
 #pragma once
 
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "esp_privilege_umode_domain.h"
 
 /* Priority of the test task. The test task preempts the tasks that the tests create one level below, and those tasks
@@ -82,6 +85,32 @@ typedef struct {
  */
 esp_err_t test_domain_load_app_with(const uint8_t *elf, size_t size, uint32_t caps, const test_region_t *regions,
                                     size_t region_count, esp_privilege_umode_domain_handle_t *domain);
+
+/** Task that runs a program once, and the result of the run */
+typedef struct {
+    esp_privilege_umode_domain_handle_t domain; /*!< Domain to run */
+    uint32_t selector;                          /*!< First argument of the run */
+    uint32_t arg;                               /*!< Second argument of the run */
+    esp_privilege_umode_domain_result_t result; /*!< Result of the run, valid after the run ended */
+    esp_err_t err;                              /*!< Return value of esp_privilege_umode_domain_run() */
+    TaskHandle_t task;                          /*!< Task that runs the program */
+    SemaphoreHandle_t done;                     /*!< Given when the run ended */
+} test_runner_t;
+
+/**
+ * @brief Start a task that runs the program once
+ *
+ * @param[in,out] runner Runner, with the domain and the arguments of the run. Must be in static storage, because the
+ *                    task writes the result into it.
+ * @param[in] core Core of the task, or tskNO_AFFINITY for any core
+ */
+void test_runner_start(test_runner_t *runner, BaseType_t core);
+
+/**
+ * @brief Wait up to 5 s for the run to end, delete the task, and check that esp_privilege_umode_domain_run() returned
+ * ESP_OK
+ */
+void test_runner_wait(test_runner_t *runner);
 
 #ifdef __cplusplus
 }
