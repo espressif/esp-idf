@@ -1,0 +1,12 @@
+# Documentation: .gitlab/ci/README.md#manifest-file-to-control-the-buildtest-apps
+
+examples/storage/bdl/advanced/fatfs_wl_jrnl:
+  depends_components:
+    - esp_blockdev
+    - esp_partition
+    - fatfs
+    - vfs
+    - wear_levelling
+  disable_test:
+    - if: IDF_TARGET != "esp32"
+      reason: only one target needed

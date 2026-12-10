@@ -289,6 +289,7 @@ ioctl 命令空间 (``0x00`` ~ ``0xFF``) 由 ESP-IDF 项目中的所有组件共
 - :example:`storage/bdl/advanced/nvs_ext_flash` （``nvs_ext_flash_bdl``）把 NVS 放在外部 NOR 的 24 KB 切片上：``esp_flash_get_blockdev()`` → ``esp_blockdev_generic_partition_get()`` → ``nvs_flash_init_partition_bdl()``。
 - :example:`storage/bdl/nvs_partition` （``nvs_partition_bdl``）用分区块设备初始化 NVS：``esp_partition_get_blockdev()`` → ``nvs_flash_init_partition_bdl()``。
 - :example:`storage/generic_partition_bdl` 演示了如何仅使用块设备层在运行时对裸块设备进行分区：将 MBR 分区表写入整盘 BDL（SPI flash 数据分区或 SD/eMMC 卡），并在通用分区 BDL 切片上挂载 FATFS 和 LittleFS。
+- :example:`storage/bdl/advanced/fatfs_wl_jrnl` （``fatfs_wl_jrnl_bdl``）是基础协议栈再加上日志：``esp_partition`` → 磨损均衡 → ``esp_jrnl`` → FatFS。
 
 API 参考
 --------

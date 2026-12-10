@@ -289,6 +289,7 @@ Application Examples
 - :example:`storage/bdl/advanced/nvs_ext_flash` (``nvs_ext_flash_bdl``) keeps NVS on a 24 KB slice of external NOR: ``esp_flash_get_blockdev()`` → ``esp_blockdev_generic_partition_get()`` → ``nvs_flash_init_partition_bdl()``.
 - :example:`storage/bdl/nvs_partition` (``nvs_partition_bdl``) initializes NVS from a partition block device: ``esp_partition_get_blockdev()`` → ``nvs_flash_init_partition_bdl()``.
 - :example:`storage/generic_partition_bdl` demonstrates how to partition a raw block device at run time using only the Block Device Layer, by writing an MBR partition table onto a whole-disk BDL (a SPI flash data partition or an SD/eMMC card) and mounting FATFS and LittleFS on generic-partition BDL slices.
+- :example:`storage/bdl/advanced/fatfs_wl_jrnl` (``fatfs_wl_jrnl_bdl``) is the basic stack plus a journal: ``esp_partition`` → wear levelling → ``esp_jrnl`` → FatFS.
 
 API Reference
 -------------

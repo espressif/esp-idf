@@ -17,6 +17,7 @@ The examples are grouped into sub-directories by category. Each category directo
 * `bdl/advanced/fatfs_ext_flash` (`fatfs_ext_flash_bdl`) — FatFS on external NOR, whole chip or a 1 MiB slice.
 * `bdl/advanced/nvs_ext_flash` (`nvs_ext_flash_bdl`) — NVS on a slice of external NOR.
 * `wear_levelling` — wear levelling + FATFS lifecycle (mount, write/read, format, verify, rewrite). Not a duplicate of `fatfs/getting_started`; use that for the minimal first demo.
+* `bdl/advanced/fatfs_wl_jrnl` (`fatfs_wl_jrnl_bdl`) — journaled FatFS on a wear-levelled internal-flash partition.
 * `littlefs` — LittleFS on flash (wear management is built into LittleFS; not the wear_levelling component).
 * `custom_flash_driver` — implement a custom flash chip driver by overriding the default driver.
 * `emmc` — use an eMMC chip with an ESP device.
