@@ -11,7 +11,7 @@
 #include "sdkconfig.h"
 #include "esp_rom_caps.h"
 #include "esp_rom_sys.h"
-#include "soc/soc.h"
+#include "hal/usb_serial_jtag_ll.h"
 #include "soc/usb_serial_jtag_reg.h"
 #include "driver/usb_serial_jtag.h"
 #if !CONFIG_FREERTOS_UNICORE && defined(CONFIG_ESP_IPC_ENABLE)
@@ -166,7 +166,7 @@ static bool ble_log_usj_host_ready(void)
     const uint32_t port_open_latch = USB_SERIAL_JTAG_SET_LINE_CODE_INT_RAW |
                                      USB_SERIAL_JTAG_DTR_CHG_INT_RAW |
                                      USB_SERIAL_JTAG_RTS_CHG_INT_RAW;
-    return (REG_READ(USB_SERIAL_JTAG_INT_RAW_REG) & port_open_latch) != 0;
+    return (usb_serial_jtag_ll_get_intraw_mask() & port_open_latch) != 0;
 #else
     return true;
 #endif
