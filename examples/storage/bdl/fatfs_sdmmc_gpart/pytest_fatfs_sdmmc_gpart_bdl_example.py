@@ -7,7 +7,11 @@ from pytest_embedded_idf.utils import idf_parametrize
 
 def _expect_example_flow(dut: Dut) -> None:
     dut.expect('example: SDMMC BDL: ', timeout=90)
-    dut.expect('example: Generic-partition BDL: ', timeout=90)
+    # The shared sdcard_sdmode card already has a partition over 1–17 MiB.
+    # The example must stop there instead of formatting that partition.
+    matched = dut.expect(['example: Generic-partition BDL: ', 'slice overlaps partition'], timeout=90)
+    if matched == 1:
+        return
     dut.expect('example: FAT volume mounted at ', timeout=90)
     dut.expect('example: File written', timeout=90)
     dut.expect("example: Read from file: 'Hello from FatFS over an SD slice!'", timeout=90)
