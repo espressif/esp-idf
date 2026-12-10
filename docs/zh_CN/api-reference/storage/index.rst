@@ -63,6 +63,8 @@
       - 演示了如何使用引导加载程序代码中可用的 API 来读取 NVS 数据。
     * - :example:`nvsgen <storage/nvs/nvsgen>`
       - 演示了如何使用基于 Python 的 NVS 镜像生成工具，根据 CSV 文件内容创建 NVS 分区镜像。
+    * - :example:`nvs_partition_bdl <storage/bdl/nvs_partition>`
+      - 通过块设备在 IDF 分区上使用 NVS。NVS 自己做磨损均衡。
     * - :example:`nvs_console <storage/nvs/nvs_console>`
       - 演示了如何通过交互式控制台界面使用 NVS。
 

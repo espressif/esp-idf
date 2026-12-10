@@ -63,6 +63,8 @@ Examples
       - Shows the use of the API available to the bootloader code to read NVS data.
     * - :example:`nvsgen <storage/nvs/nvsgen>`
       - Demonstrates how to use the Python-based NVS image generation tool to create an NVS partition image from the contents of a CSV file.
+    * - :example:`nvs_partition_bdl <storage/bdl/nvs_partition>`
+      - NVS on an IDF partition through a block device. NVS already wear-levels.
     * - :example:`nvs_console <storage/nvs/nvs_console>`
       - Demonstrates how to use NVS through an interactive console interface.
 

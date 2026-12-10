@@ -10,6 +10,15 @@ examples/storage/bdl/basic:
     - if: IDF_TARGET != "esp32"
       reason: only one target needed
 
+examples/storage/bdl/nvs_partition:
+  depends_components:
+    - esp_blockdev
+    - esp_partition
+    - nvs_flash
+  disable_test:
+    - if: IDF_TARGET != "esp32"
+      reason: only one target needed
+
 examples/storage/custom_flash_driver:
   depends_components:
     - spi_flash
