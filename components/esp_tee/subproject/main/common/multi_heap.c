@@ -249,6 +249,11 @@ void *heap_caps_aligned_calloc(size_t alignment, size_t n, size_t size, uint32_t
     return ptr;
 }
 
+void heap_caps_free(void *ptr)
+{
+    esp_tee_heap_free(ptr);
+}
+
 /* No-op function, used to force linking this file,
    instead of the heap implementation from libc.
  */

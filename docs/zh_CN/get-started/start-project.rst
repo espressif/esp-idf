@@ -16,25 +16,32 @@
 .. code-block:: none
 
     $ idf.py build
+    Executing action: all (aliases: build)
     Running cmake in directory /path/to/hello_world/build
-    Executing "cmake -G Ninja --warn-uninitialized /path/to/hello_world"...
-    Warn about uninitialized values.
-    -- Found Git: /usr/bin/git (found version "2.17.0")
-    -- Building empty aws_iot component due to configuration
-    -- Component names: ...
-    -- Component paths: ...
+    Executing "cmake -G Ninja -B /path/to/hello_world/build -DPYTHON_DEPS_CHECKED=1 -DPYTHON=/home/user/.espressif/python_env/idf6.3_py3.14_env/bin/python -DESP_PLATFORM=1 -Wno-uninitialized -DCCACHE_ENABLE=False -DCONFIGDEP_ENABLE=True /path/to/hello_world"...
+    -- IDF_TARGET not set, using default target: esp32
+    -- Found Git: /usr/bin/git (found version "2.56.1")
+    -- Minimal build - ON
 
     ... (more lines of build system output)
 
-    [527/527] Generating hello_world.bin
-    esptool v5.0.2
+    [381/382] Generating binary image from built executable
+    esptool v5.7.0
+    Creating ESP32 image...
+    Merged 3 ELF sections.
+    Successfully created ESP32 image.
+    Generated /path/to/hello_world/build/hello_world.bin
+    [382/382] cd /path/to/hello_world/build && /home/user/.espressif/python_env/idf6.3_py3.14_env/bin/python /path/to/esp-idf/components/partition_table/check_sizes.py --offset 0x8000 partition --type app /path/to/hello_world/build/partition_table/partition-table.bin /path/to/hello_world/build/hello_world.bin
+    hello_world.bin binary size 0x1e6c0 bytes. Smallest app partition is 0x100000 bytes. 0xe1940 bytes (88%) free.
 
     Project build complete. To flash, run:
-      idf.py flash
+     idf.py flash
     or
-      idf.py -p PORT flash
+     idf.py -p PORT flash
     or
-      esptool -p (PORT) -b 921600 write-flash --flash-mode dio --flash-size detect --flash-freq 40m 0x10000 build/hello_world.bin  build 0x1000 build/bootloader/bootloader.bin 0x8000 build/partition_table/partition-table.bin
+     python -m esptool --chip esp32 -b 460800 --before default-reset --after hard-reset write-flash --flash-mode dio --flash-size 2MB --flash-freq 40m 0x1000 build/bootloader/bootloader.bin 0x8000 build/partition_table/partition-table.bin 0x10000 build/hello_world.bin
+    or from the "/path/to/hello_world/build" directory
+     python -m esptool --chip esp32 -b 460800 --before default-reset --after hard-reset write-flash "@flash_args"
 
 如果一切正常，编译完成后将生成 .bin 文件。
 

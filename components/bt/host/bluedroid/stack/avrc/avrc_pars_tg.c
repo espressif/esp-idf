@@ -140,7 +140,11 @@ static tAVRC_STS avrc_pars_vendor_cmd(tAVRC_MSG_VENDOR *p_msg, tAVRC_COMMAND *p_
             status = AVRC_STS_INTERNAL_ERR;
         } else {
             BE_STREAM_TO_UINT8 (p_result->set_app_val.num_val, p);
-            if (p_buf && (len == ((p_result->set_app_val.num_val << 1) + 1))) {
+            if (p_result->set_app_val.num_val == 0) {
+                status = AVRC_STS_BAD_PARAM;
+            } else if (p_result->set_app_val.num_val > AVRC_MAX_APP_ATTR_SIZE) {
+                status = AVRC_STS_INTERNAL_ERR;
+            } else if (p_buf && (len == ((p_result->set_app_val.num_val << 1) + 1))) {
                 p_result->set_app_val.p_vals = (tAVRC_APP_SETTING *)p_buf;
                 p_app_set = p_result->set_app_val.p_vals;
                 for (xx = 0; xx < p_result->set_app_val.num_val; xx++) {

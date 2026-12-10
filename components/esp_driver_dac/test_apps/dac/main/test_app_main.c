@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2022 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -7,6 +7,11 @@
 #include "unity.h"
 #include "unity_test_runner.h"
 #include "esp_heap_caps.h"
+#include "soc/soc_caps.h"
+
+#if SOC_IS(ESP32S31)
+#include "nvs_flash.h"
+#endif
 
 // Some resources are lazy allocated in gpio/dedicated_gpio/delta_sigma driver, the threshold is left for that case
 #define TEST_MEMORY_LEAK_THRESHOLD (-400)
@@ -35,6 +40,14 @@ void tearDown(void)
     check_leak(before_free_32bit, after_free_32bit, "32BIT");
 }
 
+static void warm_up(void)
+{
+#if SOC_IS(ESP32S31)
+    // S31 PHY SAR2 ADC requires this. See `dac_test_adc_phy_sar2.c`
+    ESP_ERROR_CHECK(nvs_flash_init());
+#endif
+}
+
 void app_main(void)
 {
 
@@ -50,5 +63,6 @@ void app_main(void)
     printf(" | |_| / ___ \\ |___    | |  __/\\__ \\ |_ \n");
     printf(" |____/_/   \\_\\____|   |_|\\___||___/\\__|\n");
 
+    warm_up();
     unity_run_menu();
 }

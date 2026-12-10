@@ -1034,14 +1034,10 @@ void bta_gattc_cfg_mtu(tBTA_GATTC_CLCB *p_clcb, tBTA_GATTC_DATA *p_data)
     if (bta_gattc_enqueue(p_clcb, p_data)) {
         status = GATTC_ConfigureMTU (p_clcb->bta_conn_id);
 
-        /* if failed, return callback here */
-        if (status != GATT_SUCCESS && status != GATT_CMD_STARTED) {
-            /* Dequeue the data, if it was enqueued */
-            if (p_clcb->p_q_cmd == p_data) {
-                p_clcb->p_q_cmd = NULL;
-                bta_gattc_pop_command_to_send(p_clcb);
-            }
-
+        /* Accepted requests, including congested ones, complete asynchronously. */
+        if (status != GATT_SUCCESS && status != GATT_CMD_STARTED && status != GATT_CONGESTED) {
+            /* Keep the command pending until its completion releases it and
+             * advances the queue, as for read and write failures. */
             bta_gattc_cmpl_sendmsg(p_clcb->bta_conn_id, GATTC_OPTYPE_CONFIG, status, NULL);
         }
     }
@@ -1357,12 +1353,8 @@ void bta_gattc_execute(tBTA_GATTC_CLCB *p_clcb, tBTA_GATTC_DATA *p_data)
         status = GATTC_ExecuteWrite(p_clcb->bta_conn_id, p_data->api_exec.is_execute);
 
         if (status != BTA_GATT_OK) {
-            /* Dequeue the data, if it was enqueued */
-            if (p_clcb->p_q_cmd == p_data) {
-                p_clcb->p_q_cmd = NULL;
-                bta_gattc_pop_command_to_send(p_clcb);
-            }
-
+            /* Keep the command pending until its completion releases it and
+             * advances the queue, as for read and write failures. */
             bta_gattc_cmpl_sendmsg(p_clcb->bta_conn_id, GATTC_OPTYPE_EXE_WRITE, status, NULL);
         }
     }

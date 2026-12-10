@@ -28,6 +28,7 @@
 /* log tags */
 #define BT_AV_TAG             "BT_AV"
 #define BT_RC_CT_TAG          "RC_CT"
+#define BT_RC_TG_TAG          "RC_TG"
 
 /* device name */
 #define LOCAL_DEVICE_NAME     "ESP_A2DP_SRC"
@@ -35,6 +36,9 @@
 /* AVRCP used transaction label */
 #define APP_RC_CT_TL_GET_CAPS            (0)
 #define APP_RC_CT_TL_RN_VOLUME_CHANGE    (1)
+
+/* length of the simulated track reported to the AVRCP controller, in milliseconds */
+#define APP_TRACK_LEN_MS                 (600000)
 
 enum {
     BT_APP_STACK_UP_EVT   = 0x0000,    /* event for stack up */
@@ -82,6 +86,19 @@ static int32_t bt_app_a2d_data_cb(uint8_t *data, int32_t len);
 /* callback function for AVRCP controller */
 static void bt_app_rc_ct_cb(esp_avrc_ct_cb_event_t event, esp_avrc_ct_cb_param_t *param);
 
+/* avrc target event handler */
+static void bt_av_hdl_avrc_tg_evt(uint16_t event, void *p_param);
+
+/* callback function for AVRCP target */
+static void bt_app_rc_tg_cb(esp_avrc_tg_cb_event_t event, esp_avrc_tg_cb_param_t *param);
+
+/* report a local playback state change to the AVRCP controller */
+static void bt_app_rc_tg_set_play_status(esp_avrc_playback_stat_t status);
+static uint32_t bt_app_rc_tg_song_pos(void);
+static void bt_app_rc_tg_pos_arm(void);
+static void bt_app_rc_tg_pos_disarm(void);
+static void bt_app_rc_tg_pos_due(uint16_t event, void *param);
+
 /* handler for heart beat timer */
 static void bt_app_a2d_heart_beat(TimerHandle_t arg);
 
@@ -118,6 +135,27 @@ static int s_connecting_intv = 0;                             /* count of heart 
 static uint32_t s_pkt_cnt = 0;                                /* count of packets */
 static esp_avrc_rn_evt_cap_mask_t s_avrc_peer_rn_cap;         /* AVRC target notification event capability bit mask */
 static TimerHandle_t s_tmr;                                   /* handle of heart beat timer */
+
+/* AVRCP target states, only accessed in the application task */
+static esp_avrc_rn_evt_cap_mask_t s_tg_rn_registered;         /* notifications registered by the controller */
+static esp_avrc_playback_stat_t s_tg_play_status = ESP_AVRC_PLAYBACK_STOPPED;
+static TickType_t s_tg_play_start_tick;                       /* tick when the current playback started */
+static uint8_t s_tg_repeat_mode = ESP_AVRC_PS_REPEAT_OFF;     /* the only player application setting supported */
+static uint8_t s_tg_track_uid[8];                              /* current track id; last byte increments when playback starts */
+static uint32_t s_tg_pos_interval_s = 0xFFFFFFFF;              /* playback-position interval in seconds; 0xFFFFFFFF means none */
+static TimerHandle_t s_tg_pos_tmr;                             /* fires one PLAY_POS_CHANGED per registration */
+
+/* media attributes of the simulated track, indexed by attribute ID - 1 */
+static const char *s_tg_track_attrs[] = {
+    "Random Noise",         /* title */
+    "Espressif",            /* artist */
+    "ESP-IDF Examples",     /* album */
+    "1",                    /* track number */
+    "1",                    /* total number of tracks */
+    "Noise",                /* genre */
+    "600000",               /* playing time in milliseconds, equals APP_TRACK_LEN_MS */
+};
+#define APP_TG_TRACK_ATTR_NUM  (sizeof(s_tg_track_attrs) / sizeof(s_tg_track_attrs[0]))
 
 static const char remote_device_name[] = CONFIG_EXAMPLE_PEER_DEVICE_NAME;
 
@@ -326,6 +364,18 @@ static void bt_av_hdl_stack_evt(uint16_t event, void *p_param)
 
         esp_avrc_ct_init();
         esp_avrc_ct_register_callback(bt_app_rc_ct_cb);
+
+        /* the target role lets the peer read track metadata, playback status, and player settings */
+        esp_avrc_tg_cfg_t tg_cfg = ESP_AVRC_TG_CFG_DEFAULT();
+        tg_cfg.app_settings = true;
+        esp_avrc_tg_init_with_cfg(&tg_cfg);
+        esp_avrc_tg_register_callback(bt_app_rc_tg_cb);
+        esp_avrc_rn_evt_cap_mask_t evt_set = {0};
+        esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_SET, &evt_set, ESP_AVRC_RN_PLAY_STATUS_CHANGE);
+        esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_SET, &evt_set, ESP_AVRC_RN_TRACK_CHANGE);
+        esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_SET, &evt_set, ESP_AVRC_RN_PLAY_POS_CHANGED);
+        esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_SET, &evt_set, ESP_AVRC_RN_APP_SETTING_CHANGE);
+        esp_avrc_tg_set_rn_evt_cap(&evt_set);
 
         esp_a2d_source_init();
         esp_a2d_register_callback(&bt_app_a2d_cb);
@@ -582,6 +632,7 @@ static void bt_app_av_media_proc(uint16_t event, void *param)
                 ESP_LOGI(BT_AV_TAG, "a2dp media start successfully.");
                 s_intv_cnt = 0;
                 s_media_state = APP_AV_MEDIA_STATE_STARTED;
+                bt_app_rc_tg_set_play_status(ESP_AVRC_PLAYBACK_PLAYING);
             } else {
                 /* not started successfully, transfer to idle state */
                 ESP_LOGI(BT_AV_TAG, "a2dp media start failed.");
@@ -609,6 +660,7 @@ static void bt_app_av_media_proc(uint16_t event, void *param)
                     a2d->media_ctrl_stat.status == ESP_A2D_MEDIA_CTRL_ACK_SUCCESS) {
                 ESP_LOGI(BT_AV_TAG, "a2dp media suspend successfully, disconnecting...");
                 s_media_state = APP_AV_MEDIA_STATE_IDLE;
+                bt_app_rc_tg_set_play_status(ESP_AVRC_PLAYBACK_STOPPED);
                 esp_a2d_source_disconnect_by_handle(s_a2d_conn_hdl);
                 s_a2d_state = APP_AV_STATE_DISCONNECTING;
             } else {
@@ -636,6 +688,7 @@ static void bt_app_av_state_connected_hdlr(uint16_t event, void *param)
             ESP_LOGI(BT_AV_TAG, "a2dp disconnected");
             s_a2d_conn_hdl = ESP_A2D_INVALID_CONN_HDL;
             s_a2d_state = APP_AV_STATE_UNCONNECTED;
+            s_tg_play_status = ESP_AVRC_PLAYBACK_STOPPED;
         }
         break;
     }
@@ -702,6 +755,7 @@ static void bt_app_av_state_disconnecting_hdlr(uint16_t event, void *param)
             ESP_LOGI(BT_AV_TAG, "a2dp disconnected");
             s_a2d_conn_hdl = ESP_A2D_INVALID_CONN_HDL;
             s_a2d_state =  APP_AV_STATE_UNCONNECTED;
+            s_tg_play_status = ESP_AVRC_PLAYBACK_STOPPED;
         }
         break;
     }
@@ -834,6 +888,432 @@ static void bt_av_hdl_avrc_ct_evt(uint16_t event, void *p_param)
     /* other */
     default: {
         ESP_LOGE(BT_RC_CT_TAG, "%s unhandled event: %d", __func__, event);
+        break;
+    }
+    }
+}
+
+/* deep copy and free callbacks for ESP_AVRC_TG_SET_PLAYER_APP_VALUE_EVT */
+static void bt_app_rc_tg_copy_set_app_value(void *p_dest, void *p_src, int len)
+{
+    esp_avrc_tg_cb_param_t *p_dest_rc = (esp_avrc_tg_cb_param_t *)p_dest;
+    esp_avrc_tg_cb_param_t *p_src_rc = (esp_avrc_tg_cb_param_t *)p_src;
+    size_t vals_size = p_src_rc->set_app_value.num_val * sizeof(esp_avrc_set_app_value_param_t);
+
+    (void)len;
+    p_dest_rc->set_app_value.p_vals = NULL;
+    if (p_src_rc->set_app_value.p_vals != NULL && vals_size > 0) {
+        p_dest_rc->set_app_value.p_vals = malloc(vals_size);
+        if (p_dest_rc->set_app_value.p_vals != NULL) {
+            memcpy(p_dest_rc->set_app_value.p_vals, p_src_rc->set_app_value.p_vals, vals_size);
+        } else {
+            ESP_LOGE(BT_RC_TG_TAG, "%s malloc failed", __func__);
+        }
+    }
+}
+
+static void bt_app_rc_tg_free_set_app_value(void *p_param)
+{
+    esp_avrc_tg_cb_param_t *rc = (esp_avrc_tg_cb_param_t *)p_param;
+
+    if (rc != NULL && rc->set_app_value.p_vals != NULL) {
+        free(rc->set_app_value.p_vals);
+        rc->set_app_value.p_vals = NULL;
+    }
+}
+
+/* callback function for AVRCP target */
+static void bt_app_rc_tg_cb(esp_avrc_tg_cb_event_t event, esp_avrc_tg_cb_param_t *param)
+{
+    switch (event) {
+    case ESP_AVRC_TG_SET_PLAYER_APP_VALUE_EVT:
+        bt_app_work_dispatch(bt_av_hdl_avrc_tg_evt, event, param, sizeof(esp_avrc_tg_cb_param_t),
+                             bt_app_rc_tg_copy_set_app_value, bt_app_rc_tg_free_set_app_value);
+        break;
+    case ESP_AVRC_TG_CONNECTION_STATE_EVT:
+    case ESP_AVRC_TG_REMOTE_FEATURES_EVT:
+    case ESP_AVRC_TG_PASSTHROUGH_CMD_EVT:
+    case ESP_AVRC_TG_REGISTER_NOTIFICATION_EVT:
+    case ESP_AVRC_TG_PROF_STATE_EVT:
+    case ESP_AVRC_TG_LIST_PLAYER_APP_ATTR_EVT:
+    case ESP_AVRC_TG_LIST_PLAYER_APP_VALUES_EVT:
+    case ESP_AVRC_TG_GET_CUR_PLAYER_APP_VALUE_EVT:
+    case ESP_AVRC_TG_GET_PLAYER_APP_ATTR_TEXT_EVT:
+    case ESP_AVRC_TG_GET_PLAYER_APP_VALUE_TEXT_EVT:
+    case ESP_AVRC_TG_INFORM_DISPLAY_CHARSET_EVT:
+    case ESP_AVRC_TG_GET_PLAY_STATUS_EVT:
+    case ESP_AVRC_TG_GET_ELEM_ATTR_EVT:
+    case ESP_AVRC_TG_SEND_META_RSP_EVT:
+        bt_app_work_dispatch(bt_av_hdl_avrc_tg_evt, event, param, sizeof(esp_avrc_tg_cb_param_t), NULL, NULL);
+        break;
+    default:
+        ESP_LOGE(BT_RC_TG_TAG, "Invalid AVRC event: %d", event);
+        break;
+    }
+}
+
+/* send the current value of a notification, a CHANGED response is only sent if the controller registered for it */
+static void bt_app_rc_tg_notify(esp_avrc_conn_hdl_t conn_hdl, esp_avrc_rn_event_ids_t event_id, esp_avrc_rn_rsp_t rsp)
+{
+    esp_avrc_rn_param_t rn_param;
+    memset(&rn_param, 0, sizeof(rn_param));
+
+    switch (event_id) {
+    case ESP_AVRC_RN_PLAY_STATUS_CHANGE:
+        rn_param.playback = s_tg_play_status;
+        break;
+    case ESP_AVRC_RN_TRACK_CHANGE:
+        memcpy(rn_param.elm_id, s_tg_track_uid, sizeof(rn_param.elm_id));
+        break;
+    case ESP_AVRC_RN_PLAY_POS_CHANGED:
+        rn_param.play_pos = bt_app_rc_tg_song_pos();
+        break;
+    case ESP_AVRC_RN_APP_SETTING_CHANGE:
+        rn_param.app_setting.num_attr = 1;
+        rn_param.app_setting.attrs[0].attr_id = ESP_AVRC_PS_REPEAT_MODE;
+        rn_param.app_setting.attrs[0].attr_val = s_tg_repeat_mode;
+        break;
+    default:
+        ESP_LOGW(BT_RC_TG_TAG, "Unsupported notification event: %d", event_id);
+        return;
+    }
+
+    if (rsp == ESP_AVRC_RN_RSP_CHANGED) {
+        if (!esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_TEST, &s_tg_rn_registered, event_id)) {
+            return;
+        }
+        /* a CHANGED response ends the registration */
+        esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_CLEAR, &s_tg_rn_registered, event_id);
+    } else {
+        esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_SET, &s_tg_rn_registered, event_id);
+    }
+    esp_avrc_tg_send_rn_rsp_by_handle(conn_hdl, event_id, rsp, &rn_param);
+}
+
+static void bt_app_rc_tg_set_play_status(esp_avrc_playback_stat_t status)
+{
+    if (status == ESP_AVRC_PLAYBACK_PLAYING) {
+        s_tg_play_start_tick = xTaskGetTickCount();
+    }
+    if (s_tg_play_status != status) {
+        bool started = (status == ESP_AVRC_PLAYBACK_PLAYING);
+        s_tg_play_status = status;
+        bt_app_rc_tg_notify(s_avrc_conn_hdl, ESP_AVRC_RN_PLAY_STATUS_CHANGE, ESP_AVRC_RN_RSP_CHANGED);
+        if (started) {
+            /* The new id is current from this point, so a later INTERIM and this CHANGED agree. */
+            s_tg_track_uid[7]++;
+            ESP_LOGI(BT_RC_TG_TAG, "track started, uid byte %u", s_tg_track_uid[7]);
+            if (esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_TEST, &s_tg_rn_registered,
+                                                   ESP_AVRC_RN_TRACK_CHANGE)) {
+                bt_app_rc_tg_notify(s_avrc_conn_hdl, ESP_AVRC_RN_TRACK_CHANGE, ESP_AVRC_RN_RSP_CHANGED);
+            }
+            bt_app_rc_tg_pos_arm();
+        } else {
+            bt_app_rc_tg_pos_disarm();
+        }
+    }
+}
+
+static uint32_t bt_app_rc_tg_song_pos(void)
+{
+    if (s_tg_play_status != ESP_AVRC_PLAYBACK_PLAYING) {
+        return 0;
+    }
+    uint32_t pos = (xTaskGetTickCount() - s_tg_play_start_tick) * portTICK_PERIOD_MS;
+    return (pos < APP_TRACK_LEN_MS) ? pos : APP_TRACK_LEN_MS;
+}
+
+/* 0 and 0xFFFFFFFF are the spec values for "target chooses" and "do not report periodically". */
+static uint32_t bt_app_rc_tg_pos_interval_ms(void)
+{
+    if (s_tg_pos_interval_s == 0xFFFFFFFF) {
+        return 0;
+    }
+    if (s_tg_pos_interval_s == 0 || s_tg_pos_interval_s > 600) {
+        return (s_tg_pos_interval_s == 0) ? 1000 : 600000;
+    }
+    return s_tg_pos_interval_s * 1000;
+}
+
+static void bt_app_rc_tg_pos_disarm(void)
+{
+    if (s_tg_pos_tmr != NULL) {
+        xTimerStop(s_tg_pos_tmr, 0);
+    }
+}
+
+static void bt_app_rc_tg_pos_timer_cb(TimerHandle_t arg)
+{
+    (void)arg;
+    if (!bt_app_work_dispatch(bt_app_rc_tg_pos_due, 0, NULL, 0, NULL, NULL) && s_tg_pos_tmr != NULL) {
+        xTimerStart(s_tg_pos_tmr, 0);
+    }
+}
+
+static void bt_app_rc_tg_pos_arm(void)
+{
+    uint32_t interval_ms = bt_app_rc_tg_pos_interval_ms();
+
+    if (interval_ms == 0 || s_tg_play_status != ESP_AVRC_PLAYBACK_PLAYING ||
+            !esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_TEST, &s_tg_rn_registered,
+                                                ESP_AVRC_RN_PLAY_POS_CHANGED)) {
+        bt_app_rc_tg_pos_disarm();
+        return;
+    }
+    if (s_tg_pos_tmr == NULL) {
+        s_tg_pos_tmr = xTimerCreate("tgPos", pdMS_TO_TICKS(interval_ms), pdFALSE, NULL, bt_app_rc_tg_pos_timer_cb);
+    }
+    if (s_tg_pos_tmr != NULL) {
+        xTimerChangePeriod(s_tg_pos_tmr, pdMS_TO_TICKS(interval_ms), 0);
+    }
+}
+
+static void bt_app_rc_tg_pos_due(uint16_t event, void *param)
+{
+    (void)event;
+    (void)param;
+    if (s_tg_play_status != ESP_AVRC_PLAYBACK_PLAYING ||
+            !esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_TEST, &s_tg_rn_registered,
+                                                ESP_AVRC_RN_PLAY_POS_CHANGED)) {
+        return;
+    }
+    ESP_LOGI(BT_RC_TG_TAG, "notify play position %"PRIu32" ms", bt_app_rc_tg_song_pos());
+    bt_app_rc_tg_notify(s_avrc_conn_hdl, ESP_AVRC_RN_PLAY_POS_CHANGED, ESP_AVRC_RN_RSP_CHANGED);
+}
+
+static void bt_app_rc_tg_send_elem_attr(esp_avrc_conn_hdl_t conn_hdl, uint16_t trans_id, uint8_t num_req, const uint32_t *req_ids)
+{
+    esp_avrc_tg_elem_attr_t attrs[ESP_AVRC_MD_ATTR_MAX_NUM];
+    uint8_t num = 0;
+
+    /* an empty request asks for all attributes */
+    uint8_t total = (num_req == 0) ? APP_TG_TRACK_ATTR_NUM : num_req;
+    for (int i = 0; i < total && num < ESP_AVRC_MD_ATTR_MAX_NUM; i++) {
+        uint32_t attr_id = (num_req == 0) ? (uint32_t)(i + 1) : req_ids[i];
+        if (attr_id == 0 || attr_id > APP_TG_TRACK_ATTR_NUM) {
+            /* unknown attributes, including the cover art handle, are left out */
+            continue;
+        }
+        attrs[num].attr_id = attr_id;
+        attrs[num].charset = ESP_AVRC_CHARSET_UTF8;
+        attrs[num].len = strlen(s_tg_track_attrs[attr_id - 1]);
+        attrs[num].p_value = (const uint8_t *)s_tg_track_attrs[attr_id - 1];
+        num++;
+    }
+    esp_avrc_tg_send_elem_attr_rsp(conn_hdl, trans_id, num, attrs);
+}
+
+static void bt_app_rc_tg_send_value_text(esp_avrc_conn_hdl_t conn_hdl, uint16_t trans_id, uint8_t attr_id,
+                                         uint8_t num_val, const uint8_t *val_ids)
+{
+    esp_avrc_app_setting_text_t texts[ESP_AVRC_PS_MAX_NUM];
+
+    if (attr_id != ESP_AVRC_PS_REPEAT_MODE) {
+        esp_avrc_tg_send_meta_reject(conn_hdl, trans_id, ESP_AVRC_META_STS_BAD_PARAM);
+        return;
+    }
+    for (int i = 0; i < num_val; i++) {
+        const char *text;
+        if (val_ids[i] == ESP_AVRC_PS_REPEAT_OFF) {
+            text = "Off";
+        } else if (val_ids[i] == ESP_AVRC_PS_REPEAT_SINGLE) {
+            text = "Single Track";
+        } else {
+            esp_avrc_tg_send_meta_reject(conn_hdl, trans_id, ESP_AVRC_META_STS_BAD_PARAM);
+            return;
+        }
+        texts[i].id = val_ids[i];
+        texts[i].charset = ESP_AVRC_CHARSET_UTF8;
+        texts[i].len = strlen(text);
+        texts[i].p_text = (const uint8_t *)text;
+    }
+    esp_avrc_tg_send_app_value_text_rsp(conn_hdl, trans_id, num_val, texts);
+}
+
+/* true if every requested player application setting attribute is supported */
+static bool bt_app_rc_tg_attrs_supported(uint8_t num_attr, const uint8_t *attr_ids)
+{
+    for (int i = 0; i < num_attr; i++) {
+        if (attr_ids[i] != ESP_AVRC_PS_REPEAT_MODE) {
+            return false;
+        }
+    }
+    return num_attr > 0;
+}
+
+/* AVRC target event handler */
+static void bt_av_hdl_avrc_tg_evt(uint16_t event, void *p_param)
+{
+    ESP_LOGD(BT_RC_TG_TAG, "%s evt %d", __func__, event);
+    esp_avrc_tg_cb_param_t *rc = (esp_avrc_tg_cb_param_t *)(p_param);
+
+    switch (event) {
+    /* when connection state changed, this event comes */
+    case ESP_AVRC_TG_CONNECTION_STATE_EVT: {
+        uint8_t *bda = rc->conn_stat.remote_bda;
+        ESP_LOGI(BT_RC_TG_TAG, "AVRC conn_state event: state %d, [%02x:%02x:%02x:%02x:%02x:%02x]",
+                 rc->conn_stat.connected, bda[0], bda[1], bda[2], bda[3], bda[4], bda[5]);
+        s_avrc_conn_hdl = rc->conn_stat.connected ? rc->conn_stat.conn_hdl : ESP_AVRC_INVALID_CONN_HDL;
+        if (!rc->conn_stat.connected) {
+            s_tg_rn_registered.bits = 0;
+            s_tg_pos_interval_s = 0xFFFFFFFF;
+            bt_app_rc_tg_pos_disarm();
+        }
+        break;
+    }
+    /* when indicate feature of remote device, this event comes */
+    case ESP_AVRC_TG_REMOTE_FEATURES_EVT: {
+        ESP_LOGI(BT_RC_TG_TAG, "AVRC remote features: 0x%"PRIx32", CT features: 0x%x",
+                 rc->rmt_feats.feat_mask, rc->rmt_feats.ct_feat_flag);
+        break;
+    }
+    /* when passthrough commanded, this event comes */
+    case ESP_AVRC_TG_PASSTHROUGH_CMD_EVT: {
+        ESP_LOGI(BT_RC_TG_TAG, "AVRC passthrough cmd: key_code 0x%x, key_state %d",
+                 rc->psth_cmd.key_code, rc->psth_cmd.key_state);
+        break;
+    }
+    /* when the controller registers a notification, report the current value right away */
+    case ESP_AVRC_TG_REGISTER_NOTIFICATION_EVT: {
+        ESP_LOGI(BT_RC_TG_TAG, "AVRC register notification: event_id 0x%x, param %"PRIu32,
+                 rc->reg_ntf.event_id, rc->reg_ntf.event_parameter);
+        if (rc->reg_ntf.event_id == ESP_AVRC_RN_PLAY_POS_CHANGED) {
+            s_tg_pos_interval_s = rc->reg_ntf.event_parameter;
+        }
+        bt_app_rc_tg_notify(rc->reg_ntf.conn_hdl, rc->reg_ntf.event_id, ESP_AVRC_RN_RSP_INTERIM);
+        if (rc->reg_ntf.event_id == ESP_AVRC_RN_PLAY_POS_CHANGED) {
+            bt_app_rc_tg_pos_arm();
+        }
+        break;
+    }
+    /* when the controller changes a player application setting, this event comes */
+    case ESP_AVRC_TG_SET_PLAYER_APP_VALUE_EVT: {
+        if (rc->set_app_value.num_val > 0 && rc->set_app_value.p_vals == NULL) {
+            esp_avrc_tg_send_meta_reject(rc->set_app_value.conn_hdl, rc->set_app_value.trans_id,
+                                         ESP_AVRC_META_STS_INTERNAL_ERR);
+            break;
+        }
+        bool valid = (rc->set_app_value.num_val > 0);
+        uint8_t new_repeat = s_tg_repeat_mode;
+
+        for (int i = 0; i < rc->set_app_value.num_val; i++) {
+            const esp_avrc_set_app_value_param_t *val = &rc->set_app_value.p_vals[i];
+            ESP_LOGI(BT_RC_TG_TAG, "AVRC set player app value: attr %d, value %d", val->attr_id, val->attr_val);
+            if (val->attr_id != ESP_AVRC_PS_REPEAT_MODE ||
+                    (val->attr_val != ESP_AVRC_PS_REPEAT_OFF && val->attr_val != ESP_AVRC_PS_REPEAT_SINGLE)) {
+                valid = false;
+                break;
+            }
+            new_repeat = val->attr_val;
+        }
+        if (!valid) {
+            esp_avrc_tg_send_meta_reject(rc->set_app_value.conn_hdl, rc->set_app_value.trans_id,
+                                         ESP_AVRC_META_STS_BAD_PARAM);
+            break;
+        }
+        esp_avrc_tg_send_set_app_value_rsp(rc->set_app_value.conn_hdl, rc->set_app_value.trans_id);
+        if (new_repeat != s_tg_repeat_mode) {
+            s_tg_repeat_mode = new_repeat;
+            bt_app_rc_tg_notify(rc->set_app_value.conn_hdl, ESP_AVRC_RN_APP_SETTING_CHANGE, ESP_AVRC_RN_RSP_CHANGED);
+        }
+        break;
+    }
+    case ESP_AVRC_TG_LIST_PLAYER_APP_ATTR_EVT: {
+        ESP_LOGI(BT_RC_TG_TAG, "list player app attributes");
+        uint8_t attr_ids[] = {ESP_AVRC_PS_REPEAT_MODE};
+        esp_avrc_tg_send_list_app_attr_rsp(rc->list_app_attr.conn_hdl, rc->list_app_attr.trans_id,
+                                           sizeof(attr_ids), attr_ids);
+        break;
+    }
+    case ESP_AVRC_TG_LIST_PLAYER_APP_VALUES_EVT: {
+        ESP_LOGI(BT_RC_TG_TAG, "list player app values: attr %d", rc->list_app_values.attr_id);
+        if (rc->list_app_values.attr_id != ESP_AVRC_PS_REPEAT_MODE) {
+            esp_avrc_tg_send_meta_reject(rc->list_app_values.conn_hdl, rc->list_app_values.trans_id,
+                                         ESP_AVRC_META_STS_BAD_PARAM);
+            break;
+        }
+        uint8_t val_ids[] = {ESP_AVRC_PS_REPEAT_OFF, ESP_AVRC_PS_REPEAT_SINGLE};
+        esp_avrc_tg_send_list_app_values_rsp(rc->list_app_values.conn_hdl, rc->list_app_values.trans_id,
+                                             sizeof(val_ids), val_ids);
+        break;
+    }
+    case ESP_AVRC_TG_GET_CUR_PLAYER_APP_VALUE_EVT: {
+        ESP_LOGI(BT_RC_TG_TAG, "get current player app value: %d attrs", rc->get_cur_app_value.num_attr);
+        if (!bt_app_rc_tg_attrs_supported(rc->get_cur_app_value.num_attr, rc->get_cur_app_value.attr_ids)) {
+            esp_avrc_tg_send_meta_reject(rc->get_cur_app_value.conn_hdl, rc->get_cur_app_value.trans_id,
+                                         ESP_AVRC_META_STS_BAD_PARAM);
+            break;
+        }
+        esp_avrc_set_app_value_param_t val = {
+            .attr_id = ESP_AVRC_PS_REPEAT_MODE,
+            .attr_val = s_tg_repeat_mode,
+        };
+        esp_avrc_tg_send_cur_app_value_rsp(rc->get_cur_app_value.conn_hdl, rc->get_cur_app_value.trans_id, 1, &val);
+        break;
+    }
+    case ESP_AVRC_TG_GET_PLAYER_APP_ATTR_TEXT_EVT: {
+        ESP_LOGI(BT_RC_TG_TAG, "get player app attribute text: %d attrs", rc->get_app_attr_text.num_attr);
+        if (!bt_app_rc_tg_attrs_supported(rc->get_app_attr_text.num_attr, rc->get_app_attr_text.attr_ids)) {
+            esp_avrc_tg_send_meta_reject(rc->get_app_attr_text.conn_hdl, rc->get_app_attr_text.trans_id,
+                                         ESP_AVRC_META_STS_BAD_PARAM);
+            break;
+        }
+        static const char repeat_text[] = "Repeat";
+        esp_avrc_app_setting_text_t text = {
+            .id = ESP_AVRC_PS_REPEAT_MODE,
+            .charset = ESP_AVRC_CHARSET_UTF8,
+            .len = sizeof(repeat_text) - 1,
+            .p_text = (const uint8_t *)repeat_text,
+        };
+        esp_avrc_tg_send_app_attr_text_rsp(rc->get_app_attr_text.conn_hdl, rc->get_app_attr_text.trans_id, 1, &text);
+        break;
+    }
+    case ESP_AVRC_TG_GET_PLAYER_APP_VALUE_TEXT_EVT: {
+        ESP_LOGI(BT_RC_TG_TAG, "get player app value text: attr %d, %d values",
+                 rc->get_app_value_text.attr_id, rc->get_app_value_text.num_val);
+        bt_app_rc_tg_send_value_text(rc->get_app_value_text.conn_hdl, rc->get_app_value_text.trans_id,
+                                     rc->get_app_value_text.attr_id, rc->get_app_value_text.num_val,
+                                     rc->get_app_value_text.val_ids);
+        break;
+    }
+    /* the stack has accepted the command, all texts in this example are UTF-8 anyway */
+    case ESP_AVRC_TG_INFORM_DISPLAY_CHARSET_EVT: {
+        ESP_LOGI(BT_RC_TG_TAG, "AVRC controller supports %d character sets", rc->inform_charset.num_charset);
+        break;
+    }
+    case ESP_AVRC_TG_GET_PLAY_STATUS_EVT: {
+        ESP_LOGI(BT_RC_TG_TAG, "get play status");
+        esp_avrc_tg_send_play_status_rsp(rc->get_play_status.conn_hdl, rc->get_play_status.trans_id,
+                                         APP_TRACK_LEN_MS, bt_app_rc_tg_song_pos(), s_tg_play_status);
+        break;
+    }
+    case ESP_AVRC_TG_GET_ELEM_ATTR_EVT: {
+        ESP_LOGI(BT_RC_TG_TAG, "get element attributes: %d", rc->get_elem_attr.num_attr);
+        bt_app_rc_tg_send_elem_attr(rc->get_elem_attr.conn_hdl, rc->get_elem_attr.trans_id,
+                                    rc->get_elem_attr.num_attr, rc->get_elem_attr.attr_ids);
+        break;
+    }
+    case ESP_AVRC_TG_SEND_META_RSP_EVT: {
+        if (rc->meta_rsp_stat.status != ESP_AVRC_TG_RSP_ACCEPTED) {
+            ESP_LOGW(BT_RC_TG_TAG, "meta rsp status %d for cmd_evt %d trans_id 0x%04x",
+                     rc->meta_rsp_stat.status, rc->meta_rsp_stat.cmd_evt, rc->meta_rsp_stat.trans_id);
+        }
+        break;
+    }
+    /* when avrcp target init or deinit completed, this event comes */
+    case ESP_AVRC_TG_PROF_STATE_EVT: {
+        if (ESP_AVRC_INIT_SUCCESS == rc->avrc_tg_init_stat.state) {
+            ESP_LOGI(BT_RC_TG_TAG, "AVRCP TG STATE: Init Complete");
+        } else if (ESP_AVRC_DEINIT_SUCCESS == rc->avrc_tg_init_stat.state) {
+            ESP_LOGI(BT_RC_TG_TAG, "AVRCP TG STATE: Deinit Complete");
+        } else {
+            ESP_LOGE(BT_RC_TG_TAG, "AVRCP TG STATE error: %d", rc->avrc_tg_init_stat.state);
+        }
+        break;
+    }
+    /* other */
+    default: {
+        ESP_LOGE(BT_RC_TG_TAG, "%s unhandled event: %d", __func__, event);
         break;
     }
     }

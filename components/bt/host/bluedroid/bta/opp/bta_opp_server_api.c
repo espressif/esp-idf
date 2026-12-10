@@ -13,7 +13,8 @@
 
 static const tBTA_SYS_REG bta_opp_server_reg = {
     bta_opp_server_hdl_event,
-    BTA_OppServerDisable
+    BTA_OppServerDisable,
+    bta_opp_server_free_nested
 };
 
 void BTA_OppServerEnable(tBTA_OPP_CBACK *p_cback)

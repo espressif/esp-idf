@@ -105,7 +105,7 @@ menu "2D-DMA Configurations"
             and able to be called in the other IRAM interrupt context. It also helps optimizing the performance.
 
     config DMA2D_ISR_IRAM_SAFE
-        bool "2D-DMA ISR IRAM-Safe"
+        bool "2D-DMA ISR IRAM-Safe" if !SPI_FLASH_AUTO_SUSPEND
         default n
         help
             This will ensure the 2D-DMA interrupt handler is IRAM-Safe, allow to avoid flash

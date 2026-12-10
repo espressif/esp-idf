@@ -401,6 +401,13 @@ esp_err_t i2s_alloc_dma_resources(i2s_chan_handle_t handle, uint32_t bufsize);
 uint32_t i2s_get_buf_size(i2s_chan_handle_t handle, uint32_t data_bit_width, uint32_t dma_frame_num);
 
 /**
+ * @brief Reset the channel's internal DMA buffer pointers and message queue
+ *
+ * @param handle        I2S channel handle
+ */
+void i2s_reset_dma_state(i2s_chan_handle_t handle);
+
+/**
  * @brief Lock the control plane of the controller that the channel is bound to
  *
  * All control APIs hold this lock while accessing the channel, its peer or the

@@ -30,6 +30,18 @@ typedef intr_handle_t gpio_isr_handle_t;
 typedef void (*gpio_isr_t)(void *arg);
 
 /**
+ * @brief Initial output level to be set by gpio_config()
+ *
+ * The level is applied before the output driver is enabled.
+ */
+typedef enum {
+    GPIO_OUTPUT_INIT_LEVEL_UNSPECIFIED = 0, /*!< Output level left unchanged (default, backward compatible) */
+    GPIO_OUTPUT_INIT_LEVEL_LOW,             /*!< Set the initial output level to low  */
+    GPIO_OUTPUT_INIT_LEVEL_HIGH,            /*!< Set the initial output level to high */
+    GPIO_OUTPUT_INIT_LEVEL_MAX,             /*!< Maximum value of initial output level */
+} gpio_output_init_level_t;
+
+/**
  * @brief Configuration parameters of GPIO pad for gpio_config function
  */
 typedef struct {
@@ -38,6 +50,7 @@ typedef struct {
     gpio_pullup_t pull_up_en;       /*!< GPIO pull-up                                         */
     gpio_pulldown_t pull_down_en;   /*!< GPIO pull-down                                       */
     gpio_int_type_t intr_type;      /*!< GPIO interrupt type                                  */
+    gpio_output_init_level_t output_init_level; /*!< GPIO initial output level, applied before the output driver is enabled */
 #if SOC_GPIO_SUPPORT_PIN_HYS_FILTER
     gpio_hys_ctrl_mode_t hys_ctrl_mode;       /*!< GPIO hysteresis: hysteresis filter on slope input    */
 #endif

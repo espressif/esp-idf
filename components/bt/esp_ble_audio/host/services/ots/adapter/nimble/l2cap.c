@@ -402,10 +402,10 @@ int bt_le_nimble_l2cap_chan_send(struct bt_l2cap_chan *chan, struct net_buf *buf
     conn_handle_h = slot->conn_handle;
     psm_h = slot->psm;
 
-    /* Best-effort liveness check: ble_gap_conn_find takes ble_hs_lock, so the
-     * conn can't be torn down while it runs. It narrows but does not close the
-     * window before ble_l2cap_send — that reads chan->coc_tx.mtu before taking
-     * ble_hs_lock, so a concurrently freed chan is still dereferenced there. */
+    /* Best-effort: ble_gap_conn_find holds ble_hs_lock only for its own
+     * lookup. ble_l2cap_send takes the lock again and checks channel
+     * membership before reading the channel. The caller's pointer can still
+     * be stale if the block was freed and reused between the two calls. */
     if (ble_gap_conn_find(conn_handle_h, &desc) != 0) {
         LOG_WRN("[N]L2capSendConnGone[%u]", conn_handle_h);
         return -ENOTCONN;

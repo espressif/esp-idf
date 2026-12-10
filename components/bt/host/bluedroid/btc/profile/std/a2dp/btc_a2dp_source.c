@@ -1191,7 +1191,7 @@ static void btc_a2dp_source_aa_tx_flush(void)
  *******************************************************************************/
 static UINT8 btc_get_num_aa_frame(void)
 {
-    UINT8 result = 0;
+    UINT32 result = 0;
 
     switch (a2dp_source_local_param.btc_aa_src_cb.TxTranscoding) {
     case BTC_MEDIA_TRSCD_PCM_2_SBC: {

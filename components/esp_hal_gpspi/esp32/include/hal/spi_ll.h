@@ -1052,6 +1052,20 @@ static inline uint32_t spi_ll_slave_get_rcv_bitlen(spi_dev_t *hw)
 /*------------------------------------------------------------------------------
  * Interrupts
  *----------------------------------------------------------------------------*/
+#define SPI_LL_INTR_IN_FULL     0
+#define SPI_LL_INTR_OUT_EMPTY   0
+
+static inline bool spi_ll_get_intr(spi_dev_t *hw, uint32_t mask)
+{
+    // not supported
+    return false;
+}
+
+static inline void spi_ll_clear_intr(spi_dev_t *hw, uint32_t mask)
+{
+    // not supported
+}
+
 /**
  * Disable the trans_done interrupt.
  *
