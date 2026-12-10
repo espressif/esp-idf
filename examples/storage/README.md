@@ -12,12 +12,13 @@ The examples are grouped into sub-directories by category. Each category directo
 * `fatfs/ext_flash` — FATFS on an external SPI flash chip.
 * `fatfs/fatfsgen` — build-time FATFS image generation.
 * `bdl/basic` (`fatfs_wl_bdl`) — basic BDL stack for FAT on a wear-levelled SPI flash partition (`esp_partition` → WL → FatFS).
-* `bdl/advanced/fatfs_sdmmc_jrnl` (`fatfs_sdmmc_jrnl_bdl`) — journaled FatFS on a whole SD card.
+* `bdl/advanced/fatfs_ext_flash` (`fatfs_ext_flash_bdl`) — FatFS on external NOR, whole chip or a 1 MiB slice.
 * `bdl/advanced/nvs_ext_flash` (`nvs_ext_flash_bdl`) — NVS on a slice of external NOR.
 * `wear_levelling` — wear levelling + FATFS lifecycle (mount, write/read, format, verify, rewrite). Not a duplicate of `fatfs/getting_started`; use that for the minimal first demo.
 * `littlefs` — LittleFS on flash (wear management is built into LittleFS; not the wear_levelling component).
 * `custom_flash_driver` — implement a custom flash chip driver by overriding the default driver.
 * `emmc` — use an eMMC chip with an ESP device.
+* `bdl/advanced/fatfs_sdmmc_jrnl` (`fatfs_sdmmc_jrnl_bdl`) — journaled FatFS on a whole SD card.
 * `nvs/nvs_bootloader` — read NVS data from bootloader code.
 * `nvs/nvs_rw_blob` — read/write an integer and a blob in NVS across restarts.
 * `nvs/nvs_rw_value` — read/write a single integer in NVS.
