@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2023-2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2023-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -78,6 +78,20 @@ FORCE_INLINE_ATTR void pmu_ll_hp_set_pause_watchdog(pmu_dev_t *hw, pmu_hp_mode_t
 FORCE_INLINE_ATTR void pmu_ll_hp_set_cpu_stall(pmu_dev_t *hw, pmu_hp_mode_t mode, bool cpu_stall)
 {
     hw->hp_sys[mode].syscntl.dig_cpu_stall = cpu_stall;
+}
+
+/**
+ * @brief Set the CPU power domain power down flag of an HP mode
+ *
+ * Only the cpu_pd_en bit is modified, other digital power domain bits are preserved.
+ *
+ * @param hw    PMU hardware instance
+ * @param mode  The pmu mode
+ * @param pd_en True to power down the CPU power domain in this mode
+ */
+FORCE_INLINE_ATTR void pmu_ll_hp_set_cpu_pd_en(pmu_dev_t *hw, pmu_hp_mode_t mode, bool pd_en)
+{
+    hw->hp_sys[mode].dig_power.cpu_pd_en = pd_en;
 }
 
 /**
