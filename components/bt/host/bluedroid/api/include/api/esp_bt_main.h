@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2015-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2015-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -58,10 +58,15 @@ esp_bluedroid_status_t esp_bluedroid_get_status(void);
 esp_err_t esp_bluedroid_enable(void);
 
 /**
- * @brief     Disable Bluetooth, must be called prior to esp_bluedroid_deinit().
+ * @brief     Disable Bluetooth. This API must be called before
+ *            esp_bluedroid_deinit().
  *
- * @note      Before calling this API, ensure that all activities related to
- *            the application, such as connections, scans, etc., are properly closed.
+ * @note      Ensure that all application-related Bluetooth activities, such as
+ *            connections and scans, are stopped before calling this API.
+ *
+ * @note      All enabled profiles must be deinitialized before calling this
+ *            API. Wait for the deinitialization-complete event of each profile
+ *            before proceeding.
  *
  * @return
  *            - ESP_OK : Succeed
