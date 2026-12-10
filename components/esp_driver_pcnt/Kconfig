@@ -9,7 +9,7 @@ menu "ESP-Driver:PCNT Configurations"
             Enabling this option can improve driver performance as well.
 
     config PCNT_ISR_IRAM_SAFE
-        bool "PCNT ISR IRAM-Safe"
+        bool "PCNT ISR IRAM-Safe" if !SPI_FLASH_AUTO_SUSPEND
         default n
         help
             Ensure the PCNT interrupt is IRAM-Safe by allowing the interrupt handler to be

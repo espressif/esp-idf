@@ -926,10 +926,17 @@ tGATT_STATUS GATTC_ConfigureMTU (UINT16 conn_id)
     }
 
     if ((p_clcb = gatt_clcb_alloc(conn_id)) != NULL) {
+        UINT16 previous_mtu = p_clcb->p_tcb->payload_size;
         p_clcb->p_tcb->payload_size = mtu;
         p_clcb->operation = GATTC_OPTYPE_CONFIG;
 
         ret = attp_send_cl_msg (p_clcb->p_tcb, p_clcb->clcb_idx, GATT_REQ_MTU, (tGATT_CL_MSG *)&mtu);
+        if (ret != GATT_SUCCESS && ret != GATT_CMD_STARTED && ret != GATT_CONGESTED) {
+            /* No request was accepted, so no asynchronous completion will
+             * release the CLCB. The caller reports this synchronous failure. */
+            p_clcb->p_tcb->payload_size = previous_mtu;
+            gatt_clcb_dealloc(p_clcb);
+        }
     }
 
     return ret;

@@ -6,6 +6,8 @@ AVRCP-CT-COVER-ART EXAMPLE
 
 This is an example demonstrating the API for implementing Audio/Video Remote Control Profile to get and display cover art image.
 
+By default the example accepts one A2DP source. Two sources stay connected only after `CONFIG_BT_A2DP_SINK_MAX_CONN` is set to 2, as described below. Cover Art and AVRCP commands are addressed per device; the LCD shows the last completed cover image.
+
 ## Required components
 
 - [bt_app_core_utils](../common/bt_app_core_utils)
@@ -90,6 +92,7 @@ idf.py menuconfig
 ```
 
 * The AVRCP CT Cover Art feature is enabled by default. We can disable it by unselecting the menuconfig option `Component config --> Bluetooth --> Bluedroid Options --> Classic Bluetooth --> AVRCP Features --> AVRCP CT Cover Art`. This example will try to use the AVRCP CT Cover Art feature to get the cover art image, count the image size, and display it if the peer device supports it.
+* `CONFIG_BT_A2DP_SINK_MAX_CONN` defaults to 1, and `sdkconfig.defaults` does not change it, so one A2DP source can connect. Set `Component config` → `Bluetooth` → `Bluedroid Options` → `Maximum number of simultaneous A2DP sink connections` to 2 to keep two sources connected. After the first phone connects, the board stays discoverable so a second phone can join. `CONFIG_BT_ACL_CONNECTIONS` and the controller BR/EDR ACL connection count must be at least 2; the ESP32 and ESP32-S31 defaults already are.
 * **Memory Configuration**: To ensure that the A2DP sink stream and the display of AVRCP cover art on the LCD can run simultaneously, the following configurations are required and have been set in `sdkconfig.defaults`:
   * `CONFIG_SPIRAM=y`: Enables external SPI RAM (PSRAM) support. This provides additional memory space needed for buffering audio data during A2DP streaming while simultaneously handling cover art image decoding and display operations. Without this, the application may run out of internal RAM when processing both audio streams and image data.
   * `CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y`: Selects the single large app partition table scheme, which allocates more space for the application binary. This is necessary because the example application includes multiple Bluetooth profiles (A2DP, AVRCP), image decoding libraries, and LCD display drivers, requiring a larger application partition than the default partition table provides.

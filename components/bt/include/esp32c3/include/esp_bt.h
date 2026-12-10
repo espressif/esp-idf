@@ -65,15 +65,6 @@ typedef enum {
 } esp_bt_ctrl_hci_tl_t;
 
 /**
- * @brief BLE connection event length computation type
- */
-typedef enum {
-    ESP_BLE_CE_LEN_TYPE_ORIG = 0,      /*!< original */
-    ESP_BLE_CE_LEN_TYPE_CE   = 1,      /*!< use `CE_LEN` parameter from HCI commands */
-    ESP_BLE_CE_LEN_TYPE_SD   = 1,      /*!< Espressif vendor defined */
-} esp_ble_ce_len_t;
-
-/**
  * @brief Bluetooth modem sleep mode
  */
 typedef enum {

@@ -75,8 +75,12 @@ void tearDown(void)
     leak_threshold = TEST_MEMORY_LEAK_THRESHOLD_DEFAULT;
 }
 
+extern void test_osi_config_prepare(void);
+
 void app_main(void)
 {
     printf("Running bt component tests\n");
+    /* NVS init allocates permanently. Do it before setUp records the heap. */
+    test_osi_config_prepare();
     unity_run_menu();
 }

@@ -52,20 +52,33 @@ generate_build_child_pipeline:
     - shuf non_test_related_apps.txt -o non_test_related_apps.txt
     - shuf test_related_apps_clang.txt -o test_related_apps_clang.txt
     - shuf non_test_related_apps_clang.txt -o non_test_related_apps_clang.txt
-    # Discover the buildv2 apps under the same condition as .if-label-buildv2 in rules.yml.
-    # Manifest rules read IDF_BUILD_V2 during app discovery.
+    # Discover the buildv2 apps under the conditions of the build_child_pipeline_buildv2 rules,
+    # except the revert-branch exclusion. Manifest rules read IDF_BUILD_V2 during app discovery.
+    # A schedule with SCHEDULED_BUILDV2 set to true only builds, so it generates no target-test jobs.
+    # A failed buildv2 discovery leaves no buildv2_child_pipeline.yml, so only
+    # build_child_pipeline_buildv2 fails.
     - |
-      if [ -n "${BOT_LABEL_BUILDV2:-}" ] || echo ",${CI_MERGE_REQUEST_LABELS:-}," | grep -qi ',buildv2,'; then
-        IDF_BUILD_V2=1 IDF_CI_ARTIFACT_NAMESPACE=buildv2 idf-ci --debug \
-          --config "gitlab.build_enabled_toolchains=['gcc']" \
-          --config "gitlab.test_enabled_toolchains=['gcc']" \
-          gitlab build-child-pipeline \
-          -p components \
-          -p examples \
-          -p tools/test_apps \
-          buildv2_child_pipeline.yml
-        shuf test_related_apps_buildv2.txt -o test_related_apps_buildv2.txt
-        shuf non_test_related_apps_buildv2.txt -o non_test_related_apps_buildv2.txt
+      BUILDV2_TEST_TOOLCHAINS=""
+      if [ "$CI_PIPELINE_SOURCE" = "schedule" ] && [ "${SCHEDULED_BUILDV2:-}" = "true" ]; then
+        BUILDV2_TEST_TOOLCHAINS="[]"
+      elif [ -n "${BOT_LABEL_BUILDV2:-}" ] || echo ",${CI_MERGE_REQUEST_LABELS:-}," | grep -qi ',buildv2,'; then
+        BUILDV2_TEST_TOOLCHAINS="['gcc']"
+      fi
+      if [ -n "$BUILDV2_TEST_TOOLCHAINS" ]; then
+        if IDF_BUILD_V2=1 IDF_CI_ARTIFACT_NAMESPACE=buildv2 idf-ci --debug \
+            --config "gitlab.build_enabled_toolchains=['gcc']" \
+            --config "gitlab.test_enabled_toolchains=${BUILDV2_TEST_TOOLCHAINS}" \
+            gitlab build-child-pipeline \
+            -p components \
+            -p examples \
+            -p tools/test_apps \
+            buildv2_child_pipeline.yml; then
+          shuf test_related_apps_buildv2.txt -o test_related_apps_buildv2.txt
+          shuf non_test_related_apps_buildv2.txt -o non_test_related_apps_buildv2.txt
+        else
+          echo "ERROR: buildv2 app discovery failed."
+          rm -f buildv2_child_pipeline.yml
+        fi
       fi
 
 build_child_pipeline_clang:
@@ -92,8 +105,11 @@ build_child_pipeline_clang:
 
 build_child_pipeline_buildv2:
   stage: build
-  extends:
-    - .rules:labels:buildv2
+  rules:
+    # allow_failure differs between the schedule rule and the label rule.
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $SCHEDULED_BUILDV2 == "true"'
+      allow_failure: false
+    - !reference [.rules:labels:buildv2, rules]
   needs:
     - job: fast_build_check
       optional: true

@@ -226,6 +226,39 @@ void bta_pba_client_sm_execute(tBTA_PBA_CLIENT_CCB *p_ccb, UINT16 event, tBTA_PB
     return;
 }
 
+/*******************************************************************************
+**
+** Function         bta_pba_client_free_nested
+**
+** Description      Free the buffers a PBAP client event owns beyond its BT_HDR.
+**                  Called by BTA SYS for the messages no handler will receive:
+**                  the subsystem is already deregistered, or the message was
+**                  dropped before the BTA task got to it.
+**
+**                  The action table frees the response packet once it is
+**                  consumed, and frees a request's name and app_param through
+**                  bta_pba_client_free_req(). An event dropped before that
+**                  action runs has to be released here with the same function.
+**
+** Returns          void
+**
+*******************************************************************************/
+void bta_pba_client_free_nested(BT_HDR *p_msg)
+{
+    tBTA_PBA_CLIENT_DATA *p_data = (tBTA_PBA_CLIENT_DATA *)p_msg;
+
+    if ((p_msg->event == BTA_PBA_CLIENT_RESPONSE_EVT ||
+            p_msg->event == BTA_PBA_CLIENT_RESPONSE_FINAL_EVT) &&
+            p_data->goep_response.pkt != NULL) {
+        osi_free(p_data->goep_response.pkt);
+        p_data->goep_response.pkt = NULL;
+    } else if (p_msg->event == BTA_PBA_CLIENT_API_REQ_EVT) {
+        /* BTC handed over name and app_param; the state machine uses the
+         * same release when it refuses the request. */
+        bta_pba_client_free_req(NULL, p_data);
+    }
+}
+
 BOOLEAN bta_pba_client_hdl_event(BT_HDR *p_msg)
 {
     tBTA_PBA_CLIENT_CCB *p_ccb = NULL;
@@ -274,7 +307,14 @@ BOOLEAN bta_pba_client_hdl_event(BT_HDR *p_msg)
     case BTA_PBA_CLIENT_RESPONSE_FINAL_EVT:
         p_ccb = find_ccb_by_goep_handle(p_msg->layer_specific);
         if (p_ccb == NULL) {
-            /* ignore event with invalid goep handle */
+            /* The CCB is already gone, so the action table will not free the
+             * response packet. free_nested is not called: this handler did run. */
+            if ((p_msg->event == BTA_PBA_CLIENT_RESPONSE_EVT ||
+                    p_msg->event == BTA_PBA_CLIENT_RESPONSE_FINAL_EVT) &&
+                    p_data->goep_response.pkt != NULL) {
+                osi_free(p_data->goep_response.pkt);
+                p_data->goep_response.pkt = NULL;
+            }
             break;
         }
         execute_sm = TRUE;
@@ -282,7 +322,10 @@ BOOLEAN bta_pba_client_hdl_event(BT_HDR *p_msg)
     default:
         p_ccb = find_ccb_by_handle(p_msg->layer_specific);
         if (p_ccb == NULL) {
-            /* ignore event with invalid handle */
+            /* The state machine will not run, so it cannot free a request. */
+            if (p_msg->event == BTA_PBA_CLIENT_API_REQ_EVT) {
+                bta_pba_client_free_req(NULL, p_data);
+            }
             break;
         }
         execute_sm = TRUE;

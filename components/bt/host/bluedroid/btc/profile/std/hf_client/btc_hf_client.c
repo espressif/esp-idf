@@ -220,6 +220,38 @@ bt_status_t btc_hf_client_init(void)
 
 /*******************************************************************************
 **
+** Function        btc_hf_client_refuse_connect
+**
+** Description     Refuse a connect request that cannot be attempted because the
+**                 single slot is already opening or in use. A request for the
+**                 slot's own peer is a duplicate and reports nothing, so a
+**                 repeated esp_hf_client_connect() does not look like a dropped
+**                 link while it stays up. A request for any other peer reports
+**                 DISCONNECTED, the same event a failed open would produce.
+**
+** Returns         bt_status_t  Always BT_STATUS_BUSY
+**
+*******************************************************************************/
+static bt_status_t btc_hf_client_refuse_connect(bt_bdaddr_t *bd_addr)
+{
+    if (is_connected(bd_addr)) {
+        return BT_STATUS_BUSY;
+    }
+    if (hf_client_local_param.btc_hf_client_cb.state == ESP_HF_CLIENT_CONNECTION_STATE_CONNECTING &&
+            bdcmp(bd_addr->address, hf_client_local_param.btc_hf_client_cb.connected_bda.address) == 0) {
+        return BT_STATUS_BUSY;
+    }
+
+    esp_hf_client_cb_param_t param;
+    memset(&param, 0, sizeof(param));
+    param.conn_stat.state = ESP_HF_CLIENT_CONNECTION_STATE_DISCONNECTED;
+    memcpy(param.conn_stat.remote_bda, bd_addr->address, sizeof(esp_bd_addr_t));
+    btc_hf_client_cb_to_app(ESP_HF_CLIENT_CONNECTION_STATE_EVT, &param);
+    return BT_STATUS_BUSY;
+}
+
+/*******************************************************************************
+**
 ** Function        btc_hf_client_connect
 **
 ** Description     connect to audio gateway
@@ -229,8 +261,15 @@ bt_status_t btc_hf_client_init(void)
 *******************************************************************************/
 static bt_status_t connect_int( bt_bdaddr_t *bd_addr, uint16_t uuid )
 {
-    if (is_connected(bd_addr)) {
-        return BT_STATUS_BUSY;
+    UNUSED(uuid);
+
+    /* This profile has a single connection slot, but the shared connect queue
+     * keeps one request per peer and UUID, so a request for a second peer can
+     * reach this callback while the slot is opening or in use. Reject it
+     * instead of overwriting connected_bda and re-opening on the same handle;
+     * a non-success return makes the queue retire this request. */
+    if (hf_client_local_param.btc_hf_client_cb.state != ESP_HF_CLIENT_CONNECTION_STATE_DISCONNECTED) {
+        return btc_hf_client_refuse_connect(bd_addr);
     }
 
     hf_client_local_param.btc_hf_client_cb.state = ESP_HF_CLIENT_CONNECTION_STATE_CONNECTING;

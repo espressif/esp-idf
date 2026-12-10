@@ -38,6 +38,7 @@ extern const uint8_t lp_core_main_adc_bin_end[]   asm("_binary_lp_core_test_app_
 #define ADC_SETTLE_DELAY_MS      100 /* RC settle of the weak internal pulls */
 #define ADC_SCAN_TIMEOUT_MS      100 /* upper bound on LP scan completion */
 #define ADC_SCANS_TO_WAIT        2   /* completed LP scans before taking a snapshot */
+#define ADC_ALTERNATING_SCANS    10  /* snapshots checked per alternating level pattern */
 
 static bool s_lp_adc_inited;
 static bool s_lp_firmware_started;
@@ -194,6 +195,34 @@ void test_lp_adc(adc_unit_t unit_id)
     for (int i = 0; i < n; i++) {
         printf("LP ADC high[%d] = %d\n", i, adc_raw[i]);
         TEST_ASSERT_GREATER_THAN_INT(ADC_TEST_HIGH_VAL, adc_raw[i]);
+    }
+
+    /* Drive neighbouring channels to opposite levels, so that a conversion
+     * returning the result of the previously scanned channel is caught.
+     * The failure is timing dependent, so check several scans.
+     */
+    for (int phase = 0; phase < 2; phase++) {
+        for (int ch = 0; ch < n; ch++) {
+            test_adc_set_io_level(unit_id, ch, (ch + phase) % 2);
+        }
+        snapshot_after_gpio_change(adc_raw, n);
+
+        for (int scan = 0; scan < ADC_ALTERNATING_SCANS; scan++) {
+            if (scan > 0) {
+                wait_for_adc_scans(1);
+                snapshot_adc_raw(adc_raw, n);
+            }
+            for (int i = 0; i < n; i++) {
+                if (scan == 0) {
+                    printf("LP ADC alternating%d[%d] = %d\n", phase, i, adc_raw[i]);
+                }
+                if ((i + phase) % 2) {
+                    TEST_ASSERT_GREATER_THAN_INT(ADC_TEST_HIGH_VAL, adc_raw[i]);
+                } else {
+                    TEST_ASSERT_LESS_THAN_INT(ADC_TEST_LOW_VAL, adc_raw[i]);
+                }
+            }
+        }
     }
 
     TEST_ESP_OK(lp_adc_hw_deinit());

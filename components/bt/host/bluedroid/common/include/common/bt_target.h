@@ -431,52 +431,78 @@
 #define BLE_FEAT_ISO_EN     FALSE
 #endif
 
+#if (UC_BT_BLE_FEAT_ISO_TEST == TRUE)
+#define BLE_FEAT_ISO_TEST_EN     TRUE
+#else
+#define BLE_FEAT_ISO_TEST_EN     FALSE
+#endif
+
 #if (UC_BT_BLE_FEAT_ISO_60_EN == TRUE)
 #define BLE_FEAT_ISO_60_EN     TRUE
 #else
 #define BLE_FEAT_ISO_60_EN     FALSE
 #endif
 
-#if (UC_BT_BLE_FEAT_ISO_BIG_BROADCASTER == TRUE)
-#define BLE_FEAT_ISO_BIG_BROADCASTER_EN   TRUE
+#if (UC_BT_BLE_FEAT_ISO_BROADCASTER == TRUE)
+#define BLE_FEAT_ISO_BROADCASTER_EN   TRUE
 #else
-#define BLE_FEAT_ISO_BIG_BROADCASTER_EN   FALSE
+#define BLE_FEAT_ISO_BROADCASTER_EN   FALSE
 #endif
 
-#if (UC_BT_BLE_FEAT_ISO_BIG_SYNCER == TRUE)
-#define BLE_FEAT_ISO_BIG_SYNCER_EN   TRUE
+#if (UC_BT_BLE_FEAT_ISO_SYNC_RECEIVER == TRUE)
+#define BLE_FEAT_ISO_SYNC_RECEIVER_EN   TRUE
 #else
-#define BLE_FEAT_ISO_BIG_SYNCER_EN   FALSE
+#define BLE_FEAT_ISO_SYNC_RECEIVER_EN   FALSE
 #endif
 
-#if (UC_BT_BLE_FEAT_ISO_CIG_CENTRAL == TRUE)
-#define BLE_FEAT_ISO_CIG_CENTRAL_EN   TRUE
+#if (UC_BT_BLE_FEAT_ISO_CENTRAL == TRUE)
+#define BLE_FEAT_ISO_CENTRAL_EN   TRUE
 #else
-#define BLE_FEAT_ISO_CIG_CENTRAL_EN   FALSE
+#define BLE_FEAT_ISO_CENTRAL_EN   FALSE
 #endif
 
-#if (UC_BT_BLE_FEAT_ISO_CIG_PERIPHERAL == TRUE)
-#define BLE_FEAT_ISO_CIG_PERIPHERAL_EN   TRUE
+#if (UC_BT_BLE_FEAT_ISO_PERIPHERAL == TRUE)
+#define BLE_FEAT_ISO_PERIPHERAL_EN   TRUE
 #else
-#define BLE_FEAT_ISO_CIG_PERIPHERAL_EN   FALSE
+#define BLE_FEAT_ISO_PERIPHERAL_EN   FALSE
 #endif
 
-#if ((BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE) || (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE))
+#if (BLE_FEAT_ISO_EN == TRUE) && \
+    (BLE_FEAT_ISO_BROADCASTER_EN != TRUE) && (BLE_FEAT_ISO_SYNC_RECEIVER_EN != TRUE) && \
+    (BLE_FEAT_ISO_CENTRAL_EN != TRUE) && (BLE_FEAT_ISO_PERIPHERAL_EN != TRUE)
+#error "BT_BLE_FEAT_ISO_EN requires at least one of BT_BLE_FEAT_ISO_BROADCASTER, BT_BLE_FEAT_ISO_SYNC_RECEIVER, BT_BLE_FEAT_ISO_CENTRAL or BT_BLE_FEAT_ISO_PERIPHERAL"
+#endif
+
+#if ((BLE_FEAT_ISO_CENTRAL_EN == TRUE) || (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE))
 #define BLE_FEAT_ISO_CIG_EN             TRUE
 #else
 #define BLE_FEAT_ISO_CIG_EN             FALSE
 #endif
 
-#ifdef UC_BT_BLE_ISO_CIS_MAX_COUNT
-#define BLE_ISO_CIS_MAX_COUNT   UC_BT_BLE_ISO_CIS_MAX_COUNT
+/* Total number of CISes / BISes handled by the Host. */
+#ifdef UC_BT_BLE_ISO_CIS
+#define BLE_ISO_CIS_MAX_COUNT         UC_BT_BLE_ISO_CIS
 #else
-#define BLE_ISO_CIS_MAX_COUNT   (0)
+#define BLE_ISO_CIS_MAX_COUNT         (0)
 #endif
 
-#ifdef UC_BT_BLE_ISO_BIS_MAX_COUNT
-#define BLE_ISO_BIS_MAX_COUNT   UC_BT_BLE_ISO_BIS_MAX_COUNT
+#ifdef UC_BT_BLE_ISO_BIS
+#define BLE_ISO_BIS_MAX_COUNT         UC_BT_BLE_ISO_BIS
 #else
-#define BLE_ISO_BIS_MAX_COUNT   (0)
+#define BLE_ISO_BIS_MAX_COUNT         (0)
+#endif
+
+/* Largest number of CISes in one CIG / BISes in one BIG. */
+#ifdef UC_BT_BLE_ISO_CIS_PER_CIG
+#define BLE_ISO_CIS_PER_CIG_MAX_COUNT UC_BT_BLE_ISO_CIS_PER_CIG
+#else
+#define BLE_ISO_CIS_PER_CIG_MAX_COUNT (0)
+#endif
+
+#ifdef UC_BT_BLE_ISO_BIS_PER_BIG
+#define BLE_ISO_BIS_PER_BIG_MAX_COUNT UC_BT_BLE_ISO_BIS_PER_BIG
+#else
+#define BLE_ISO_BIS_PER_BIG_MAX_COUNT (0)
 #endif
 
 #ifdef UC_BT_BLE_ISO_STD_FLOW_CTRL
@@ -1431,7 +1457,13 @@
 #endif
 
 #if BTA_AV_CA_INCLUDED
-#define BTM_AC_VA_SEC_SERVICE_RECORDS 1
+/* One BTM security record per simultaneous outgoing Cover Art (BIP/OBEX)
+ * L2CAP client, which is BTA_AV_NUM_SNK_CONN. Each client registers a distinct
+ * virtual PSM, and btm_sec_l2cap_access_req looks the record up by that PSM.
+ * One extra record covers a reconnect while another client is still up: the
+ * old virtual PSM is freed only when L2CA_Deregister() runs, so the new open
+ * can occupy a record before the old one is released. */
+#define BTM_AC_VA_SEC_SERVICE_RECORDS (BTA_AV_NUM_SNK_CONN + 1)
 #else
 #define BTM_AC_VA_SEC_SERVICE_RECORDS 0
 #endif
