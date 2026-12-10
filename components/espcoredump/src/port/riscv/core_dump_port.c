@@ -203,12 +203,13 @@ static uint32_t esp_core_dump_generate_fake_stack(uint32_t *stk_addr)
 }
 
 /**
- * Return the top of the ISR stack.
+ * Return the start of the ISR stack array.
+ * Check core dump port interface for more information about this function.
  */
 uint8_t* esp_core_dump_get_isr_stack_top(void)
 {
-    extern uint8_t* xIsrStackTop;
-    return xIsrStackTop;
+    extern uint8_t xIsrStack[];
+    return xIsrStack;
 }
 
 /**
