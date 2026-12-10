@@ -44,6 +44,45 @@ static struct {
     uint8_t pub_key[PUB_KEY_SIZE];
 } prov_key;
 
+#if CONFIG_BLE_MESH_RPR_SRV
+/* Length of the last provisioning PDU that bt_mesh_ext_prov_pdu_check()
+ * accepted while PB_NPPI was active.
+ *
+ * That shim cannot tell which link its caller is validating: the pinned
+ * prebuilt library calls it both for this node's own NPPI link (just before
+ * bt_mesh_rpr_srv_nppi_pdu_recv()) and as a pre-check for a different RPR
+ * client link (whose authoritative per-link check is bt_mesh_rpr_cli_pdu_recv()).
+ * Applying this node link's Algorithm in the shim would reject valid RPR client
+ * PDUs; the length is instead handed over here and validated per-link by
+ * bt_mesh_rpr_srv_nppi_pdu_recv().
+ */
+static struct {
+    uint8_t  type;
+    uint16_t length;
+    bool     valid;
+} nppi_rx_len;
+
+void bt_mesh_prov_node_nppi_pdu_len_set(uint8_t type, uint16_t length)
+{
+    nppi_rx_len.type = type;
+    nppi_rx_len.length = length;
+    nppi_rx_len.valid = true;
+}
+
+/* Consumes the record: it describes exactly one received PDU. */
+static bool nppi_rx_len_is_valid(uint8_t type)
+{
+    uint16_t expected_len = (type == PROV_CONFIRM) ?
+                            PROV_CONF_SIZE(&prov_link) : PROV_RAND_SIZE(&prov_link);
+    bool valid = nppi_rx_len.valid && nppi_rx_len.type == type &&
+                 nppi_rx_len.length == expected_len;
+
+    nppi_rx_len.valid = false;
+
+    return valid;
+}
+#endif /* CONFIG_BLE_MESH_RPR_SRV */
+
 static void prov_key_clear(void)
 {
     (void)memset(&prov_key, 0, sizeof(prov_key));
@@ -105,6 +144,9 @@ static void reset_state(void)
      */
     (void)memset(&prov_link, 0, offsetof(struct bt_mesh_prov_link, tx.retransmit));
     prov_key_clear();
+#if CONFIG_BLE_MESH_RPR_SRV
+    (void)memset(&nppi_rx_len, 0, sizeof(nppi_rx_len));
+#endif /* CONFIG_BLE_MESH_RPR_SRV */
 
 #if CONFIG_BLE_MESH_PB_ADV
     prov_link.pending_ack = PROV_XACT_NVAL;
@@ -1749,6 +1791,9 @@ int bt_mesh_prov_deinit(void)
 
     (void)memset(&prov_link, 0, sizeof(prov_link));
     prov_key_clear();
+#if CONFIG_BLE_MESH_RPR_SRV
+    (void)memset(&nppi_rx_len, 0, sizeof(nppi_rx_len));
+#endif /* CONFIG_BLE_MESH_RPR_SRV */
 
     return 0;
 }
@@ -1784,8 +1829,25 @@ void bt_mesh_rpr_srv_reset_prov_link(struct bt_mesh_prov_link *link, uint8_t rea
 
 int bt_mesh_rpr_srv_nppi_pdu_recv(uint8_t type, const uint8_t *data)
 {
+    bool rx_len_ok = true;
+
     if (!bt_mesh_atomic_test_bit(prov_link.flags, PB_NPPI)) {
         BT_ERR("Not a NPPI provisioning link");
+        return -EINVAL;
+    }
+
+    if (type == PROV_CONFIRM || type == PROV_RANDOM) {
+        rx_len_ok = nppi_rx_len_is_valid(type);
+    }
+
+    if (bt_mesh_atomic_test_bit(prov_link.flags, LINK_INVALID)) {
+        BT_WARN("NPPI, unexpected msg 0x%02x on invalidated link", type);
+        close_link(PROV_ERR_UNEXP_PDU);
+        return -EINVAL;
+    }
+
+    if (bt_mesh_atomic_test_bit(prov_link.flags, LINK_CLOSING)) {
+        BT_WARN("NPPI, link is closing, ignoring msg 0x%02x", type);
         return -EINVAL;
     }
 
@@ -1796,6 +1858,14 @@ int bt_mesh_rpr_srv_nppi_pdu_recv(uint8_t type, const uint8_t *data)
 
     if (type != prov_link.expect) {
         BT_ERR("NPPI, unexpected msg 0x%02x != 0x%02x", type, prov_link.expect);
+        return -EINVAL;
+    }
+
+    if (!rx_len_ok) {
+        BT_ERR("NPPI, invalid length for msg 0x%02x (expected %u)", type,
+               (type == PROV_CONFIRM) ? PROV_CONF_SIZE(&prov_link) :
+                                        PROV_RAND_SIZE(&prov_link));
+        close_link(PROV_ERR_NVAL_FMT);
         return -EINVAL;
     }
 
