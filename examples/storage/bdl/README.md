@@ -1,4 +1,5 @@
 # Block Device Layer (BDL) examples
+* [`fatfs_sdmmc`](./fatfs_sdmmc/) (`fatfs_sdmmc_bdl`) — SDMMC → FatFS, a dedicated card used as one volume.
 
 Examples that create storage stacks from `esp_blockdev` handles.
 
