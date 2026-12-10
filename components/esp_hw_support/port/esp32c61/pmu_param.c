@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2024-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -50,7 +50,7 @@
         .mem_dslp      = 0, \
         .mem_pd_en     = 0, \
         .wifi_pd_en    = 0, \
-        .cpu_pd_en     = 1, \
+        .cpu_pd_en     = 0, \
         .aon_pd_en     = 0, \
         .top_pd_en     = 0  \
     }, \
