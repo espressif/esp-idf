@@ -20,6 +20,8 @@
 #include <random>
 #include <cmath>
 #include <cstring>
+#include <algorithm>
+#include <vector>
 #include "test_fixtures.hpp"
 #include "spi_flash_mmap.h"
 
@@ -442,6 +444,172 @@ TEST_CASE("can init storage in empty flash", "[nvs]")
     TEST_ESP_OK(storage.init(0, h.get_sectors()));
 
     s_perf << "Time to init empty storage (" << h.get_sectors() << " sectors): " << NVSPartitionTestHelper::get_total_time() << " us" << std::endl;
+}
+
+static bool hasBlankSector(NVSPartitionTestHelper& h)
+{
+    std::vector<uint8_t> sector(nvs::Page::SEC_SIZE);
+    for (uint32_t i = 0; i < h.get_sectors(); ++i) {
+        TEST_ESP_OK(h.read_raw(i * nvs::Page::SEC_SIZE, sector.data(), sector.size()));
+        if (std::all_of(sector.begin(), sector.end(), [](uint8_t b) { return b == 0xff; })) {
+            return true;
+        }
+    }
+    return false;
+}
+
+class StoragePageCountHelper : public nvs::Storage {
+public:
+    using nvs::Storage::Storage;
+    size_t getUsedPageCount()
+    {
+        size_t count = 0;
+        for (auto it = mPageManager.begin(); it != mPageManager.end(); ++it) {
+            ++count;
+        }
+        return count;
+    }
+    uint32_t getActiveSector()
+    {
+        return mPageManager.back().getSectorNumber();
+    }
+};
+
+TEST_CASE("storage releases pages whose items were all erased", "[nvs]")
+{
+    // TC verifies that a full page holding no live items leaves the page list when a new page is needed and on load,
+    // so the pages kept in use follow the live data instead of growing to the partition size, and that such a page
+    // is not erased before the blank pages are used up.
+    NVSPartitionTestHelper h(TEST_DEFAULT_PARTITION_NAME);
+    const size_t writes = h.get_sectors() * nvs::Page::ENTRY_COUNT * 2;
+    const size_t writesBeforeWrap = (h.get_sectors() - 3) * nvs::Page::ENTRY_COUNT;
+    {
+        StoragePageCountHelper storage(&h);
+        TEST_ESP_OK(storage.init(0, h.get_sectors()));
+        NVSPartitionTestHelper::clear_stats();
+        for (uint32_t i = 0; i < writes; ++i) {
+            if (i == writesBeforeWrap) {
+                CHECK(NVSPartitionTestHelper::get_erase_ops() == 0);
+            }
+            TEST_ESP_OK(storage.writeItem(1, "value", i, nvs::Page::DEFAULT_PURGE_AFTER_ERASE));
+            CHECK(storage.getUsedPageCount() <= 2);
+        }
+    }
+    // A sector stays blank, so versions that keep a Page object for every sector can still load the partition
+    CHECK(hasBlankSector(h));
+
+    StoragePageCountHelper storage(&h);
+    TEST_ESP_OK(storage.init(0, h.get_sectors()));
+    CHECK(storage.getUsedPageCount() <= 2);
+    uint32_t value;
+    TEST_ESP_OK(storage.readItem(1, "value", value));
+    CHECK(value == writes - 1);
+}
+
+TEST_CASE("pages released on load are used after the blank pages", "[nvs]")
+{
+    // TC verifies that a full page with no live items, released while loading, goes behind the blank pages, so a
+    // reboot before each page rollover does not keep erasing the same sectors while blank ones stay unused.
+    NVSPartitionTestHelper h(TEST_DEFAULT_PARTITION_NAME);
+    {
+        nvs::Storage storage(&h);
+        TEST_ESP_OK(storage.init(0, h.get_sectors()));
+        // The first page fills and is left with no live items; the value moves on to the second page
+        for (uint32_t i = 0; i < nvs::Page::ENTRY_COUNT + 10; ++i) {
+            TEST_ESP_OK(storage.writeItem(1, "value", i, nvs::Page::DEFAULT_PURGE_AFTER_ERASE));
+        }
+    }
+
+    nvs::Storage storage(&h);
+    TEST_ESP_OK(storage.init(0, h.get_sectors()));
+    NVSPartitionTestHelper::clear_stats();
+    for (uint32_t i = 0; i < nvs::Page::ENTRY_COUNT; ++i) {
+        TEST_ESP_OK(storage.writeItem(1, "value", i, nvs::Page::DEFAULT_PURGE_AFTER_ERASE));
+    }
+    CHECK(NVSPartitionTestHelper::get_erase_ops() == 0);
+}
+
+TEST_CASE("reboots between page rollovers still use every sector", "[nvs]")
+{
+    // TC verifies that sectors released while loading are reused oldest first, as garbage collection picks them, so
+    // a device that reboots after each page rollover spreads its writes over every sector.
+    NVSPartitionTestHelper h(TEST_DEFAULT_PARTITION_NAME);
+    std::vector<bool> used(h.get_sectors());
+    uint32_t value = 0;
+    // The first pass uses up the blank sectors; only the boots after it are counted
+    for (uint32_t boot = 0; boot < h.get_sectors() * 3; ++boot) {
+        if (boot == h.get_sectors()) {
+            std::fill(used.begin(), used.end(), false);
+        }
+        StoragePageCountHelper storage(&h);
+        TEST_ESP_OK(storage.init(0, h.get_sectors()));
+        for (uint32_t i = 0; i < nvs::Page::ENTRY_COUNT; ++i) {
+            TEST_ESP_OK(storage.writeItem(1, "value", value++, nvs::Page::DEFAULT_PURGE_AFTER_ERASE));
+        }
+        used[storage.getActiveSector()] = true;
+    }
+    CHECK(std::all_of(used.begin(), used.end(), [](bool u) { return u; }));
+}
+
+class EraseFailPartition : public NVSPartitionTestHelper {
+public:
+    using NVSPartitionTestHelper::NVSPartitionTestHelper;
+    esp_err_t erase_range(size_t dst_offset, size_t size) override
+    {
+        return failErase ? ESP_ERR_FLASH_OP_FAIL : NVSPartitionTestHelper::erase_range(dst_offset, size);
+    }
+    bool failErase = false;
+};
+
+TEST_CASE("a failed erase never leaves a write done without a blank sector", "[nvs]")
+{
+    // TC verifies that when the sector kept blank cannot be erased, a write (or its retry) does not succeed by using
+    // the last blank sector, so firmware without released pages can still load the partition.
+    EraseFailPartition h(TEST_DEFAULT_PARTITION_NAME);
+    nvs::Storage storage(&h);
+    TEST_ESP_OK(storage.init(0, h.get_sectors()));
+    // Use up the sectors that were blank at the start, so new pages need an erase
+    uint32_t value = 0;
+    for (uint32_t i = 0; i < h.get_sectors() * nvs::Page::ENTRY_COUNT * 2; ++i) {
+        TEST_ESP_OK(storage.writeItem(1, "value", value++, nvs::Page::DEFAULT_PURGE_AFTER_ERASE));
+    }
+
+    h.failErase = true;
+    bool writeFailed = false;
+    for (uint32_t i = 0; i < nvs::Page::ENTRY_COUNT * 2; ++i) {
+        if (storage.writeItem(1, "value", value++, nvs::Page::DEFAULT_PURGE_AFTER_ERASE) == ESP_OK) {
+            CHECK(hasBlankSector(h));
+        } else {
+            writeFailed = true;
+        }
+    }
+    CHECK(writeFailed);
+}
+
+TEST_CASE("purge erases items left on released pages", "[nvs]")
+{
+    // TC verifies that an item erased without purging, whose page is then released, is gone from flash after a
+    // namespace purge.
+    NVSPartitionTestHelper h(TEST_DEFAULT_PARTITION_NAME);
+    nvs::Storage storage(&h);
+    TEST_ESP_OK(storage.init(0, h.get_sectors()));
+
+    auto fillTwoPages = [&]() {
+        for (uint32_t i = 0; i < nvs::Page::ENTRY_COUNT * 2; ++i) {
+            TEST_ESP_OK(storage.writeItem(2, "filler", i, nvs::Page::DEFAULT_PURGE_AFTER_ERASE));
+        }
+    };
+    const char secret[] = "released-page-secret";
+    TEST_ESP_OK(storage.writeItem(1, nvs::ItemType::SZ, "secret", secret, sizeof(secret), false));
+    fillTwoPages();
+    TEST_ESP_OK(storage.eraseItem(1, nvs::ItemType::SZ, "secret", false));
+    fillTwoPages();
+
+    TEST_ESP_OK(storage.purgeNamespace(1));
+
+    std::vector<uint8_t> flash(h.get_sectors() * nvs::Page::SEC_SIZE);
+    TEST_ESP_OK(h.read_raw(0, flash.data(), flash.size()));
+    CHECK(std::search(flash.begin(), flash.end(), secret, secret + sizeof(secret) - 1) == flash.end());
 }
 
 TEST_CASE("storage doesn't add duplicates within one page", "[nvs]")
@@ -1335,6 +1503,55 @@ TEST_CASE("Iterator with not matching type iterates correctly", "[nvs]")
     TEST_ESP_OK(nvs_entry_find(TEST_DEFAULT_PARTITION_NAME, NAMESPACE, NVS_TYPE_I32, &it));
     nvs_release_iterator(it);
 
+    TEST_ESP_OK(nvs_flash_deinit_partition(TEST_DEFAULT_PARTITION_NAME));
+}
+
+TEST_CASE("Iterator continues after writes release its page", "[nvs]")
+{
+    // TC verifies that an open iterator survives writes that release the page it stopped on: the entries on two
+    // pages are erased, both pages are released when a new page is needed, and nvs_entry_next still finds the
+    // entry on a newer page.
+    TEST_ESP_OK(nvs_flash_erase_partition(TEST_DEFAULT_PARTITION_NAME));
+    TEST_ESP_OK(nvs_flash_init_partition(TEST_DEFAULT_PARTITION_NAME));
+
+    nvs_handle_t iterated;
+    nvs_handle_t filler;
+    TEST_ESP_OK(nvs_open_from_partition(TEST_DEFAULT_PARTITION_NAME, "iterated", NVS_READWRITE, &iterated));
+    TEST_ESP_OK(nvs_open_from_partition(TEST_DEFAULT_PARTITION_NAME, "filler", NVS_READWRITE, &filler));
+
+    auto fillTwoPages = [&]() {
+        for (uint32_t i = 0; i < nvs::Page::ENTRY_COUNT * 2; ++i) {
+            TEST_ESP_OK(nvs_set_u32(filler, "f", i));
+        }
+    };
+
+    // "first" and "second" each end up on their own FULL page, "third" on a newer one
+    TEST_ESP_OK(nvs_set_u32(iterated, "first", 0));
+    fillTwoPages();
+    TEST_ESP_OK(nvs_set_u32(iterated, "second", 1));
+    fillTwoPages();
+    TEST_ESP_OK(nvs_set_u32(iterated, "third", 2));
+
+    nvs_iterator_t it = nullptr;
+    nvs_entry_info_t info;
+    TEST_ESP_OK(nvs_entry_find(TEST_DEFAULT_PARTITION_NAME, "iterated", NVS_TYPE_ANY, &it));
+    TEST_ESP_OK(nvs_entry_next(&it));
+    TEST_ESP_OK(nvs_entry_info(it, &info));
+    CHECK(strcmp(info.key, "second") == 0);
+
+    // Leave both pages with no items, then write until they are released
+    TEST_ESP_OK(nvs_erase_key(iterated, "first"));
+    TEST_ESP_OK(nvs_erase_key(iterated, "second"));
+    fillTwoPages();
+
+    TEST_ESP_OK(nvs_entry_next(&it));
+    TEST_ESP_OK(nvs_entry_info(it, &info));
+    CHECK(strcmp(info.key, "third") == 0);
+    CHECK(nvs_entry_next(&it) == ESP_ERR_NVS_NOT_FOUND);
+    nvs_release_iterator(it);
+
+    nvs_close(filler);
+    nvs_close(iterated);
     TEST_ESP_OK(nvs_flash_deinit_partition(TEST_DEFAULT_PARTITION_NAME));
 }
 
