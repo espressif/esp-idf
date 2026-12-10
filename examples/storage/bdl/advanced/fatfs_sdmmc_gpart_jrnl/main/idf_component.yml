@@ -1,0 +1,8 @@
+## IDF Component Manager Manifest File
+dependencies:
+  # Pinned to the BDL API on main. Older main cannot read sector-sized journal metadata from an SD card.
+  # Switch to a registry release once one is published.
+  # www.github.com avoids the CI GitHub mirror, which does not serve this repository.
+  espressif/esp_jrnl:
+    git: https://www.github.com/espressif/esp_jrnl.git
+    version: 70eab440cd5f3f04758eb2d13028898b6b39a2bf
