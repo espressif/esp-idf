@@ -10,5 +10,6 @@
     security
     system
     peripherals
+    :SOC_BT_CLASSIC_SUPPORTED: bluetooth-classic
     protocols
     :SOC_WIFI_SUPPORTED: wifi
