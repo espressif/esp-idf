@@ -101,8 +101,13 @@ static const struct {
     { 2  }, /* Provisioning Records List */
 };
 
-bool bt_mesh_prov_pdu_check(uint8_t type, uint16_t length, uint8_t *reason)
+bool bt_mesh_prov_pdu_check_link(const struct bt_mesh_prov_link *link,
+                                 uint8_t type, uint16_t length, uint8_t *reason)
 {
+#if !CONFIG_BLE_MESH_PROV_EPA
+    ARG_UNUSED(link);
+#endif
+
     if (type >= ARRAY_SIZE(prov_pdu)) {
         BT_ERR("Invalid PDU type 0x%02x", type);
         if (reason) {
@@ -111,17 +116,39 @@ bool bt_mesh_prov_pdu_check(uint8_t type, uint16_t length, uint8_t *reason)
         return false;
     }
 
+#if CONFIG_BLE_MESH_PROV_EPA
+    if (type == PROV_CONFIRM || type == PROV_RANDOM) {
+        if (link) {
+            uint16_t expected_len = (type == PROV_CONFIRM) ?
+                                    PROV_CONF_SIZE(link) : PROV_RAND_SIZE(link);
+            if (length != expected_len) {
+                BT_ERR("Invalid length %u for type 0x%02x (expected %u)",
+                       length, type, expected_len);
+                if (reason) {
+                    *reason = PROV_ERR_NVAL_FMT;
+                }
+                return false;
+            }
+            return true;
+        }
+
+        /* Link-agnostic check (e.g. PB-Remote forwarding): allow 16 or 32 */
+        if (length == 16 || length == 32) {
+            return true;
+        }
+
+        BT_ERR("Invalid length %u for type 0x%02x", length, type);
+        if (reason) {
+            *reason = PROV_ERR_NVAL_FMT;
+        }
+        return false;
+    }
+#endif /* CONFIG_BLE_MESH_PROV_EPA */
+
     if (prov_pdu[type].length != length) {
 #if CONFIG_BLE_MESH_CERT_BASED_PROV
         if ((type == PROV_REC_LIST || type == PROV_REC_RSP) &&
             length >= prov_pdu[type].length) {
-            return true;
-        }
-#endif
-
-#if CONFIG_BLE_MESH_PROV_EPA
-        /* NOTE: PROV_CONFIRM and PROV_RANDOM PDU may have length 16 or 32 */
-        if ((type == PROV_CONFIRM || type == PROV_RANDOM) && length == 32) {
             return true;
         }
 #endif
@@ -134,6 +161,11 @@ bool bt_mesh_prov_pdu_check(uint8_t type, uint16_t length, uint8_t *reason)
     }
 
     return true;
+}
+
+bool bt_mesh_prov_pdu_check(uint8_t type, uint16_t length, uint8_t *reason)
+{
+    return bt_mesh_prov_pdu_check_link(NULL, type, length, reason);
 }
 
 #if CONFIG_BLE_MESH_PB_ADV

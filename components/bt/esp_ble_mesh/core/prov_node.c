@@ -1305,9 +1305,19 @@ static void prov_msg_recv(void)
         }
     }
 
-    if (!bt_mesh_prov_pdu_check(type, prov_link.rx.buf->len, &err_code)) {
-        close_link(err_code);
-        return;
+    {
+        const struct bt_mesh_prov_link *check_link = &prov_link;
+
+#if CONFIG_BLE_MESH_RPR_SRV
+        if (bt_mesh_atomic_test_bit(prov_link.flags, PB_REMOTE)) {
+            check_link = NULL;
+        }
+#endif /* CONFIG_BLE_MESH_RPR_SRV */
+
+        if (!bt_mesh_prov_pdu_check_link(check_link, type, prov_link.rx.buf->len, &err_code)) {
+            close_link(err_code);
+            return;
+        }
     }
 
     bt_mesh_gen_prov_ack_send(&prov_link, prov_link.rx.id);
@@ -1524,9 +1534,19 @@ int bt_mesh_pb_gatt_recv(struct bt_mesh_conn *conn, struct net_buf_simple *buf)
         }
     }
 
-    if (!bt_mesh_prov_pdu_check(type, buf->len, &err_code)) {
-        close_link(err_code);
-        return -EINVAL;
+    {
+        const struct bt_mesh_prov_link *check_link = &prov_link;
+
+#if CONFIG_BLE_MESH_RPR_SRV
+        if (bt_mesh_atomic_test_bit(prov_link.flags, PB_REMOTE)) {
+            check_link = NULL;
+        }
+#endif /* CONFIG_BLE_MESH_RPR_SRV */
+
+        if (!bt_mesh_prov_pdu_check_link(check_link, type, buf->len, &err_code)) {
+            close_link(err_code);
+            return -EINVAL;
+        }
     }
 
     k_delayed_work_submit(&prov_link.prot_timer, PROTOCOL_TIMEOUT);

@@ -2525,7 +2525,7 @@ static void prov_msg_recv(struct bt_mesh_prov_link *link)
         goto fail;
     }
 
-    if (!bt_mesh_prov_pdu_check(type, link->rx.buf->len, NULL)) {
+    if (!bt_mesh_prov_pdu_check_link(link, type, link->rx.buf->len, NULL)) {
         goto fail;
     }
 
@@ -2745,7 +2745,7 @@ int bt_mesh_provisioner_pb_gatt_recv(struct bt_mesh_conn *conn, struct net_buf_s
         return -EINVAL;
     }
 
-    if (!bt_mesh_prov_pdu_check(type, buf->len, NULL)) {
+    if (!bt_mesh_prov_pdu_check_link(link, type, buf->len, NULL)) {
         close_link(link, CLOSE_REASON_FAILED);
         return -EINVAL;
     }
