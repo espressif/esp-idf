@@ -66,6 +66,10 @@ void test_instr_fetch_prohibited(void);
 
 void test_ub(void);
 
+void test_isr_crash_cpu0(void);
+
+void test_isr_crash_cpu1(void);
+
 void test_assert(void);
 
 void test_assert_cache_disabled(void);

@@ -92,6 +92,10 @@ void app_main(void)
     HANDLE_TEST(test_name, test_abort_cache_disabled);
     HANDLE_TEST(test_name, test_int_wdt);
     HANDLE_TEST(test_name, test_task_wdt_cpu0);
+    HANDLE_TEST(test_name, test_isr_crash_cpu0);
+#if !CONFIG_FREERTOS_UNICORE
+    HANDLE_TEST(test_name, test_isr_crash_cpu1);
+#endif // CONFIG_FREERTOS_UNICORE
 #if CONFIG_ESP_SYSTEM_HW_STACK_GUARD
     HANDLE_TEST(test_name, test_hw_stack_guard_cpu0);
 #if !CONFIG_FREERTOS_UNICORE

@@ -1,5 +1,5 @@
 set(srcs "test_app_main.c" "test_panic.c")
-set(priv_requires esp_gdbstub espcoredump esp_hal_security)
+set(priv_requires esp_gdbstub espcoredump esp_hal_security esp_driver_gptimer)
 
 if(CONFIG_TEST_MEMPROT)
     list(APPEND srcs "test_memprot.c")
