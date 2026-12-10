@@ -984,6 +984,7 @@ static void prov_data(const uint8_t *data)
     uint8_t pdu[25] = {0};
     uint16_t addr = 0U;
     uint8_t flags = 0U;
+    uint8_t elem_count = 0U;
     PROV_BUF(msg, 1);
     int err = 0;
 
@@ -1031,6 +1032,15 @@ static void prov_data(const uint8_t *data)
         }
     }
 #endif /* CONFIG_BLE_MESH_RPR_SRV */
+
+    elem_count = bt_mesh_elem_count();
+    if (!BLE_MESH_ADDR_IS_UNICAST(addr) || !elem_count ||
+        (uint32_t)addr + elem_count - 1 > 0x7FFF) {
+        BT_ERR("Invalid unicast address 0x%04x (elem_count %u)",
+               addr, elem_count);
+        close_link(PROV_ERR_ADDR);
+        return;
+    }
 
     err = bt_mesh_dev_key(prov_link.dhkey, prov_link.prov_salt, dev_key);
     if (err) {
