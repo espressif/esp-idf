@@ -55,6 +55,7 @@ Use a different example when you need:
 - richer POSIX file/directory operations → [fatfs/fs_operations](../../fatfs/fs_operations/)
 - run-time MBR slices on flash or SD → [generic_partition_bdl](../../generic_partition_bdl/)
 - FATFS on an external SPI flash chip → [fatfs/ext_flash](../../fatfs/ext_flash/)
+- journaled FAT on a second NOR chip → [fatfs_ext_flash_jrnl](../advanced/fatfs_ext_flash_jrnl/)
 
 ## What this example demonstrates
 
