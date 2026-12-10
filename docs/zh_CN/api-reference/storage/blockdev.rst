@@ -277,6 +277,7 @@ ioctl 命令空间 (``0x00`` ~ ``0xFF``) 由 ESP-IDF 项目中的所有组件共
 .. note::
 
    相邻范围是有效的。例如，``0x10 ~ 0x1F`` 和 ``0x20 ~ 0x2F`` **不** 重叠。
+
 - :example:`storage/bdl/advanced/fatfs_sdmmc_gpart_jrnl` （``fatfs_sdmmc_gpart_jrnl_bdl``）给 SD 卡的一个切片加日志：SDMMC → 通用分区 → ``esp_jrnl`` → FatFS。
 
 .. _blockdev-apis:

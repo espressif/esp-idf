@@ -277,6 +277,7 @@ When an overlap or invalid range is detected, the build fails with a diagnostic 
 .. note::
 
    Adjacent ranges are valid. For example ``0x10 – 0x1F`` and ``0x20 – 0x2F`` do **not** overlap.
+
 - :example:`storage/bdl/advanced/fatfs_sdmmc_gpart_jrnl` (``fatfs_sdmmc_gpart_jrnl_bdl``) journals one slice of an SD card: SDMMC → generic partition → ``esp_jrnl`` → FatFS.
 
 .. _blockdev-apis:
