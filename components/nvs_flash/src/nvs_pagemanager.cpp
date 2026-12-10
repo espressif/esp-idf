@@ -175,7 +175,13 @@ esp_err_t PageManager::load(Partition *partition, uint32_t baseSector, uint32_t 
     for (uint32_t i = 0; i < sectorCount; ++i) {
         Page* page = takePage();
         if (page == nullptr) {
-            return ESP_ERR_NO_MEM;
+            // A reload holds an object for every page that had data. Released sectors are still written, so free the
+            // objects of FULL pages without items found so far instead of growing past that.
+            releaseErasedPages();
+            page = takePage();
+            if (page == nullptr) {
+                return ESP_ERR_NO_MEM;
+            }
         }
         auto err = page->load(partition, baseSector + i, allowRepair);
         if (err != ESP_OK) {
