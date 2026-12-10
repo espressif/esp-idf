@@ -496,7 +496,7 @@ esp_err_t sd_host_slot_sdmmc_do_transaction(sd_host_slot_handle_t slot, sdmmc_co
     slot_ctx->ctlr->cur_slot_id = slot_ctx->slot_id;
 
     // By default, set probing frequency (400kHz) and 1-bit bus
-    if (slot_ctx->freq.freq_state != SD_HOST_SLOT_STATE_READY) {
+    if (slot_ctx->freq.freq_state != SD_HOST_SLOT_STATE_READY || !slot_ctx->freq.is_clk_applied) {
         ESP_GOTO_ON_ERROR(sd_host_slot_set_card_clk(slot_ctx), out, TAG, "failed to set clk");
     } else {
         int real_freq_khz = 0;

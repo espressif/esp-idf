@@ -112,6 +112,7 @@ struct sd_host_sdmmc_slot_t {
         int                        freq_hz;
         sd_host_sdmmc_slot_state_t freq_state;
         int                        real_freq_hz;
+        bool                       is_clk_applied;
     } freq;
     struct {
         sd_sampling_mode_t         mode;
