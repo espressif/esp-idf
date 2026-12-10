@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "nvs_pagemanager.hpp"
-#include <algorithm>
 #include <new>
 
 using namespace std;
@@ -210,8 +209,12 @@ esp_err_t PageManager::load(Partition *partition, uint32_t baseSector, uint32_t 
     // they are used first
     FreeSector* ring = mFreeSectors.get();
     for (uint32_t i = 0, blankEnd = 0; i < mFreeCount; ++i) {
-        if (!(ring[i].mValue & FREE_SECTOR_NEEDS_ERASE)) {
-            std::rotate(ring + blankEnd++, ring + i, ring + i + 1);
+        FreeSector sector = ring[i];
+        if (!(sector.mValue & FREE_SECTOR_NEEDS_ERASE)) {
+            for (uint32_t j = i; j > blankEnd; --j) {
+                ring[j] = ring[j - 1];
+            }
+            ring[blankEnd++] = sector;
         }
     }
     // FULL pages with no items need no Page object. The list is in sequence order, so their sectors go behind the
