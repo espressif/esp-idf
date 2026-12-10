@@ -60,7 +60,7 @@ ESP_HW_LOG_ATTR_TAG(TAG, "pmu_param");
         .mem_pd_en      = 0, \
         .wifi_pd_en     = 0, \
         .peri_pd_en     = 0, \
-        .cpu_pd_en      = 1, \
+        .cpu_pd_en      = 0, \
         .aon_pd_en      = 0, \
         .top_pd_en      = 0  \
     }, \
