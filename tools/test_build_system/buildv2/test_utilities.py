@@ -61,11 +61,12 @@ def test_idf_deprecated_produces_warning(idf_py: IdfPyFunc) -> None:
     replace_in_file(
         'CMakeLists.txt',
         '# placeholder_after_project_default',
-        '# placeholder_after_project_default\n'
-        'set(CMAKE_WARN_DEPRECATED ON)\n'
-        'idf_deprecated("DEPRECATED_TEST_MSG_UNIQUE")\n',
+        '# placeholder_after_project_default\nidf_deprecated("DEPRECATED_TEST_MSG_UNIQUE")\n',
     )
 
-    result = idf_py('reconfigure')
+    # CMake 4.4 and newer print a CMP0218 policy warning when CMakeLists.txt sets CMAKE_WARN_DEPRECATED. The cache
+    # entry from the command line enables the warnings without it.
+    result = idf_py('-DCMAKE_WARN_DEPRECATED=ON', 'reconfigure')
     combined = (result.stdout or '') + (result.stderr or '')
     assert 'DEPRECATED_TEST_MSG_UNIQUE' in combined, 'idf_deprecated message should appear in the output'
+    assert 'CMP0218' not in combined, 'enabling deprecation warnings should not print a policy warning'

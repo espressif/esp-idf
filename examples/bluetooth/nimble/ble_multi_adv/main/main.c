@@ -27,6 +27,7 @@ static int ble_non_conn_ext_cb(uint16_t instance);
 static void ble_multi_advertise(ble_addr_t addr);
 #define ADV_UUID16_OFFSET (5)
 #define CONNECTABLE_ADV_UUID128_OFFSET (11)
+#define CONNECTABLE_ADV_INSTANCE (1)
 
 /* Advertising patterns */
 static uint8_t legacy_dur_adv_pattern[] = {
@@ -231,7 +232,7 @@ start_scannable_legacy_ext(void)
 static void
 start_connectable_ext(void)
 {
-    uint8_t instance = 1;
+    uint8_t instance = CONNECTABLE_ADV_INSTANCE;
     struct ble_gap_ext_adv_params params;
 
     int size_pattern = sizeof(connectable_adv_pattern) / sizeof(connectable_adv_pattern[0]);
@@ -342,6 +343,25 @@ ble_multi_perform_gatt_proc(ble_addr_t addr)
     return;
 }
 
+static int
+ble_multi_adv_count_conn(uint16_t conn_handle, void *arg)
+{
+    (*(int *)arg)++;
+    return 0;
+}
+
+/**
+ * Returns the number of connections currently held by the host.
+ */
+static int
+ble_multi_adv_active_conn_count(void)
+{
+    int count = 0;
+
+    ble_gap_conn_foreach_handle(ble_multi_adv_count_conn, &count);
+    return count;
+}
+
 /**
  * The nimble host executes this callback when a GAP event occurs.  The
  * application associates a GAP event callback with each connection that forms.
@@ -384,6 +404,10 @@ ble_multi_adv_gap_event(struct ble_gap_event *event, void *arg)
         ble_multi_adv_print_conn_desc(&event->disconnect.conn);
         MODLOG_DFLT(INFO, "\n");
 
+        /* Connection terminated; resume connectable advertising if it is stopped. */
+        if (!ble_gap_ext_adv_active(CONNECTABLE_ADV_INSTANCE)) {
+            start_connectable_ext();
+        }
         return 0;
 
     case BLE_GAP_EVENT_CONN_UPDATE:
@@ -399,6 +423,13 @@ ble_multi_adv_gap_event(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_ADV_COMPLETE:
         MODLOG_DFLT(INFO, "advertise complete; reason=%d",
                     event->adv_complete.reason);
+        if (event->adv_complete.instance == CONNECTABLE_ADV_INSTANCE &&
+                ble_multi_adv_active_conn_count() >= MYNEWT_VAL(BLE_MAX_CONNECTIONS)) {
+            /* All connections are in use; advertising is resumed on disconnect. */
+            MODLOG_DFLT(INFO, "max connections reached; instance %d not started\n",
+                        event->adv_complete.instance);
+            return 0;
+        }
         ble_multi_advertise(ble_instance_cb[event->adv_complete.instance].addr);
         return 0;
 

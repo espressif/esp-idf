@@ -1,11 +1,16 @@
 /*
- * SPDX-FileCopyrightText: 2017-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2017-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #ifndef _ESP_BLE_MESH_DEFS_H_
 #define _ESP_BLE_MESH_DEFS_H_
+
+/* Set by esp_ble_iso's zephyr/autoconf.h: the two header sets define the same names */
+#ifdef ESP_BLE_ISO_ZEPHYR_HEADERS
+#error "esp_ble_iso/audio and esp_ble_mesh headers cannot be included in the same file"
+#endif
 
 #include <stdint.h>
 

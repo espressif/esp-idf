@@ -109,13 +109,15 @@ Bluedroid
 
         - ``esp_a2d_sink_set_active_device()`` checks the stack status before ``conn_hdl``. An invalid handle while the stack is disabled, or while deinitialization is in progress, returns ``ESP_ERR_INVALID_STATE``. It previously returned ``ESP_ERR_INVALID_ARG``.
 
+        - ``esp_a2d_sink_register_stream_endpoint()`` and ``esp_a2d_source_register_stream_endpoint()`` return ``ESP_ERR_NOT_SUPPORTED`` when the internal codec is used (``CONFIG_BT_A2DP_USE_EXTERNAL_CODEC`` is disabled). ``esp_a2d_sink_register_audio_data_callback()`` returns ``ESP_ERR_NOT_SUPPORTED`` in that configuration, because the stack does not deliver encoded frames. ``esp_a2d_sink_register_data_callback()`` and ``esp_a2d_source_register_data_callback()`` return ``ESP_ERR_NOT_SUPPORTED`` when the external codec is enabled, because the stack has no PCM codec. Each call previously returned ``ESP_OK`` and stored nothing. Code that checks the return value now sees ``ESP_ERR_NOT_SUPPORTED``.
+
     - :component_file:`/bt/host/bluedroid/api/include/api/esp_avrc_api.h`
 
         - The ``*_by_handle`` AVRCP Controller send APIs accept transaction labels ``0`` through ``ESP_USER_AVRC_TRANS_LABEL_MAX`` (13). Labels ``14`` and ``15`` are reserved for the stack (A2DP sink active-device Play/Pause). Passing 14 or 15 to those APIs returns ``ESP_ERR_INVALID_ARG``. The deprecated send APIs still accept ``0`` through ``ESP_AVRC_TRANS_LABEL_MAX`` (15).
 
         - ``conn_hdl`` in AVRCP CT and TG callbacks is now ``esp_avrc_conn_hdl_t``. The invalid value is ``ESP_AVRC_INVALID_CONN_HDL``. It was ``esp_a2d_conn_hdl_t``, filled from the A2DP connection of the same peer. When AVRCP connected before A2DP, ``ESP_AVRC_CT_CONNECTION_STATE_EVT`` often reported ``conn_hdl`` 0. Response events also reported 0 when no A2DP link matched the peer.
 
-        - The handle is now the ``conn_hdl`` reported in ``ESP_AVRC_CT_CONNECTION_STATE_EVT`` or ``ESP_AVRC_TG_CONNECTION_STATE_EVT``. It does not depend on A2DP. It stays the same for a session slot (typically ``1`` through ``N``) across disconnect and reconnect of that slot. Pair it with ``remote_bda``: after disconnect, another peer can reuse the same slot and the same handle. Cover Art callbacks do not carry ``conn_hdl`` and are unchanged.
+        - The handle is now the ``conn_hdl`` reported in ``ESP_AVRC_CT_CONNECTION_STATE_EVT`` or ``ESP_AVRC_TG_CONNECTION_STATE_EVT``. It does not depend on A2DP. It stays the same for a session slot (typically ``1`` through ``N``) across disconnect and reconnect of that slot. Pair it with ``remote_bda``: after disconnect, another peer can reuse the same slot and the same handle.
 
         - ``esp_avrc_ct_send_*_by_handle()`` and ``esp_avrc_tg_send_rn_rsp_by_handle()`` take this handle. ``ESP_AVRC_INVALID_CONN_HDL`` returns ``ESP_ERR_INVALID_ARG``. An A2DP ``conn_hdl`` is not a valid argument. The deprecated send APIs without a handle are unchanged. They still act on the AVRCP session of the active A2DP peer, or on the first connected AVRCP session when none is active. Code that only uses those APIs and does not read ``conn_hdl`` does not need to change.
 
@@ -134,6 +136,42 @@ Bluedroid
                       esp_avrc_ct_send_get_rn_capabilities_cmd_by_handle(s_avrc_conn_hdl, tl);
                   }
                   break;
+
+        - Cover Art connect, disconnect, and image get take the same AVRCP handle. The previous handle-less APIs remain, and are deprecated:
+
+            .. list-table::
+               :header-rows: 1
+               :widths: 50 50
+
+               * - Deprecated API
+                 - Replacement
+               * - ``esp_avrc_ct_cover_art_connect()``
+                 - ``esp_avrc_ct_cover_art_connect_by_handle()``
+               * - ``esp_avrc_ct_cover_art_disconnect()``
+                 - ``esp_avrc_ct_cover_art_disconnect_by_handle()``
+               * - ``esp_avrc_ct_cover_art_get_image_properties()``
+                 - ``esp_avrc_ct_cover_art_get_image_properties_by_handle()``
+               * - ``esp_avrc_ct_cover_art_get_image()``
+                 - ``esp_avrc_ct_cover_art_get_image_by_handle()``
+               * - ``esp_avrc_ct_cover_art_get_linked_thumbnail()``
+                 - ``esp_avrc_ct_cover_art_get_linked_thumbnail_by_handle()``
+
+        - ``ESP_AVRC_CT_COVER_ART_STATE_EVT`` (``cover_art_state``) and ``ESP_AVRC_CT_COVER_ART_DATA_EVT`` (``cover_art_data``) include ``remote_bda`` and ``conn_hdl`` (``esp_avrc_conn_hdl_t``), identifying the peer of the Cover Art event. Pass that ``conn_hdl`` to the Cover Art ``*_by_handle`` APIs. An A2DP handle is not a valid argument.
+        - ``esp_avrc_tg_init()`` is deprecated. Use ``esp_avrc_tg_init_with_cfg()`` and ``esp_avrc_tg_cfg_t`` before A2DP is initialized. Start from ``ESP_AVRC_TG_CFG_DEFAULT()`` (``app_settings`` false) and set ``app_settings`` when the application supports Player Application Settings. The deprecated function still uses ``ESP_AVRC_TG_CFG_DEFAULT()``, keeping the Player Application Settings SDP bit clear and rejecting those commands immediately.
+
+        - GetPlayStatus and GetElementAttributes are always forwarded as ``ESP_AVRC_TG_GET_PLAY_STATUS_EVT`` and ``ESP_AVRC_TG_GET_ELEM_ATTR_EVT``. The A2DP Source Target SDP record declares Category 1, and AVRCP requires a Category 1 Target to support both commands. ``ESP_AVRC_TG_INFORM_DISPLAY_CHARSET_EVT`` is always accepted by the stack. Setting ``esp_avrc_tg_cfg_t::app_settings`` advertises Player Application Settings in the AVRCP Target SDP record and forwards ``ESP_AVRC_TG_LIST_PLAYER_APP_ATTR_EVT`` through ``ESP_AVRC_TG_GET_PLAYER_APP_VALUE_TEXT_EVT`` and ``ESP_AVRC_TG_SET_PLAYER_APP_VALUE_EVT`` to the application. An application must answer GetPlayStatus and GetElementAttributes; leaving either unanswered makes the stack reject it with an internal error after about 800 ms.
+
+        - Each forwarded query or ``ESP_AVRC_TG_SET_PLAYER_APP_VALUE_EVT`` carries a 16-bit transaction ID ``trans_id``. Answer it within 800 ms with the matching ``esp_avrc_tg_send_xxx_rsp()`` API (``esp_avrc_tg_send_set_app_value_rsp()`` for ``SetPlayerApplicationSettingValue``), or with ``esp_avrc_tg_send_meta_reject()``, passing the ``esp_avrc_conn_hdl_t`` and ``trans_id`` reported in the event. ``ESP_AVRC_TG_SEND_META_RSP_EVT`` reports whether the response was sent (``ESP_AVRC_TG_RSP_ACCEPTED``) or dropped. If the application does not answer within about 800 ms, the stack rejects the command with an internal error, reports ``ESP_AVRC_TG_SEND_META_RSP_EVT`` with ``ESP_AVRC_TG_RSP_REJECTED_TIMEOUT``, and drops any later reply for that ``trans_id``.
+
+        - If a response containing long text or media attributes cannot fit in the internal response buffer, the response API returns ``ESP_ERR_INVALID_ARG`` while the request remains pending for retry. A later stack-side build failure sends an ``INTERNAL_ERR`` reject to the Controller before completing the request.
+
+        - ``ESP_AVRC_TG_SET_PLAYER_APP_VALUE_EVT`` (``set_app_value``): ``trans_id`` is added. ``p_vals`` points to a temporary buffer that is only valid during the callback; deep-copy it if the event is dispatched to another task. Validate that every requested attribute and value is supported by the local player, and call ``esp_avrc_tg_send_set_app_value_rsp()`` or ``esp_avrc_tg_send_meta_reject(..., ESP_AVRC_META_STS_BAD_PARAM)``.
+
+        - ``esp_avrc_tg_send_rn_rsp_by_handle()`` now supports every event in ``ESP_AVRC_RN_CAP_ALLOWED_EVT``, not only ``ESP_AVRC_RN_VOLUME_CHANGE``. ``esp_avrc_rn_param_t`` gains the ``sys_status`` and ``app_setting`` members. ``app_setting`` holds up to ``ESP_AVRC_RN_APP_SETTING_MAX`` (8) attributes, so the union grows from 8 to 20 bytes. Source code is compatible, but pre-built code that relies on the old size must be rebuilt.
+
+        - The Controller can send List/GetCurrent/GetText player-application-setting commands and InformDisplayableCharacterSet. Responses are ``ESP_AVRC_CT_LIST_APP_ATTR_RSP_EVT`` through ``ESP_AVRC_CT_SET_PLAYER_APP_VALUE_RSP_EVT``. ``ESP_AVRC_RN_APP_SETTING_CHANGE`` can now be registered. Applications that do not call these APIs keep the previous behavior.
+
+        - The new Player Application Settings response events include ``tl``, the transaction label of the request. Attribute-text and value-text responses are delivered once per response with ``num`` and all text entries, so applications can match concurrent requests and detect completion. Each text entry is limited to 31 bytes, reports ``truncated`` when needed, and UTF-8 text is truncated only at code-point boundaries.
 
     - :component_file:`/bt/host/bluedroid/api/include/api/esp_spp_api.h`
 
@@ -232,7 +270,7 @@ Bluedroid
 
         - A connection that is still opening is no longer reported on its own. An open that does not complete is reported only as ``ESP_PAN_OPEN_EVT`` with ``status`` equal to ``ESP_PAN_FAILURE``. ``ESP_PAN_OPEN_EVT`` with ``ESP_PAN_SUCCESS`` is still reported when the connection completes.
 
-    Function signatures are unchanged. An argument that was already valid still returns ``ESP_OK`` when the request is sent. Code that only tests the result against ``ESP_OK`` does not need to change. Code that treats a NULL-pointer failure as ``ESP_FAIL`` must accept ``ESP_ERR_INVALID_ARG``.
+    Function signatures are unchanged. An argument that was already valid still returns ``ESP_OK`` when the request is sent. Code that only tests the result against ``ESP_OK`` does not need to change, except the A2DP registration calls above that now return ``ESP_ERR_NOT_SUPPORTED``. Code that treats a NULL-pointer failure as ``ESP_FAIL`` must accept ``ESP_ERR_INVALID_ARG``.
 
     Suggested replacements:
 

@@ -357,6 +357,7 @@ esp_err_t gpio_config(const gpio_config_t *pGPIOConfig)
     uint8_t od_en = 0;
     uint8_t pu_en = 0;
     uint8_t pd_en = 0;
+    bool set_output_init_level = false;
 
     if (pGPIOConfig->pin_bit_mask == 0 ||
             pGPIOConfig->pin_bit_mask & ~SOC_GPIO_VALID_GPIO_MASK) {
@@ -369,6 +370,14 @@ esp_err_t gpio_config(const gpio_config_t *pGPIOConfig)
         ESP_LOGE(GPIO_TAG, "GPIO can only be used as input mode");
         return ESP_ERR_INVALID_ARG;
     }
+
+    if (pGPIOConfig->output_init_level >= GPIO_OUTPUT_INIT_LEVEL_MAX) {
+        ESP_LOGE(GPIO_TAG, "GPIO output init level error");
+        return ESP_ERR_INVALID_ARG;
+    }
+    // Only touch the output level when explicitly requested. UNSPECIFIED (0) keeps
+    // zero-initialized gpio_config_t backward compatible.
+    set_output_init_level = (pGPIOConfig->output_init_level != GPIO_OUTPUT_INIT_LEVEL_UNSPECIFIED);
 
     do {
         if (((gpio_pin_mask >> io_num) & BIT(0))) {
@@ -425,6 +434,13 @@ esp_err_t gpio_config(const gpio_config_t *pGPIOConfig)
 
             if ((pGPIOConfig->mode) & GPIO_MODE_DEF_OUTPUT) {
                 output_en = 1;
+                // Set the level before connecting GPIO matrix/IO mux and enabling the
+                // output driver, otherwise the pin may glitch (e.g. a low pulse on a
+                // pin that is externally pulled up) as soon as the output is enabled.
+                if (set_output_init_level) {
+                    gpio_hal_set_level(gpio_context.gpio_hal, io_num,
+                                       pGPIOConfig->output_init_level == GPIO_OUTPUT_INIT_LEVEL_HIGH);
+                }
                 gpio_output_enable(io_num);
             } else {
                 gpio_output_disable(io_num);

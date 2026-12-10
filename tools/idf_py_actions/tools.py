@@ -785,6 +785,23 @@ def _new_cmakecache_entries(cache: dict, cache_cmdl: dict) -> bool:
     return False
 
 
+def _cmake_version(env: dict | None) -> tuple[int, int] | None:
+    """
+    Return the major and minor version of the CMake that RunTool runs with 'env', or None if it cannot be run.
+    """
+    # The lookup must match RunTool's, which on POSIX searches the PATH in the passed
+    # environment and on Windows the PATH of this process.
+    run_env = dict(os.environ)
+    run_env.update(env or {})
+    try:
+        output = subprocess.check_output(['cmake', '--version'], env=run_env).decode(errors='replace')
+    except Exception:
+        return None
+    match = re.search(r'(\d+)\.(\d+)', output)
+    # An unknown version gets the options that every supported CMake accepts.
+    return (int(match.group(1)), int(match.group(2))) if match else (0, 0)
+
+
 def _detect_cmake_generator(prog_name: str) -> Any:
     """
     Find the default cmake generator, if none was specified. Raises an exception if no valid generator is found.
@@ -808,9 +825,14 @@ def ensure_build_directory(
     an auto-detected default generator or to the value already configured in the build directory.
     """
 
-    if not executable_exists(['cmake', '--version']):
+    cmake_version = _cmake_version(env)
+    if cmake_version is None:
         debug_print_idf_version()
         raise FatalError(f'"cmake" must be available on the PATH to use {PROG}')
+    # CMake 4.4 deprecated --warn-uninitialized. Its replacement -Wuninitialized is stored
+    # in the cache and stays on for every later CMake run in the build directory until
+    # -Wno-uninitialized is passed.
+    cmake_caches_warnings = cmake_version >= (4, 4)
 
     project_dir = args.project_dir
     # Verify the project directory
@@ -839,7 +861,25 @@ def ensure_build_directory(
     # Validate IDF_TARGET
     _check_idf_target(args, prog_name, cache, cache_cmdl, env)
 
-    if always_run_cmake or _new_cmakecache_entries(cache, cache_cmdl):
+    # Without this, a plain build after "idf.py -w reconfigure" would not run CMake, and
+    # the CMake runs that the build starts would keep printing the warnings.
+    cached_generator = cache.get('CMAKE_GENERATOR')
+    cached_home_dir = cache.get('CMAKE_HOME_DIRECTORY')
+    reset_warn_uninitialized = (
+        cmake_caches_warnings
+        and not args.cmake_warn_uninitialized
+        and 'CMD_UNINITIALIZED=WARN' in cache.get('CMAKE_DIAGNOSTIC_INIT', '').split(';')
+        # A CMake run with another generator or project would fail and delete the cache. Such
+        # a build directory is left to the checks below, which keep the cache and ask for fullclean.
+        and cached_generator is not None
+        and args.generator in (None, cached_generator)
+        and cached_home_dir is not None
+        and os.path.realpath(cached_home_dir) == os.path.realpath(project_dir)
+    )
+    if reset_warn_uninitialized:
+        args.generator = cached_generator
+
+    if always_run_cmake or reset_warn_uninitialized or _new_cmakecache_entries(cache, cache_cmdl):
         if args.generator is None:
             args.generator = _detect_cmake_generator(prog_name)
 
@@ -855,7 +895,9 @@ def ensure_build_directory(
                 '-DESP_PLATFORM=1',
             ]
             if args.cmake_warn_uninitialized:
-                cmake_args += ['--warn-uninitialized']
+                cmake_args += ['-Wuninitialized' if cmake_caches_warnings else '--warn-uninitialized']
+            elif cmake_caches_warnings:
+                cmake_args += ['-Wno-uninitialized']
 
             if args.define_cache_entry:
                 cmake_args += ['-D' + d for d in args.define_cache_entry]

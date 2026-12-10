@@ -622,11 +622,15 @@ esp_err_t esp_a2d_register_callback(esp_a2d_cb_t callback);
  *                  frame in esp_a2d_audio_buff_t, user shall call esp_a2d_audio_buff_free to free the buff
  *                  when the data is consumed. It is necessary to set BT_A2DP_USE_EXTERNAL_CODEC to y.
  *
+ * @note            Returns ESP_ERR_NOT_SUPPORTED when the internal codec is used, because the stack then
+ *                  does not deliver encoded frames.
+ *
  * @param[in]       callback: A2DP sink audio data callback function
  *
  * @return
  *                  - ESP_OK: success
  *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not yet enabled
+ *                  - ESP_ERR_NOT_SUPPORTED: if the external codec is not enabled
  *                  - ESP_FAIL: others
  *
  */
@@ -669,6 +673,7 @@ esp_err_t esp_a2d_sink_init(void);
  *                  - ESP_OK: success
  *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not yet enabled
  *                  - ESP_ERR_INVALID_ARG: invalid parameter
+ *                  - ESP_ERR_NOT_SUPPORTED: if the external codec is not enabled
  *                  - ESP_FAIL: others
  *
  */
@@ -699,6 +704,10 @@ esp_err_t esp_a2d_sink_deinit(void);
  *
  * @brief           Connect to remote bluetooth A2DP source device. This API must be called after
  *                  esp_a2d_sink_init() and before esp_a2d_sink_deinit().
+ *
+ * @note            Multiple connect requests can be outstanding simultaneously, up to the maximum
+ *                  number of connections supported by the sink (CONFIG_BT_A2DP_SINK_MAX_CONN).
+ *                  Submit additional connect requests only when previous requests have completed.
  *
  * @param[in]       remote_bda: remote bluetooth device address
  *
@@ -941,6 +950,7 @@ esp_err_t esp_a2d_source_set_pref_mcc(esp_a2d_conn_hdl_t conn_hdl, const esp_a2d
  *                  - ESP_OK: success
  *                  - ESP_ERR_INVALID_STATE: if bluetooth stack is not yet enabled
  *                  - ESP_ERR_INVALID_ARG: invalid parameter
+ *                  - ESP_ERR_NOT_SUPPORTED: if the external codec is not enabled
  *                  - ESP_FAIL: others
  *
  */
@@ -1017,6 +1027,10 @@ esp_err_t esp_a2d_source_audio_data_send(esp_a2d_conn_hdl_t conn_hdl, esp_a2d_au
  *
  * @brief           Connect to remote A2DP sink device. This API must be called
  *                  after esp_a2d_source_init() and before esp_a2d_source_deinit().
+ *
+ * @note            Only one connect request can be outstanding at a time, because the source
+ *                  supports a single connection. Submit another connect request only when the
+ *                  previous request has completed.
  *
  * @param[in]       remote_bda: remote bluetooth device address
  *

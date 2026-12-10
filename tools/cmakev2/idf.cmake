@@ -4,6 +4,13 @@
 include_guard(GLOBAL)
 
 cmake_minimum_required(VERSION 3.22)
+# With CMP0135 (CMake 3.24) NEW, files that ExternalProject or FetchContent extract from a URL
+# download get the extraction time as their timestamp, so a changed URL rebuilds what uses them.
+# Unset, CMake warns at every such download in a component. The functions and macros defined
+# after this point record the setting and apply it when they are called.
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
 
 if(NOT DEFINED IDF_DEFAULT_PROJECT_NAME)
     get_filename_component(IDF_DEFAULT_PROJECT_NAME "${CMAKE_CURRENT_SOURCE_DIR}" NAME)
@@ -304,8 +311,9 @@ function(__init_idf_target)
         elseif(IDF_SUBPROJECT_OWN_CONFIG)
             # A subproject does not choose its target. The project that builds
             # it passes IDF_TARGET down, and the subproject's sdkconfig is
-            # rewritten for that target on the next build, so right after
-            # 'idf.py set-target' the two targets differ.
+            # rewritten for that target on the next build. A sdkconfig that
+            # 'idf.py set-target' did not move aside, e.g. one with
+            # GENERATE_SDKCONFIG off, still has the old target.
             idf_dbg("The target consistency check for the target specified in ${sdkconfig} "
                     "was skipped because the subproject keeps a configuration of its own.")
         elseif(NOT "${sdkconfig_target}" STREQUAL "${target}")
@@ -848,6 +856,17 @@ idf_build_set_property(BUILD_DIR "${CMAKE_BINARY_DIR}")
 
 # Enable the generation of compile_commands.json.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# CMake 4.2 and newer read the intermediate directory strategy from the
+# environment or the cache. The SHORT strategy replaces object file names with
+# hashes, so ldgen cannot parse the archives and the object names in linker
+# fragments no longer match. Forcing the cache entry overrides the environment
+# and -D values of this run and of every subproject, which includes this file
+# again. INTERNAL without FORCE would keep a value given as -D without a type.
+# CMake reads the entry at generate time, so setting it here is early enough.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.2)
+    set(CMAKE_INTERMEDIATE_DIR_STRATEGY FULL CACHE INTERNAL "Required by ESP-IDF linker fragments" FORCE)
+endif()
 
 # Initialize build system version.
 __init_build_version()

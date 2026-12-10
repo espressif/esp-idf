@@ -619,30 +619,24 @@ bool rmt_isr_handle_rx_done(rmt_rx_channel_t *rx_chan)
     size_t mem_have = trans_desc->buffer_size - trans_desc->copy_dest_off;
     size_t copy_size = mem_want;
     if (mem_want > mem_have) {
-        if (trans_desc->flags.en_partial_rx) { // check partial receive is enabled or not
-            // notify the user to process the received symbols if the buffer is going to be full
-            if (trans_desc->received_symbol_num) {
-                if (cb) {
-                    rmt_rx_done_event_data_t edata = {
-                        .received_symbols = trans_desc->buffer,
-                        .num_symbols = trans_desc->received_symbol_num,
-                        .flags.is_last = false,
-                    };
-                    if (cb(channel, &edata, rx_chan->user_data)) {
-                        need_yield = true;
-                    }
-                }
-                trans_desc->copy_dest_off = 0;
-                trans_desc->received_symbol_num = 0;
-                mem_have = trans_desc->buffer_size;
-
-                // even user process the partial received data, the remain buffer may still be insufficient
-                if (mem_want > mem_have) {
-                    ESP_DRAM_LOGD(TAG, "user buffer too small, received symbols truncated");
-                    copy_size = mem_have;
+        // Hand the filled buffer back to the user before reusing it for this batch.
+        if (trans_desc->flags.en_partial_rx && trans_desc->received_symbol_num) {
+            if (cb) {
+                rmt_rx_done_event_data_t edata = {
+                    .received_symbols = trans_desc->buffer,
+                    .num_symbols = trans_desc->received_symbol_num,
+                    .flags.is_last = false,
+                };
+                if (cb(channel, &edata, rx_chan->user_data)) {
+                    need_yield = true;
                 }
             }
-        } else {
+            trans_desc->copy_dest_off = 0;
+            trans_desc->received_symbol_num = 0;
+            mem_have = trans_desc->buffer_size;
+        }
+        // even user process the partial received data, the remain buffer may still be insufficient
+        if (mem_want > mem_have) {
             ESP_DRAM_LOGD(TAG, "user buffer too small, received symbols truncated");
             copy_size = mem_have;
         }
@@ -703,31 +697,25 @@ bool rmt_isr_handle_rx_threshold(rmt_rx_channel_t *rx_chan)
     size_t mem_have = trans_desc->buffer_size - trans_desc->copy_dest_off;
     size_t copy_size = mem_want;
     if (mem_want > mem_have) {
-        if (trans_desc->flags.en_partial_rx) {
-            // notify the user to process the received symbols if the buffer is going to be full
-            if (trans_desc->received_symbol_num) {
-                rmt_rx_done_callback_t cb = rx_chan->on_recv_done;
-                if (cb) {
-                    rmt_rx_done_event_data_t edata = {
-                        .received_symbols = trans_desc->buffer,
-                        .num_symbols = trans_desc->received_symbol_num,
-                        .flags.is_last = false,
-                    };
-                    if (cb(channel, &edata, rx_chan->user_data)) {
-                        need_yield = true;
-                    }
-                }
-                trans_desc->copy_dest_off = 0;
-                trans_desc->received_symbol_num = 0;
-                mem_have = trans_desc->buffer_size;
-
-                // even user process the partial received data, the remain buffer size still insufficient
-                if (mem_want > mem_have) {
-                    ESP_DRAM_LOGD(TAG, "user buffer too small, received symbols truncated");
-                    copy_size = mem_have;
+        // Hand the filled buffer back to the user before reusing it for this batch.
+        if (trans_desc->flags.en_partial_rx && trans_desc->received_symbol_num) {
+            rmt_rx_done_callback_t cb = rx_chan->on_recv_done;
+            if (cb) {
+                rmt_rx_done_event_data_t edata = {
+                    .received_symbols = trans_desc->buffer,
+                    .num_symbols = trans_desc->received_symbol_num,
+                    .flags.is_last = false,
+                };
+                if (cb(channel, &edata, rx_chan->user_data)) {
+                    need_yield = true;
                 }
             }
-        } else {
+            trans_desc->copy_dest_off = 0;
+            trans_desc->received_symbol_num = 0;
+            mem_have = trans_desc->buffer_size;
+        }
+        // even user process the partial received data, the remain buffer may still be insufficient
+        if (mem_want > mem_have) {
             ESP_DRAM_LOGD(TAG, "user buffer too small, received symbols truncated");
             copy_size = mem_have;
         }

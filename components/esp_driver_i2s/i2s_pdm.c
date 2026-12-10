@@ -348,6 +348,9 @@ esp_err_t i2s_channel_reconfig_pdm_tx_slot(i2s_chan_handle_t handle, const i2s_p
                           err, TAG, "clock source disable failed");
     }
 
+    /* Reset the message queue and DMA pointer state to stay consistent with the reconfigured slot */
+    i2s_reset_dma_state(handle);
+
     i2s_channel_unlock(locked_controller);
 
     return ESP_OK;
@@ -699,6 +702,9 @@ esp_err_t i2s_channel_reconfig_pdm_rx_slot(i2s_chan_handle_t handle, const i2s_p
         ESP_GOTO_ON_ERROR(i2s_channel_release_replaced_clk_src(handle, old_clk_src, old_apll_adjustable),
                           err, TAG, "clock source disable failed");
     }
+
+    /* Reset the message queue and DMA pointer state to stay consistent with the reconfigured slot */
+    i2s_reset_dma_state(handle);
 
     i2s_channel_unlock(locked_controller);
 

@@ -36,12 +36,14 @@ typedef struct connect_node_t {
 
 /* btc_prf_que_args_t */
 typedef union {
-    // BTC_PRF_QUE_CONNECT
+    // BTC_PRF_QUE_CONNECT, BTC_PRF_QUE_ADVANCE_BUSY_CONNECT
     connect_node_t connect_node;
     // BTC_PRF_QUE_REMOVE_UUID
     uint16_t uuid;
 } btc_prf_que_args_t;
 
+/* Queues a connect request. The request is posted to the BTC task, which owns
+ * the queue, so the return value only reports whether the message was posted. */
 bt_status_t btc_queue_connect(uint16_t uuid, const bt_bdaddr_t *bda, btc_connect_cb_t connect_cb);
 void btc_queue_advance(void);
 void btc_queue_remove_uuid(uint16_t uuid);

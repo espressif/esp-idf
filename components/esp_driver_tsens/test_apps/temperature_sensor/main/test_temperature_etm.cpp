@@ -44,6 +44,7 @@ TEST_CASE("temperature sensor alarm cause gpio pull up", "[etm]")
                              .pull_up_en = GPIO_PULLUP_DISABLE,
                              .pull_down_en = GPIO_PULLDOWN_DISABLE,
                              .intr_type = GPIO_INTR_DISABLE,
+                             .output_init_level = GPIO_OUTPUT_INIT_LEVEL_UNSPECIFIED,
 #if SOC_GPIO_SUPPORT_PIN_HYS_FILTER
                              .hys_ctrl_mode = GPIO_HYS_SOFT_DISABLE,
 #endif

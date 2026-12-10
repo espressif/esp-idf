@@ -35,7 +35,7 @@
 #include "esp_private/esp_cache_private.h"
 #include "esp_private/spi_share_hw_ctrl.h"
 
-static const char *SPI_TAG = "spi_slave";
+ESP_LOG_ATTR_TAG_DRAM(SPI_TAG, "spi_slave");
 
 #define SPI_CHECK(a, str, ret_val)  ESP_RETURN_ON_FALSE(a, ret_val, SPI_TAG, str)
 

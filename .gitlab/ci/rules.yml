@@ -349,11 +349,37 @@
     - <<: *if-label-macos
     - <<: *if-label-macos_test
 
+.rules:labels:build_check_win:
+  rules:
+    - <<: *if-revert-branch
+      when: never
+    - <<: *if-schedule-test-build-system-windows
+    - <<: *if-label-build
+    - <<: *if-label-windows
+    - <<: *if-dev-push
+      changes: *patterns-build_check
+    - <<: *if-dev-push
+      changes: *patterns-build_components
+    - <<: *if-dev-push
+      changes: *patterns-build_system
+    - <<: *if-dev-push
+      changes: *patterns-downloadable-tools
+
 .rules:labels:buildv2:
   rules:
     - <<: *if-revert-branch
       when: never
     - <<: *if-label-buildv2
+
+.rules:labels:host_test_tools_win:
+  rules:
+    - <<: *if-revert-branch
+      when: never
+    - <<: *if-schedule-test-build-system-windows
+    - <<: *if-label-host_test
+    - <<: *if-label-windows
+    - <<: *if-dev-push
+      changes: *patterns-host_test_tools
 
 .rules:labels:nvs_coverage:
   rules:
