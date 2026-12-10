@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2015-2021 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2015-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -354,7 +354,11 @@ typedef struct {
  *
  * @brief           This function is called to receive blufi callback event
  *
- * @param[in]       callbacks: callback functions
+ * @param[in]       callbacks: callback functions. The structure is not copied
+ *                              and must remain valid while this registration
+ *                              is in effect. esp_blufi_profile_deinit() does
+ *                              not release it; a later esp_blufi_profile_init()
+ *                              restores the same pointer.
  *
  * @return          ESP_OK - success, other - failed
  *
@@ -373,6 +377,11 @@ esp_err_t esp_blufi_profile_init(void);
 /**
  *
  * @brief           This function is called to de-initialize blufi_profile
+ *
+ * @note            BLE events must already have stopped before this call.
+ *                  For example, advertising must be stopped and any
+ *                  connection must already be disconnected. Deinit does not
+ *                  wait for in-progress advertising or GATT events.
  *
  * @return          ESP_OK - success, other - failed
  *
