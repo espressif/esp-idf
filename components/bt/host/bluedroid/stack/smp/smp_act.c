@@ -676,7 +676,11 @@ void smp_proc_pair_cmd(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
                 }
             }
 
-            if (p_cb->selected_association_model == SMP_MODEL_SEC_CONN_OOB && p_cb->loc_oob_flag == SMP_OOB_PRESENT) {
+            /* Peer-flag only means the peer holds our OOB data. The saved
+             * local randomizer is used directly; the reply API can only
+             * supply the peer record. */
+            if (p_cb->selected_association_model == SMP_MODEL_SEC_CONN_OOB &&
+                    p_cb->loc_oob_flag == SMP_OOB_PRESENT) {
                 if (smp_request_oob_data(p_cb)) {
                     return;
                 }
@@ -724,8 +728,11 @@ void smp_proc_pair_cmd(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
             }
         }
 
-        /* Only if peer oob data present, then should request peer oob data */
-        if (p_cb->selected_association_model == SMP_MODEL_SEC_CONN_OOB && p_cb->loc_oob_flag == SMP_OOB_PRESENT) {
+        /* Peer-flag only means the peer holds our OOB data. The saved
+         * local randomizer is used directly; the reply API can only
+         * supply the peer record. */
+        if (p_cb->selected_association_model == SMP_MODEL_SEC_CONN_OOB &&
+                p_cb->loc_oob_flag == SMP_OOB_PRESENT) {
             if (smp_request_oob_data(p_cb)) {
                 return;
             }
@@ -1761,7 +1768,11 @@ void smp_process_io_response(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
             }
         }
 
-        if (p_cb->selected_association_model == SMP_MODEL_SEC_CONN_OOB && p_cb->loc_oob_flag == SMP_OOB_PRESENT) {
+        /* Peer-flag only means the peer holds our OOB data. The saved
+         * local randomizer is used directly; the reply API can only
+         * supply the peer record. */
+        if (p_cb->selected_association_model == SMP_MODEL_SEC_CONN_OOB &&
+                p_cb->loc_oob_flag == SMP_OOB_PRESENT) {
             if (smp_request_oob_data(p_cb)) {
                 return;
             }

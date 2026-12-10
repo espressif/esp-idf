@@ -506,8 +506,17 @@ void SMP_SecureConnectionOobDataReply(UINT8 *p_data)
         return;
     }
 
-    /* Set local oob data when req_oob_type = SMP_OOB_BOTH */
-    memcpy(&p_oob->loc_oob_data, smp_get_local_oob_data(), sizeof(tSMP_LOC_OOB_DATA));
+    /* Use the stack copy of local OOB when it is still present. A peer-only
+     * request must not inherit a stale local present flag. The reply buffer
+     * carries only the peer c/r. */
+    {
+        tSMP_LOC_OOB_DATA *p_saved = smp_get_local_oob_data();
+        if (p_saved != NULL && p_saved->present) {
+            memcpy(&p_oob->loc_oob_data, p_saved, sizeof(tSMP_LOC_OOB_DATA));
+        } else if (p_cb->req_oob_type == SMP_OOB_PEER) {
+            memset(&p_oob->loc_oob_data, 0, sizeof(p_oob->loc_oob_data));
+        }
+    }
 
     SMP_TRACE_EVENT ("%s req_oob_type: %d, loc_oob_data.present: %d, "
                      "peer_oob_data.present: %d",
