@@ -36,9 +36,6 @@ examples/storage/bdl/basic:
     - fatfs
     - vfs
     - wear_levelling
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: only one target needed
 
 examples/storage/custom_flash_driver:
   depends_components:
@@ -65,38 +62,23 @@ examples/storage/generic_partition_bdl:
     - esp_driver_sdmmc
     - esp_driver_sdspi
     - esp_driver_spi
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: only one target needed
 
 examples/storage/partition_api/partition_find:
   depends_components:
     - esp_partition
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3"]
-      reason: only one target per arch needed
 
 examples/storage/partition_api/partition_mmap:
   depends_components:
     - esp_partition
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3"]
-      reason: only one target per arch needed
 
 examples/storage/partition_api/partition_ops:
   depends_components:
     - esp_partition
     - spi_flash
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3"]
-      reason: only one target per arch needed
 
 examples/storage/parttool:
   depends_components:
     - partition_table
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: only one target needed
 
 examples/storage/perf_benchmark:
   depends_components:
@@ -109,10 +91,6 @@ examples/storage/perf_benchmark:
     - if: SOC_GPSPI_SUPPORTED != 1
       temporary: true
       reason: not supported yet
-  disable_test:
-    - if: IDF_TARGET == "esp32s31"
-      temporary: true
-      reason: lack of runners, but spi_flash not supported yet
 
 examples/storage/sd_card/sdmmc:
   depends_components:
@@ -120,10 +98,6 @@ examples/storage/sd_card/sdmmc:
     - sdmmc
   disable:
     - if: SOC_SDMMC_HOST_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32p4", "esp32s31"]
-      temporary: true
-      reason: lack of runners
 
 examples/storage/sd_card/sdspi:
   depends_components:
@@ -131,17 +105,10 @@ examples/storage/sd_card/sdspi:
     - sdmmc
   disable:
     - if: SOC_GPSPI_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32s3", "esp32c3", "esp32c5", "esp32p4"]
-      reason: needs special runner, select few typical targets for testing
 
 examples/storage/semihost_vfs:
   depends_components:
     - vfs
-  disable_test:
-    - if: IDF_TARGET not in ["esp32"]
-      temporary: true
-      reason: lack of runners
 
 examples/storage/spi_nand_flash/littlefs:
   depends_components:
@@ -150,32 +117,19 @@ examples/storage/spi_nand_flash/littlefs:
     - esp_driver_spi
   disable:
     - if: SOC_GPSPI_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET not in ["esp32s3"]
-      temporary: true
-      reason: needs SPI NAND flash runner
 
 examples/storage/spiffs:
   depends_components:
     - spiffs
     - vfs
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3"]
-      reason: only one target per arch needed
 
 examples/storage/spiffsgen:
   depends_components:
     - spiffs
     - vfs
     - mbedtls
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: only one target needed
 
 examples/storage/wear_levelling:
   depends_components:
     - wear_levelling
     - fatfs
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3"]
-      reason: only one target per arch needed

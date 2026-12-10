@@ -32,7 +32,7 @@ def test_spi_lcd(dut: Dut) -> None:
     soc_filtered_targets('SOC_GPSPI_SUPPORTED == 1 and SOC_PSRAM_DMA_CAPABLE == 1 and SOC_FLASH_ENC_SUPPORTED == 1'),
     indirect=['target'],
 )
-@pytest.mark.temp_skip_ci(
+@pytest.mark.disable_test(
     targets=[
         'esp32s2',
         'esp32s3',

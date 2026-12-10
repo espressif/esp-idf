@@ -5,9 +5,6 @@ examples/network/bridge:
     - if: IDF_TARGET in ["esp32h21", "esp32h4"]
       temporary: true
       reason: not supported yet # TODO: [ESP32H21] IDF-12203 [ESP32H4] IDF-12712
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: Generic functionality, no need to be run on specific targets
   depends_components:
     - esp_eth
     - esp_netif
@@ -39,9 +36,6 @@ examples/network/sta2eth:
     - esp_http_server
 
 examples/network/vlan_support:
-  disable_test:
-    - if: IDF_TARGET not in ["esp32"]
-      reason: Runner uses esp32 ethernet kit
   depends_components:
     - esp_eth
     - esp_netif

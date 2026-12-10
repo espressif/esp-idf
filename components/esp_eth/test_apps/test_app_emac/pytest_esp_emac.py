@@ -91,7 +91,7 @@ def test_emac_sleep_modes(dut: IdfDut) -> None:
             'esp32s31',
             marks=[
                 pytest.mark.eth_yt8531,
-                pytest.mark.temp_skip_ci(
+                pytest.mark.disable_test(
                     targets=['esp32s31'],
                     reason='no runner with RMII and an external reference clock',
                 ),

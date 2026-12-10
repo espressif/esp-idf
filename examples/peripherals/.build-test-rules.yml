@@ -13,19 +13,11 @@
 examples/peripherals/adc/continuous_read:
   disable:
     - if: SOC_ADC_DMA_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4"]
-      temporary: true
-      reason: no runners
   <<: *adc_dependencies
 
 examples/peripherals/adc/oneshot_read:
   disable:
     - if: SOC_ADC_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h4"]
-      temporary: true
-      reason: no runners
   <<: *adc_dependencies
 
 examples/peripherals/analog_comparator/auto_scan:
@@ -165,10 +157,6 @@ examples/peripherals/i2c/i2c_slave_network_sensor:
 examples/peripherals/i2c/i2c_tools:
   disable:
     - if: SOC_I2C_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      temporary: true
-      reason: lack of runners
   depends_components:
     - esp_driver_i2c
     - esp_hal_i2c
@@ -197,10 +185,6 @@ examples/peripherals/i2c/i2c_u8g2:
     - esp_driver_i2c
     - esp_hal_i2c
     - soc
-  disable_test:
-    - if: IDF_TARGET not in ["esp32c3"]
-      temporary: true
-      reason: lack of runners
 
 examples/peripherals/i2s/i2s_advance/i2s_usb:
   disable:
@@ -446,10 +430,6 @@ examples/peripherals/mcpwm/mcpwm_bdc_speed_control:
     - esp_driver_pcnt
     - esp_hal_mcpwm
     - soc
-  disable_test:
-    - if: IDF_TARGET != "esp32s3"
-      temporary: true
-      reason: lack of runners
 
 examples/peripherals/mcpwm/mcpwm_bldc_hall_control:
   disable:
@@ -458,10 +438,6 @@ examples/peripherals/mcpwm/mcpwm_bldc_hall_control:
     - esp_driver_mcpwm
     - esp_hal_mcpwm
     - soc
-  disable_test:
-    - if: IDF_TARGET != "esp32s3"
-      temporary: true
-      reason: lack of runners
 
 examples/peripherals/mcpwm/mcpwm_capture_hc_sr04:
   disable:
@@ -478,10 +454,6 @@ examples/peripherals/mcpwm/mcpwm_foc_open_loop:
     - esp_hal_mcpwm
     - esp_driver_mcpwm
     - soc
-  disable_test:
-    - if: IDF_TARGET != "esp32p4"
-      temporary: true
-      reason: lack of runners
 
 examples/peripherals/mcpwm/mcpwm_servo_control:
   disable:
@@ -527,10 +499,6 @@ examples/peripherals/parlio/parlio_tx/advanced_rgb_led_matrix:
 examples/peripherals/parlio/parlio_tx/simple_rgb_led_matrix:
   disable:
     - if: SOC_PARLIO_SUPPORTED != 1 or SOC_DEDICATED_GPIO_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET != "esp32c6"
-      temporary: true
-      reason: lack of runners
   depends_components:
     - esp_hal_parlio
     - esp_driver_parlio
@@ -565,10 +533,6 @@ examples/peripherals/rmt:
 examples/peripherals/rmt/ir_nec_transceiver:
   disable:
     - if: SOC_RMT_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      temporary: true
-      reason: lack of runners
   depends_components:
     - esp_hal_rmt
     - esp_driver_rmt
@@ -602,10 +566,6 @@ examples/peripherals/sdio/basic/host:
     - if: IDF_TARGET == "esp32"
       temporary: true
       reason: Only the SDSPI of ESP32 supports ESP SDIO slave for now
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      temporary: true
-      reason: lack of runners
   depends_components:
     - esp_hal_sd
     - esp_driver_sdio
@@ -614,10 +574,6 @@ examples/peripherals/sdio/basic/host:
 examples/peripherals/sdio/basic/slave:
   disable:
     - if: SOC_SDIO_SLAVE_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      temporary: true
-      reason: lack of runners
   depends_components:
     - esp_hal_sd
     - esp_driver_sdio
@@ -626,10 +582,6 @@ examples/peripherals/sdio/basic/slave:
 examples/peripherals/sdio/hw_test/host:
   disable:
     - if: SOC_SDMMC_HOST_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32p4"]
-      temporary: true
-      reason: lack of runners
   depends_components:
     - esp_hal_sd
     - sdmmc
@@ -639,10 +591,6 @@ examples/peripherals/sdio/hw_test/host:
 examples/peripherals/sdio/hw_test/slave:
   disable:
     - if: SOC_SDIO_SLAVE_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c5", "esp32c6", "esp32c61"]
-      temporary: true
-      reason: lack of runners
   depends_components:
     - esp_driver_sdio
     - soc
@@ -797,10 +745,6 @@ examples/peripherals/twai/twai_error_recovery:
 examples/peripherals/twai/twai_network/twai_listen_only:
   disable:
     - if: SOC_TWAI_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32s31", "esp32h4", "esp32h21"] # TODO: IDFCI-11110, IDF-16188
-      temporary: true
-      reason: no runner
   depends_components:
     - esp_driver_twai
     - esp_hal_twai
@@ -809,10 +753,6 @@ examples/peripherals/twai/twai_network/twai_listen_only:
 examples/peripherals/twai/twai_network/twai_sender:
   disable:
     - if: SOC_TWAI_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32s31", "esp32h4", "esp32h21"] # TODO: IDFCI-11110, IDF-16188
-      temporary: true
-      reason: no runner
   depends_components:
     - esp_driver_twai
     - esp_hal_twai
@@ -856,10 +796,6 @@ examples/peripherals/uart/uart_echo_rs485:
 examples/peripherals/usb/device:
   disable:
     - if: SOC_USB_OTG_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET not in ["esp32s2", "esp32p4"]
-      temporary: true
-      reason: lack of runners with usb_device tag
   depends_components:
     - fatfs
     - soc
@@ -879,10 +815,6 @@ examples/peripherals/usb/device/tusb_msc:
     - if: SOC_USB_OTG_SUPPORTED != 1
     - if: CONFIG_NAME == "sdmmc" and SOC_SDMMC_HOST_SUPPORTED != 1
       reason: Only USB-OTG supported targets with SDMMC support
-  disable_test:
-    - if: IDF_TARGET not in ["esp32s2", "esp32p4"]
-      temporary: true
-      reason: lack of runners with usb_device tag
   depends_components:
     - fatfs
     - soc
@@ -894,10 +826,6 @@ examples/peripherals/usb/device/tusb_ncm:
     - if: SOC_USB_OTG_SUPPORTED != 1
     - if: (SOC_WIFI_SUPPORTED != 1) and (IDF_TARGET not in ["esp32p4"])
       reason: no integrated Wi-Fi (ESP32-P4 uses esp_wifi_remote with a co-processor)
-  disable_test:
-    - if: IDF_TARGET not in ["esp32s2"]
-      temporary: true
-      reason: lack of runners with usb_device tag; P4 runner does not have C6 coprocessor for wifi remote test
   depends_components:
     - esp_wifi
     - soc
@@ -907,10 +835,6 @@ examples/peripherals/usb/device/tusb_ncm:
 examples/peripherals/usb/host:
   disable:
     - if: SOC_USB_OTG_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET not in ["esp32s3", "esp32p4"]
-      temporary: true
-      reason: lack of runners with usb_host_flash_disk tag
   depends_components:
     - fatfs
     - esp_hal_usb
@@ -930,10 +854,6 @@ examples/peripherals/usb/host/cherryusb_host:
 examples/peripherals/usb_serial_jtag/usb_serial_jtag_echo:
   disable:
     - if: SOC_USB_SERIAL_JTAG_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET not in ["esp32c6"]
-      temporary: true
-      reason: lack of runners. Hardware is similar, test on one target is enough currently.
   depends_components:
     - esp_driver_usb_serial_jtag
     - esp_hal_usb

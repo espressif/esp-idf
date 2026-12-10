@@ -77,19 +77,6 @@ tools/test_apps/system/flash_auto_suspend_iram_reduction:
       reason: Targets do not support auto-suspend
     - if: CONFIG_NAME == "esp32s3_low_iram" and IDF_TARGET != "esp32s3"
       reason: Only ESP32-S3 has the ICACHE_1 IRAM region below SOC_DIRAM_IRAM_LOW
-  disable_test:
-    - if: IDF_TARGET == "esp32h2"
-      temporary: true
-      reason: flash clock lose in startup  # TODO: IDF-15212
-    - if: IDF_TARGET == "esp32h21"
-      temporary: true
-      reason: lack of runners  # TODO: IDF-16185
-    - if: IDF_TARGET == "esp32h4"
-      temporary: true
-      reason: lack of runners  # TODO: IDFCI-11111
-    - if: IDF_TARGET == "esp32s31"
-      temporary: true
-      reason: lack of runners  # TODO: IDF-15531
   depends_components:
     - esp_hw_support
     - esp_system
@@ -103,20 +90,6 @@ tools/test_apps/system/g1_components:
   disable:
     - if: IDF_BUILD_V2 == "1"
       reason: the cmake v2 component closure is checked by g1_components_cmakev2
-
-tools/test_apps/system/g1_components_cmakev2:
-
-tools/test_apps/system/gdb:
-  disable_test:
-    - if: IDF_TARGET in ["esp32p4", "esp32h4", "esp32h21"]
-      temporary: true
-      reason: not supported yet # TODO: IDF-13142
-
-tools/test_apps/system/gdb_loadable_elf:
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      temporary: true
-      reason: lack of runners
 
 tools/test_apps/system/init_array:
   enable:
@@ -134,9 +107,6 @@ tools/test_apps/system/kasan_test:
     - heap
 
 tools/test_apps/system/log:
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3"]
-      reason: test only on esp32 and c3 as other targets are similar
   depends_components:
     - *common_components
     - log
@@ -197,13 +167,6 @@ tools/test_apps/system/ram_loadable_app:
     - if: IDF_TARGET == "esp32p4"
       temporary: true
       reason: p4 rev3 migration # TODO: IDF-14370
-  disable_test:
-    - if: IDF_TARGET == "esp32h4"
-      temporary: true
-      reason: cannot pass yet # TODO: IDF-15626
-    - if: IDF_TARGET == "esp32s31"
-      temporary: true
-      reason: cannot pass # TODO: IDF-15525
 
 tools/test_apps/system/rtc_mem_reserve:
   enable:
