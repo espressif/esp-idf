@@ -353,18 +353,26 @@ BOOLEAN smp_send_cmd(UINT8 cmd_code, tSMP_CB *p_cb)
     BT_HDR *p_buf;
     BOOLEAN sent = FALSE;
     UINT8 failure = SMP_PAIR_INTERNAL_ERR;
+    UINT32 cmpl_seq;
     SMP_TRACE_EVENT("smp_send_cmd on l2cap cmd_code=0x%x\n", cmd_code);
     if ( cmd_code < SMP_OPCODE_ARRAY_SIZE &&
             smp_cmd_build_act[cmd_code] != NULL) {
         p_buf = (*smp_cmd_build_act[cmd_code])(cmd_code, p_cb);
 
-        if (p_buf != NULL &&
-                smp_send_msg_to_L2CAP(p_cb->pairing_bda, p_buf)) {
-            sent = TRUE;
+        if (p_buf != NULL) {
+            cmpl_seq = smp_get_pairing_cmpl_seq();
+            if (smp_send_msg_to_L2CAP(p_cb->pairing_bda, p_buf)) {
+                sent = TRUE;
 
-            btu_stop_timer (&p_cb->rsp_timer_ent);
-            btu_start_timer (&p_cb->rsp_timer_ent, BTU_TTYPE_SMP_PAIRING_CMD,
-                             SMP_WAIT_FOR_RSP_TOUT);
+                /* TX complete runs inside the send. If that already completed
+                 * the pairing, the control block is clear or belongs to a
+                 * procedure the callback just started. */
+                if (smp_get_pairing_cmpl_seq() == cmpl_seq) {
+                    btu_stop_timer (&p_cb->rsp_timer_ent);
+                    btu_start_timer (&p_cb->rsp_timer_ent, BTU_TTYPE_SMP_PAIRING_CMD,
+                                     SMP_WAIT_FOR_RSP_TOUT);
+                }
+            }
         }
     }
 
@@ -1046,11 +1054,22 @@ void smp_reset_control_value(tSMP_CB *p_cb)
 ** Returns          void
 **
 *******************************************************************************/
+static UINT32 smp_pairing_cmpl_seq;
+
+UINT32 smp_get_pairing_cmpl_seq(void)
+{
+    return smp_pairing_cmpl_seq;
+}
+
 void smp_proc_pairing_cmpl(tSMP_CB *p_cb)
 {
     tSMP_EVT_DATA   evt_data = {0};
     tSMP_CALLBACK   *p_callback = p_cb->p_callback;
     BD_ADDR         pairing_bda;
+
+    /* Sampled by the state machine before each action. A nested completion
+     * advances it, so the outer row does not run on a reused control block. */
+    smp_pairing_cmpl_seq++;
 
     SMP_TRACE_DEBUG ("smp_proc_pairing_cmpl \n");
 

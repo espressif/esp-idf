@@ -256,14 +256,26 @@ void smp_send_app_cback(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 *******************************************************************************/
 void smp_send_pair_fail(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 {
-    p_cb->status = *(UINT8 *)p_data;
-    p_cb->failure = *(UINT8 *)p_data;
+    UINT8 reason = *(UINT8 *)p_data;
+
+    p_cb->status = reason;
+    p_cb->failure = reason;
 
     SMP_TRACE_DEBUG("%s status=%d failure=%d ", __func__, p_cb->status, p_cb->failure);
 
-    if (p_cb->status <= SMP_MAX_FAIL_RSN_PER_SPEC && p_cb->status != SMP_SUCCESS) {
-        smp_send_cmd(SMP_OPCODE_PAIRING_FAILED, p_cb);
-        p_cb->wait_for_authorization_complete = TRUE;
+    if (reason <= SMP_MAX_FAIL_RSN_PER_SPEC && reason != SMP_SUCCESS) {
+        UINT32 cmpl_seq = smp_get_pairing_cmpl_seq();
+        /* A free LE buffer acknowledges Pairing Failed inside the send.
+         * Leave the flag clear so that ack does not complete the pairing
+         * before this row's last action. A failed send completes inside
+         * smp_send_cmd() and may reuse the control block; do not write the
+         * flag after that. */
+        p_cb->wait_for_authorization_complete = FALSE;
+        if (smp_send_cmd(SMP_OPCODE_PAIRING_FAILED, p_cb) &&
+                smp_get_pairing_cmpl_seq() == cmpl_seq &&
+                p_cb->total_tx_unacked > 0) {
+            p_cb->wait_for_authorization_complete = TRUE;
+        }
     }
 }
 
@@ -1790,8 +1802,12 @@ void smp_br_send_pair_response(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 *******************************************************************************/
 void smp_pairing_cmpl(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 {
-    if (p_cb->total_tx_unacked == 0) {
-        /* process the pairing complete */
+    UNUSED(p_data);
+    /* Spec-range Pairing Failed sets wait_for_authorization_complete and must
+     * wait until that PDU is acknowledged. Timeout and other local failures
+     * do not set the flag; complete them even if an earlier command is still
+     * unacked, otherwise the completion is dropped. */
+    if (p_cb->total_tx_unacked == 0 || !p_cb->wait_for_authorization_complete) {
         smp_proc_pairing_cmpl(p_cb);
     }
 }

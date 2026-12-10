@@ -487,6 +487,7 @@ extern BOOLEAN smp_send_cmd(UINT8 cmd_code, tSMP_CB *p_cb);
 extern void smp_cb_cleanup(tSMP_CB *p_cb);
 extern void smp_reset_control_value(tSMP_CB *p_cb);
 extern void smp_proc_pairing_cmpl(tSMP_CB *p_cb);
+extern UINT32 smp_get_pairing_cmpl_seq(void);
 extern void smp_convert_string_to_tk(BT_OCTET16 tk, UINT32 passkey);
 extern void smp_mask_enc_key(UINT8 loc_enc_size, UINT8 *p_data);
 extern void smp_rsp_timeout(TIMER_LIST_ENT *p_tle);

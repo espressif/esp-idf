@@ -445,7 +445,7 @@ static const UINT8 smp_slave_entry_map[][SMP_STATE_MAX] = {
     /* IO_RSP               */{ 0,    1,     0,      0,     0,   0,    0,   0,      0,      0,    0,    0,      0,     0,     0,    0,     0   },
     /* SEC_GRANT            */{ 0,    2,     0,      0,     0,   0,    0,   0,      0,      0,    0,    0,      0,     0,     0,    0,     0   },
     /* TK_REQ               */{ 0,    0,     0,      2,     0,   0,    0,   0,      3,      0,    0,    0,      0,     0,     0,    0,     0   },
-    /* AUTH_CMPL            */{ 0,    0x82,  0x82,   0x82,  0x82, 0x82, 0x82, 0x82,   0x82,   0x82, 0x82, 0x82,   0x82,  0x82,  0x82, 0x82,  0   },
+    /* AUTH_CMPL            */{ 4,    0x82,  0x82,   0x82,  0x82, 0x82, 0x82, 0x82,   0x82,   0x82, 0x82, 0x82,   0x82,  0x82,  0x82, 0x82,  0   },
     /* ENC_REQ              */{ 0,    0,     0,      0,     0,   0,    0,   0,      0,      0,    0,    0,      0,     0,     1,    0,     0   },
     /* BOND_REQ             */{ 0,    0,     0,      0,     0,   0,    0,   0,      0,      0,    0,    0,      0,     0,     4,    0,     0   },
     /* DISCARD_SEC_REQ      */{ 0,    0,     0,      0,     0,   0,    0,   0,      0,      0,    0,    0,      0,     0,     0,    0,     0   },
@@ -468,8 +468,9 @@ static const UINT8 smp_slave_entry_map[][SMP_STATE_MAX] = {
 static const UINT8 smp_slave_idle_table[][SMP_SM_NUM_COLS] = {
     /*                   Event                 Action                Next State */
     /* L2C_CONN */      {SMP_SEND_APP_CBACK,  SMP_SM_NO_ACTION,      SMP_STATE_WAIT_APP_RSP},
-    /* PAIR_REQ */      {SMP_PROC_PAIR_CMD,   SMP_SEND_APP_CBACK,     SMP_STATE_WAIT_APP_RSP}
-    /* CR_LOC_SC_OOB_DATA   */ , {SMP_CREATE_PRIVATE_KEY, SMP_SM_NO_ACTION, SMP_STATE_CREATE_LOCAL_SEC_CONN_OOB_DATA}
+    /* PAIR_REQ */      {SMP_PROC_PAIR_CMD,   SMP_SEND_APP_CBACK,     SMP_STATE_WAIT_APP_RSP},
+    /* CR_LOC_SC_OOB_DATA   */ {SMP_CREATE_PRIVATE_KEY, SMP_SM_NO_ACTION, SMP_STATE_CREATE_LOCAL_SEC_CONN_OOB_DATA},
+    /* AUTH_CMPL */     {SMP_PAIRING_CMPL,    SMP_SM_NO_ACTION,       SMP_STATE_IDLE}
 };
 
 static const UINT8 smp_slave_wait_for_app_response_table [][SMP_SM_NUM_COLS] = {
@@ -730,6 +731,7 @@ void smp_sm_event(tSMP_CB *p_cb, tSMP_EVENT event, void *p_data)
     UINT8           curr_state = p_cb->state;
     tSMP_SM_TBL     state_table;
     UINT8           action, entry, i;
+    UINT32          cmpl_seq;
 
     if (p_cb->role > 1) {
         SMP_TRACE_ERROR( "Invalid role\n") ;
@@ -774,11 +776,17 @@ void smp_sm_event(tSMP_CB *p_cb, tSMP_EVENT event, void *p_data)
      * Depending on param, call cback or free buffer. */
     /* execute action */
     /* execute action functions */
+    cmpl_seq = smp_get_pairing_cmpl_seq();
     for (i = 0; i < SMP_NUM_ACTIONS; i++) {
         if ((action = state_table[entry - 1][i]) != SMP_SM_NO_ACTION && smp_sm_action[action] != NULL) {
             SMP_TRACE_DEBUG("smp action %d for state %s, event %s",
                             action, smp_get_state_name(curr_state), smp_get_event_name(event));
             (*smp_sm_action[action])(p_cb, (tSMP_INT_DATA *)p_data);
+            /* The action completed this pairing. A callback may already have
+             * reused the control block, so the rest of this row must not run. */
+            if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+                break;
+            }
         } else {
             break;
         }
