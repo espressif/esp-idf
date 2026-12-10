@@ -907,6 +907,43 @@ static void bta_opp_server_handle_conn_income(tBTA_OPP_SERVER_DATA *p_data)
     bta_opp_report_conn(p_ccb, BTA_OPP_CONN_OPENING_EVT, BTA_OPP_OK);
 }
 
+/*******************************************************************************
+**
+** Function         bta_opp_server_free_nested
+**
+** Description      Free the buffers an OPP server event owns beyond its BT_HDR.
+**                  Called by BTA SYS for the messages no handler will receive:
+**                  the subsystem is already deregistered, or the message was
+**                  dropped before the BTA task got to it.
+**
+**                  A GOEPS request carries the OBEX packet, which
+**                  bta_opp_server_hdl_event() frees when it finds no channel.
+**                  An event that starts carrying a pointer of its own has to
+**                  be released here too.
+**
+** Returns          void
+**
+*******************************************************************************/
+void bta_opp_server_free_nested(BT_HDR *p_msg)
+{
+    tBTA_OPP_SERVER_DATA *p_data = (tBTA_OPP_SERVER_DATA *)p_msg;
+
+    switch (p_msg->event) {
+    case BTA_OPP_SERVER_GOEP_REQ_CONNECT_EVT:
+    case BTA_OPP_SERVER_GOEP_REQ_PUT_EVT:
+    case BTA_OPP_SERVER_GOEP_REQ_DISCONNECT_EVT:
+    case BTA_OPP_SERVER_GOEP_REQ_ABORT_EVT:
+    case BTA_OPP_SERVER_GOEP_REQ_OTHER_EVT:
+        if (p_data->goep.pkt != NULL) {
+            osi_free(p_data->goep.pkt);
+            p_data->goep.pkt = NULL;
+        }
+        break;
+    default:
+        break;
+    }
+}
+
 BOOLEAN bta_opp_server_hdl_event(BT_HDR *p_msg)
 {
     tBTA_OPP_SERVER_DATA *p_data = (tBTA_OPP_SERVER_DATA *)p_msg;

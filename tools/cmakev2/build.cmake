@@ -295,6 +295,45 @@ function(__dump_library_properties libraries)
     endforeach()
 endfunction()
 
+#[[
+    __idf_build_include_all_components()
+
+    Include every discovered component when the IDF_INCLUDE_ALL_COMPONENTS
+    CMake variable is set. By default, only the components required by a
+    library are included. A library links a component that only this
+    function includes when a library component names the component as an
+    optional requirement.
+
+    The function reads the IDF_INCLUDE_ALL_COMPONENTS CMake variable only,
+    because subprojects, such as the bootloader, inherit the environment. A
+    component that requires an excluded component cannot be included, and
+    the bootloader subproject excludes components.
+
+    Called by idf_build_library() after the components of the library are
+    included. The first idf_component_include() call records the state every
+    component starts with, see __idf_component_scope_record(). That record is
+    therefore made by the inclusion of the library components, as in a build
+    without IDF_INCLUDE_ALL_COMPONENTS. The components are included once per
+    project.
+#]]
+function(__idf_build_include_all_components)
+    if(NOT IDF_INCLUDE_ALL_COMPONENTS)
+        return()
+    endif()
+
+    idf_build_get_property(included __ALL_COMPONENTS_INCLUDED)
+    if(included)
+        return()
+    endif()
+
+    idf_msg("Including all discovered components")
+    idf_build_get_property(component_names COMPONENTS_DISCOVERED)
+    foreach(component_name IN LISTS component_names)
+        idf_component_include("${component_name}")
+    endforeach()
+    idf_build_set_property(__ALL_COMPONENTS_INCLUDED YES)
+endfunction()
+
 function(__idf_build_link_whole_archive target scope library)
     idf_build_get_property(linker_type LINKER_TYPE)
     if(linker_type STREQUAL "GNU")
@@ -403,6 +442,8 @@ function(idf_build_library library)
     if("${linker_type}" STREQUAL "GNU")
         target_link_libraries("${library}" INTERFACE "-Wl,--end-group")
     endif()
+
+    __idf_build_include_all_components()
 
     # Process optional requirements in DEFERRED mode only (no-op in IMMEDIATE or when unset).
     idf_build_get_property(opt_req_mode IDF_COMPONENT_OPTIONAL_REQUIRES_MODE)

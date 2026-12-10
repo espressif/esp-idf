@@ -16,7 +16,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/event_groups.h"
-#include "freertos/semphr.h"
 #include "esp_system.h"
 #include "esp_wifi.h"
 #include "esp_event.h"
@@ -30,6 +29,7 @@
 #endif
 
 #include "esp_blufi_api.h"
+#include "esp_blufi.h"
 #include "blufi_example.h"
 
 #include "psa/crypto.h"
@@ -60,9 +60,7 @@
 #define BLUFI_DEC_DOMAIN_STR "blufi_dec"
 
 #if !SOC_MPI_SUPPORTED
-#define BLUFI_DH_PREGEN_STACK_SIZE   6144
-/* Above app_main so the task runs, and takes its ~4 kB block, before
- * initialise_wifi() continues. */
+#define BLUFI_DH_PREGEN_STACK_SIZE   3072
 #define BLUFI_DH_PREGEN_PRIO        (ESP_TASK_MAIN_PRIO + 1)
 #define BLUFI_DH_PREGEN_WAIT_MS      30000
 #define BLUFI_DH_HEAVY_CRYPTO_WDT_MS 30000
@@ -148,9 +146,8 @@ static void blufi_cleanup_negotiation(bool abort_enc, bool abort_dec)
  * key. The exponent is 256 bits. The modulus stays RFC 7919 ffdhe3072, and
  * the public value is still 384 bytes, so the phone does not change.
  *
- * The worker outlives every connection. Creating it per keypair would ask for
- * its stack after Wi-Fi and the BLE host are up, which is where xTaskCreate()
- * fails.
+ * The task is one-shot. It deletes itself after banking the key pair. A later
+ * connection starts another, or negotiates inline if that allocation fails.
  */
 #define BLUFI_PREGEN_DONE_BIT   BIT0
 
@@ -207,8 +204,8 @@ static const uint8_t s_ffdhe3072_p[] = {
 _Static_assert(sizeof(s_ffdhe3072_p) == 384, "ffdhe3072 prime must be 384 bytes");
 static const uint8_t s_ffdhe3072_g[] = { 0x02 };
 
-/* R^2 mod P. exp_mod builds this while its ~4 KB window buffer is live.
- * On ESP32-C2 that pair does not fit the second time. Compute once, reuse. */
+/* R^2 mod P. Freed after a successful agreement so the next draw can
+ * allocate it again together with the modexp window. */
 static mbedtls_mpi s_dh_rr;
 static bool s_dh_rr_inited;
 
@@ -219,7 +216,6 @@ static size_t s_pregen_public_key_len;
 static bool s_pregen_ok;
 static bool s_pregen_busy;
 static EventGroupHandle_t s_pregen_evt;
-static SemaphoreHandle_t s_pregen_req;
 static TaskHandle_t s_pregen_task_hdl;
 static void (*s_pregen_complete_cb)(void);
 /* True only for the boot draw, before esp_wifi_start(). */
@@ -404,84 +400,64 @@ static void blufi_dh_pregen_generate(void)
                (unsigned)uxTaskGetStackHighWaterMark(NULL));
 }
 
+static void blufi_dh_rr_free(void)
+{
+    if (s_dh_rr_inited) {
+        mbedtls_mpi_free(&s_dh_rr);
+        s_dh_rr_inited = false;
+    }
+}
+
+/* One shot. The key pair stays in s_pregen_*; the stack does not. */
 static void blufi_dh_pregen_task(void *arg)
 {
     (void)arg;
 
-    while (true) {
-        xSemaphoreTake(s_pregen_req, portMAX_DELAY);
-
 #if BLUFI_DH_SHORT_EXP_SELF_TEST
-        static bool self_test_done;
-        if (!self_test_done) {
-            self_test_done = true;
-            blufi_dh_short_exp_self_test();
-        }
+    blufi_dh_short_exp_self_test();
 #endif
 
-        blufi_wdt_set_timeout(BLUFI_DH_HEAVY_CRYPTO_WDT_MS);
-        blufi_dh_pregen_generate();
-        blufi_wdt_set_timeout(CONFIG_ESP_TASK_WDT_TIMEOUT_S * 1000);
+    blufi_wdt_set_timeout(BLUFI_DH_HEAVY_CRYPTO_WDT_MS);
+    blufi_dh_pregen_generate();
+    blufi_wdt_set_timeout(CONFIG_ESP_TASK_WDT_TIMEOUT_S * 1000);
 
-        s_pregen_busy = false;
+    s_pregen_busy = false;
+    if (s_pregen_evt != NULL) {
         xEventGroupSetBits(s_pregen_evt, BLUFI_PREGEN_DONE_BIT);
-
-        if (s_pregen_complete_cb) {
-            void (*cb)(void) = s_pregen_complete_cb;
-            s_pregen_complete_cb = NULL;
-            cb();
-        }
     }
+
+    if (s_pregen_complete_cb) {
+        void (*cb)(void) = s_pregen_complete_cb;
+        s_pregen_complete_cb = NULL;
+        cb();
+    }
+
+    s_pregen_task_hdl = NULL;
+    vTaskDelete(NULL);
 }
 
-static bool blufi_dh_pregen_worker_ensure(void)
+static void blufi_dh_pregen_start_impl(void (*done_cb)(void), bool before_rf)
 {
-    if (s_pregen_task_hdl != NULL) {
-        return true;
+    /* A keypair is already banked, or one is on its way. */
+    if (s_pregen_busy || s_pregen_task_hdl != NULL ||
+            (s_pregen_ok && s_pregen_has_private)) {
+        if (done_cb) {
+            done_cb();
+        }
+        return;
     }
 
     if (s_pregen_evt == NULL) {
         s_pregen_evt = xEventGroupCreate();
     }
-    if (s_pregen_req == NULL) {
-        s_pregen_req = xSemaphoreCreateBinary();
-    }
-    if (s_pregen_evt == NULL || s_pregen_req == NULL) {
-        BLUFI_ERROR("Failed to create pre-gen sync objects");
-        return false;
-    }
-
-    if (xTaskCreate(blufi_dh_pregen_task, "blufi_pregen",
-                    BLUFI_DH_PREGEN_STACK_SIZE, NULL,
-                    BLUFI_DH_PREGEN_PRIO, &s_pregen_task_hdl) != pdPASS) {
-        BLUFI_ERROR("Failed to create pre-gen task");
-        s_pregen_task_hdl = NULL;
-        return false;
-    }
-
-    return true;
-}
-
-static void blufi_dh_pregen_start_impl(void (*done_cb)(void), bool before_rf)
-{
-    if (!blufi_dh_pregen_worker_ensure()) {
-        /* Advertise anyway; negotiation falls back to inline key generation. */
+    if (s_pregen_evt == NULL) {
+        BLUFI_ERROR("Failed to create pre-gen event group");
         if (done_cb) {
             done_cb();
         }
         return;
     }
 
-    /* A keypair is already banked, or one is on its way. */
-    if (s_pregen_busy || (s_pregen_ok && s_pregen_has_private)) {
-        if (done_cb) {
-            done_cb();
-        }
-        return;
-    }
-
-    /* Set only when a draw is actually queued. A later no-op call must not
-     * change the flag the running task is about to read. */
     s_entropy_before_rf = before_rf;
     s_pregen_public_key_len = 0;
     s_pregen_has_private = false;
@@ -489,7 +465,20 @@ static void blufi_dh_pregen_start_impl(void (*done_cb)(void), bool before_rf)
     s_pregen_complete_cb = done_cb;
     s_pregen_busy = true;
     xEventGroupClearBits(s_pregen_evt, BLUFI_PREGEN_DONE_BIT);
-    xSemaphoreGive(s_pregen_req);
+
+    if (xTaskCreate(blufi_dh_pregen_task, "blufi_pregen",
+                    BLUFI_DH_PREGEN_STACK_SIZE, NULL,
+                    BLUFI_DH_PREGEN_PRIO, &s_pregen_task_hdl) != pdPASS) {
+        BLUFI_ERROR("Failed to create pre-gen task");
+        s_pregen_task_hdl = NULL;
+        s_pregen_busy = false;
+        s_pregen_complete_cb = NULL;
+        /* app_main waits on this bit. Leaving it clear hangs the boot. */
+        xEventGroupSetBits(s_pregen_evt, BLUFI_PREGEN_DONE_BIT);
+        if (done_cb) {
+            done_cb();
+        }
+    }
 }
 
 void blufi_dh_pregen_start(void)
@@ -676,10 +665,19 @@ void blufi_dh_negotiate_data_handler(uint8_t *data, int len, uint8_t **output_da
         bool have_priv = false;
         int dh_ret;
 
-        if (s_pregen_evt != NULL &&
-            (xEventGroupWaitBits(s_pregen_evt, BLUFI_PREGEN_DONE_BIT, pdFALSE, pdTRUE,
-                                 pdMS_TO_TICKS(BLUFI_DH_PREGEN_WAIT_MS)) & BLUFI_PREGEN_DONE_BIT)) {
-            if (blufi_dh_pregen_take(priv, blufi_sec->self_public_key, &public_key_len)) {
+        if (s_pregen_evt != NULL) {
+            EventBits_t bits = xEventGroupGetBits(s_pregen_evt);
+            /* A banked key is ready. A running draw is worth waiting for.
+             * This connection does not start another draw, so do not block
+             * for the full timeout when no task is running. */
+            if ((bits & BLUFI_PREGEN_DONE_BIT) == 0 &&
+                    (s_pregen_busy || s_pregen_task_hdl != NULL)) {
+                bits = xEventGroupWaitBits(s_pregen_evt, BLUFI_PREGEN_DONE_BIT,
+                                           pdFALSE, pdTRUE,
+                                           pdMS_TO_TICKS(BLUFI_DH_PREGEN_WAIT_MS));
+            }
+            if ((bits & BLUFI_PREGEN_DONE_BIT) &&
+                    blufi_dh_pregen_take(priv, blufi_sec->self_public_key, &public_key_len)) {
                 have_priv = true;
                 BLUFI_INFO("Using pre-generated DH keypair");
             }
@@ -872,6 +870,13 @@ void blufi_dh_negotiate_data_handler(uint8_t *data, int len, uint8_t **output_da
         }
         mbedtls_platform_zeroize(iv_dec, sizeof(iv_dec));
 
+#if !SOC_MPI_SUPPORTED
+        blufi_dh_rr_free();
+#ifdef CONFIG_BT_NIMBLE_ENABLED
+        esp_blufi_rx_worker_release();
+#endif
+#endif
+
         /* alloc output data */
         *output_data = &blufi_sec->self_public_key[0];
         *output_len = public_key_len;
@@ -1015,9 +1020,9 @@ void blufi_security_deinit(void)
         return;
     }
 
-    /* The pre-generation worker and any keypair it has banked deliberately
-     * survive the disconnect: the next connection reuses them, and its task
-     * stack could not be reallocated once Wi-Fi and the BLE host are up. */
+    /* A banked key pair survives the disconnect. Its task does not: the
+     * one-shot worker deletes itself after the draw. The next connection
+     * starts another, or negotiates inline if that allocation fails. */
 
     /* Clean up all resources */
     blufi_cleanup_negotiation(true, true);

@@ -436,20 +436,6 @@ macro(idf_project_init)
         # Initialize global flash targets.
         __init_project_flash_targets()
 
-        # If explicitly requested, include all components by calling
-        # `add_subdirectory` for every discovered component. The default
-        # behavior is to include only the components based on the requirements.
-        __get_default_value(VARIABLE IDF_INCLUDE_ALL_COMPONENTS
-                            DEFAULT NO
-                            OUTPUT include_all_components)
-        if(include_all_components)
-            idf_msg("Including all discovered components")
-            foreach(component_name IN LISTS component_names)
-                idf_component_include("${component_name}")
-            endforeach()
-        endif()
-        unset(include_all_components)
-
         # Write project_index.json when all metadata and flasher args files
         # are known.
         cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL __generate_project_index)

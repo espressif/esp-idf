@@ -210,26 +210,26 @@ static void btu_ble_periodic_adv_sync_trans_recv(UINT8 *p);
 
 #if (BLE_FEAT_ISO_EN == TRUE)
 
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 void btu_ble_create_big_cmd_status(UINT8 status, UINT8 big_handle);
 static void btu_ble_big_create_complete_evt(UINT8 *p, UINT8 evt_len);
 void btu_ble_big_terminate_cmd_status(UINT8 status, UINT8 big_handle);
 static void btu_ble_big_terminate_complete_evt(UINT8 *p);
-#endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 static void btu_ble_create_big_sync_cmd_status(UINT8 status, UINT8 big_handle);
 static void btu_ble_big_sync_establish_evt(UINT8 *p, UINT8 evt_len);
 static void btu_ble_big_sync_lost_evt(UINT8 *p);
 static void btu_ble_biginfo_adv_report_evt(UINT8 *p);
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 static void btu_ble_create_cis_cmd_status(UINT8 status);
-#endif // #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 static void btu_ble_accept_cis_req_cmd_status(UINT8 status);
 static void btu_ble_cis_request_evt(UINT8 *p);
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 #if (BLE_FEAT_ISO_CIG_EN == TRUE)
 static void btu_ble_cis_established_evt(UINT8 *p, bool v2_evt);
 static void btu_ble_cis_disconnected(UINT16 handle, UINT8 reason);
@@ -604,20 +604,20 @@ void btu_hcif_process_event (UNUSED_ATTR UINT8 controller_id, BT_HDR *p_msg)
             btu_ble_cis_established_evt(p, true);
             break;
 #endif // #if (BLE_FEAT_ISO_CIG_EN == TRUE)
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
         case HCI_BLE_CIS_REQUEST_EVT:
             btu_ble_cis_request_evt(p);
             break;
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
         case HCI_BLE_BIG_CREATE_COMPLETE_EVT:
             btu_ble_big_create_complete_evt(p, hci_evt_len);
             break;
         case HCI_BLE_BIG_TERMINATE_COMPLETE_EVT:
             btu_ble_big_terminate_complete_evt(p);
             break;
-#endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
         case HCI_BLE_BIG_SYNC_ESTABLISHED_EVT:
             btu_ble_big_sync_establish_evt(p, hci_evt_len);
             break;
@@ -627,7 +627,7 @@ void btu_hcif_process_event (UNUSED_ATTR UINT8 controller_id, BT_HDR *p_msg)
         case HCI_BLE_BIGINFO_ADV_REPORT_EVT:
             btu_ble_biginfo_adv_report_evt(p);
             break;
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 #endif // #if (BLE_FEAT_ISO_EN == TRUE)
 #if (BLE_FEAT_CTE_EN == TRUE)
 #if (BLE_FEAT_CTE_CONNECTIONLESS_EN == TRUE)
@@ -1509,14 +1509,14 @@ static void btu_hcif_hdl_command_complete (UINT16 opcode, UINT8 *p, UINT16 evt_l
     }
 #endif // #if (BLE_FEAT_PERIODIC_ADV_SYNC_TRANSFER == TRUE)
 #if (BLE_FEAT_ISO_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
     case HCI_BLE_BIG_TERMINATE_SYNC:
         UINT8 big_handle;
         STREAM_TO_UINT8(status, p);
         STREAM_TO_UINT8(big_handle, p);
         btm_ble_big_sync_terminate_complete(status, big_handle);
         break;
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
     case HCI_BLE_ISO_SET_DATA_PATH:
     case HCI_BLE_ISO_REMOVE_DATA_PATH:
         UINT16 conn_handle;
@@ -1531,7 +1531,7 @@ static void btu_hcif_hdl_command_complete (UINT16 opcode, UINT8 *p, UINT16 evt_l
         btm_ble_iso_read_iso_link_quality_complete(p, evt_len);
         break;
 
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
     case HCI_BLE_ISO_SET_CIG_PARAMS:
     case HCI_BLE_ISO_SET_CIG_PARAMS_TEST:
         btm_ble_iso_set_cig_params_complete(p, evt_len);
@@ -1539,14 +1539,14 @@ static void btu_hcif_hdl_command_complete (UINT16 opcode, UINT8 *p, UINT16 evt_l
     case HCI_BLE_ISO_REMOVE_CIG:
         // do nothing
         break;
-#endif // #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
     case HCI_BLE_ISO_ACCEPT_CIS_REQ:
     case HCI_BLE_ISO_REJECT_CIS_REQ:
         // do nothing
         break;
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 
 #endif // #if (BLE_FEAT_ISO_EN == TRUE)
 #if (BLE_FEAT_CTE_EN == TRUE)
@@ -1733,7 +1733,7 @@ static void btu_hcif_hdl_command_status (UINT16 opcode, UINT8 status, UINT8 *p_c
     }
 #endif // #if (BLE_50_FEATURE_SUPPORT == TRUE)
 #if (BLE_FEAT_ISO_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
     case HCI_BLE_CREATE_BIG:
     case HCI_BLE_CREATE_BIG_TEST:
         btu_ble_create_big_cmd_status(status, p_cmd[1]);
@@ -1741,22 +1741,22 @@ static void btu_hcif_hdl_command_status (UINT16 opcode, UINT8 status, UINT8 *p_c
     case HCI_BLE_TERMINATE_BIG:
         btu_ble_big_terminate_cmd_status(status, p_cmd[1]);
         break;
-#endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
     case HCI_BLE_BIG_CREATE_SYNC:
         btu_ble_create_big_sync_cmd_status(status, p_cmd[1]);
         break;
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
     case HCI_BLE_ISO_CREATE_CIS:
         btu_ble_create_cis_cmd_status(status);
         break;
-#endif // #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
     case HCI_BLE_ISO_ACCEPT_CIS_REQ:
         btu_ble_accept_cis_req_cmd_status(status);
         break;
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 #endif // #if (BLE_FEAT_ISO_EN == TRUE)
 #if (BLE_FEAT_POWER_CONTROL_EN == TRUE)
     case HCI_BLE_READ_REMOTE_TRANS_POWER_LEVEL:
@@ -3046,7 +3046,7 @@ static void btu_ble_periodic_adv_sync_trans_recv(UINT8 *p)
 
 #if (BLE_FEAT_ISO_EN == TRUE)
 
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 static void btu_ble_create_cis_cmd_status(UINT8 status)
 {
     tBTM_BLE_ISO_CB_PARAMS cb_params = {0};
@@ -3056,9 +3056,9 @@ static void btu_ble_create_cis_cmd_status(UINT8 status)
     cb_params.status = status;
     btm_ble_create_cis_cmd_status(&cb_params);
 }
-#endif // #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 static void btu_ble_accept_cis_req_cmd_status(UINT8 status)
 {
     tBTM_BLE_ISO_CB_PARAMS cb_params = {0};
@@ -3069,7 +3069,7 @@ static void btu_ble_accept_cis_req_cmd_status(UINT8 status)
 
     btm_ble_accept_cis_req_cmd_status(&cb_params);
 }
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 
 #if (BLE_FEAT_ISO_CIG_EN == TRUE)
 static void btu_ble_cis_disconnected(UINT16 handle, UINT8 reason)
@@ -3130,7 +3130,7 @@ static void btu_ble_cis_established_evt(UINT8 *p, bool v2_evt)
 }
 #endif // #if (BLE_FEAT_ISO_CIG_EN == TRUE)
 
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 static void btu_ble_cis_request_evt(UINT8 *p)
 {
     HCI_TRACE_DEBUG("%s", __func__);
@@ -3149,9 +3149,9 @@ static void btu_ble_cis_request_evt(UINT8 *p)
 
     btm_ble_cis_request_evt(&cis_req_evt);
 }
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 void btu_ble_create_big_cmd_status(UINT8 status, UINT8 big_handle)
 {
     if (status != HCI_SUCCESS) {
@@ -3195,9 +3195,9 @@ static void btu_ble_big_create_complete_evt(UINT8 *p, UINT8 evt_len)
     STREAM_TO_UINT16(big_cmpl.iso_interval, p);
     STREAM_TO_UINT8(num_bis, p);
 
-    if (num_bis > BLE_ISO_BIS_MAX_COUNT) {
-        HCI_TRACE_ERROR("%s, num_bis %d exceeds BLE_ISO_BIS_MAX_COUNT %d", __func__, num_bis, BLE_ISO_BIS_MAX_COUNT);
-        num_bis = BLE_ISO_BIS_MAX_COUNT;
+    if (num_bis > BLE_ISO_BIS_PER_BIG_MAX_COUNT) {
+        HCI_TRACE_ERROR("%s, num_bis %d exceeds BLE_ISO_BIS_PER_BIG_MAX_COUNT %d", __func__, num_bis, BLE_ISO_BIS_PER_BIG_MAX_COUNT);
+        num_bis = BLE_ISO_BIS_PER_BIG_MAX_COUNT;
     }
     if (num_bis > (evt_len - 18) / 2) {
         HCI_TRACE_ERROR("%s, num_bis %d exceeds evt_len %u, truncating", __func__, num_bis, evt_len);
@@ -3240,9 +3240,9 @@ static void btu_ble_big_terminate_complete_evt(UINT8 *p)
 
     btm_ble_big_terminate_cmpl_evt(&big_term);
 }
-#endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 void btu_ble_create_big_sync_cmd_status(UINT8 status, UINT8 big_handle)
 {
     if (status != HCI_SUCCESS) {
@@ -3283,9 +3283,9 @@ static void btu_ble_big_sync_establish_evt(UINT8 *p, UINT8 evt_len)
     STREAM_TO_UINT16(big_estb.iso_interval, p);
     STREAM_TO_UINT8(num_bis, p);
 
-    if (num_bis > BLE_ISO_BIS_MAX_COUNT) {
-        HCI_TRACE_ERROR("%s, num_bis %d exceeds BLE_ISO_BIS_MAX_COUNT %d", __func__, num_bis, BLE_ISO_BIS_MAX_COUNT);
-        num_bis = BLE_ISO_BIS_MAX_COUNT;
+    if (num_bis > BLE_ISO_BIS_PER_BIG_MAX_COUNT) {
+        HCI_TRACE_ERROR("%s, num_bis %d exceeds BLE_ISO_BIS_PER_BIG_MAX_COUNT %d", __func__, num_bis, BLE_ISO_BIS_PER_BIG_MAX_COUNT);
+        num_bis = BLE_ISO_BIS_PER_BIG_MAX_COUNT;
     }
     if (num_bis > (evt_len - 14) / 2) {
         HCI_TRACE_ERROR("%s, num_bis %d exceeds evt_len %u, truncating", __func__, num_bis, evt_len);
@@ -3341,7 +3341,7 @@ static void btu_ble_biginfo_adv_report_evt(UINT8 *p)
 
     btm_ble_biginfo_adv_report_evt(&biginfo_report);
 }
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 #endif // #if (BLE_FEAT_ISO_EN == TRUE)
 
 #if (BLE_FEAT_CTE_EN == TRUE)

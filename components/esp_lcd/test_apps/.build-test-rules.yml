@@ -49,6 +49,15 @@ components/esp_lcd/test_apps/rgb_lcd:
   disable:
     - if: SOC_LCD_RGB_SUPPORTED != 1
 
+components/esp_lcd/test_apps/serial_rgb_lcd:
+  depends_components:
+    - esp_lcd
+    - esp_hal_lcd
+    - esp_hw_support
+    - soc
+  disable:
+    - if: SOC_LCD_RGB_SUPPORTED != 1
+
 components/esp_lcd/test_apps/spi_lcd:
   depends_components:
     - esp_lcd

@@ -23,6 +23,14 @@ def test_dvp(case_tester) -> None:  # type: ignore
     _skip_board_specific_cases(case_tester)
 
 
+@pytest.mark.generic
+@pytest.mark.esp32p4_rev1
+@pytest.mark.parametrize('config', ['esp32p4_rev1'], indirect=True)
+@idf_parametrize('target', ['esp32p4'], indirect=['target'])
+def test_dvp_esp32p4_rev1(case_tester) -> None:  # type: ignore
+    _skip_board_specific_cases(case_tester)
+
+
 @pytest.mark.esp32s3_eye
 @pytest.mark.parametrize(
     'config',

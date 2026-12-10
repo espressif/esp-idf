@@ -40,7 +40,7 @@ static BOOLEAN btm_ble_iso_evt_is_success(tBTM_BLE_ISO_EVENT event, tBTM_BLE_ISO
         return (params->btm_read_tx_sync.status == HCI_SUCCESS);
     case BTM_BLE_ISO_READ_LINK_QUALITY_EVT:
         return (params->btm_read_link_quality.status == HCI_SUCCESS);
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
     case BTM_BLE_ISO_SET_CIG_PARAMS_EVT:
         return (params->btm_set_cig_params.status == HCI_SUCCESS);
     case BTM_BLE_ISO_REMOVE_CIG_EVT:
@@ -50,7 +50,7 @@ static BOOLEAN btm_ble_iso_evt_is_success(tBTM_BLE_ISO_EVENT event, tBTM_BLE_ISO
         return (params->btm_data_path_update.status == HCI_SUCCESS);
     case BTM_BLE_ISO_CIS_REQUEST_EVT:
     case BTM_BLE_ISO_CIS_DISCONNECTED_EVT:
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
     case BTM_BLE_ISO_BIG_SYNC_LOST_EVT:
     case BTM_BLE_ISO_BIGINFO_ADV_REPORT_EVT:
 #endif
@@ -147,7 +147,7 @@ void btm_ble_iso_read_iso_link_quality_complete(UINT8 *p, UINT16 evt_len)
     BTM_IsoBleCallbackTrigger(BTM_BLE_ISO_READ_LINK_QUALITY_EVT, &cb_params);
 }
 
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 void btm_ble_iso_set_cig_params_complete(UINT8 *p, UINT16 evt_len)
 {
     tBTM_BLE_ISO_CB_PARAMS cb_params = {0};
@@ -170,9 +170,9 @@ void btm_ble_iso_set_cig_params_complete(UINT8 *p, UINT16 evt_len)
             STREAM_TO_UINT8(cis_count, p);
             evt_len--;
 
-            if (cis_count > BLE_ISO_CIS_MAX_COUNT) {
-                BTM_TRACE_ERROR("cis_count %d > max %d", cis_count, BLE_ISO_CIS_MAX_COUNT);
-                cis_count = BLE_ISO_CIS_MAX_COUNT;
+            if (cis_count > BLE_ISO_CIS_PER_CIG_MAX_COUNT) {
+                BTM_TRACE_ERROR("cis_count %d > max %d", cis_count, BLE_ISO_CIS_PER_CIG_MAX_COUNT);
+                cis_count = BLE_ISO_CIS_PER_CIG_MAX_COUNT;
             }
             if (evt_len < (UINT16)(cis_count * 2)) {
                 BTM_TRACE_ERROR("iso_set_cig_params: bad cis len %d", evt_len);
@@ -197,7 +197,7 @@ void btm_ble_iso_set_cig_params_complete(UINT8 *p, UINT16 evt_len)
 
     BTM_IsoBleCallbackTrigger(BTM_BLE_ISO_SET_CIG_PARAMS_EVT, &cb_params);
 }
-#endif // #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 
 #if (BLE_FEAT_ISO_CIG_EN == TRUE)
 void btm_ble_cis_disconnected_evt(tBTM_BLE_CIS_DISCON_CMPL *params)
@@ -232,7 +232,7 @@ void btm_ble_cis_established_evt(tBTM_BLE_CIS_ESTABLISHED_CMPL *params)
 }
 #endif // #if (BLE_FEAT_ISO_CIG_EN == TRUE)
 
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 void btm_ble_cis_request_evt(tBTM_BLE_CIS_REQUEST_CMPL *params)
 {
     tBTM_BLE_ISO_CB_PARAMS cb_params = {0};
@@ -244,9 +244,9 @@ void btm_ble_cis_request_evt(tBTM_BLE_CIS_REQUEST_CMPL *params)
 
     BTM_IsoBleCallbackTrigger(BTM_BLE_ISO_CIS_REQUEST_EVT, &cb_params);
 }
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 void btm_ble_big_create_cmpl_evt(tBTM_BLE_BIG_CREATE_CMPL *params)
 {
     BTM_TRACE_DEBUG("%s", __func__);
@@ -264,9 +264,9 @@ void btm_ble_big_create_cmpl_evt(tBTM_BLE_BIG_CREATE_CMPL *params)
 
     // Validate num_bis to prevent buffer overflow
     num_bis = params->num_bis;
-    if (num_bis > BLE_ISO_BIS_MAX_COUNT) {
-        BTM_TRACE_ERROR("%s, num_bis %d exceeds BLE_ISO_BIS_MAX_COUNT %d", __func__, num_bis, BLE_ISO_BIS_MAX_COUNT);
-        num_bis = BLE_ISO_BIS_MAX_COUNT;
+    if (num_bis > BLE_ISO_BIS_PER_BIG_MAX_COUNT) {
+        BTM_TRACE_ERROR("%s, num_bis %d exceeds BLE_ISO_BIS_PER_BIG_MAX_COUNT %d", __func__, num_bis, BLE_ISO_BIS_PER_BIG_MAX_COUNT);
+        num_bis = BLE_ISO_BIS_PER_BIG_MAX_COUNT;
     }
 
     cb_params.btm_big_cmpl.status = params->status;
@@ -301,9 +301,9 @@ void btm_ble_big_terminate_cmpl_evt(tBTM_BLE_BIG_TERMINATE_CMPL *params)
 
     BTM_IsoBleCallbackTrigger(BTM_BLE_ISO_BIG_TERMINATE_COMPLETE_EVT, &cb_params);
 }
-#endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 void btm_ble_big_sync_estab_evt(tBTM_BLE_BIG_SYNC_ESTAB_CMPL *params)
 {
     tBTM_BLE_ISO_CB_PARAMS cb_params = {0};
@@ -320,9 +320,9 @@ void btm_ble_big_sync_estab_evt(tBTM_BLE_BIG_SYNC_ESTAB_CMPL *params)
 
     // Validate num_bis to prevent buffer overflow
     num_bis = params->num_bis;
-    if (num_bis > BLE_ISO_BIS_MAX_COUNT) {
-        BTM_TRACE_ERROR("%s, num_bis %d exceeds BLE_ISO_BIS_MAX_COUNT %d", __func__, num_bis, BLE_ISO_BIS_MAX_COUNT);
-        num_bis = BLE_ISO_BIS_MAX_COUNT;
+    if (num_bis > BLE_ISO_BIS_PER_BIG_MAX_COUNT) {
+        BTM_TRACE_ERROR("%s, num_bis %d exceeds BLE_ISO_BIS_PER_BIG_MAX_COUNT %d", __func__, num_bis, BLE_ISO_BIS_PER_BIG_MAX_COUNT);
+        num_bis = BLE_ISO_BIS_PER_BIG_MAX_COUNT;
     }
 
     cb_params.btm_big_sync_estab.status = params->status;
@@ -383,7 +383,7 @@ void btm_ble_biginfo_adv_report_evt(tBTM_BLE_BIGINFO_ADV_REPORT_EVT *params)
 
     BTM_IsoBleCallbackTrigger(BTM_BLE_ISO_BIGINFO_ADV_REPORT_EVT, &cb_params);
 }
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 
 void btm_ble_iso_data_path_update_complete(UINT16 opcode, UINT8 hci_status, UINT16 conn_handle)
 {
@@ -399,7 +399,7 @@ void btm_ble_iso_data_path_update_complete(UINT16 opcode, UINT8 hci_status, UINT
     BTM_IsoBleCallbackTrigger(BTM_BLE_ISO_DATA_PATH_UPDATE_EVT, &cb_params);
 }
 
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 tBTM_STATUS BTM_BleBigCreate(uint8_t big_handle, uint8_t adv_handle, uint8_t num_bis,
                             uint32_t sdu_interval, uint16_t max_sdu, uint16_t max_transport_latency,
                             uint8_t rtn, uint8_t phy, uint8_t packing, uint8_t framing,
@@ -409,8 +409,8 @@ tBTM_STATUS BTM_BleBigCreate(uint8_t big_handle, uint8_t adv_handle, uint8_t num
     rtn %d phy %d packing %d framing %d encryption %d broadcast_code %p", big_handle, adv_handle, num_bis, sdu_interval, max_sdu, max_transport_latency,\
     rtn, phy, packing, framing, encryption, broadcast_code);
 
-    if (num_bis > BLE_ISO_BIS_MAX_COUNT) {
-        BTM_TRACE_ERROR("%s, num_bis %d exceeds BLE_ISO_BIS_MAX_COUNT %d", __func__, num_bis, BLE_ISO_BIS_MAX_COUNT);
+    if (num_bis > BLE_ISO_BIS_PER_BIG_MAX_COUNT) {
+        BTM_TRACE_ERROR("%s, num_bis %d exceeds BLE_ISO_BIS_PER_BIG_MAX_COUNT %d", __func__, num_bis, BLE_ISO_BIS_PER_BIG_MAX_COUNT);
         return BTM_ILLEGAL_VALUE;
     }
 
@@ -421,14 +421,15 @@ tBTM_STATUS BTM_BleBigCreate(uint8_t big_handle, uint8_t adv_handle, uint8_t num
     return BTM_SUCCESS;
 }
 
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
 tBTM_STATUS BTM_BleBigCreateTest(uint8_t big_handle, uint8_t adv_handle, uint8_t num_bis,
                                 uint32_t sdu_interval, uint16_t iso_interval, uint8_t nse,
                                 uint16_t max_sdu, uint16_t max_pdu, uint8_t phy,
                                 uint8_t packing, uint8_t framing, uint8_t bn, uint8_t irc,
                                 uint8_t pto, uint8_t encryption, uint8_t *broadcast_code)
 {
-    if (num_bis > BLE_ISO_BIS_MAX_COUNT) {
-        BTM_TRACE_ERROR("%s, num_bis %d exceeds BLE_ISO_BIS_MAX_COUNT %d", __func__, num_bis, BLE_ISO_BIS_MAX_COUNT);
+    if (num_bis > BLE_ISO_BIS_PER_BIG_MAX_COUNT) {
+        BTM_TRACE_ERROR("%s, num_bis %d exceeds BLE_ISO_BIS_PER_BIG_MAX_COUNT %d", __func__, num_bis, BLE_ISO_BIS_PER_BIG_MAX_COUNT);
         return BTM_ILLEGAL_VALUE;
     }
 
@@ -437,6 +438,7 @@ tBTM_STATUS BTM_BleBigCreateTest(uint8_t big_handle, uint8_t adv_handle, uint8_t
                                     broadcast_code);
     return BTM_SUCCESS;
 }
+#endif /* (BLE_FEAT_ISO_TEST_EN == TRUE) */
 
 tBTM_STATUS BTM_BleBigTerminate(UINT8 big_handle, UINT8 reason)
 {
@@ -446,9 +448,9 @@ tBTM_STATUS BTM_BleBigTerminate(UINT8 big_handle, UINT8 reason)
     btsnd_hcic_ble_big_terminate(big_handle, reason);
     return BTM_SUCCESS;
 }
-#endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 tBTM_STATUS BTM_BleBigSyncCreate(uint8_t big_handle, uint16_t sync_handle,
                                 uint8_t encryption, uint8_t *bc_code,
                                 uint8_t mse, uint16_t big_sync_timeout,
@@ -456,8 +458,8 @@ tBTM_STATUS BTM_BleBigSyncCreate(uint8_t big_handle, uint16_t sync_handle,
 {
     BTM_TRACE_API("big_sync_create handle %d sync %d num_bis %d", big_handle, sync_handle, num_bis);
 
-    if (num_bis == 0 || num_bis > BLE_ISO_BIS_MAX_COUNT) {
-        BTM_TRACE_ERROR("invalid num_bis %d (max %d)", num_bis, BLE_ISO_BIS_MAX_COUNT);
+    if (num_bis == 0 || num_bis > BLE_ISO_BIS_PER_BIG_MAX_COUNT) {
+        BTM_TRACE_ERROR("invalid num_bis %d (max %d)", num_bis, BLE_ISO_BIS_PER_BIG_MAX_COUNT);
         return BTM_ILLEGAL_VALUE;
     }
 
@@ -480,7 +482,7 @@ tBTM_STATUS BTM_BleBigSyncTerminate(uint8_t big_handle)
 
     return status;
 }
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 
 tBTM_STATUS BTM_BleIsoSetDataPath(uint16_t conn_handle, uint8_t data_path_dir, uint8_t data_path_id, uint8_t coding_fmt,
                                     uint16_t company_id, uint16_t vs_codec_id, uint32_t controller_delay, uint8_t codec_len,
@@ -568,15 +570,15 @@ tBTM_STATUS BTM_BleIsoReadLinkQuality(uint16_t iso_hdl)
     return status;
 }
 
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 tBTM_STATUS BTM_BleSetCigParams(uint8_t cig_id, uint32_t sdu_int_c_to_p, uint32_t sdu_int_p_to_c, uint8_t worse_case_SCA, uint8_t packing,
                                 uint8_t framing, uint16_t mtl_c_to_p, uint16_t mtl_p_to_c, uint8_t cis_cnt, uint8_t *cis_params)
 {
     tHCI_STATUS err = HCI_SUCCESS;
     tBTM_STATUS status = BTM_SUCCESS;
 
-    if (cis_cnt > BLE_ISO_CIS_MAX_COUNT) {
-        BTM_TRACE_ERROR("%s, cis_cnt %d exceeds BLE_ISO_CIS_MAX_COUNT %d", __func__, cis_cnt, BLE_ISO_CIS_MAX_COUNT);
+    if (cis_cnt > BLE_ISO_CIS_PER_CIG_MAX_COUNT) {
+        BTM_TRACE_ERROR("%s, cis_cnt %d exceeds BLE_ISO_CIS_PER_CIG_MAX_COUNT %d", __func__, cis_cnt, BLE_ISO_CIS_PER_CIG_MAX_COUNT);
         return BTM_ILLEGAL_VALUE;
     }
     // HCI_LE_Set_CIG_Parameters param length = 15 + 9*cis_cnt (UINT8). Max 255 => cis_cnt <= 26.
@@ -594,14 +596,15 @@ tBTM_STATUS BTM_BleSetCigParams(uint8_t cig_id, uint32_t sdu_int_c_to_p, uint32_
     return status;
 }
 
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
 tBTM_STATUS BTM_BleSetCigParamsTest(uint8_t cig_id, uint32_t sdu_int_c_to_p, uint32_t sdu_int_p_to_c, uint8_t ft_c_to_p, uint8_t ft_p_to_c, uint16_t iso_interval,
                                 uint8_t worse_case_SCA, uint8_t packing, uint8_t framing, uint8_t cis_cnt, uint8_t *cis_params)
 {
     tHCI_STATUS err = HCI_SUCCESS;
     tBTM_STATUS status = BTM_SUCCESS;
 
-    if (cis_cnt > BLE_ISO_CIS_MAX_COUNT) {
-        BTM_TRACE_ERROR("%s, cis_cnt %d exceeds BLE_ISO_CIS_MAX_COUNT %d", __func__, cis_cnt, BLE_ISO_CIS_MAX_COUNT);
+    if (cis_cnt > BLE_ISO_CIS_PER_CIG_MAX_COUNT) {
+        BTM_TRACE_ERROR("%s, cis_cnt %d exceeds BLE_ISO_CIS_PER_CIG_MAX_COUNT %d", __func__, cis_cnt, BLE_ISO_CIS_PER_CIG_MAX_COUNT);
         return BTM_ILLEGAL_VALUE;
     }
     // HCI_LE_Set_CIG_Parameters_Test param length = 15 + 14*cis_cnt (UINT8). Max 255 => cis_cnt <= 17.
@@ -618,6 +621,7 @@ tBTM_STATUS BTM_BleSetCigParamsTest(uint8_t cig_id, uint32_t sdu_int_c_to_p, uin
 
     return status;
 }
+#endif /* (BLE_FEAT_ISO_TEST_EN == TRUE) */
 
 void btm_ble_create_cis_cmd_status(tBTM_BLE_ISO_CB_PARAMS *cb_params)
 {
@@ -653,9 +657,9 @@ tBTM_STATUS BTM_BleRemoveCig(uint8_t cig_id)
 
     return status;
 }
-#endif // #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 void btm_ble_accept_cis_req_cmd_status(tBTM_BLE_ISO_CB_PARAMS *cb_params)
 {
     BTM_IsoBleCallbackTrigger(BTM_BLE_ISO_ACCEPT_CIS_REQ_EVT, cb_params);
@@ -689,7 +693,7 @@ tBTM_STATUS BTM_BleRejectCisReq(uint16_t cis_handle, uint8_t reason)
     BTM_IsoBleCallbackTrigger(BTM_BLE_ISO_REJECT_CIS_REQ_EVT, &cb_params);
     return status;
 }
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 
 #if (BLE_FEAT_ISO_CIG_EN == TRUE)
 tBTM_STATUS BTM_BleDisconCis(uint16_t cis_handle, uint8_t reason)

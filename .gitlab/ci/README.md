@@ -15,6 +15,7 @@
   - [Manifest File (`.build-test-rules.yml`)](#manifest-file-build-test-rulesyml)
     - [Bypassing Dependency-Based Selection](#bypassing-dependency-based-selection)
   - [Reusable Shell Script `tools/ci/utils.sh`](#reusable-shell-script-toolsciutilssh)
+  - [Build System v2 Nightly Pipeline](#build-system-v2-nightly-pipeline)
   - [Revision Marker Naming Rules](#revision-marker-naming-rules)
 
 ## `idf-ci` Documentation
@@ -55,7 +56,7 @@ curl -X POST --header "PRIVATE-TOKEN: [YOUR PERSONAL ACCESS TOKEN]" \
 
 - **GCC (`build_child_pipeline`)**: Uses `build_child_pipeline.yml` and `*_apps.txt`. Only this standard GCC pipeline includes `tools/ci/dynamic_pipelines/templates/additional_jobs.yml` (app size metrics report and `presigned.json` generation after all GCC build shards finish, including when a shard fails).
 - **Clang (`build_child_pipeline_clang`)**: Uses `build_child_pipeline_clang.yml`, `*_apps_clang.txt`, `IDF_TOOLCHAIN=clang`, and the `clang` artifact namespace so Clang artifacts do not overwrite GCC firmware. Clang target tests are generated separately with `test_child_pipeline_clang.yml`.
-- **buildv2 (`build_child_pipeline_buildv2`)**: Enabled by the `buildv2` MR label (or `BOT_LABEL_BUILDV2`). Runs GCC-only discovery with `IDF_BUILD_V2=1`, producing `buildv2_child_pipeline.yml` and `*_apps_buildv2.txt` under the `buildv2` artifact namespace.
+- **buildv2 (`build_child_pipeline_buildv2`)**: Enabled by the `buildv2` MR label, the `BOT_LABEL_BUILDV2` variable or a schedule with `SCHEDULED_BUILDV2` set to `true` (see [Build System v2 Nightly Pipeline](#build-system-v2-nightly-pipeline)). Runs GCC-only discovery with `IDF_BUILD_V2=1`, producing `buildv2_child_pipeline.yml` and `*_apps_buildv2.txt` under the `buildv2` artifact namespace.
 
 Manifest `supported_toolchains` controls which toolchains build an app:
 
@@ -182,6 +183,23 @@ Changed-file dependency filtering is disabled when any of the following is true:
 
 - **CI job helpers**: `add_gitlab_ssh_keys`, `add_github_ssh_keys`, `add_doc_server_ssh_keys`, `fetch_submodules`, `get_all_submodules`
 - **Logging & execution**: `error`, `warning`, `info`, `run_cmd`, `retry_failed`
+
+## Build System v2 Nightly Pipeline
+
+The `buildv2` label runs the full Build System v2 pipeline. It runs the buildv2 child pipeline,
+the build-system suite on Linux and Windows, and the QEMU and Linux-target test jobs.
+
+A scheduled pipeline with the `SCHEDULED_BUILDV2` variable set to `true` runs the buildv2 child
+pipeline without target tests. Apps that fail to build under Build System v2 are found without
+using any hardware. On such a pipeline, `generate_build_child_pipeline` sets
+`gitlab.test_enabled_toolchains` to an empty list for the buildv2 discovery. The buildv2 child
+pipeline then has no `generate_test_child_pipeline` job.
+
+To enable the buildv2 child pipeline on a schedule, set `SCHEDULED_BUILDV2` to `true` in the
+variables of the schedule. To switch the buildv2 child pipeline off, remove the variable or set it
+to `false`.
+
+A Build System v2 build failure fails the scheduled pipeline.
 
 ## Revision Marker Naming Rules
 

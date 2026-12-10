@@ -39,7 +39,8 @@
 static const tBTA_SYS_REG bta_ag_reg =
 {
     bta_ag_hdl_event,
-    BTA_AgDisable
+    BTA_AgDisable,
+    NULL
 };
 
 /*******************************************************************************
