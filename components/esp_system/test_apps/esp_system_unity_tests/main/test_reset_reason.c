@@ -4,10 +4,12 @@
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  */
 #include "sdkconfig.h"
+#include <assert.h>
 #include <inttypes.h>
 #include "unity.h"
 #include "soc/soc_caps.h"
 #include "esp_system.h"
+#include "esp_private/system_internal.h"
 #include "esp_task_wdt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -152,6 +154,18 @@ TEST_CASE_MULTIPLE_STAGES("reset reason ESP_RST_PANIC after abort", "[reset_reas
                           do_abort,
                           check_reset_reason_panic);
 
+#ifndef NDEBUG
+static void do_assert(void)
+{
+    setup_values();
+    assert(0);
+}
+
+TEST_CASE_MULTIPLE_STAGES("reset reason ESP_RST_PANIC after assert", "[reset_reason]",
+                          do_assert,
+                          check_reset_reason_panic);
+#endif // NDEBUG
+
 static void do_restart(void)
 {
     setup_values();
@@ -189,6 +203,52 @@ TEST_CASE_MULTIPLE_STAGES("reset reason ESP_RST_SW after restart", "[reset_reaso
 #if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
 TEST_CASE_MULTIPLE_STAGES("reset reason ESP_RST_SW after restart from APP CPU", "[reset_reason]",
                           do_restart_from_app_cpu,
+                          check_reset_reason_sw);
+#endif
+
+/* esp_restart_noos() is called directly by the panic handler, sleep retention failures and the
+ * USB CDC console, i.e. without esp_restart()'s shutdown handlers or ESP_RST_SW hint.
+ */
+static void do_restart_noos(void)
+{
+    setup_values();
+    TEST_ASSERT_EQUAL(ESP_RST_UNKNOWN, esp_reset_reason_get_hint());
+    esp_restart_noos();
+}
+
+TEST_CASE_MULTIPLE_STAGES("reset reason ESP_RST_SW after esp_restart_noos", "[reset_reason]",
+                          do_restart_noos,
+                          check_reset_reason_sw);
+
+static void do_restart_noos_in_critical_section(void)
+{
+    static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
+    setup_values();
+    portENTER_CRITICAL(&s_lock);
+    esp_restart_noos();
+}
+
+TEST_CASE_MULTIPLE_STAGES("reset reason ESP_RST_SW after esp_restart_noos in critical section", "[reset_reason]",
+                          do_restart_noos_in_critical_section,
+                          check_reset_reason_sw);
+
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
+static void restart_noos_task(void *arg)
+{
+    esp_restart_noos();
+}
+
+static void do_restart_noos_from_app_cpu(void)
+{
+    setup_values();
+    xTaskCreatePinnedToCore(restart_noos_task, "restart_noos", 2048, NULL, 5, NULL, 1);
+    while (1) {
+        vTaskDelay(1);
+    }
+}
+
+TEST_CASE_MULTIPLE_STAGES("reset reason ESP_RST_SW after esp_restart_noos from APP CPU", "[reset_reason]",
+                          do_restart_noos_from_app_cpu,
                           check_reset_reason_sw);
 #endif
 
@@ -241,6 +301,26 @@ TEST_CASE_MULTIPLE_STAGES("reset reason ESP_RST_INT_WDT after interrupt watchdog
                           do_int_wdt_hw,
                           check_reset_reason_int_wdt_hw);
 
+#if CONFIG_ESP_INT_WDT_CHECK_CPU1
+static void int_wdt_task(void *arg)
+{
+    do_int_wdt();
+}
+
+static void do_int_wdt_app_cpu(void)
+{
+    xTaskCreatePinnedToCore(int_wdt_task, "int_wdt", 2048, NULL, 5, NULL, 1);
+    while (1) {
+        vTaskDelay(1);
+    }
+}
+
+TEST_CASE_MULTIPLE_STAGES("reset reason ESP_RST_INT_WDT after interrupt watchdog on APP CPU (panic)",
+                          "[reset_reason]",
+                          do_int_wdt_app_cpu,
+                          check_reset_reason_int_wdt_sw);
+#endif // CONFIG_ESP_INT_WDT_CHECK_CPU1
+
 #if CONFIG_ESP_TASK_WDT_EN
 static void do_task_wdt(void)
 {
@@ -273,6 +353,35 @@ TEST_CASE_MULTIPLE_STAGES("reset reason ESP_RST_TASK_WDT after task watchdog",
                           "[reset_reason]",
                           do_task_wdt,
                           check_reset_reason_task_wdt);
+
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
+static void busy_loop_task(void *arg)
+{
+    while (1) {
+    }
+}
+
+static void do_task_wdt_app_cpu(void)
+{
+    setup_values();
+    esp_task_wdt_config_t twdt_config = {
+        .timeout_ms = 1000,
+        .idle_core_mask = (1 << 1), // Watch core 1 idle
+        .trigger_panic = true,
+    };
+    TEST_ASSERT_EQUAL(ESP_OK, esp_task_wdt_init(&twdt_config));
+    // Starve the APP CPU idle task
+    xTaskCreatePinnedToCore(busy_loop_task, "busy_loop", 2048, NULL, 1, NULL, 1);
+    while (1) {
+        vTaskDelay(1);
+    }
+}
+
+TEST_CASE_MULTIPLE_STAGES("reset reason ESP_RST_TASK_WDT after task watchdog on APP CPU",
+                          "[reset_reason]",
+                          do_task_wdt_app_cpu,
+                          check_reset_reason_task_wdt);
+#endif // CONFIG_FREERTOS_NUMBER_OF_CORES > 1
 #endif // CONFIG_ESP_TASK_WDT_EN
 
 static void do_rtc_wdt(void)
@@ -532,6 +641,88 @@ TEST_CASE_MULTIPLE_STAGES("reset reason ESP_RST_BROWNOUT after brownout event",
                           "[reset_reason][ignore]",
                           do_brownout,
                           check_reset_reason_brownout);
+
+static void do_restart_noos_with_panic_hint(void)
+{
+    setup_values();
+    esp_reset_reason_set_hint(ESP_RST_PANIC);
+    esp_restart_noos();
+}
+
+TEST_CASE_MULTIPLE_STAGES("reset reason ESP_RST_PANIC after esp_restart_noos with panic hint", "[reset_reason]",
+                          do_restart_noos_with_panic_hint,
+                          check_reset_reason_panic);
+
+static void do_restart_noos_with_brownout_hint(void)
+{
+    setup_values();
+    esp_reset_reason_set_hint(ESP_RST_BROWNOUT);
+    esp_restart_noos();
+}
+
+TEST_CASE_MULTIPLE_STAGES("reset reason ESP_RST_BROWNOUT after esp_restart_noos with brownout hint", "[reset_reason]",
+                          do_restart_noos_with_brownout_hint,
+                          check_reset_reason_brownout);
+
+static void do_restart_noos_with_int_wdt_hint(void)
+{
+    setup_values();
+    esp_reset_reason_set_hint(ESP_RST_INT_WDT);
+    esp_restart_noos();
+}
+
+TEST_CASE_MULTIPLE_STAGES("reset reason ESP_RST_INT_WDT after esp_restart_noos with int wdt hint", "[reset_reason]",
+                          do_restart_noos_with_int_wdt_hint,
+                          check_reset_reason_int_wdt_sw);
+
+#if CONFIG_ESP_TASK_WDT_EN
+static void do_restart_noos_with_task_wdt_hint(void)
+{
+    setup_values();
+    esp_reset_reason_set_hint(ESP_RST_TASK_WDT);
+    esp_restart_noos();
+}
+
+TEST_CASE_MULTIPLE_STAGES("reset reason ESP_RST_TASK_WDT after esp_restart_noos with task wdt hint", "[reset_reason]",
+                          do_restart_noos_with_task_wdt_hint,
+                          check_reset_reason_task_wdt);
+#endif // CONFIG_ESP_TASK_WDT_EN
+
+/* Only the hints which can lead to a software reset are honored, any other one must be ignored */
+static void do_restart_noos_with_deep_sleep_hint(void)
+{
+    setup_values();
+    esp_reset_reason_set_hint(ESP_RST_DEEPSLEEP);
+    esp_restart_noos();
+}
+
+TEST_CASE_MULTIPLE_STAGES("reset reason ESP_RST_SW after esp_restart_noos with deep sleep hint", "[reset_reason]",
+                          do_restart_noos_with_deep_sleep_hint,
+                          check_reset_reason_sw);
+
+#if CONFIG_IDF_TARGET_ESP32
+/* esp_restart_noos_dig() is used by the ESP32 panic handler after a cache error */
+static void do_restart_noos_dig(void)
+{
+    setup_values();
+    esp_restart_noos_dig();
+}
+
+TEST_CASE_MULTIPLE_STAGES("reset reason ESP_RST_SW after esp_restart_noos_dig", "[reset_reason]",
+                          do_restart_noos_dig,
+                          check_reset_reason_sw);
+
+static void do_restart_noos_dig_with_panic_hint(void)
+{
+    setup_values();
+    esp_reset_reason_set_hint(ESP_RST_PANIC);
+    esp_restart_noos_dig();
+}
+
+TEST_CASE_MULTIPLE_STAGES("reset reason ESP_RST_PANIC after esp_restart_noos_dig with panic hint", "[reset_reason]",
+                          do_restart_noos_dig_with_panic_hint,
+                          check_reset_reason_panic);
+#endif // CONFIG_IDF_TARGET_ESP32
 
 #ifdef CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM
 #if (defined(CONFIG_IDF_TARGET_ARCH_XTENSA) && !defined(CONFIG_FREERTOS_UNICORE)) || defined(CONFIG_IDF_TARGET_ARCH_RISCV)
