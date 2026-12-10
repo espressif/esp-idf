@@ -41,7 +41,9 @@ components/esp_hw_support/test_apps/mspi_psram_with_dfs:
     - esp_pm
     - soc
   disable:
-    - if: IDF_TARGET != "esp32s3"
+    - if: IDF_TARGET not in ["esp32s3", "esp32p4"]
+    - if: IDF_TARGET == "esp32p4" and CONFIG_NAME != "cache_sync_esp32p4"
+    - if: IDF_TARGET == "esp32s3" and CONFIG_NAME == "cache_sync_esp32p4"
 
 components/esp_hw_support/test_apps/rtc_8md256:
   depends_components:
