@@ -6,106 +6,25 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
-#include <map>
 #include <vector>
 
 #include "catch2/catch_test_macros.hpp"
 
 #include "ff.h"
 #include "diskio_impl.h"
+#include "synthetic_disk.hpp"
 
 namespace {
-
-struct SyncTestDisk {
-    unsigned sector_size = 512;
-    uint32_t sector_count = 131072;
-    uint32_t fail_write_lba = UINT32_MAX;
-    bool fail_ctrl_sync_once = false;
-    unsigned writes = 0;
-    unsigned ctrl_syncs = 0;
-    std::map<uint32_t, std::vector<BYTE>> sectors;
-};
-
-static SyncTestDisk *s_sync_disk = nullptr;
-
-static DSTATUS sync_disk_ready(BYTE)
-{
-    return 0;
-}
-
-static DRESULT sync_disk_read(BYTE, BYTE *buffer, uint32_t start, UINT count)
-{
-    if (start >= s_sync_disk->sector_count || count > s_sync_disk->sector_count - start) {
-        return RES_PARERR;
-    }
-    for (UINT i = 0; i < count; ++i) {
-        uint32_t lba = start + i;
-        auto it = s_sync_disk->sectors.find(lba);
-        if (it == s_sync_disk->sectors.end()) {
-            memset(buffer, 0, s_sync_disk->sector_size);
-        } else {
-            memcpy(buffer, it->second.data(), s_sync_disk->sector_size);
-        }
-        buffer += s_sync_disk->sector_size;
-    }
-    return RES_OK;
-}
-
-static DRESULT sync_disk_write(BYTE, const BYTE *buffer, uint32_t start, UINT count)
-{
-    if (start >= s_sync_disk->sector_count || count > s_sync_disk->sector_count - start) {
-        return RES_PARERR;
-    }
-    ++s_sync_disk->writes;
-    if (s_sync_disk->fail_write_lba >= start && s_sync_disk->fail_write_lba < start + count) {
-        s_sync_disk->fail_write_lba = UINT32_MAX;
-        return RES_ERROR;
-    }
-    for (UINT i = 0; i < count; ++i) {
-        auto &slot = s_sync_disk->sectors[start + i];
-        slot.resize(s_sync_disk->sector_size);
-        memcpy(slot.data(), buffer, s_sync_disk->sector_size);
-        buffer += s_sync_disk->sector_size;
-    }
-    return RES_OK;
-}
-
-static DRESULT sync_disk_ioctl(BYTE, BYTE command, void *buffer)
-{
-    switch (command) {
-    case CTRL_SYNC:
-        ++s_sync_disk->ctrl_syncs;
-        if (s_sync_disk->fail_ctrl_sync_once) {
-            s_sync_disk->fail_ctrl_sync_once = false;
-            return RES_ERROR;
-        }
-        return RES_OK;
-    case GET_SECTOR_SIZE:
-        *static_cast<WORD *>(buffer) = s_sync_disk->sector_size;
-        return RES_OK;
-    case GET_SECTOR_COUNT:
-        *static_cast<LBA_t *>(buffer) = s_sync_disk->sector_count;
-        return RES_OK;
-    case GET_BLOCK_SIZE:
-        *static_cast<DWORD *>(buffer) = 1;
-        return RES_OK;
-    default:
-        return RES_PARERR;
-    }
-}
-
-static const ff_diskio_impl_t s_sync_callbacks = {
-    sync_disk_ready, sync_disk_ready, sync_disk_read, sync_disk_write, sync_disk_ioctl
-};
 
 class SyncRetryFixture {
 public:
     SyncRetryFixture()
     {
-        REQUIRE(s_sync_disk == nullptr);
-        s_sync_disk = &disk;
+        REQUIRE(fatfs_test::g_disk == nullptr);
+        disk.read_only = false;
+        fatfs_test::g_disk = &disk;
         REQUIRE(ff_diskio_get_drive(&drive) == ESP_OK);
-        ff_diskio_register(drive, &s_sync_callbacks);
+        ff_diskio_register(drive, &fatfs_test::g_disk_callbacks);
         VolToPart[drive] = {drive, 0};
         mount_path[0] = static_cast<char>('0' + drive);
         mount_path[1] = ':';
@@ -129,7 +48,7 @@ public:
         f_mount(nullptr, mount_path, 0);
         VolToPart[drive] = {drive, 0};
         ff_diskio_unregister(drive);
-        s_sync_disk = nullptr;
+        fatfs_test::g_disk = nullptr;
     }
 
     void write_initial_and_append(FIL &fp)
@@ -192,7 +111,7 @@ public:
         CHECK(content_ok);
     }
 
-    SyncTestDisk disk;
+    fatfs_test::SyntheticDisk disk;
     FATFS fs = {};
 #if FF_USE_DYN_BUFFER
     BYTE win[FF_MAX_SS] = {};
