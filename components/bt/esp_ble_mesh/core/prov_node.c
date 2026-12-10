@@ -769,6 +769,13 @@ static void prov_confirm(const uint8_t *data)
 {
     uint8_t conf_val_size = 0;
 
+    if (bt_mesh_atomic_test_bit(prov_link.flags, WAIT_NUMBER) ||
+        bt_mesh_atomic_test_bit(prov_link.flags, WAIT_STRING)) {
+        BT_ERR("Input OOB not completed, rejecting premature confirmation");
+        close_link(PROV_ERR_UNEXP_PDU);
+        return;
+    }
+
     conf_val_size = PROV_CONF_SIZE(&prov_link);
 
     BT_DBG("Remote Confirm: %s", bt_hex(data, conf_val_size));
