@@ -279,6 +279,7 @@ When an overlap or invalid range is detected, the build fails with a diagnostic 
    Adjacent ranges are valid. For example ``0x10 – 0x1F`` and ``0x20 – 0x2F`` do **not** overlap.
 
 .. _blockdev-apis:
+
 - :example:`storage/bdl/advanced/fatfs_sdmmc_jrnl` (``fatfs_sdmmc_jrnl_bdl``) journals a whole SD card: ``sdmmc_get_blockdev()`` → ``esp_jrnl_get_blockdev()`` → FatFS.
 
 Application Examples
