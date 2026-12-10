@@ -273,6 +273,7 @@ ioctl 命令空间 (``0x00`` ~ ``0xFF``) 由 ESP-IDF 项目中的所有组件共
 ``esp_blockdev`` 组件会注册自己的头文件，因此核心命令（``ESP_BLOCKDEV_CMD_MARK_DELETED``、``ESP_BLOCKDEV_CMD_ERASE_CONTENTS``）始终会接受检查。
 
 检测到重叠或无效范围时，构建会失败，并在诊断信息中显示冲突的组件名称、十六进制范围和源文件路径。
+- :example:`storage/bdl/advanced/fatfs_ext_flash_jrnl` （``fatfs_ext_flash_jrnl_bdl``）给外部 NOR 加日志：``esp_flash`` → 通用分区 → 磨损均衡 → ``esp_jrnl`` → FatFS。
 
 .. note::
 

@@ -273,6 +273,7 @@ Each component that owns ioctl definitions must register one or more files conta
 The ``esp_blockdev`` component itself registers its own header, so core commands (``ESP_BLOCKDEV_CMD_MARK_DELETED``, ``ESP_BLOCKDEV_CMD_ERASE_CONTENTS``) are always checked.
 
 When an overlap or invalid range is detected, the build fails with a diagnostic showing the conflicting component names, hex ranges, and source file paths.
+- :example:`storage/bdl/advanced/fatfs_ext_flash_jrnl` (``fatfs_ext_flash_jrnl_bdl``) journals external NOR: ``esp_flash`` → generic partition → wear levelling → ``esp_jrnl`` → FatFS.
 
 .. note::
 

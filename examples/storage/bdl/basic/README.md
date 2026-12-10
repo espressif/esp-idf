@@ -134,6 +134,7 @@ The `f_mount failed (...), formatting...` warning appears on the first run (or
 after `erase-flash`) only, when the volume does not contain a filesystem yet.
 
 ## Notes
+- journaled FAT on a second NOR chip → [fatfs_ext_flash_jrnl](../advanced/fatfs_ext_flash_jrnl/)
 
 * Each `*_get_blockdev()` returns a handle the caller owns. One BDL instance can
   take part in several stacks, so a handle carries no link to the layer below

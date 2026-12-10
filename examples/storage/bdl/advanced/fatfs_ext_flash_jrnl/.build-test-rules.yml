@@ -1,0 +1,17 @@
+# Documentation: .gitlab/ci/README.md#manifest-file-to-control-the-buildtest-apps
+
+examples/storage/bdl/advanced/fatfs_ext_flash_jrnl:
+  depends_components:
+    - esp_blockdev
+    - esp_blockdev_util
+    - fatfs
+    - vfs
+    - spi_flash
+    - esp_driver_spi
+    - wear_levelling
+  disable:
+    - if: SOC_SPI_EXTERNAL_NOR_FLASH_SUPPORTED != 1
+  disable_test:
+    - if: IDF_TARGET != "esp32"
+      temporary: true
+      reason: lack of runners

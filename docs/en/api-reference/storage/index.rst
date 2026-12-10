@@ -112,6 +112,8 @@ Examples
       - Shows the use of the SPIFFS API to initialize the filesystem and work with files using POSIX functions.
     * - :example:`spiffsgen <storage/spiffsgen>`
       - Demonstrates the capabilities of Python-based tooling for SPIFFS images available on host computers.
+    * - :example:`fatfs_ext_flash_jrnl_bdl <storage/bdl/advanced/fatfs_ext_flash_jrnl>`
+      - Journaled FatFS on external NOR, with wear levelling under the journal.
 
 .. list-table:: Partition API examples
     :widths: 25 75
