@@ -28,12 +28,8 @@ static esp_err_t sleep_clock_pll_source_retention_init(void *arg)
         [3] = { .config = REGDMA_LINK_WRITE_INIT (REGDMA_PLL_LINK(3),   PMU_HP_ACTIVE_HP_CK_POWER_REG,      PMU_HP_ACTIVE_XPD_BBPLL_I2C | PMU_HP_ACTIVE_XPD_BBPLL,  PMU_HP_ACTIVE_XPD_BBPLL_I2C_M | PMU_HP_ACTIVE_XPD_BBPLL_M,  1, 0), .owner = ENTRY(0) | ENTRY(1)},
         /* Enable i2c master clock */
         [4] = { .config = REGDMA_LINK_WRITE_INIT (REGDMA_PLL_LINK(4),   LP_PERICLKRST_I2CMST_CTRL_REG,      LP_PERICLKRST_LP_I2CMST_CLK_EN,                         LP_PERICLKRST_LP_I2CMST_CLK_EN_M,                           1, 0), .owner = ENTRY(0) | ENTRY(1)},
-        /* Start SYSPLL self-calibration */
-        [5] = { .config = REGDMA_LINK_WRITE_INIT (REGDMA_PLL_LINK(5),   HP_SYS_CLKRST_ANA_PLL_CTRL0_REG,    0,                                                      HP_SYS_CLKRST_REG_BBPLL_CAL_STOP_M,                         1, 0), .owner = ENTRY(0) | ENTRY(1)},
         /* Wait calibration done */
-        [6] = { .config = REGDMA_LINK_WAIT_INIT  (REGDMA_PLL_LINK(6),   HP_SYS_CLKRST_ANA_PLL_CTRL0_REG,    HP_SYS_CLKRST_REG_BBPLL_CAL_END,                        HP_SYS_CLKRST_REG_BBPLL_CAL_END_M,                          1, 0), .owner = ENTRY(0) | ENTRY(1)},
-        /* Stop SYSPLL self-calibration */
-        [7] = { .config = REGDMA_LINK_WRITE_INIT (REGDMA_PLL_LINK(7),   HP_SYS_CLKRST_ANA_PLL_CTRL0_REG,    HP_SYS_CLKRST_REG_BBPLL_CAL_STOP,                       HP_SYS_CLKRST_REG_BBPLL_CAL_STOP_M,                         1, 0), .owner = ENTRY(0) | ENTRY(1)},
+        [5] = { .config = REGDMA_LINK_WAIT_INIT  (REGDMA_PLL_LINK(5),   HP_SYS_CLKRST_ANA_PLL_CTRL0_REG,    HP_SYS_CLKRST_REG_BBPLL_CAL_END,                        HP_SYS_CLKRST_REG_BBPLL_CAL_END_M,                          1, 0), .owner = ENTRY(0) | ENTRY(1)},
     };
 
     esp_err_t err = sleep_retention_entries_create(pll_source_regs_retention, ARRAY_SIZE(pll_source_regs_retention), REGDMA_LINK_PRI_PLL_SOURCE, SLEEP_RETENTION_MODULE_PLL_SOURCE);
