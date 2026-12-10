@@ -30,9 +30,18 @@
 #define C2H_CREDIT_FLAG_PAUSED      0x04
 #define C2H_CREDIT_FLAG_RATE_VALID  0x08
 
+/* s_hci->flags */
+#define C2H_HCI_FLAG_CLOSING            0x01
+#define C2H_HCI_FLAG_FORCE_SEND         0x02
+#define C2H_HCI_FLAG_ALARM_OUTSTANDING  0x04 /* timer armed, or callback not started */
+#define C2H_HCI_FLAG_CMD_BUF_IN_USE     0x08
+
 #define C2H_CREDIT_FLUSH_MIN        (4)
 #define C2H_CREDIT_RATE_IDLE_MS     (1000)
 #define C2H_CREDIT_EWMA_SHIFT       (3) /* retain 7/8; stored in 1/8 ms */
+
+/* Host_Number_Of_Completed_Packets: num_handles + N * (handle, num_pkts). */
+#define C2H_CREDIT_CMD_PARAM_SIZE   (1 + (C2H_CREDIT_TAB_CAP * 4))
 
 typedef struct tC2H_DYNAMIC_ENTRY {
     UINT16 handle;
@@ -59,12 +68,11 @@ typedef struct {
 typedef struct {
     tC2H_CREDIT_TAB pending;
     tC2H_CREDIT_TAB mail;
-    osi_mutex_t lock; /* pending + mail + force_send + closing */
-    BOOLEAN closing;
-    BOOLEAN force_send;
-    BOOLEAN alarm_outstanding; /* active timer or callback pending on HCI thread */
+    osi_mutex_t lock; /* pending + mail + flags */
+    pkt_linked_item_t *cmd_buf; /* resident Host_Number_Of_Completed_Packets buffer */
     osi_alarm_t *send_alarm; /* adaptive defer or retry */
     struct osi_event *flush_ready;
+    UINT8 flags;
 } tC2H_CREDIT_HCI;
 
 static tC2H_CREDIT_HOST *s_host = NULL;
@@ -87,6 +95,8 @@ static void c2h_run_test_hook(void (*hook)(void))
 static void hci_c2h_credit_flush_now(BOOLEAN force);
 static void hci_c2h_credit_kick(BOOLEAN force);
 static void host_drain_and_kick(void);
+static void hci_lock(void);
+static void hci_unlock(void);
 
 /* Already QUEUED: the pending handler sees state written before this post. */
 static bool c2h_post_event(struct osi_event *event)
@@ -105,9 +115,43 @@ static bool c2h_btsnd_host_num_xmitted_pkts(UINT8 num_ents, UINT16 *handles, UIN
     return !s_force_btsnd_fail;
 }
 #else
+static void c2h_cmd_buf_free_cb(pkt_linked_item_t *linked_pkt)
+{
+    UNUSED(linked_pkt);
+
+    hci_lock();
+    s_hci->flags &= ~C2H_HCI_FLAG_CMD_BUF_IN_USE;
+    hci_unlock();
+}
+
 static bool c2h_btsnd_host_num_xmitted_pkts(UINT8 num_ents, UINT16 *handles, UINT16 *num_pkts)
 {
-    return btsnd_hcic_host_num_xmitted_pkts(num_ents, handles, num_pkts);
+    bool use_static = false;
+    bool sent;
+
+    if (s_hci != NULL && s_hci->cmd_buf != NULL && num_ents <= C2H_CREDIT_TAB_CAP) {
+        hci_lock();
+        if (!(s_hci->flags & C2H_HCI_FLAG_CMD_BUF_IN_USE)) {
+            s_hci->flags |= C2H_HCI_FLAG_CMD_BUF_IN_USE;
+            use_static = true;
+        }
+        hci_unlock();
+    }
+
+    if (use_static) {
+        hci_cmd_metadata_t *metadata = (hci_cmd_metadata_t *)s_hci->cmd_buf->data;
+
+        metadata->command_free_cb = c2h_cmd_buf_free_cb;
+        sent = btsnd_hcic_host_num_xmitted_pkts(num_ents, handles, num_pkts, &metadata->command);
+        if (!sent) {
+            hci_lock();
+            s_hci->flags &= ~C2H_HCI_FLAG_CMD_BUF_IN_USE;
+            hci_unlock();
+        }
+        return sent;
+    }
+
+    return btsnd_hcic_host_num_xmitted_pkts(num_ents, handles, num_pkts, NULL);
 }
 #endif
 
@@ -427,7 +471,7 @@ static UINT32 host_handoff_to_mail(void)
     handed = snap.pending_pkts;
 
     hci_lock();
-    if (!s_hci->closing) {
+    if (!(s_hci->flags & C2H_HCI_FLAG_CLOSING)) {
         tab_merge(&s_hci->mail, &snap);
     } else {
         tab_clear(&snap);
@@ -455,7 +499,7 @@ static void hci_cancel_send_alarm(void)
     hci_lock();
     alarm = s_hci->send_alarm;
     if (alarm != NULL && osi_alarm_cancel_active(alarm, NULL) == OSI_ALARM_ERR_PASS) {
-        s_hci->alarm_outstanding = FALSE;
+        s_hci->flags &= ~C2H_HCI_FLAG_ALARM_OUTSTANDING;
     }
     hci_unlock();
 }
@@ -471,7 +515,7 @@ static void hci_schedule_send(UINT32 delay_ms)
 
     hci_lock();
     alarm = s_hci->send_alarm;
-    if (s_hci->closing || alarm == NULL) {
+    if ((s_hci->flags & C2H_HCI_FLAG_CLOSING) || alarm == NULL) {
         hci_unlock();
         return;
     }
@@ -481,15 +525,15 @@ static void hci_schedule_send(UINT32 delay_ms)
      * While active, keep the earlier deadline (e.g. retry → defer).
      */
     sooner_than = delay_ms;
-    if (s_hci->alarm_outstanding &&
+    if ((s_hci->flags & C2H_HCI_FLAG_ALARM_OUTSTANDING) &&
             osi_alarm_cancel_active(alarm, &sooner_than) != OSI_ALARM_ERR_PASS) {
         hci_unlock();
         return;
     }
 
-    s_hci->alarm_outstanding = TRUE;
+    s_hci->flags |= C2H_HCI_FLAG_ALARM_OUTSTANDING;
     if (osi_alarm_set(alarm, delay_ms) != OSI_ALARM_ERR_PASS) {
-        s_hci->alarm_outstanding = FALSE;
+        s_hci->flags &= ~C2H_HCI_FLAG_ALARM_OUTSTANDING;
     }
     hci_unlock();
 }
@@ -503,9 +547,9 @@ static void hci_c2h_credit_kick(BOOLEAN force)
     }
 
     hci_lock();
-    closing = s_hci->closing;
+    closing = (s_hci->flags & C2H_HCI_FLAG_CLOSING) != 0;
     if (!closing && force) {
-        s_hci->force_send = TRUE;
+        s_hci->flags |= C2H_HCI_FLAG_FORCE_SEND;
     }
     hci_unlock();
 
@@ -582,7 +626,7 @@ static void hci_c2h_credit_flush_now(BOOLEAN force)
             BOOLEAN closing;
 
             hci_lock();
-            closing = s_hci->closing;
+            closing = (s_hci->flags & C2H_HCI_FLAG_CLOSING) != 0;
             if (!closing) {
                 /* btsnd failed: keep the batch and arm a retry. */
                 tab_restore(&s_hci->pending, num_ents, handles, num_pkts);
@@ -620,8 +664,8 @@ static void hci_flush_ready_handler(void *param)
 
     if (s_hci != NULL) {
         hci_lock();
-        force = s_hci->force_send;
-        s_hci->force_send = FALSE;
+        force = (s_hci->flags & C2H_HCI_FLAG_FORCE_SEND) != 0;
+        s_hci->flags &= ~C2H_HCI_FLAG_FORCE_SEND;
         hci_unlock();
     }
 
@@ -680,8 +724,8 @@ static void hci_send_alarm_cb(void *param)
     }
 
     hci_lock();
-    closing = s_hci->closing;
-    s_hci->alarm_outstanding = FALSE;
+    closing = (s_hci->flags & C2H_HCI_FLAG_CLOSING) != 0;
+    s_hci->flags &= ~C2H_HCI_FLAG_ALARM_OUTSTANDING;
     hci_unlock();
 
     if (closing) {
@@ -756,12 +800,20 @@ bool hci_c2h_credit_init(void)
 #endif
 
     hci_lock();
-    s_hci->closing = FALSE;
-    s_hci->force_send = FALSE;
-    s_hci->alarm_outstanding = FALSE;
+    s_hci->flags &= ~(C2H_HCI_FLAG_CLOSING | C2H_HCI_FLAG_FORCE_SEND |
+                      C2H_HCI_FLAG_ALARM_OUTSTANDING);
     tab_clear(&s_hci->pending);
     tab_clear(&s_hci->mail);
     hci_unlock();
+
+    if (s_hci->cmd_buf == NULL) {
+        s_hci->cmd_buf = osi_calloc(HCI_CMD_LINKED_BUF_SIZE(C2H_CREDIT_CMD_PARAM_SIZE));
+        if (s_hci->cmd_buf == NULL) {
+            HCI_TRACE_ERROR("c2h credit cmd_buf alloc failed");
+            hci_c2h_credit_deinit();
+            return false;
+        }
+    }
 
     if (s_hci->send_alarm == NULL) {
         osi_thread_t *post_thread = hci_get_current_thread();
@@ -799,8 +851,8 @@ void hci_c2h_credit_close(void)
     }
 
     hci_lock();
-    s_hci->closing = TRUE;
-    s_hci->force_send = FALSE;
+    s_hci->flags |= C2H_HCI_FLAG_CLOSING;
+    s_hci->flags &= ~C2H_HCI_FLAG_FORCE_SEND;
     hci_unlock();
 
     hci_cancel_send_alarm();
@@ -812,7 +864,7 @@ void hci_c2h_credit_close(void)
     tab_clear(&s_hci->mail);
     tab_clear(&s_hci->pending);
     /* Cancel leaves this set once the timer has already expired. */
-    s_hci->alarm_outstanding = FALSE;
+    s_hci->flags &= ~C2H_HCI_FLAG_ALARM_OUTSTANDING;
     send_alarm = s_hci->send_alarm;
     s_hci->send_alarm = NULL;
     flush_ready = s_hci->flush_ready;
@@ -835,6 +887,13 @@ void hci_c2h_credit_deinit(void)
     }
 
     hci_c2h_credit_close();
+
+    /* in_use: command queue teardown already freed this buffer. */
+    if (s_hci->cmd_buf != NULL && !(s_hci->flags & C2H_HCI_FLAG_CMD_BUF_IN_USE)) {
+        osi_free(s_hci->cmd_buf);
+    }
+    s_hci->cmd_buf = NULL;
+
     osi_mutex_free(&s_hci->lock);
     osi_free(s_hci);
     s_hci = NULL;
@@ -846,7 +905,7 @@ static bool hci_try_account(UINT16 handle, UINT16 num)
 
     hci_lock();
 
-    if (s_hci->closing) {
+    if (s_hci->flags & C2H_HCI_FLAG_CLOSING) {
         hci_unlock();
         return true; /* treat as consumed / ignored */
     }
@@ -858,7 +917,7 @@ static bool hci_try_account(UINT16 handle, UINT16 num)
         hci_c2h_credit_flush_now(TRUE);
 
         hci_lock();
-        if (s_hci->closing) {
+        if (s_hci->flags & C2H_HCI_FLAG_CLOSING) {
             hci_unlock();
             return true;
         }
@@ -896,7 +955,7 @@ void hci_c2h_credit_account(UINT16 handle, UINT16 num)
     /* Command buffer exhausted: keep the credit on pending for retry.
      * Do not use hci_try_account here: closing is treated as success there. */
     hci_lock();
-    if (!s_hci->closing && !tab_add(&s_hci->pending, h, num)) {
+    if (!(s_hci->flags & C2H_HCI_FLAG_CLOSING) && !tab_add(&s_hci->pending, h, num)) {
         HCI_TRACE_ERROR("c2h credit restore failed handle=0x%x pkts=%u", h, num);
     }
     hci_unlock();
@@ -914,7 +973,7 @@ void hci_c2h_credit_flush(void)
     }
 
     hci_lock();
-    if (s_hci->closing) {
+    if (s_hci->flags & C2H_HCI_FLAG_CLOSING) {
         hci_unlock();
         return;
     }
@@ -1226,7 +1285,7 @@ void btu_c2h_credit_flush_and_purge(UINT16 handle)
     }
 
     hci_lock();
-    closing = s_hci->closing;
+    closing = (s_hci->flags & C2H_HCI_FLAG_CLOSING) != 0;
     if (!closing && n != 0) {
         added = tab_add(&s_hci->mail, h, n);
         n = added ? 0 : n;
@@ -1264,7 +1323,7 @@ void btu_c2h_credit_reset(void)
         hci_lock();
         tab_clear(&s_hci->mail);
         tab_clear(&s_hci->pending);
-        s_hci->force_send = FALSE;
+        s_hci->flags &= ~C2H_HCI_FLAG_FORCE_SEND;
         hci_unlock();
     }
 }
@@ -1410,7 +1469,7 @@ bool hci_c2h_credit_flush_alarm_is_outstanding(void)
     }
 
     hci_lock();
-    outstanding = s_hci->alarm_outstanding;
+    outstanding = (s_hci->flags & C2H_HCI_FLAG_ALARM_OUTSTANDING) != 0;
     hci_unlock();
     return outstanding;
 }

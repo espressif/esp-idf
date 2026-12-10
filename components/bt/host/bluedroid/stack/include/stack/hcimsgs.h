@@ -650,7 +650,8 @@ BOOLEAN btsnd_hcic_read_tx_power(UINT16 handle, UINT8 type);     /* Read Tx Powe
 
 BOOLEAN btsnd_hcic_host_num_xmitted_pkts (UINT8 num_handles,
         UINT16 *handle,
-        UINT16 *num_pkts);         /* Set Host Buffer Size */
+        UINT16 *num_pkts,
+        BT_HDR *static_buf);       /* Set Host Buffer Size */
 
 #define HCIC_PARAM_SIZE_NUM_PKTS_DONE_SIZE    sizeof(btmsg_hcic_num_pkts_done_t)
 
