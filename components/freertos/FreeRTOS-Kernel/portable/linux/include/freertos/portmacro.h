@@ -112,6 +112,10 @@ void vPortExitCritical( void );
 #define prvENTER_CRITICAL_SMP_ONLY( pxLock )         portENTER_CRITICAL( pxLock )
 #define prvEXIT_CRITICAL_SMP_ONLY( pxLock )          portEXIT_CRITICAL( pxLock )
 
+/* Soft-preempted pthreads must park before querying the current task or scheduler state. */
+#define prvDISABLE_INTERRUPTS_ISR_SMP_ONLY()             portSET_INTERRUPT_MASK_FROM_ISR()
+#define prvENABLE_INTERRUPTS_ISR_SMP_ONLY( uxStatus )    portCLEAR_INTERRUPT_MASK_FROM_ISR( uxStatus )
+
 extern void vPortSuspendScheduler(void);
 #define portSOFTWARE_BARRIER() vPortSuspendScheduler()
 

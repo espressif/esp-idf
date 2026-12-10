@@ -11,6 +11,8 @@
 #include <esp_types.h>
 #include <stdio.h>
 #include <inttypes.h>
+#include <stdatomic.h>
+#include <time.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -74,4 +76,81 @@ TEST_CASE("Yield from lower priority task, same CPU", "[freertos]")
         vQueueDelete(queue);
         vSemaphoreDelete(sem);
     }
+}
+
+typedef struct {
+    SemaphoreHandle_t mutex;
+    atomic_bool ready;
+    atomic_bool proceed;
+    atomic_bool entering;
+    atomic_bool finished;
+    BaseType_t taken;
+} scheduler_state_test_t;
+
+static uint64_t monotonic_us(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
+}
+
+static void take_mutex_after_switch(void *arg)
+{
+    scheduler_state_test_t *test = arg;
+    atomic_store(&test->ready, true);
+    while (!atomic_load(&test->proceed)) {
+    }
+
+    atomic_store(&test->entering, true);
+    test->taken = xSemaphoreTake(test->mutex, 1);
+    if (test->taken == pdTRUE) {
+        xSemaphoreGive(test->mutex);
+    }
+    atomic_store(&test->finished, true);
+    vTaskSuspend(NULL);
+}
+
+TEST_CASE("Switched-out task waits before checking scheduler state", "[freertos]")
+{
+    scheduler_state_test_t test = {
+        .mutex = xSemaphoreCreateMutex(),
+    };
+    TEST_ASSERT_NOT_NULL(test.mutex);
+    TaskHandle_t task;
+    TEST_ASSERT_EQUAL(pdPASS, xTaskCreate(take_mutex_after_switch, "state_check", 4096, &test,
+                                        CONFIG_UNITY_FREERTOS_PRIORITY - 1, &task));
+
+    uint64_t deadline = monotonic_us() + 1000000;
+    while (!atomic_load(&test.ready) && monotonic_us() < deadline) {
+        vTaskDelay(1);
+    }
+    bool ready = atomic_load(&test.ready);
+
+    /* The worker keeps executing application code after the tick switches back to us.
+     * Let it enter xSemaphoreTake() while we hold the scheduler suspended. */
+    vTaskSuspendAll();
+    atomic_store(&test.proceed, true);
+    deadline = monotonic_us() + 1000000;
+    while (!atomic_load(&test.entering) && monotonic_us() < deadline) {
+    }
+    bool entering = atomic_load(&test.entering);
+    deadline = monotonic_us() + 2 * portTICK_PERIOD_MS * 1000;
+    while (monotonic_us() < deadline) {
+    }
+    bool finished_while_suspended = atomic_load(&test.finished);
+    xTaskResumeAll();
+
+    deadline = monotonic_us() + 1000000;
+    while (!atomic_load(&test.finished) && monotonic_us() < deadline) {
+        vTaskDelay(1);
+    }
+    bool finished = atomic_load(&test.finished);
+    vTaskDelete(task);
+    vSemaphoreDelete(test.mutex);
+
+    TEST_ASSERT_TRUE(ready);
+    TEST_ASSERT_TRUE(entering);
+    TEST_ASSERT_FALSE(finished_while_suspended);
+    TEST_ASSERT_TRUE(finished);
+    TEST_ASSERT_EQUAL(pdTRUE, test.taken);
 }
