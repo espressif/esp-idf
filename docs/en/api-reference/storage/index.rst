@@ -87,12 +87,14 @@ Examples
       - **Description**
     * - :example:`fatfsgen <storage/fatfs/fatfsgen>`
       - Demonstrates the capabilities of Python-based tooling for FATFS images available on host computers.
+    * - :example:`fatfs_sdmmc_bdl <storage/bdl/fatfs_sdmmc>`
+      - FatFS on a whole SD card through the BDL mount.
     * - :example:`ext_flash_fatfs <storage/fatfs/ext_flash>`
       - Demonstrates using FATFS over wear leveling on external flash.
     * - :example:`fatfs_wl_bdl <storage/bdl/basic>`
       - Demonstrates using FATFS over a BDL wear-levelling stack on internal flash.
-    * - :example:`fatfs_sdmmc_bdl <storage/bdl/fatfs_sdmmc>`
-      - FatFS on a whole SD card through the BDL mount.
+    * - :example:`fatfs_ext_flash_bdl <storage/bdl/advanced/fatfs_ext_flash>`
+      - FatFS on external NOR, whole chip or a 1 MiB slice, with wear levelling.
     * - :example:`wear_leveling <storage/wear_levelling>`
       - Demonstrates using FATFS over wear leveling on internal flash.
 

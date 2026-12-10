@@ -52,10 +52,11 @@ instances can corrupt WL metadata.
 Use a different example when you need:
 
 - the shortest first FATFS demo (legacy mount API) → [fatfs/getting_started](../../fatfs/getting_started/)
+- a whole SD card as one FAT volume → [fatfs_sdmmc](../fatfs_sdmmc/)
 - richer POSIX file/directory operations → [fatfs/fs_operations](../../fatfs/fs_operations/)
 - run-time MBR slices on flash or SD → [generic_partition_bdl](../../generic_partition_bdl/)
 - FATFS on an external SPI flash chip → [fatfs/ext_flash](../../fatfs/ext_flash/)
-- a whole SD card as one FAT volume → [fatfs_sdmmc](../fatfs_sdmmc/)
+- FAT on a second NOR chip → [fatfs_ext_flash](../advanced/fatfs_ext_flash/)
 - NVS on a slice of external NOR → [nvs_ext_flash](../advanced/nvs_ext_flash/)
 
 ## What this example demonstrates

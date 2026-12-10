@@ -8,11 +8,12 @@ This directory contains a range of examples ESP-IDF projects. These are intended
 The examples are grouped into sub-directories by category. Each category directory contains one or more example projects:
 
 * `fatfs/getting_started` — minimal FATFS on internal SPI flash (mount / write / read / unmount). Wear levelling is used via `esp_vfs_fat_spiflash_mount_rw_wl`.
+* `bdl/fatfs_sdmmc` (`fatfs_sdmmc_bdl`) — FatFS on a whole SD card through BDL.
 * `fatfs/fs_operations` — broader FATFS file and directory operations.
 * `fatfs/ext_flash` — FATFS on an external SPI flash chip.
 * `fatfs/fatfsgen` — build-time FATFS image generation.
 * `bdl/basic` (`fatfs_wl_bdl`) — basic BDL stack for FAT on a wear-levelled SPI flash partition (`esp_partition` → WL → FatFS).
-* `bdl/fatfs_sdmmc` (`fatfs_sdmmc_bdl`) — FatFS on a whole SD card through BDL.
+* `bdl/advanced/fatfs_ext_flash` (`fatfs_ext_flash_bdl`) — FatFS on external NOR, whole chip or a 1 MiB slice.
 * `bdl/advanced/nvs_ext_flash` (`nvs_ext_flash_bdl`) — NVS on a slice of external NOR.
 * `wear_levelling` — wear levelling + FATFS lifecycle (mount, write/read, format, verify, rewrite). Not a duplicate of `fatfs/getting_started`; use that for the minimal first demo.
 * `littlefs` — LittleFS on flash (wear management is built into LittleFS; not the wear_levelling component).

@@ -87,12 +87,14 @@
       - **描述**
     * - :example:`fatfsgen <storage/fatfs/fatfsgen>`
       - 演示了在主机上使用 Python 工具生成 FATFS 镜像的相关功能。
+    * - :example:`fatfs_sdmmc_bdl <storage/bdl/fatfs_sdmmc>`
+      - 通过 BDL 在整张 SD 卡上使用 FatFS。
     * - :example:`ext_flash_fatfs <storage/fatfs/ext_flash>`
       - 演示了在外部 flash 上使用带有磨损均衡功能的 FATFS。
     * - :example:`fatfs_wl_bdl <storage/bdl/basic>`
       - 演示了在内部 flash 上通过 BDL 磨损均衡堆栈使用 FATFS。
-    * - :example:`fatfs_sdmmc_bdl <storage/bdl/fatfs_sdmmc>`
-      - 通过 BDL 在整张 SD 卡上使用 FatFS。
+    * - :example:`fatfs_ext_flash_bdl <storage/bdl/advanced/fatfs_ext_flash>`
+      - 外部 NOR 上的 FatFS，整片或 1 MiB 切片，带磨损均衡。
     * - :example:`wear_leveling <storage/wear_levelling>`
       - 演示了在内部 flash 上使用带有磨损均衡功能的 FATFS。
 
