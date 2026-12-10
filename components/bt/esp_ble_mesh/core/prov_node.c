@@ -805,7 +805,7 @@ static void prov_random(const uint8_t *data)
 
     rand_val_size = PROV_RAND_SIZE(&prov_link);
     conf_val_size = PROV_CONF_SIZE(&prov_link);
-    PROV_BUF(rnd, rand_val_size);
+    PROV_BUF(rnd, (rand_val_size + 1));
 
     BT_INFO("Remote Random: %s", bt_hex(data, rand_val_size));
 
