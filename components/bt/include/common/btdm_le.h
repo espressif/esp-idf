@@ -106,6 +106,13 @@ extern "C" {
 #define DEFAULT_BT_LE_MEM_RES_CONFIG
 #endif // UC_BT_CTRL_LE_SUPPORT_MEM_RES
 
+#if BLE_SUPPORT_CPU_OFFLOADED_MODE
+#define DEFAULT_BT_LE_RUN_TIME_LIMIT_CONFIG                                                        \
+        .run_time_limit = UC_BT_CTRL_LE_RUN_TIME_LIMIT,
+#else
+#define DEFAULT_BT_LE_RUN_TIME_LIMIT_CONFIG
+#endif // BLE_SUPPORT_CPU_OFFLOADED_MODE
+
 #if UC_BT_CTRL_BLE_IS_ENABLE
 #define _BT_CTRL_LE_INIT_CONFIG_DEFAULT()                                                          \
     {                                                                                              \
@@ -171,6 +178,7 @@ extern "C" {
         .scan_allow_adi_filter = UC_BT_CTRL_LE_SCAN_ENH_ADI_FILTER,                                \
         DEFAULT_BT_LE_MEM_RES_CONFIG                                                               \
         .iso_config = DEFAULT_BT_LE_ISO_CONFIG,                                                    \
+        DEFAULT_BT_LE_RUN_TIME_LIMIT_CONFIG                                                        \
         .config_magic = BLE_CONFIG_MAGIC,                                                          \
     }
 #else
@@ -333,6 +341,9 @@ typedef struct {
 #if SOC_BLE_ISO_SUPPORTED
     esp_bt_ctrl_le_iso_config_t *iso_config; /*!< The option for ISO configuration */
 #endif // SOC_BLE_ISO_SUPPORTED
+#if BLE_SUPPORT_CPU_OFFLOADED_MODE
+    uint8_t run_time_limit;                  /*!< The option for run time limit */
+#endif // BLE_SUPPORT_CPU_OFFLOADED_MODE
     uint32_t config_magic;                   /*!< Configuration magic value */
 } esp_bt_ctrl_le_config_t;
 

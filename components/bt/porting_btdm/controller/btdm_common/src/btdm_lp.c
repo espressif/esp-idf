@@ -11,6 +11,7 @@
 #include "esp_bt.h"
 
 #include "btdm_osal.h"
+#include "btdm_cpu_offloaded.h"
 /* From Modem and Phy */
 #include "esp_phy_init.h"
 #include "esp_private/esp_modem_clock.h"
@@ -37,7 +38,8 @@
 #include "soc/soc_etm_source.h"
 #include "esp_private/etm_interface.h"
 #include "esp_private/esp_pau.h"
-#endif // CONFIG_BT_CTRL_SLEEP_ETM_TRIGGERED_RF
+#include "esp_private/phy.h"
+#endif // BT_CTRL_SLEEP_ETM_TRIGGERED_RF
 /*
  ***************************************************************************************************
  * Local Defined Macros
@@ -104,6 +106,7 @@ static uint8_t s_btdm_lp_modem_clk_en = 0;
 static uint8_t s_btdm_lp_modem_apb_clk_en = 0;
 #if CONFIG_BT_CTRL_SLEEP_ETM_TRIGGERED_RF
 static void btdm_lp_soc_etm_set_enable(bool enable);
+static bool s_btdm_lp_cpu_offloaded_rf_triggered = false;
 #endif // CONFIG_BT_CTRL_SLEEP_ETM_TRIGGERED_RF
 /*
  ***************************************************************************************************
@@ -301,10 +304,16 @@ btdm_lp_sleep_cb(uint32_t enable_tick, void *arg)
     if (!s_bt_active) {
         return;
     }
+#if CONFIG_BT_CTRL_SLEEP_ETM_TRIGGERED_RF
+    s_btdm_lp_cpu_offloaded_rf_triggered = false;
+#endif // CONFIG_BT_CTRL_SLEEP_ETM_TRIGGERED_RF
+
     esp_phy_disable(PHY_MODEM_BT);
 #if CONFIG_BT_CTRL_SLEEP_ETM_TRIGGERED_RF
-    btdm_lp_soc_etm_set_enable(true);
     pau_regdma_clear_etm_task_triggered(0);
+#if UC_BT_CTRL_CPU_OFFLOADED_ENABLED
+    btdm_cpu_offloaded_rf_flag_clear();
+#endif // UC_BT_CTRL_CPU_OFFLOADED_ENABLED
     if (s_btdm_lp_phy_clk_en) {
         modem_clock_module_disable(PERIPH_PHY_MODULE);
         s_btdm_lp_phy_clk_en = 0;
@@ -332,7 +341,6 @@ btdm_lp_wake_up_cb(void *arg)
         params->bt_wakeup = 0;
     }
     esp_phy_enable(PHY_MODEM_BT);
-
 #if UC_BT_CTRL_SLEEP_ENABLE && CONFIG_FREERTOS_USE_TICKLESS_IDLE
     if (params) {
         params->bt_wakeup = btdm_lp_check_wakeup_by_bt();
@@ -355,9 +363,17 @@ btdm_lp_modem_retention_create(void)
         r_btdm_mac_retention_link_get(&size);
     esp_err_t err = sleep_retention_entries_create(btdm_mac_modem_config, size, REGDMA_LINK_PRI_5,
                                                    SLEEP_RETENTION_MODULE_BLE_MAC);
-    if (err == ESP_OK) {
-        ESP_LOGI(BTDM_LOG_TAG, "Modem BTDM MAC retention initialization");
+    if (err) {
+        ESP_LOGE(BTDM_LOG_TAG, "Modem BTDM MAC retention initialization error: %d", err);
+        return err;
     }
+
+#if UC_BT_CTRL_CPU_OFFLOADED_ENABLED
+    err = btdm_cpu_offloaded_mac_retention_create();
+    if (err) {
+        return err;
+    }
+#endif // UC_BT_CTRL_CPU_OFFLOADED_ENABLED
 
 #if UC_BT_CTRL_BR_EDR_IS_ENABLE
     // TODO: check the return value. Shouldn't invoke the upper layer function directly.
@@ -376,6 +392,13 @@ btdm_lp_modem_retention_create(void)
         return err;
     }
 #endif // UC_BT_CTRL_BLE_IS_ENABLE
+
+#if UC_BT_CTRL_CPU_OFFLOADED_ENABLED
+    err = btdm_cpu_offloaded_power_ctrl_retention_create();
+    if (err) {
+        return err;
+    }
+#endif // UC_BT_CTRL_CPU_OFFLOADED_ENABLED
     return err;
 }
 
@@ -387,6 +410,9 @@ btdm_lp_modem_state_init(void)
         .attribute = SLEEP_RETENTION_MODULE_ATTR_ATTACH,
         .depends = RETENTION_MODULE_BITMAP_INIT(CLOCK_MODEM)
     };
+#if UC_BT_CTRL_CPU_OFFLOADED_ENABLED
+    init_param.depends.bitmap[SLEEP_RETENTION_MODULE_POWER >> 5] |= BIT(SLEEP_RETENTION_MODULE_POWER % 32);
+#endif // UC_BT_CTRL_CPU_OFFLOADED_ENABLED
 
     esp_err_t err = sleep_retention_module_init(SLEEP_RETENTION_MODULE_BLE_MAC, &init_param);
     if (err != ESP_OK) {
@@ -506,6 +532,7 @@ static int btdm_lp_soc_etm_configure_init(void)
     }
 
     rc = esp_etm_channel_enable(s_btdm_lp_etm_channel);
+    pau_regdma_set_etm_modem_link_config();
     return rc;
 }
 
@@ -537,7 +564,7 @@ static void btdm_lp_soc_etm_configure_deinit(void)
     s_btdm_lp_etm_channel = NULL;
 }
 
-static void btdm_lp_soc_etm_set_enable(bool enable)
+static void IRAM_ATTR btdm_lp_soc_etm_set_enable(bool enable)
 {
     if (!s_btdm_lp_etm_channel) {
         return;
@@ -550,19 +577,34 @@ static void btdm_lp_soc_etm_set_enable(bool enable)
     }
 }
 
-static bool IRAM_ATTR btdm_lp_etm_phy_retention_task_triggered(void)
+static bool IRAM_ATTR btdm_lp_etm_phy_retention_task_triggered(bool prepare)
 {
-    return pau_regdma_check_etm_task_triggered(0);
+    if (prepare && (s_btdm_lp_cpu_offloaded_rf_triggered || phy_get_modem_flag())) {
+        return true;
+    }
+
+#if UC_BT_CTRL_CPU_OFFLOADED_ENABLED
+    if (btdm_cpu_offloaded_rf_enabled_check()) {
+        return true;
+    }
+#endif // UC_BT_CTRL_CPU_OFFLOADED_ENABLED
+
+    if (pau_regdma_check_etm_task_triggered(0)) {
+        return true;
+    }
+
+    return false;
 }
 
 bool IRAM_ATTR btdm_lp_check_phy_etm_task_triggered(void)
 {
     btdm_lp_soc_etm_set_enable(false);
-    return btdm_lp_etm_phy_retention_task_triggered();
+    return btdm_lp_etm_phy_retention_task_triggered(0);
 }
 
 void btdm_lp_disable_etm_phy_retention_task(void)
 {
+	s_btdm_lp_cpu_offloaded_rf_triggered = true;
     /* Disable the ETM task to prevent the RF enable from being triggered */
     btdm_lp_soc_etm_set_enable(false);
 }
@@ -647,6 +689,10 @@ btdm_lp_init(void)
     }
 #endif // CONFIG_BT_CTRL_SLEEP_ETM_TRIGGERED_RF
     r_btdm_hal_rtc_freq_set(s_bt_lpclk_freq);
+#if UC_BT_CTRL_CPU_OFFLOADED_ENABLED
+    /* Set config for BLE CPU-Offloaded mode */
+    btdm_cpu_offloaded_config();
+#endif // UC_BT_CTRL_CPU_OFFLOADED_ENABLED
 
     return rc;
 }
@@ -663,7 +709,6 @@ btdm_lp_deinit(void)
     esp_sleep_disable_bt_wakeup();
     btdm_lp_modem_state_deinit();
 #endif /* UC_BT_CTRL_SLEEP_ENABLE && CONFIG_FREERTOS_USE_TICKLESS_IDLE */
-
 #ifdef CONFIG_PM_ENABLE
     /* lock should be released first */
     if (s_pm_lock) {
@@ -697,15 +742,24 @@ btdm_lp_reset(bool enable_stage)
     } else {
         esp_btbb_disable();
         if (s_bt_active) {
+#if CONFIG_BT_CTRL_SLEEP_ETM_TRIGGERED_RF
+            /* Clear before phy_disable releases s_phy_access_lock, so the next modem's
+             * esp_phy_enable does not wait on a trigger left by this controller. */
+            pau_regdma_clear_etm_task_triggered(0);
+#if UC_BT_CTRL_CPU_OFFLOADED_ENABLED
+            btdm_cpu_offloaded_rf_flag_clear();
+#endif // UC_BT_CTRL_CPU_OFFLOADED_ENABLED
+            s_btdm_lp_cpu_offloaded_rf_triggered = false;
+#endif // CONFIG_BT_CTRL_SLEEP_ETM_TRIGGERED_RF
             esp_phy_disable(PHY_MODEM_BT);
-#if SOC_PM_SUPPORT_REGDMA_TRIGGERED_PHY
-            esp_phy_modem_deinit(SLEEP_MODEM_BT);
-#endif // SOC_PM_SUPPORT_REGDMA_TRIGGERED_PHY
 #if CONFIG_PM_ENABLE
             esp_pm_lock_release(s_pm_lock);
 #endif // CONFIG_PM_ENABLE
             s_bt_active = false;
         }
+#if SOC_PM_SUPPORT_REGDMA_TRIGGERED_PHY
+        esp_phy_modem_deinit(SLEEP_MODEM_BT);
+#endif // SOC_PM_SUPPORT_REGDMA_TRIGGERED_PHY
     }
 }
 
@@ -727,6 +781,7 @@ btdm_lp_shutdown(void)
 void IRAM_ATTR
 e_btdm_lp_modem_clock_set(bool enable)
 {
+#if !UC_BT_CTRL_CPU_OFFLOADED_ENABLED
     if (enable) {
         if (!s_btdm_lp_modem_clk_en) {
             modem_clock_module_enable(PERIPH_BT_MODULE);
@@ -738,13 +793,15 @@ e_btdm_lp_modem_clock_set(bool enable)
             s_btdm_lp_modem_clk_en = 0;
         }
     }
+#endif // !UC_BT_CTRL_CPU_OFFLOADED_ENABLED
 }
 
 void IRAM_ATTR e_btdm_sleep_etm_rf_prepare(void)
 {
 #if CONFIG_BT_CTRL_SLEEP_ETM_TRIGGERED_RF
-    if (!btdm_lp_etm_phy_retention_task_triggered()) {
+    if (!btdm_lp_etm_phy_retention_task_triggered(1)) {
         pau_regdma_set_etm_modem_link_config();
+        btdm_lp_soc_etm_set_enable(true);
         if (!s_btdm_lp_phy_clk_en) {
             /* Set phy clock ref to prevent unwanted phy clock disable during RF enable */
             modem_clock_module_enable(PERIPH_PHY_MODULE);
