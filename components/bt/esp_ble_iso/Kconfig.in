@@ -108,13 +108,20 @@ if BT_ISO
 
     config BT_ISO_TEST_PARAMS
         bool "ISO test parameters support"
-        depends on (BT_NIMBLE_ENABLED && BT_NIMBLE_ISO_TEST) || (BT_BLUEDROID_ENABLED && BT_BLE_FEAT_ISO_TEST)
-        default y
+        select BT_NIMBLE_ISO_TEST if BT_NIMBLE_ENABLED
+        select BT_BLE_FEAT_ISO_TEST if BT_BLUEDROID_ENABLED
         help
             Enabling advanced ISO parameters will allow the use of the ISO test
             parameters for creating a CIG or a BIG. These test parameters were
             intended for testing, but can be used to allow the host to set more
             settings that are otherwise usually controlled by the controller.
+
+            This option also enables the ISO test commands of the Host
+            (BT_NIMBLE_ISO_TEST or BT_BLE_FEAT_ISO_TEST), which the Controller
+            ISO Test feature (BT_LE_ISO_TEST) follows by default. When disabled,
+            the advanced fields (e.g. ISO interval, flush timeouts, IRC, max PDU,
+            burst number and number of subevents) are ignored and the standard
+            HCI commands are used.
 
     if BT_ISO_UNICAST
 
