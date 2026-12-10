@@ -27,6 +27,7 @@
 #include "esp_private/io_mux.h"
 #include "esp_private/critical_section.h"
 #include "esp_private/spi_flash_os.h"
+#include "esp_private/esp_cache_private.h"
 #include "esp_log.h"
 #include "esp_newlib.h"
 #include "esp_timer.h"
@@ -1271,6 +1272,13 @@ static esp_err_t FORCE_IRAM_ATTR deep_sleep_start(bool allow_sleep_rejection)
      */
     esp_sleep_enter_critical();
 #if CONFIG_FREERTOS_PORT_THREAD_SAFE_CLAIM
+#if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE && !CONFIG_FREERTOS_UNICORE
+    /* This stall is unconditional, and the msync locks taken later in sleep are no-ops under
+     * xPortThreadSafeClaim(). Take the msync lock first, so the other core is never stopped
+     * inside esp_cache_msync() while the sleep path writes back the whole L1 D-Cache.
+     */
+    esp_cache_sync_ops_enter_critical_section();
+#endif
     esp_ipc_isr_stall_other_cpu();
 #else
     /* Retry with the lock held on success. Drop the lock on failure so the other
@@ -1378,6 +1386,9 @@ static esp_err_t FORCE_IRAM_ATTR deep_sleep_start(bool allow_sleep_rejection)
 #endif
     esp_ipc_isr_stall_resume();
     esp_ipc_isr_release_other_cpu();
+#if CONFIG_FREERTOS_PORT_THREAD_SAFE_CLAIM && SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE && !CONFIG_FREERTOS_UNICORE
+    esp_cache_sync_ops_exit_critical_section();
+#endif
 
 #if CONFIG_ESP_INT_WDT && CONFIG_ESP32_ECO3_CACHE_LOCK_FIX
     // Configure WDT to use livelock workaround timeout after releasing other CPU
@@ -1477,6 +1488,10 @@ static SLEEP_FN_ATTR esp_err_t sleep_smp_cpu_sleep_prepare(void)
 #endif
 #if CONFIG_FREERTOS_PORT_THREAD_SAFE_CLAIM
     esp_err_t ipc_isr_err = ESP_OK;
+#if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE
+    /* Same as deep_sleep_start(): keep the other core out of esp_cache_msync() across the stall */
+    esp_cache_sync_ops_enter_critical_section();
+#endif
     esp_ipc_isr_stall_other_cpu();
 #else
     /* FREERTOS_PORT_THREAD_SAFE_CLAIM is enabled by default on multicore targets, so this
@@ -1512,6 +1527,9 @@ static SLEEP_FN_ATTR void sleep_smp_cpu_wakeup_prepare(void)
     sleep_cpu_retention_finish();
 #endif
     esp_ipc_isr_release_other_cpu();
+#if CONFIG_FREERTOS_PORT_THREAD_SAFE_CLAIM && SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE
+    esp_cache_sync_ops_exit_critical_section();
+#endif
 #if CONFIG_ESP_INT_WDT && CONFIG_ESP32_ECO3_CACHE_LOCK_FIX
     // Configure WDT to use livelock workaround timeout after releasing other CPU
     esp_int_wdt_livelock_workaround(true);

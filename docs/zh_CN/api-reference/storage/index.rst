@@ -91,8 +91,8 @@
       - 演示了在外部 flash 上使用带有磨损均衡功能的 FATFS。
     * - :example:`fatfs_wl_bdl <storage/bdl/basic>`
       - 演示了在内部 flash 上通过 BDL 磨损均衡堆栈使用 FATFS。
-    * - :example:`fatfs_ext_flash_jrnl_bdl <storage/bdl/advanced/fatfs_ext_flash_jrnl>`
-      - 外部 NOR 上带日志的 FatFS，日志下面是磨损均衡。
+    * - :example:`fatfs_ext_flash_bdl <storage/bdl/advanced/fatfs_ext_flash>`
+      - 外部 NOR 上的 FatFS，整片或 1 MiB 切片，带磨损均衡。
     * - :example:`wear_leveling <storage/wear_levelling>`
       - 演示了在内部 flash 上使用带有磨损均衡功能的 FATFS。
 
@@ -106,6 +106,8 @@
       - 演示了如何使用 SPIFFS API 初始化文件系统，并使用 POSIX 函数处理文件。
     * - :example:`spiffsgen <storage/spiffsgen>`
       - 演示了在主机计算机上使用 Python 工具生成 SPIFFS 镜像的功能。
+    * - :example:`fatfs_ext_flash_jrnl_bdl <storage/bdl/advanced/fatfs_ext_flash_jrnl>`
+      - 外部 NOR 上带日志的 FatFS，日志下面是磨损均衡。
 
 .. list-table:: 分区 API 示例
     :widths: 25 75

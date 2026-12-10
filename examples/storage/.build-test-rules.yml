@@ -1,6 +1,6 @@
 # Documentation: .gitlab/ci/README.md#manifest-file-to-control-the-buildtest-apps
 
-examples/storage/bdl/advanced/fatfs_ext_flash_jrnl:
+examples/storage/bdl/advanced/fatfs_ext_flash:
   depends_components:
     - esp_blockdev
     - esp_blockdev_util

@@ -55,7 +55,7 @@ Use a different example when you need:
 - richer POSIX file/directory operations → [fatfs/fs_operations](../../fatfs/fs_operations/)
 - run-time MBR slices on flash or SD → [generic_partition_bdl](../../generic_partition_bdl/)
 - FATFS on an external SPI flash chip → [fatfs/ext_flash](../../fatfs/ext_flash/)
-- journaled FAT on a second NOR chip → [fatfs_ext_flash_jrnl](../advanced/fatfs_ext_flash_jrnl/)
+- FAT on a second NOR chip → [fatfs_ext_flash](../advanced/fatfs_ext_flash/)
 - NVS on a slice of external NOR → [nvs_ext_flash](../advanced/nvs_ext_flash/)
 
 ## What this example demonstrates
@@ -131,6 +131,7 @@ The `f_mount failed (...), formatting...` warning appears on the first run (or
 after `erase-flash`) only, when the volume does not contain a filesystem yet.
 
 ## Notes
+- journaled FAT on a second NOR chip → [fatfs_ext_flash_jrnl](../advanced/fatfs_ext_flash_jrnl/)
 
 * Each `*_get_blockdev()` returns a handle the caller owns. One BDL instance can
   take part in several stacks, so a handle carries no link to the layer below
