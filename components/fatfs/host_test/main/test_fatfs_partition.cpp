@@ -14,35 +14,11 @@
 
 #include "ff.h"
 #include "diskio_impl.h"
+#include "synthetic_disk.hpp"
 
 namespace {
 
-/** @brief Sparse synthetic disk with injectable failures; contains no captured user data. */
-struct TestDisk {
-    /**
-     * @brief Get a writable sector, allocating zero-filled bytes when first accessed.
-     * @param lba Logical sector address within this synthetic disk.
-     * @return Mutable sector bytes, retained until the sector map is cleared.
-     */
-    std::vector<BYTE> &sector(uint32_t lba)
-    {
-        auto &bytes = sectors[lba];
-        bytes.resize(sector_size);
-        return bytes;
-    }
-
-    unsigned sector_size = 512;                       /**< Bytes per logical sector. */
-    uint32_t sector_count = 131072;                    /**< Number of logical sectors, not the last LBA. */
-    uint32_t failed_read = UINT32_MAX;                 /**< LBA to fail, or UINT32_MAX to disable failures. */
-    DRESULT capacity_result = RES_OK;                 /**< Result injected into GET_SECTOR_COUNT. */
-    unsigned writes = 0;                              /**< Attempted writes, including rejected ones. */
-    unsigned capacity_queries = 0;                    /**< Number of GET_SECTOR_COUNT requests. */
-    std::map<uint32_t, std::vector<BYTE>> sectors;      /**< Stored sectors; absent sectors read as zeros. */
-    std::map<uint32_t, unsigned> reads;                /**< Number of reads attempted at each LBA. */
-};
-
-/** Active fixture for the disk callbacks; Catch2 executes these cases sequentially. */
-static TestDisk *s_disk;
+using TestDisk = fatfs_test::SyntheticDisk;
 
 /**
  * @brief Store a 16-bit little-endian field in fixture metadata.
@@ -68,82 +44,6 @@ static void put32(std::vector<BYTE> &sector, unsigned offset, uint32_t value)
     put16(sector, offset + 2, value >> 16);
 }
 
-/**
- * @brief Report the synthetic disk as initialized and ready.
- *
- * All disk callbacks ignore the drive argument: both the active drive and any
- * reserved first slot belong to the same fixture. No hardware is accessed.
- * @return Zero (ready).
- */
-static DSTATUS disk_ready(BYTE)
-{
-    return 0;
-}
-
-/**
- * @brief Read stored or zero-filled sectors while recording access and injecting failures.
- * @param buffer Destination with room for count sectors.
- * @param start First logical sector address.
- * @param count Number of logical sectors to read.
- * @return RES_OK, RES_PARERR for an out-of-bounds extent, or RES_ERROR for an injected failure.
- */
-static DRESULT read_disk(BYTE, BYTE *buffer, uint32_t start, UINT count)
-{
-    if (start >= s_disk->sector_count || count > s_disk->sector_count - start) {
-        return RES_PARERR;
-    }
-    for (UINT i = 0; i < count; ++i) {
-        uint32_t lba = start + i;
-        ++s_disk->reads[lba];
-        if (lba == s_disk->failed_read) {
-            return RES_ERROR;
-        }
-        auto entry = s_disk->sectors.find(lba);
-        if (entry == s_disk->sectors.end()) {
-            memset(buffer, 0, s_disk->sector_size);
-        } else {
-            memcpy(buffer, entry->second.data(), s_disk->sector_size);
-        }
-        buffer += s_disk->sector_size;
-    }
-    return RES_OK;
-}
-
-/**
- * @brief Count and reject writes, ignoring the payload and extent arguments.
- * @return RES_WRPRT without modifying the synthetic disk.
- */
-static DRESULT write_disk(BYTE, const BYTE *, uint32_t, UINT)
-{
-    ++s_disk->writes;
-    return RES_WRPRT;
-}
-
-/**
- * @brief Report the fixture geometry or inject a capacity-query failure.
- * @param command GET_SECTOR_SIZE or GET_SECTOR_COUNT.
- * @param buffer Output WORD for sector size, or LBA_t for sector count.
- * @return RES_OK, the injected capacity result, or RES_PARERR for unsupported commands.
- */
-static DRESULT control_disk(BYTE, BYTE command, void *buffer)
-{
-    if (command == GET_SECTOR_SIZE) {
-        *static_cast<WORD *>(buffer) = s_disk->sector_size;
-        return RES_OK;
-    }
-    if (command == GET_SECTOR_COUNT) {
-        ++s_disk->capacity_queries;
-        *static_cast<LBA_t *>(buffer) = s_disk->sector_count;
-        return s_disk->capacity_result;
-    }
-    return RES_PARERR;
-}
-
-/** FatFs disk operations, shared by the active and optionally reserved logical drive. */
-static const ff_diskio_impl_t s_callbacks = {
-    disk_ready, disk_ready, read_disk, write_disk, control_disk
-};
-
 /** @brief Own disk registration and mount cleanup for one sequential Catch2 fixture. */
 class PartitionTest {
 public:
@@ -153,16 +53,16 @@ public:
      */
     explicit PartitionTest(bool reserve = false) : reserve_first(reserve)
     {
-        REQUIRE(s_disk == nullptr);
-        s_disk = &disk;
+        REQUIRE(fatfs_test::g_disk == nullptr);
+        fatfs_test::g_disk = &disk;
         if (reserve_first) {
             BYTE first;
             REQUIRE(ff_diskio_get_drive(&first) == ESP_OK);
             REQUIRE(first == 0);
-            ff_diskio_register(0, &s_callbacks);
+            ff_diskio_register(0, &fatfs_test::g_disk_callbacks);
         }
         REQUIRE(ff_diskio_get_drive(&drive) == ESP_OK);
-        ff_diskio_register(drive, &s_callbacks);
+        ff_diskio_register(drive, &fatfs_test::g_disk_callbacks);
         VolToPart[drive] = {drive, 0};
         path[0] = '0' + drive;
         path[1] = ':';
@@ -182,7 +82,7 @@ public:
             ff_diskio_unregister(0);
         }
         CHECK(disk.writes == 0);
-        s_disk = nullptr;
+        fatfs_test::g_disk = nullptr;
     }
 
     /**
