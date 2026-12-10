@@ -699,6 +699,12 @@ static int bt_mesh_calc_dh_key(void)
     uint8_t pub_key[64] = {0};
     uint8_t dhkey[32] = {0};
 
+    if (!memcmp(&prov_link.conf_inputs[17], &prov_link.conf_inputs[81], 64)) {
+        BT_ERR("Remote public key is identical to ours, rejecting");
+        close_link(PROV_ERR_NVAL_FMT);
+        return -EINVAL;
+    }
+
     if (!prov_key.valid) {
         BT_ERR("No OOB private key available");
         close_link(PROV_ERR_UNEXP_ERR);
@@ -780,6 +786,25 @@ static void prov_pub_key(const uint8_t *data)
     if (!bt_mesh_check_public_key(data)) {
         BT_ERR("Invalid public key");
         close_link(PROV_ERR_UNEXP_PDU);
+        return;
+    }
+
+    if (prov_link.public_key == PROV_NO_OOB_PUB_KEY) {
+        if (!prov_key.valid) {
+            BT_ERR("No public key available");
+            close_link(PROV_ERR_UNEXP_ERR);
+            return;
+        }
+
+        if (!memcmp(data, prov_key.pub_key, PUB_KEY_SIZE)) {
+            BT_ERR("Remote public key is identical to ours, rejecting");
+            close_link(PROV_ERR_NVAL_FMT);
+            return;
+        }
+    } else if (bt_mesh_atomic_test_bit(prov_link.flags, OOB_PUB_KEY) &&
+               !memcmp(data, &prov_link.conf_inputs[81], 64)) {
+        BT_ERR("Remote public key is identical to ours, rejecting");
+        close_link(PROV_ERR_NVAL_FMT);
         return;
     }
 

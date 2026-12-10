@@ -1784,6 +1784,12 @@ static void prov_gen_dh_key(struct bt_mesh_prov_link *link)
     uint8_t pub_key[64] = {0};
     uint8_t dhkey[32] = {0};
 
+    if (!memcmp(&link->conf_inputs[17], &link->conf_inputs[81], 64)) {
+        BT_ERR("Remote public key is identical to ours, rejecting");
+        close_link(link, CLOSE_REASON_FAILED);
+        return;
+    }
+
     /* Copy public key in little-endian for generating DHKey.
      * X and Y halves are swapped independently.
      */
@@ -1945,6 +1951,12 @@ static void prov_pub_key(struct bt_mesh_prov_link *link,
      */
     if (!bt_mesh_check_public_key(buf->data)) {
         BT_ERR("Invalid public key");
+        close_link(link, CLOSE_REASON_FAILED);
+        return;
+    }
+
+    if (!memcmp(buf->data, &link->conf_inputs[17], 64)) {
+        BT_ERR("Remote public key is identical to ours, rejecting");
         close_link(link, CLOSE_REASON_FAILED);
         return;
     }
