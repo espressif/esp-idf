@@ -648,14 +648,17 @@ void ble_log_pool_finish_frame(ble_log_prph_trans_t *trans, uint16_t payload_len
 }
 
 /* Writer admission takes no lock: a controller writer may already hold its
- * own critical section, which ble_log_sync_sample() enters under
+ * own critical section, which ble_log_rt_ts_sample() enters under
  * ble_log_spin_lock to read the link-layer clock. The seq_cst
  * increment/recheck pairs with the seq_cst gate close in
  * ble_log_lbm_disable() before the closer waits for writers. The relaxed
  * pre-check keeps writers that meet an already closed gate off the count:
  * teardown deletes the controller task after the drain, and a deletion
  * between the increment and the release would leak a reference that the
- * next drain waits on. */
+ * next drain waits on.
+ * shortcut: pre-check and increment are separate; task deletion can still
+ * strand a late reference. Use atomic gate/count admission if this
+ * teardown window must be eliminated without restoring the lock. */
 #define BLE_LOG_WRITER_ACQUIRE() \
     (BLE_LOG_ATOMIC_LOAD_RELAXED(lbm_enabled) && \
      ble_log_ref_count_try_acquire(&lbm_ref_count, &lbm_enabled))
