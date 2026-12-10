@@ -89,6 +89,8 @@ Examples
       - Demonstrates using FATFS over wear leveling on external flash.
     * - :example:`fatfs_wl_bdl <storage/bdl/basic>`
       - Demonstrates using FATFS over a BDL wear-levelling stack on internal flash.
+    * - :example:`fatfs_sdmmc_gpart_bdl <storage/bdl/fatfs_sdmmc_gpart>`
+      - FatFS on one slice of a shared SD card.
     * - :example:`wear_leveling <storage/wear_levelling>`
       - Demonstrates using FATFS over wear leveling on internal flash.
 

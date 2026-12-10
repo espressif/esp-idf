@@ -10,6 +10,20 @@ examples/storage/bdl/basic:
     - if: IDF_TARGET != "esp32"
       reason: only one target needed
 
+examples/storage/bdl/fatfs_sdmmc_gpart:
+  depends_components:
+    - esp_blockdev
+    - esp_blockdev_util
+    - fatfs
+    - vfs
+    - sdmmc
+    - esp_driver_sdmmc
+  disable:
+    - if: SOC_SDMMC_HOST_SUPPORTED != 1
+  disable_test:
+    - if: IDF_TARGET != "esp32"
+      reason: only one target needed
+
 examples/storage/custom_flash_driver:
   depends_components:
     - spi_flash
