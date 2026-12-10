@@ -60,7 +60,7 @@ void ieee802154_pib_init(void)
     s_ieee802154_pib.auto_ack_tx = true;
     s_ieee802154_pib.enhance_ack_tx = true;
     s_ieee802154_pib.coordinator = false;
-    s_ieee802154_pib.promiscuous = true;
+    s_ieee802154_pib.promiscuous = false;
     s_ieee802154_pib.rx_when_idle = false;
     s_ieee802154_pib.channel = 11;
     s_ieee802154_pib.cca_threshold = CONFIG_IEEE802154_CCA_THRESHOLD;
