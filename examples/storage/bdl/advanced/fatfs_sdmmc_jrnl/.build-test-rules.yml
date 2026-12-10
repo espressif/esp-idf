@@ -1,0 +1,14 @@
+# Documentation: .gitlab/ci/README.md#manifest-file-to-control-the-buildtest-apps
+
+examples/storage/bdl/advanced/fatfs_sdmmc_jrnl:
+  depends_components:
+    - esp_blockdev
+    - fatfs
+    - vfs
+    - sdmmc
+    - esp_driver_sdmmc
+  disable:
+    - if: SOC_SDMMC_HOST_SUPPORTED != 1
+  disable_test:
+    - if: IDF_TARGET != "esp32"
+      reason: only one target needed

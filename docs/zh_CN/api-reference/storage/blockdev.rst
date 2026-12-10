@@ -281,6 +281,8 @@ ioctl 命令空间 (``0x00`` ~ ``0xFF``) 由 ESP-IDF 项目中的所有组件共
 
 .. _blockdev-apis:
 
+- :example:`storage/bdl/advanced/fatfs_sdmmc_jrnl` （``fatfs_sdmmc_jrnl_bdl``）给整张 SD 卡加日志：``sdmmc_get_blockdev()`` → ``esp_jrnl_get_blockdev()`` → FatFS。
+
 应用示例
 --------
 

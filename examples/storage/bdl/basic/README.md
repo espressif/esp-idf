@@ -59,6 +59,7 @@ Use a different example when you need:
 - FATFS on an external SPI flash chip → [fatfs/ext_flash](../../fatfs/ext_flash/)
 - the same stack with a power-loss journal → [fatfs_wl_jrnl](../advanced/fatfs_wl_jrnl/)
 - FAT on a second NOR chip → [fatfs_ext_flash](../advanced/fatfs_ext_flash/)
+- a journaled whole-card volume → [fatfs_sdmmc_jrnl](../advanced/fatfs_sdmmc_jrnl/)
 - NVS on a slice of external NOR → [nvs_ext_flash](../advanced/nvs_ext_flash/)
 
 ## What this example demonstrates

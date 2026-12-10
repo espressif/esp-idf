@@ -22,6 +22,7 @@ The examples are grouped into sub-directories by category. Each category directo
 * `bdl/advanced/fatfs_ext_flash_jrnl` (`fatfs_ext_flash_jrnl_bdl`) — journaled FatFS on external NOR.
 * `custom_flash_driver` — implement a custom flash chip driver by overriding the default driver.
 * `emmc` — use an eMMC chip with an ESP device.
+* `bdl/advanced/fatfs_sdmmc_jrnl` (`fatfs_sdmmc_jrnl_bdl`) — journaled FatFS on a whole SD card.
 * `nvs/nvs_bootloader` — read NVS data from bootloader code.
 * `nvs/nvs_rw_blob` — read/write an integer and a blob in NVS across restarts.
 * `nvs/nvs_rw_value` — read/write a single integer in NVS.

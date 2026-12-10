@@ -99,6 +99,8 @@ Examples
       - Power-loss-safe FatFS on internal flash: partition, wear levelling, journal.
     * - :example:`fatfs_ext_flash_bdl <storage/bdl/advanced/fatfs_ext_flash>`
       - FatFS on external NOR, whole chip or a 1 MiB slice, with wear levelling.
+    * - :example:`fatfs_sdmmc_jrnl_bdl <storage/bdl/advanced/fatfs_sdmmc_jrnl>`
+      - Crash-safe FatFS on a whole SD card.
     * - :example:`wear_leveling <storage/wear_levelling>`
       - Demonstrates using FATFS over wear leveling on internal flash.
 
