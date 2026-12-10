@@ -287,6 +287,7 @@ ioctl 命令空间 (``0x00`` ~ ``0xFF``) 由 ESP-IDF 项目中的所有组件共
 - :example:`storage/bdl/fatfs_sdmmc` （``fatfs_sdmmc_bdl``）在整张 SD 卡上挂载 FatFS：``sdmmc_get_blockdev()`` → ``esp_vfs_fat_bdl_mount()``。
 - :example:`storage/bdl/advanced/fatfs_ext_flash` （``fatfs_ext_flash_bdl``）在外部 NOR 上使用 FatFS：``esp_flash_get_blockdev()`` → 通用分区 → 磨损均衡 → FatFS。芯片小于 1 MiB 时，切片就是整片芯片。
 - :example:`storage/bdl/advanced/nvs_ext_flash` （``nvs_ext_flash_bdl``）把 NVS 放在外部 NOR 的 24 KB 切片上：``esp_flash_get_blockdev()`` → ``esp_blockdev_generic_partition_get()`` → ``nvs_flash_init_partition_bdl()``。
+- :example:`storage/bdl/nvs_partition` （``nvs_partition_bdl``）用分区块设备初始化 NVS：``esp_partition_get_blockdev()`` → ``nvs_flash_init_partition_bdl()``。
 - :example:`storage/generic_partition_bdl` 演示了如何仅使用块设备层在运行时对裸块设备进行分区：将 MBR 分区表写入整盘 BDL（SPI flash 数据分区或 SD/eMMC 卡），并在通用分区 BDL 切片上挂载 FATFS 和 LittleFS。
 
 API 参考

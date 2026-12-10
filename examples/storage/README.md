@@ -11,6 +11,7 @@ The examples are grouped into sub-directories by category. Each category directo
 * `bdl/fatfs_sdmmc` (`fatfs_sdmmc_bdl`) — FatFS on a whole SD card through BDL.
 * `fatfs/fs_operations` — broader FATFS file and directory operations.
 * `fatfs/ext_flash` — FATFS on an external SPI flash chip.
+* `bdl/nvs_partition` (`nvs_partition_bdl`) — NVS on an IDF partition through BDL.
 * `fatfs/fatfsgen` — build-time FATFS image generation.
 * `bdl/basic` (`fatfs_wl_bdl`) — basic BDL stack for FAT on a wear-levelled SPI flash partition (`esp_partition` → WL → FatFS).
 * `bdl/advanced/fatfs_ext_flash` (`fatfs_ext_flash_bdl`) — FatFS on external NOR, whole chip or a 1 MiB slice.

@@ -55,6 +55,7 @@ Use a different example when you need:
 - a whole SD card as one FAT volume → [fatfs_sdmmc](../fatfs_sdmmc/)
 - richer POSIX file/directory operations → [fatfs/fs_operations](../../fatfs/fs_operations/)
 - run-time MBR slices on flash or SD → [generic_partition_bdl](../../generic_partition_bdl/)
+- NVS on an IDF partition through BDL → [nvs_partition](../nvs_partition/)
 - FATFS on an external SPI flash chip → [fatfs/ext_flash](../../fatfs/ext_flash/)
 - FAT on a second NOR chip → [fatfs_ext_flash](../advanced/fatfs_ext_flash/)
 - NVS on a slice of external NOR → [nvs_ext_flash](../advanced/nvs_ext_flash/)
