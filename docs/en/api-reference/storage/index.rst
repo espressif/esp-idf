@@ -89,6 +89,8 @@ Examples
       - Demonstrates using FATFS over wear leveling on external flash.
     * - :example:`fatfs_wl_bdl <storage/bdl/basic>`
       - Demonstrates using FATFS over a BDL wear-levelling stack on internal flash.
+    * - :example:`fatfs_wl_jrnl_bdl <storage/bdl/advanced/fatfs_wl_jrnl>`
+      - Power-loss-safe FatFS on internal flash: partition, wear levelling, journal.
     * - :example:`wear_leveling <storage/wear_levelling>`
       - Demonstrates using FATFS over wear leveling on internal flash.
 
