@@ -134,6 +134,9 @@ public:
 
     void write_initial_and_append(FIL &fp)
     {
+#if FF_USE_DYN_BUFFER && !FF_FS_TINY
+        fp.buf = file_buf;
+#endif
         std::vector<BYTE> chunk(32768, 0xAA);
         UINT bw = 0;
         REQUIRE(f_open(&fp, file_path, FA_CREATE_ALWAYS | FA_WRITE | FA_READ) == FR_OK);
@@ -163,6 +166,10 @@ public:
         CHECK(fno.fsize == expected_size);
 
         FIL fp_check = {};
+#if FF_USE_DYN_BUFFER && !FF_FS_TINY
+        BYTE file_buf_check[FF_MAX_SS] = {};
+        fp_check.buf = file_buf_check;
+#endif
         REQUIRE(f_open(&fp_check, file_path, FA_READ) == FR_OK);
         std::vector<BYTE> buf(expected_size);
         UINT br = 0;
@@ -189,6 +196,9 @@ public:
     FATFS fs = {};
 #if FF_USE_DYN_BUFFER
     BYTE win[FF_MAX_SS] = {};
+#if !FF_FS_TINY
+    BYTE file_buf[FF_MAX_SS] = {};
+#endif
 #endif
     BYTE drive = 0;
     char mount_path[3] = {};
