@@ -9,6 +9,7 @@
 #include <sys/lock.h>
 #include <sys/param.h>
 #include <inttypes.h>
+#include <assert.h>
 
 #include "esp_attr.h"
 #include "esp_rom_caps.h"
@@ -1150,13 +1151,25 @@ static esp_err_t SLEEP_FN_ATTR esp_sleep_start(uint32_t sleep_flags, esp_sleep_m
         sleep_cache_suspend();
     }
 #endif
-    // Restore CPU frequency (Will fallback to rtc_clk_cpu_freq_set_config if PLL source is not configured.)
-    rtc_clk_cpu_freq_set_config_fast(&cpu_freq_config);
+    // Restore CPU frequency
 #if SOC_PM_SUPPORT_PMU_MODEM_STATE && !SOC_PM_BBPLL_PD_IN_MODEM_STATE
     if (pmu_sleep_pll_already_enabled()) {
+#if SOC_PM_MODEM_STATE_USE_XTAL
+        /* The digital system runs from XTAL in modem state on this target: there
+         * is no PLL to program, only the mux has to be handed back. */
         rtc_clk_modem_pll_lock_release();
-    }
+#else
+        /* Program the PLL while the PMU owns the mux, so the CPU is already at
+         * the maximum frequency when the mux is handed back to software. */
+        const int max_freq_mhz = sleep_modem_get_max_freq_mhz();
+        assert(max_freq_mhz > 0);
+        rtc_clk_cpu_freq_to_pll_and_pll_lock_release(max_freq_mhz);
 #endif
+    } else
+#endif
+    {
+        rtc_clk_cpu_freq_set_config(&cpu_freq_config);
+    }
     esp_sleep_execute_event_callbacks(SLEEP_EVENT_SW_CLK_READY, (void *)0);
 
     if (!deep_sleep) {
