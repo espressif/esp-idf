@@ -24,39 +24,44 @@ static bool wakeup_host = false;
 #define TUSB_DESC_TOTAL_LEN      (TUD_CONFIG_DESC_LEN + CFG_TUD_HID * TUD_HID_DESC_LEN)
 
 /**
- * @brief HID report descriptor
+ * @brief HID report descriptors
  *
- * In this example we implement Keyboard + Mouse HID device,
- * so we must define both report descriptors
+ * A Boot interface is one protocol and one fixed report, so the keyboard
+ * and the mouse are separate interfaces. Neither descriptor has a report ID.
  */
-const uint8_t hid_report_descriptor[] = {
-    TUD_HID_REPORT_DESC_KEYBOARD(HID_REPORT_ID(HID_ITF_PROTOCOL_KEYBOARD)),
-    TUD_HID_REPORT_DESC_MOUSE(HID_REPORT_ID(HID_ITF_PROTOCOL_MOUSE))
+const uint8_t hid_keyboard_report_descriptor[] = {
+    TUD_HID_REPORT_DESC_KEYBOARD()
+};
+
+const uint8_t hid_mouse_report_descriptor[] = {
+    TUD_HID_REPORT_DESC_MOUSE()
 };
 
 /**
  * @brief String descriptor
  */
-const char *hid_string_descriptor[5] = {
+const char *hid_string_descriptor[6] = {
     // array of pointer to string descriptors
     (char[]){0x09, 0x04},  // 0: is supported language is English (0x0409)
     "TinyUSB",             // 1: Manufacturer
     "TinyUSB Device",      // 2: Product
     "123456",              // 3: Serials, should use chip ID
-    "Example HID interface",  // 4: HID
+    "HID Keyboard",        // 4: HID Keyboard interface
+    "HID Mouse",           // 5: HID Mouse interface
 };
 
 /**
  * @brief Configuration descriptor
  *
- * This is a simple configuration descriptor that defines 1 configuration and 1 HID interface
+ * This configuration has one Boot keyboard interface and one Boot mouse interface.
  */
 static const uint8_t hid_configuration_descriptor[] = {
     // Configuration number, interface count, string index, total length, attribute, power in mA
-    TUD_CONFIG_DESCRIPTOR(1, 1, 0, TUSB_DESC_TOTAL_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
+    TUD_CONFIG_DESCRIPTOR(1, 2, 0, TUSB_DESC_TOTAL_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
 
     // Interface number, string index, boot protocol, report descriptor len, EP In address, size & polling interval
-    TUD_HID_DESCRIPTOR(0, 4, false, sizeof(hid_report_descriptor), 0x81, 16, 10),
+    TUD_HID_DESCRIPTOR(0, 4, HID_ITF_PROTOCOL_KEYBOARD, sizeof(hid_keyboard_report_descriptor), 0x81, 8, 10),
+    TUD_HID_DESCRIPTOR(1, 5, HID_ITF_PROTOCOL_MOUSE, sizeof(hid_mouse_report_descriptor), 0x82, 8, 10),
 };
 
 /********* TinyUSB HID callbacks ***************/
@@ -65,8 +70,10 @@ static const uint8_t hid_configuration_descriptor[] = {
 // Application return pointer to descriptor, whose contents must exist long enough for transfer to complete
 uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance)
 {
-    // We use only one interface and one HID report descriptor, so we can ignore parameter 'instance'
-    return hid_report_descriptor;
+    if (instance == 0) {
+        return hid_keyboard_report_descriptor;
+    }
+    return hid_mouse_report_descriptor;
 }
 
 // Invoked when received GET_REPORT control request
@@ -134,14 +141,26 @@ static void mouse_draw_square_next_delta(int8_t *delta_x_ret, int8_t *delta_y_re
     }
 }
 
+static void send_mouse_report(int8_t delta_x, int8_t delta_y)
+{
+    // Boot protocol is buttons, X and Y. Outside Boot the descriptor also
+    // carries wheel and pan, which a Boot printer does not read.
+    if (HID_PROTOCOL_BOOT == tud_hid_n_get_protocol(1)) {
+        uint8_t report[3] = { 0, (uint8_t) delta_x, (uint8_t) delta_y };
+        tud_hid_n_report(1, 0, report, sizeof(report));
+    } else {
+        tud_hid_n_mouse_report(1, 0, 0, delta_x, delta_y, 0, 0);
+    }
+}
+
 static void app_send_hid_demo(void)
 {
     // Keyboard output: Send key 'a/A' pressed and released
     ESP_LOGI(TAG, "Sending Keyboard report");
     uint8_t keycode[6] = {HID_KEY_A};
-    tud_hid_keyboard_report(HID_ITF_PROTOCOL_KEYBOARD, 0, keycode);
+    tud_hid_n_keyboard_report(0, 0, 0, keycode);
     vTaskDelay(pdMS_TO_TICKS(50));
-    tud_hid_keyboard_report(HID_ITF_PROTOCOL_KEYBOARD, 0, NULL);
+    tud_hid_n_keyboard_report(0, 0, 0, NULL);
 
     // Mouse output: Move mouse cursor in square trajectory
     ESP_LOGI(TAG, "Sending Mouse report");
@@ -150,7 +169,7 @@ static void app_send_hid_demo(void)
     for (int i = 0; i < (DISTANCE_MAX / DELTA_SCALAR) * 4; i++) {
         // Get the next x and y delta in the draw square pattern
         mouse_draw_square_next_delta(&delta_x, &delta_y);
-        tud_hid_mouse_report(HID_ITF_PROTOCOL_MOUSE, 0x00, delta_x, delta_y, 0, 0);
+        send_mouse_report(delta_x, delta_y);
         vTaskDelay(pdMS_TO_TICKS(20));
     }
 }

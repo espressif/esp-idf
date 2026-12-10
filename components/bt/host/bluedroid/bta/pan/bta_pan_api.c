@@ -37,7 +37,7 @@
 
 #if (BTA_PAN_INCLUDED == TRUE)
 
-static const tBTA_SYS_REG bta_pan_reg = {bta_pan_hdl_event, BTA_PanDisable};
+static const tBTA_SYS_REG bta_pan_reg = {bta_pan_hdl_event, BTA_PanDisable, NULL};
 
 /*******************************************************************************
  *

@@ -795,7 +795,7 @@ esp_err_t spicommon_bus_initialize_io(spi_host_device_t host, const spi_bus_conf
         //All SPI iomux pin selections resolve to 1, so we put that here instead of trying to figure
         //out which PIN_FUNC_GPIOx_xSPIxx to grab; they all are defined to 1 anyway.
         for (uint8_t i = 0; i < sizeof(bus_config->iocfg) / sizeof(bus_config->iocfg[0]); i++) {
-            if (!(flags & SPICOMMON_BUSFLAG_OCTAL) && (i >= 4)) {
+            if (((flags & SPICOMMON_BUSFLAG_OCTAL) != SPICOMMON_BUSFLAG_OCTAL) && (i >= 4)) {
                 break;
             }
             // For iomux, reserve all configured pins
@@ -806,7 +806,7 @@ esp_err_t spicommon_bus_initialize_io(spi_host_device_t host, const spi_bus_conf
         }
         bus_iomux_pins_set_quad(host, bus_config);
 #if SOC_SPI_SUPPORT_OCT
-        if (flags & SPICOMMON_BUSFLAG_OCTAL) {
+        if ((flags & SPICOMMON_BUSFLAG_OCTAL) == SPICOMMON_BUSFLAG_OCTAL) {
             bus_iomux_pins_set_oct(host, bus_config);
         }
 #endif
@@ -836,7 +836,7 @@ esp_err_t spicommon_bus_initialize_io(spi_host_device_t host, const spi_bus_conf
                                       spi_periph_signal[host].spihd_out, data_out_inv, &gpio_reserv);
         }
 #if SOC_SPI_SUPPORT_OCT
-        if (flags & SPICOMMON_BUSFLAG_OCTAL) {
+        if ((flags & SPICOMMON_BUSFLAG_OCTAL) == SPICOMMON_BUSFLAG_OCTAL) {
             int io_nums[] = {bus_config->data4_io_num, bus_config->data5_io_num, bus_config->data6_io_num, bus_config->data7_io_num};
             uint8_t io_signals[4][2] = {
                 {spi_periph_signal[host].spid4_out, spi_periph_signal[host].spid4_in},

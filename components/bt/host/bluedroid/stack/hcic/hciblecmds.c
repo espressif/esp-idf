@@ -2201,7 +2201,7 @@ BOOLEAN btsnd_hcic_ble_set_vendor_evt_mask (UINT32 evt_mask)
 
 #if (BLE_FEAT_ISO_EN == TRUE)
 
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 BOOLEAN btsnd_hcic_ble_big_create(uint8_t big_handle, uint8_t adv_handle, uint8_t num_bis,
                                 uint32_t sdu_interval, uint16_t max_sdu, uint16_t max_transport_latency,
                                 uint8_t rtn, uint8_t phy, uint8_t packing, uint8_t framing,
@@ -2238,6 +2238,7 @@ BOOLEAN btsnd_hcic_ble_big_create(uint8_t big_handle, uint8_t adv_handle, uint8_
     return TRUE;
 }
 
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
 BOOLEAN btsnd_hcic_ble_big_create_test(uint8_t big_handle, uint8_t adv_handle, uint8_t num_bis,
                                     uint32_t sdu_interval, uint16_t iso_interval, uint8_t nse,
                                     uint16_t max_sdu, uint16_t max_pdu, uint8_t phy,
@@ -2278,6 +2279,7 @@ BOOLEAN btsnd_hcic_ble_big_create_test(uint8_t big_handle, uint8_t adv_handle, u
     btu_hcif_send_cmd(LOCAL_BR_EDR_CONTROLLER_ID, p);
     return TRUE;
 }
+#endif /* (BLE_FEAT_ISO_TEST_EN == TRUE) */
 
 BOOLEAN btsnd_hcic_ble_big_terminate(uint8_t big_handle, uint8_t reason)
 {
@@ -2299,8 +2301,8 @@ BOOLEAN btsnd_hcic_ble_big_terminate(uint8_t big_handle, uint8_t reason)
     btu_hcif_send_cmd(LOCAL_BR_EDR_CONTROLLER_ID, p);
     return TRUE;
 }
-#endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 BOOLEAN btsnd_hcic_ble_big_sync_create(uint8_t big_handle, uint16_t sync_handle,
                                     uint8_t encryption, uint8_t *bc_code,
                                     uint8_t mse, uint16_t big_sync_timeout,
@@ -2356,7 +2358,7 @@ UINT8 btsnd_hcic_ble_big_sync_terminate(uint8_t big_handle)
 
     return btu_hcif_send_cmd_sync(LOCAL_BR_EDR_CONTROLLER_ID, p);
 }
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 UINT8 btsnd_hcic_ble_iso_set_data_path(uint16_t conn_handle, uint8_t data_path_dir, uint8_t data_path_id, uint8_t coding_fmt,
                                     uint16_t company_id, uint16_t vs_codec_id, uint32_t controller_delay, uint8_t codec_len,
                                     uint8_t *codec_cfg)
@@ -2431,7 +2433,7 @@ UINT8 btsnd_hcic_ble_iso_read_tx_sync(uint16_t iso_hdl)
 
     return btu_hcif_send_cmd_sync(LOCAL_BR_EDR_CONTROLLER_ID, p);
 }
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 UINT8 btsnd_hcic_ble_iso_set_cig_params(uint8_t cig_id, uint32_t sdu_int_c_to_p, uint32_t sdu_int_p_to_c, uint8_t worse_case_SCA, uint8_t packing,
                                         uint8_t framing, uint16_t mtl_c_to_p, uint16_t mtl_p_to_c, uint8_t cis_cnt, struct ble_hci_le_cis_params *cis_params)
 {
@@ -2472,6 +2474,7 @@ UINT8 btsnd_hcic_ble_iso_set_cig_params(uint8_t cig_id, uint32_t sdu_int_c_to_p,
     return btu_hcif_send_cmd_sync(LOCAL_BR_EDR_CONTROLLER_ID, p);
 }
 
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
 UINT8 btsnd_hcic_ble_iso_set_cig_params_test(uint8_t cig_id, uint32_t sdu_int_c_to_p, uint32_t sdu_int_p_to_c, uint8_t ft_c_to_p, uint8_t ft_p_to_c,
                                             uint16_t iso_interval, uint8_t worse_case_SCA, uint8_t packing, uint8_t framing, uint8_t cis_cnt,
                                             struct ble_hci_le_cis_params_test *cis_params_test)
@@ -2516,6 +2519,7 @@ UINT8 btsnd_hcic_ble_iso_set_cig_params_test(uint8_t cig_id, uint32_t sdu_int_c_
 
     return btu_hcif_send_cmd_sync(LOCAL_BR_EDR_CONTROLLER_ID, p);
 }
+#endif /* (BLE_FEAT_ISO_TEST_EN == TRUE) */
 
 BOOLEAN btsnd_hcic_ble_iso_create_cis(uint8_t cis_count, struct ble_hci_cis_hdls *cis_hdls)
 {
@@ -2567,9 +2571,9 @@ UINT8 btsnd_hcic_ble_iso_remove_cig(uint8_t cig_id)
 
     return btu_hcif_send_cmd_sync(LOCAL_BR_EDR_CONTROLLER_ID, p);
 }
-#endif // #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 BOOLEAN btsnd_hcic_ble_iso_accept_cis_req(uint16_t cis_handle)
 {
     BT_HDR *p;
@@ -2610,7 +2614,7 @@ UINT8 btsnd_hcic_ble_iso_reject_cis_req(uint16_t cis_handle, uint8_t reason)
 
     return btu_hcif_send_cmd_sync(LOCAL_BR_EDR_CONTROLLER_ID, p);
 }
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 
 UINT8 btsnd_hcic_ble_iso_read_iso_link_quality(uint16_t iso_handle)
 {

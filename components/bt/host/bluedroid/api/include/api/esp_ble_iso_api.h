@@ -78,7 +78,7 @@ typedef enum {
 #define BLE_ISO_MAX_TRANSPORT_LATENCY_MIN               (0x0005)
 #define BLE_ISO_MAX_TRANSPORT_LATENCY_MAX               (0x0FA0)
 
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 typedef struct {
     uint8_t big_handle;             /*!< Used to identify the BIG, value 0x00 to 0xEF */
     uint8_t adv_handle;             /*!< Used to identify the periodic advertising train, value 0x00 to 0xEF */
@@ -113,9 +113,9 @@ typedef struct {
     uint8_t broadcast_code[16]; /*!< The code used to derive the session key that is used to encrypt and decrypt BIS payloads */
 } esp_ble_iso_big_creat_test_params_t;
 
-#endif //#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#endif //#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 typedef struct {
     uint8_t big_handle;               /*!< Used to identify the BIG, value 0x00 to 0xEF */
     uint16_t sync_handle;             /*!< Identifier of the periodic advertising train, value 0x0000 to 0x0EFF*/
@@ -127,7 +127,7 @@ typedef struct {
     uint8_t bis[ESP_BLE_MAX_BIS_NUM]; /*!< Index of a BIS, value 0x01 to 0x1F */
 } esp_ble_iso_big_sync_creat_params_t;
 
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 
 typedef struct {
     uint16_t iso_handle;       /*!< Connection handle of the CIS or BIS*/
@@ -169,7 +169,7 @@ struct ble_iso_cis_params_test {
     uint8_t bn_p_to_c;       /*!< The burst number for Peripheral to Central */
 } __attribute__((packed));
 
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 struct esp_ble_iso_set_cig_params {
     uint8_t cig_id;           /*!< Used to identify the CIG */
     uint32_t sdu_int_c_to_p;  /*!< The interval, in microseconds, of periodic SDUs */
@@ -206,7 +206,7 @@ struct esp_ble_iso_create_cis_params {
     uint8_t cis_count; /*!< Total number of CISes to be created */
     struct esp_ble_gatt_cis_hdl cis_hdl_info[ESP_BLE_MAX_CIS_NUM];
 }__attribute__((packed));
-#endif // #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 
 /**
  * @brief ISO callback parameters union
@@ -431,7 +431,7 @@ esp_ble_iso_cb_t esp_ble_iso_get_callback(void);
 
 
 
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 
 /**
  * @brief           This function is called to create BIG.
@@ -445,6 +445,7 @@ esp_ble_iso_cb_t esp_ble_iso_get_callback(void);
  */
 esp_err_t esp_ble_iso_create_big(esp_ble_iso_big_creat_params_t *big_creat_param);
 
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
 /**
  * @brief           This function is called to create BIG test.
  *
@@ -456,6 +457,7 @@ esp_err_t esp_ble_iso_create_big(esp_ble_iso_big_creat_params_t *big_creat_param
  *
  */
 esp_err_t esp_ble_iso_create_big_test(esp_ble_iso_big_creat_test_params_t *big_creat_test_param);
+#endif /* (BLE_FEAT_ISO_TEST_EN == TRUE) */
 
 /**
  * @brief           This function is called to terminate a BIG.
@@ -469,9 +471,9 @@ esp_err_t esp_ble_iso_create_big_test(esp_ble_iso_big_creat_test_params_t *big_c
  *
  */
 esp_err_t esp_ble_iso_terminate_big(uint8_t big_handle, uint8_t reason);
-#endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 
 /**
  * @brief           This function is called to create BIG sync.
@@ -496,7 +498,7 @@ esp_err_t esp_ble_iso_big_create_sync(esp_ble_iso_big_sync_creat_params_t *big_s
  *
  */
 esp_err_t esp_ble_iso_big_terminate_sync(uint8_t big_handle);
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 
 /**
  * @brief           This function is called to set iso data path.
@@ -548,7 +550,7 @@ esp_err_t esp_ble_iso_read_iso_tx_sync(uint16_t iso_handle);
  */
 esp_err_t esp_ble_iso_read_link_quality(uint16_t iso_handle);
 
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 /**
  * @brief           This function is called to accept cis request.
  *
@@ -575,9 +577,9 @@ esp_err_t esp_ble_iso_accept_cis_request(uint16_t cis_handle);
  *
  */
 esp_err_t esp_ble_iso_reject_cis_request(uint16_t cis_handle, uint8_t reason);
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 
 /**
  * @brief           This function is called to set cig parameters.
@@ -591,6 +593,7 @@ esp_err_t esp_ble_iso_reject_cis_request(uint16_t cis_handle, uint8_t reason);
  */
 esp_err_t esp_ble_iso_set_cig_parameters(struct esp_ble_iso_set_cig_params *cig_params);
 
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
 /**
  * @brief           This function is called to set cig test parameters.
  *
@@ -602,6 +605,7 @@ esp_err_t esp_ble_iso_set_cig_parameters(struct esp_ble_iso_set_cig_params *cig_
  *
  */
 esp_err_t esp_ble_iso_set_cig_parameters_test(struct esp_ble_iso_set_cig_params_test *cig_params_test);
+#endif /* (BLE_FEAT_ISO_TEST_EN == TRUE) */
 
 /**
  * @brief           This function is called to create cis.
@@ -626,7 +630,7 @@ esp_err_t esp_ble_iso_create_cis(struct esp_ble_iso_create_cis_params *creat_cis
  *
  */
 esp_err_t esp_ble_iso_remove_cig(uint8_t cig_id);
-#endif // #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 
 #if (BLE_FEAT_ISO_CIG_EN == TRUE)
 

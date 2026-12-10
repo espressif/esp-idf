@@ -458,10 +458,8 @@ esp_err_t i2s_channel_reconfig_tdm_slot(i2s_chan_handle_t handle, const i2s_tdm_
                           err, TAG, "clock source disable failed");
     }
 
-    /* Reset queue (skip when no GDMA path is in use) */
-    if (handle->msg_queue) {
-        xQueueReset(handle->msg_queue);
-    }
+    /* Reset the message queue and DMA pointer state to stay consistent with the reconfigured slot */
+    i2s_reset_dma_state(handle);
 
     i2s_channel_unlock(locked_controller);
 

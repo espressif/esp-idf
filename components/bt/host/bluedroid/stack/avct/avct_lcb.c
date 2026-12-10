@@ -83,6 +83,7 @@ enum {
     AVCT_LCB_BIND_CONN,
     AVCT_LCB_BIND_FAIL,
     AVCT_LCB_UNBIND_DISC,
+    AVCT_LCB_CANCEL_OPEN,
     AVCT_LCB_CHK_DISC,
     AVCT_LCB_DISCARD_MSG,
     AVCT_LCB_DEALLOC,
@@ -109,6 +110,7 @@ const tAVCT_LCB_ACTION avct_lcb_action[] = {
     avct_lcb_bind_conn,
     avct_lcb_bind_fail,
     avct_lcb_unbind_disc,
+    avct_lcb_cancel_open,
     avct_lcb_chk_disc,
     avct_lcb_discard_msg,
     avct_lcb_dealloc,
@@ -137,7 +139,7 @@ const UINT8 avct_lcb_st_idle[][AVCT_LCB_NUM_COLS] = {
 const UINT8 avct_lcb_st_opening[][AVCT_LCB_NUM_COLS] = {
     /* Event                Action 1                    Action 2                    Next state */
     /* UL_BIND_EVT */       {AVCT_LCB_IGNORE,           AVCT_LCB_IGNORE,            AVCT_LCB_OPENING_ST},
-    /* UL_UNBIND_EVT */     {AVCT_LCB_UNBIND_DISC,      AVCT_LCB_IGNORE,            AVCT_LCB_OPENING_ST},
+    /* UL_UNBIND_EVT */     {AVCT_LCB_CANCEL_OPEN,      AVCT_LCB_IGNORE,            AVCT_LCB_OPENING_ST},
     /* UL_MSG_EVT */        {AVCT_LCB_DISCARD_MSG,      AVCT_LCB_IGNORE,            AVCT_LCB_OPENING_ST},
     /* INT_CLOSE_EVT */     {AVCT_LCB_CHNL_DISC,        AVCT_LCB_IGNORE,            AVCT_LCB_CLOSING_ST},
     /* LL_OPEN_EVT */       {AVCT_LCB_OPEN_IND,         AVCT_LCB_IGNORE,            AVCT_LCB_OPEN_ST},

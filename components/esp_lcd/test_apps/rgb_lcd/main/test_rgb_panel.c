@@ -151,26 +151,6 @@ TEST_CASE("lcd_rgb_panel_stream_mode", "[lcd]")
     free(img);
 }
 
-TEST_CASE("lcd_rgb_panel_8bit_interface", "[lcd]")
-{
-    uint8_t *img = malloc(100 * 100 * 3);
-    TEST_ASSERT_NOT_NULL(img);
-
-    printf("initialize RGB panel with stream mode\r\n");
-    // bpp for RGB888 is 24
-    esp_lcd_panel_handle_t panel_handle = test_rgb_panel_initialization(8, LCD_COLOR_FMT_RGB888, LCD_COLOR_FMT_RGB888, 0, LCD_CLK_SRC_DEFAULT, false, false, NULL, NULL);
-    uint8_t color_byte = rand() & 0xFF;
-    printf("flush random color block 0x%x\r\n", color_byte);
-    int x_start = rand() % (TEST_LCD_H_RES - 100);
-    int y_start = rand() % (TEST_LCD_V_RES - 100);
-    memset(img, color_byte, 100 * 100 * 3);
-    esp_lcd_panel_draw_bitmap(panel_handle, x_start, y_start, x_start + 100, y_start + 100, img);
-    vTaskDelay(pdMS_TO_TICKS(2000));
-    printf("delete RGB panel\r\n");
-    TEST_ESP_OK(esp_lcd_panel_del(panel_handle));
-    free(img);
-}
-
 #if LCD_LL_SUPPORT(RGB2RGB_CONV)
 TEST_CASE("lcd_rgb_panel_rgb2rgb_conversion", "[lcd]")
 {
@@ -215,6 +195,30 @@ TEST_CASE("lcd_rgb_panel_rgb2rgb_conversion", "[lcd]")
     printf("delete RGB panel\r\n");
     TEST_ESP_OK(esp_lcd_panel_del(panel_handle));
     free(img);
+}
+
+TEST_CASE("lcd_rgb_panel_rgb2rgb_requires_output_bus_width", "[lcd]")
+{
+    esp_lcd_panel_handle_t panel_handle = NULL;
+    // An 8-bit bus cannot emit one RGB888 pixel per PCLK.
+    esp_lcd_rgb_panel_config_t panel_config = {
+        .data_width = 8,
+        .in_color_format = LCD_COLOR_FMT_RGB565,
+        .out_color_format = LCD_COLOR_FMT_RGB888,
+        .timings = {
+            .h_res = TEST_LCD_H_RES,
+            .v_res = TEST_LCD_V_RES,
+        },
+    };
+    TEST_ESP_ERR(ESP_ERR_NOT_SUPPORTED, esp_lcd_new_rgb_panel(&panel_config, &panel_handle));
+    TEST_ASSERT_NULL(panel_handle);
+
+    // RGB888 to RGB565 needs a 16-bit bus, so a 24-bit bus is rejected as well.
+    panel_config.data_width = 24;
+    panel_config.in_color_format = LCD_COLOR_FMT_RGB888;
+    panel_config.out_color_format = LCD_COLOR_FMT_RGB565;
+    TEST_ESP_ERR(ESP_ERR_NOT_SUPPORTED, esp_lcd_new_rgb_panel(&panel_config, &panel_handle));
+    TEST_ASSERT_NULL(panel_handle);
 }
 #endif
 

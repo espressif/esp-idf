@@ -56,6 +56,7 @@ Use a different example when you need:
 - run-time MBR slices on flash or SD → [generic_partition_bdl](../../generic_partition_bdl/)
 - FATFS on an external SPI flash chip → [fatfs/ext_flash](../../fatfs/ext_flash/)
 - a journaled whole-card volume → [fatfs_sdmmc_jrnl](../advanced/fatfs_sdmmc_jrnl/)
+- NVS on a slice of external NOR → [nvs_ext_flash](../advanced/nvs_ext_flash/)
 
 ## What this example demonstrates
 

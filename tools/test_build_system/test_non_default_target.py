@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2023-2026 Espressif Systems (Shanghai) CO LTD
 # SPDX-License-Identifier: Apache-2.0
 import logging
+import re
 import shutil
 from pathlib import Path
 
@@ -176,6 +177,38 @@ def test_target_using_settarget_parameter(idf_py: IdfPyFunc, default_idf_env: En
     idf_py('set-target', ESP32_TARGET)
     default_idf_env.pop('IDF_TARGET')
     assert file_contains('sdkconfig', f'CONFIG_IDF_TARGET="{ESP32_TARGET}"')
+
+
+@pytest.mark.parametrize('new_target', [ESP32_TARGET, ESP32S2_TARGET])
+def test_settarget_regenerates_sdkconfig(idf_py: IdfPyFunc, test_app_copy: Path, new_target: str) -> None:
+    logging.info('set-target moves the existing sdkconfig to sdkconfig.old and generates a new one')
+    freertos_hz = {ESP32_TARGET: 500, ESP32S2_TARGET: 250}
+    for target, hz in freertos_hz.items():
+        (test_app_copy / f'sdkconfig.defaults.{target}').write_text(f'CONFIG_FREERTOS_HZ={hz}\n')
+    (test_app_copy / 'sdkconfig.defaults').write_text('')
+
+    idf_py('set-target', ESP32_TARGET)
+    sdkconfig = test_app_copy / 'sdkconfig'
+    text = sdkconfig.read_text()
+    # An old init version and a value set by the user, without the "# default:" mark.
+    text = re.sub(r'^(# default:\n)?CONFIG_IDF_INIT_VERSION=.*$', 'CONFIG_IDF_INIT_VERSION="5.2.1"', text, flags=re.M)
+    text = re.sub(
+        r'^(# default:\n)?CONFIG_ESP_MAIN_TASK_STACK_SIZE=.*$', 'CONFIG_ESP_MAIN_TASK_STACK_SIZE=4096', text, flags=re.M
+    )
+    sdkconfig.write_text(text)
+
+    idf_py('set-target', new_target)
+
+    old = (test_app_copy / 'sdkconfig.old').read_text()
+    assert f'CONFIG_IDF_TARGET="{ESP32_TARGET}"' in old
+    assert 'CONFIG_IDF_INIT_VERSION="5.2.1"' in old
+    assert 'CONFIG_ESP_MAIN_TASK_STACK_SIZE=4096' in old
+
+    new = sdkconfig.read_text()
+    assert f'CONFIG_IDF_TARGET="{new_target}"' in new
+    assert 'CONFIG_IDF_INIT_VERSION="5.2.1"' not in new, 'the init version was not reset'
+    assert 'CONFIG_ESP_MAIN_TASK_STACK_SIZE=4096' not in new, 'a value of the old sdkconfig was kept'
+    assert f'CONFIG_FREERTOS_HZ={freertos_hz[new_target]}' in new, 'the defaults file of the new target was not used'
 
 
 def test_target_using_sdkconfig(idf_py: IdfPyFunc, test_app_copy: Path) -> None:

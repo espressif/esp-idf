@@ -6,6 +6,8 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <stdbool.h>
+#include <inttypes.h>
 
 #include "esp_log.h"
 #include "esp_bt_device.h"
@@ -180,6 +182,56 @@ static void bt_app_a2d_audio_data_cb(esp_a2d_conn_hdl_t conn_hdl, esp_a2d_audio_
 #endif
 #endif
 
+static uint8_t s_ct_query_attr_id;
+static bool s_ct_set_repeat;
+
+static void bt_app_rc_ct_log_ids(const char *what, uint8_t status, uint8_t num, const uint8_t *ids)
+{
+    ESP_LOGI(BT_RC_CT_TAG, "%s: status 0x%x, count %d", what, status, num);
+    for (int i = 0; i < num; i++) {
+        ESP_LOGI(BT_RC_CT_TAG, "  id 0x%x", ids[i]);
+    }
+}
+
+static void bt_app_rc_ct_query_player_settings(esp_avrc_conn_hdl_t conn_hdl)
+{
+    uint16_t charset = ESP_AVRC_CHARSET_UTF8;
+
+    esp_avrc_ct_send_get_play_status_cmd_by_handle(conn_hdl, bt_avrc_common_alloc_tl());
+    esp_avrc_ct_send_inform_display_charset_cmd_by_handle(conn_hdl, bt_avrc_common_alloc_tl(), 1, &charset);
+    esp_avrc_ct_send_list_player_app_attr_cmd_by_handle(conn_hdl, bt_avrc_common_alloc_tl());
+}
+
+static void bt_app_rc_ct_query_attr(esp_avrc_conn_hdl_t conn_hdl, uint8_t attr_id)
+{
+    s_ct_query_attr_id = attr_id;
+    esp_avrc_ct_send_list_player_app_values_cmd_by_handle(conn_hdl, bt_avrc_common_alloc_tl(), attr_id);
+    esp_avrc_ct_send_get_cur_player_app_value_cmd_by_handle(conn_hdl, bt_avrc_common_alloc_tl(), 1, &attr_id);
+    esp_avrc_ct_send_get_player_app_attr_text_cmd_by_handle(conn_hdl, bt_avrc_common_alloc_tl(), 1, &attr_id);
+}
+
+static void bt_app_rc_ct_query_values(esp_avrc_conn_hdl_t conn_hdl, uint8_t attr_id, uint8_t num, const uint8_t *vals)
+{
+    bool has_single = false;
+
+    esp_avrc_ct_send_get_player_app_value_text_cmd_by_handle(conn_hdl, bt_avrc_common_alloc_tl(), attr_id, num, vals);
+    if (s_ct_set_repeat || attr_id != ESP_AVRC_PS_REPEAT_MODE) {
+        return;
+    }
+    for (int i = 0; i < num; i++) {
+        if (vals[i] == ESP_AVRC_PS_REPEAT_SINGLE) {
+            has_single = true;
+            break;
+        }
+    }
+    if (!has_single) {
+        return;
+    }
+    s_ct_set_repeat = true;
+    esp_avrc_ct_send_set_player_value_cmd_by_handle(conn_hdl, bt_avrc_common_alloc_tl(),
+                                                    ESP_AVRC_PS_REPEAT_MODE, ESP_AVRC_PS_REPEAT_SINGLE);
+}
+
 static void bt_app_avrc_ct_evt_hdl(uint16_t event, void *param)
 {
     ESP_LOGD(BT_RC_CT_TAG, "%s event: %d", __func__, event);
@@ -202,6 +254,8 @@ static void bt_app_avrc_ct_evt_hdl(uint16_t event, void *param)
         } else {
             /* clear peer notification capability record */
             bt_avrc_common_ct_set_peer_rn_cap(0);
+            s_ct_query_attr_id = 0;
+            s_ct_set_repeat = false;
         }
         break;
     }
@@ -216,12 +270,73 @@ static void bt_app_avrc_ct_evt_hdl(uint16_t event, void *param)
         bt_avrc_common_ct_rn_track_changed();
         bt_avrc_common_ct_rn_play_status_changed();
         bt_avrc_common_ct_rn_play_pos_changed();
+        bt_avrc_common_ct_rn_app_setting_changed_by_handle(rc->get_rn_caps_rsp.conn_hdl);
+        bt_app_rc_ct_query_player_settings(rc->get_rn_caps_rsp.conn_hdl);
 
         bt_avrc_md_ct_evt_hdl(event, param);
         break;
     }
     case ESP_AVRC_CT_METADATA_RSP_EVT: {
         bt_avrc_md_ct_evt_hdl(event, param);
+        break;
+    }
+    case ESP_AVRC_CT_PLAY_STATUS_RSP_EVT: {
+        ESP_LOGI(BT_RC_CT_TAG, "GetPlayStatus: length %"PRIu32" ms, position %"PRIu32" ms, status 0x%x",
+                 rc->play_status_rsp.song_length, rc->play_status_rsp.song_position, rc->play_status_rsp.play_status);
+        break;
+    }
+    case ESP_AVRC_CT_LIST_APP_ATTR_RSP_EVT: {
+        bt_app_rc_ct_log_ids("ListPlayerAppAttr", rc->list_app_attr_rsp.status, rc->list_app_attr_rsp.num,
+                             rc->list_app_attr_rsp.ids);
+        if (rc->list_app_attr_rsp.status == 0 && rc->list_app_attr_rsp.num > 0) {
+            bt_app_rc_ct_query_attr(rc->list_app_attr_rsp.conn_hdl, rc->list_app_attr_rsp.ids[0]);
+        }
+        break;
+    }
+    case ESP_AVRC_CT_LIST_APP_VALUES_RSP_EVT: {
+        bt_app_rc_ct_log_ids("ListPlayerAppValues", rc->list_app_values_rsp.status, rc->list_app_values_rsp.num,
+                             rc->list_app_values_rsp.ids);
+        if (rc->list_app_values_rsp.status == 0 && rc->list_app_values_rsp.num > 0) {
+            bt_app_rc_ct_query_values(rc->list_app_values_rsp.conn_hdl, s_ct_query_attr_id,
+                                      rc->list_app_values_rsp.num, rc->list_app_values_rsp.ids);
+        }
+        break;
+    }
+    case ESP_AVRC_CT_GET_CUR_APP_VALUE_RSP_EVT: {
+        ESP_LOGI(BT_RC_CT_TAG, "GetCurPlayerAppValue: status 0x%x, count %d",
+                 rc->cur_app_value_rsp.status, rc->cur_app_value_rsp.num);
+        for (int i = 0; i < rc->cur_app_value_rsp.num; i++) {
+            ESP_LOGI(BT_RC_CT_TAG, "  attr %d = %d", rc->cur_app_value_rsp.vals[i].attr_id,
+                     rc->cur_app_value_rsp.vals[i].attr_val);
+        }
+        break;
+    }
+    case ESP_AVRC_CT_GET_APP_ATTR_TEXT_RSP_EVT: {
+        ESP_LOGI(BT_RC_CT_TAG, "GetAppAttrText: tl %d, status 0x%x, count %d",
+                 rc->app_attr_text_rsp.tl, rc->app_attr_text_rsp.status, rc->app_attr_text_rsp.num);
+        for (int i = 0; i < rc->app_attr_text_rsp.num; i++) {
+            const esp_avrc_app_setting_text_rsp_t *text = &rc->app_attr_text_rsp.texts[i];
+            ESP_LOGI(BT_RC_CT_TAG, "  id %d, charset 0x%x, truncated %d, text %.*s",
+                     text->id, text->charset, text->truncated, text->text_len, text->text);
+        }
+        break;
+    }
+    case ESP_AVRC_CT_GET_APP_VALUE_TEXT_RSP_EVT: {
+        ESP_LOGI(BT_RC_CT_TAG, "GetAppValueText: tl %d, status 0x%x, count %d",
+                 rc->app_value_text_rsp.tl, rc->app_value_text_rsp.status, rc->app_value_text_rsp.num);
+        for (int i = 0; i < rc->app_value_text_rsp.num; i++) {
+            const esp_avrc_app_setting_text_rsp_t *text = &rc->app_value_text_rsp.texts[i];
+            ESP_LOGI(BT_RC_CT_TAG, "  id %d, charset 0x%x, truncated %d, text %.*s",
+                     text->id, text->charset, text->truncated, text->text_len, text->text);
+        }
+        break;
+    }
+    case ESP_AVRC_CT_INFORM_CHARSET_RSP_EVT: {
+        ESP_LOGI(BT_RC_CT_TAG, "InformDisplayCharset: status 0x%x", rc->ps_cmd_rsp.status);
+        break;
+    }
+    case ESP_AVRC_CT_SET_PLAYER_APP_VALUE_RSP_EVT: {
+        ESP_LOGI(BT_RC_CT_TAG, "SetPlayerAppValue: status 0x%x", rc->ps_cmd_rsp.status);
         break;
     }
     default:
@@ -246,6 +361,14 @@ static void bt_app_rc_ct_cb(esp_avrc_ct_cb_event_t event, esp_avrc_ct_cb_param_t
     case ESP_AVRC_CT_REMOTE_FEATURES_EVT:
     case ESP_AVRC_CT_GET_RN_CAPABILITIES_RSP_EVT:
     case ESP_AVRC_CT_PROF_STATE_EVT:
+    case ESP_AVRC_CT_PLAY_STATUS_RSP_EVT:
+    case ESP_AVRC_CT_LIST_APP_ATTR_RSP_EVT:
+    case ESP_AVRC_CT_LIST_APP_VALUES_RSP_EVT:
+    case ESP_AVRC_CT_GET_CUR_APP_VALUE_RSP_EVT:
+    case ESP_AVRC_CT_GET_APP_ATTR_TEXT_RSP_EVT:
+    case ESP_AVRC_CT_GET_APP_VALUE_TEXT_RSP_EVT:
+    case ESP_AVRC_CT_INFORM_CHARSET_RSP_EVT:
+    case ESP_AVRC_CT_SET_PLAYER_APP_VALUE_RSP_EVT:
         if (!bt_app_work_dispatch(bt_app_avrc_ct_evt_hdl, event, param, sizeof(esp_avrc_ct_cb_param_t), NULL, NULL)) {
             ESP_LOGE(BT_RC_CT_TAG, "CT event %d dispatch failed", event);
         }
@@ -290,7 +413,8 @@ static void bt_av_hdl_stack_evt(uint16_t event, void *p_param)
         esp_avrc_ct_register_callback(bt_app_rc_ct_cb);
         assert(esp_avrc_ct_init() == ESP_OK);
         esp_avrc_tg_register_callback(bt_app_rc_tg_cb);
-        assert(esp_avrc_tg_init() == ESP_OK);
+        esp_avrc_tg_cfg_t tg_cfg = ESP_AVRC_TG_CFG_DEFAULT();
+        assert(esp_avrc_tg_init_with_cfg(&tg_cfg) == ESP_OK);
 
         esp_a2d_register_callback(&bt_app_a2d_cb);
         assert(esp_a2d_sink_init() == ESP_OK);

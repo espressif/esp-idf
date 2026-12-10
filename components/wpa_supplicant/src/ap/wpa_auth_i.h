@@ -58,7 +58,7 @@ struct wpa_state_machine {
 	Boolean GUpdateStationKeys;
 	u8 ANonce[WPA_NONCE_LEN];
 	u8 SNonce[WPA_NONCE_LEN];
-	u8 PMK[PMK_LEN];
+	u8 PMK[PMK_LEN_MAX];
 	unsigned int pmk_len;
 	u8 pmkid[PMKID_LEN];
 	struct wpa_ptk PTK;

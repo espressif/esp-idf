@@ -12,6 +12,70 @@
 #include <zephyr/sys/slist.h>
 #include <zephyr/sys/util.h>
 
+/* Link names carry an iso_ prefix so this net_buf can coexist with the one in
+ * esp_ble_mesh (same C names, different struct layout) in the same image.
+ */
+#ifndef BLE_AUDIO_LIB_BUILD
+#define net_buf_alloc_fixed           iso_net_buf_alloc_fixed
+#define net_buf_alloc_len             iso_net_buf_alloc_len
+#define net_buf_append_bytes          iso_net_buf_append_bytes
+#define net_buf_fixed_cb              iso_net_buf_fixed_cb
+#define net_buf_frag_add              iso_net_buf_frag_add
+#define net_buf_frag_del              iso_net_buf_frag_del
+#define net_buf_frag_insert           iso_net_buf_frag_insert
+#define net_buf_frag_last             iso_net_buf_frag_last
+#define net_buf_id                    iso_net_buf_id
+#define net_buf_linearize             iso_net_buf_linearize
+#define net_buf_ref                   iso_net_buf_ref
+#define net_buf_reset                 iso_net_buf_reset
+#define net_buf_simple_add            iso_net_buf_simple_add
+#define net_buf_simple_add_be16       iso_net_buf_simple_add_be16
+#define net_buf_simple_add_be24       iso_net_buf_simple_add_be24
+#define net_buf_simple_add_be32       iso_net_buf_simple_add_be32
+#define net_buf_simple_add_be48       iso_net_buf_simple_add_be48
+#define net_buf_simple_add_be64       iso_net_buf_simple_add_be64
+#define net_buf_simple_add_le16       iso_net_buf_simple_add_le16
+#define net_buf_simple_add_le24       iso_net_buf_simple_add_le24
+#define net_buf_simple_add_le32       iso_net_buf_simple_add_le32
+#define net_buf_simple_add_le48       iso_net_buf_simple_add_le48
+#define net_buf_simple_add_le64       iso_net_buf_simple_add_le64
+#define net_buf_simple_add_mem        iso_net_buf_simple_add_mem
+#define net_buf_simple_add_u8         iso_net_buf_simple_add_u8
+#define net_buf_simple_clone          iso_net_buf_simple_clone
+#define net_buf_simple_headroom       iso_net_buf_simple_headroom
+#define net_buf_simple_init_with_data iso_net_buf_simple_init_with_data
+#define net_buf_simple_pull           iso_net_buf_simple_pull
+#define net_buf_simple_pull_be16      iso_net_buf_simple_pull_be16
+#define net_buf_simple_pull_be24      iso_net_buf_simple_pull_be24
+#define net_buf_simple_pull_be32      iso_net_buf_simple_pull_be32
+#define net_buf_simple_pull_be48      iso_net_buf_simple_pull_be48
+#define net_buf_simple_pull_be64      iso_net_buf_simple_pull_be64
+#define net_buf_simple_pull_le16      iso_net_buf_simple_pull_le16
+#define net_buf_simple_pull_le24      iso_net_buf_simple_pull_le24
+#define net_buf_simple_pull_le32      iso_net_buf_simple_pull_le32
+#define net_buf_simple_pull_le48      iso_net_buf_simple_pull_le48
+#define net_buf_simple_pull_le64      iso_net_buf_simple_pull_le64
+#define net_buf_simple_pull_mem       iso_net_buf_simple_pull_mem
+#define net_buf_simple_pull_u8        iso_net_buf_simple_pull_u8
+#define net_buf_simple_push           iso_net_buf_simple_push
+#define net_buf_simple_push_be16      iso_net_buf_simple_push_be16
+#define net_buf_simple_push_be24      iso_net_buf_simple_push_be24
+#define net_buf_simple_push_be32      iso_net_buf_simple_push_be32
+#define net_buf_simple_push_be48      iso_net_buf_simple_push_be48
+#define net_buf_simple_push_be64      iso_net_buf_simple_push_be64
+#define net_buf_simple_push_le16      iso_net_buf_simple_push_le16
+#define net_buf_simple_push_le24      iso_net_buf_simple_push_le24
+#define net_buf_simple_push_le32      iso_net_buf_simple_push_le32
+#define net_buf_simple_push_le48      iso_net_buf_simple_push_le48
+#define net_buf_simple_push_le64      iso_net_buf_simple_push_le64
+#define net_buf_simple_push_u8        iso_net_buf_simple_push_u8
+#define net_buf_simple_reserve        iso_net_buf_simple_reserve
+#define net_buf_simple_tailroom       iso_net_buf_simple_tailroom
+#define net_buf_slist_get             iso_net_buf_slist_get
+#define net_buf_slist_put             iso_net_buf_slist_put
+#define net_buf_unref                 iso_net_buf_unref
+#endif /* BLE_AUDIO_LIB_BUILD */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
