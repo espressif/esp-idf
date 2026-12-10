@@ -1,7 +1,7 @@
 /*
  * SPDX-FileCopyrightText: 2017 Intel Corporation
  * SPDX-FileCopyrightText: 2023 Nordic Semiconductor ASA
- * SPDX-FileContributor: 2018-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileContributor: 2018-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -303,6 +303,8 @@ static inline int bt_mesh_sha256_hmac_one(const uint8_t key[32], const void *m,
  */
 const uint8_t *bt_mesh_pub_key_get_raw(void);
 void bt_mesh_set_private_key_raw(const uint8_t pri_key[32]);
+int bt_mesh_pub_key_gen_pair_raw(uint8_t pub_key[PUB_KEY_SIZE],
+                                 uint8_t priv_key[PRIV_KEY_SIZE]);
 bool bt_mesh_check_public_key_raw(const uint8_t key[64]);
 int bt_mesh_dhkey_gen_raw(const uint8_t *pub_key, const uint8_t *priv_key,
                           uint8_t *dhkey);
@@ -323,6 +325,44 @@ int bt_mesh_dhkey_gen_raw(const uint8_t *pub_key, const uint8_t *priv_key,
  * @return 0 on success, negative error code otherwise
  */
 int bt_mesh_pub_key_gen(void);
+
+/**
+ * @brief Generate a new ECC public/private key pair into caller buffers
+ *
+ * Generates a new P-256 key pair into caller-owned buffers in big-endian
+ * BLE Mesh protocol format without overwriting the shared global key pair.
+ *
+ * @param pub_key  64-byte output buffer for public key (X || Y, big-endian)
+ * @param priv_key 32-byte output buffer for private key (big-endian)
+ *
+ * @return 0 on success, negative error code otherwise
+ */
+static inline int bt_mesh_pub_key_gen_pair(uint8_t pub_key[PUB_KEY_SIZE],
+                                           uint8_t priv_key[PRIV_KEY_SIZE])
+{
+    int rc;
+
+    if (pub_key == NULL || priv_key == NULL) {
+        return -EINVAL;
+    }
+
+    CRYPTO_PARAM_DECLARE(pub_key, PUB_KEY_SIZE);
+    CRYPTO_PARAM_DECLARE(priv_key, PRIV_KEY_SIZE);
+
+    rc = bt_mesh_pub_key_gen_pair_raw(CRYPTO_PARAM(pub_key),
+                                      CRYPTO_PARAM(priv_key));
+    if (rc == 0) {
+        CRYPTO_PARAM_PUBKEY_OUT(pub_key);
+        CRYPTO_PARAM_OUT(priv_key, PRIV_KEY_SIZE);
+    }
+
+#if (BT_MESH_CRYPTO_ENDIAN == BT_MESH_CRYPTO_ENDIAN_LITTLE)
+    memset(_priv_key, 0, sizeof(_priv_key));
+    __asm__ __volatile__("" : : "r"(_priv_key) : "memory");
+#endif
+
+    return rc;
+}
 
 /**
  * @brief Get the current public key (raw pointer)

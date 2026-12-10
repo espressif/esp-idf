@@ -34,6 +34,22 @@ NET_BUF_SIMPLE_DEFINE_STATIC(rx_buf, PROV_RX_BUF_SIZE);
 
 static struct bt_mesh_prov_link prov_link;
 
+/* Node session-local ECDH keypair (big-endian) isolated from the shared global
+ * keypair in crypto_*.c so per-session generation and OOB key installation never
+ * invalidate a concurrent Provisioner or RPR Client provisioning link.
+ */
+static struct {
+    bool valid;
+    uint8_t priv_key[PRIV_KEY_SIZE];
+    uint8_t pub_key[PUB_KEY_SIZE];
+} prov_key;
+
+static void prov_key_clear(void)
+{
+    (void)memset(&prov_key, 0, sizeof(prov_key));
+    __asm__ __volatile__("" : : "r"(&prov_key) : "memory");
+}
+
 #if CONFIG_BLE_MESH_PB_ADV
 static void reset_adv_link(struct bt_mesh_prov_link *link, uint8_t reason);
 extern uint8_t node_next_xact_id(struct bt_mesh_prov_link *link);
@@ -88,6 +104,7 @@ static void reset_state(void)
      * delayed work objects.
      */
     (void)memset(&prov_link, 0, offsetof(struct bt_mesh_prov_link, tx.retransmit));
+    prov_key_clear();
 
 #if CONFIG_BLE_MESH_PB_ADV
     prov_link.pending_ack = PROV_XACT_NVAL;
@@ -434,19 +451,30 @@ static void prov_start(const uint8_t *data)
 
     prov_link.expect = PROV_PUB_KEY;
 
+    if (prov_auth(data[2], data[3], data[4])) {
+        BT_ERR("Invalid authentication method: 0x%02x; "
+               "action: 0x%02x; size: 0x%02x",
+               data[2], data[3], data[4]);
+        close_link(PROV_ERR_NVAL_FMT);
+        return;
+    }
+
     /* If Provisioning Start PDU indicates that provisioner chooses
      * OOB public key, then callback to the application layer to let
      * users input public & private key pair.
      */
     if (prov_link.public_key == PROV_OOB_PUB_KEY) {
         bt_mesh_prov_get()->oob_pub_key_cb();
-    }
-
-    if (prov_auth(data[2], data[3], data[4])) {
-        BT_ERR("Invalid authentication method: 0x%02x; "
-               "action: 0x%02x; size: 0x%02x",
-               data[2], data[3], data[4]);
-        close_link(PROV_ERR_NVAL_FMT);
+    } else {
+        prov_key_clear();
+        if (bt_mesh_pub_key_gen_pair(prov_key.pub_key, prov_key.priv_key)) {
+            prov_key_clear();
+            BT_ERR("Failed to generate ephemeral public key");
+            close_link(PROV_ERR_UNEXP_ERR);
+            return;
+        }
+        memcpy(&prov_link.conf_inputs[81], prov_key.pub_key, PUB_KEY_SIZE);
+        prov_key.valid = true;
     }
 }
 
@@ -618,19 +646,24 @@ int bt_mesh_input_string(const char *str)
 
 static void send_pub_key(void)
 {
-    uint8_t pub_key[64] = {0};
     uint8_t dhkey[32] = {0};
     PROV_BUF(buf, 65);
 
-    /* Copy remote key in little-endian for generating DHKey.
-     * X and Y halves are swapped independently. Use response
+    if (!prov_key.valid) {
+        BT_ERR("No public key available");
+        close_link(PROV_ERR_UNEXP_ERR);
+        return;
+    }
+
+    /* Copy remote key in big-endian for generating DHKey.
+     * X and Y halves are kept in conf_inputs. Use response
      * buffer as a temporary storage location. The validating
      * of the remote public key is finished when it is received.
      */
     memcpy(buf.data, &prov_link.conf_inputs[17], 32);
     memcpy(&buf.data[32], &prov_link.conf_inputs[49], 32);
 
-    if (bt_mesh_dh_key_gen(buf.data, dhkey)) {
+    if (bt_mesh_dhkey_gen(buf.data, prov_key.priv_key, dhkey)) {
         BT_ERR("Unable to generate DHKey");
         (void)memset(dhkey, 0, sizeof(dhkey));
         close_link(PROV_ERR_UNEXP_ERR);
@@ -644,21 +677,12 @@ static void send_pub_key(void)
 
     bt_mesh_atomic_set_bit(prov_link.flags, HAVE_DHKEY);
 
-    if (bt_mesh_pub_key_copy(pub_key)) {
-        BT_ERR("No public key available");
-        (void)memset(pub_key, 0, sizeof(pub_key));
-        close_link(PROV_ERR_UNEXP_ERR);
-        return;
-    }
-
-    BT_DBG("Local Public Key: %s", bt_hex(pub_key, 64));
+    BT_DBG("Local Public Key: %s", bt_hex(prov_key.pub_key, PUB_KEY_SIZE));
 
     bt_mesh_prov_buf_init(&buf, PROV_PUB_KEY);
 
-    /* Public key is already in big-endian format from bt_mesh_pub_key_copy() */
-    memcpy(net_buf_simple_add(&buf, 32), pub_key, 32);
-    memcpy(net_buf_simple_add(&buf, 32), &pub_key[32], 32);
-    (void)memset(pub_key, 0, sizeof(pub_key));
+    memcpy(net_buf_simple_add(&buf, 32), prov_key.pub_key, 32);
+    memcpy(net_buf_simple_add(&buf, 32), &prov_key.pub_key[32], 32);
 
     memcpy(&prov_link.conf_inputs[81], &buf.data[1], 64);
 
@@ -675,19 +699,27 @@ static int bt_mesh_calc_dh_key(void)
     uint8_t pub_key[64] = {0};
     uint8_t dhkey[32] = {0};
 
-    /* Copy remote key in little-endian for generating DHKey.
-     * X and Y halves are swapped independently.
+    if (!prov_key.valid) {
+        BT_ERR("No OOB private key available");
+        close_link(PROV_ERR_UNEXP_ERR);
+        return -EIO;
+    }
+
+    /* Copy remote key in big-endian for generating DHKey.
+     * X and Y halves are copied independently.
      */
     memcpy(&pub_key[0], &prov_link.conf_inputs[17], 32);
     memcpy(&pub_key[32], &prov_link.conf_inputs[49], 32);
 
-    if (bt_mesh_dh_key_gen(pub_key, dhkey)) {
+    if (bt_mesh_dhkey_gen(pub_key, prov_key.priv_key, dhkey)) {
         BT_ERR("Unable to generate DHKey");
+        (void)memset(dhkey, 0, sizeof(dhkey));
         close_link(PROV_ERR_UNEXP_ERR);
         return -EIO;
     }
 
     memcpy(prov_link.dhkey, dhkey, 32);
+    (void)memset(dhkey, 0, sizeof(dhkey));
 
     BT_DBG("DHkey: %s", bt_hex(prov_link.dhkey, 32));
 
@@ -709,8 +741,6 @@ int bt_mesh_set_oob_pub_key(const uint8_t pub_key_x[32],
                             const uint8_t pub_key_y[32],
                             const uint8_t pri_key[32])
 {
-    uint8_t privkey[32] = {0};
-
     if (!pub_key_x || !pub_key_y || !pri_key) {
         BT_ERR("%s, Invalid parameter", __func__);
         return -EINVAL;
@@ -718,12 +748,13 @@ int bt_mesh_set_oob_pub_key(const uint8_t pub_key_x[32],
 
     /* Copy OOB public key in big-endian to Provisioning ConfirmationInputs,
      * X and Y halves are swapped independently.
-     * And set input private key to mesh_bearer_adapt.c
+     * Keep OOB keypair in node-local storage so the shared global keypair is untouched.
      */
     sys_memcpy_swap(&prov_link.conf_inputs[81], pub_key_x, 32);
     sys_memcpy_swap(&prov_link.conf_inputs[81] + 32, pub_key_y, 32);
-    sys_memcpy_swap(privkey, pri_key, 32);
-    bt_mesh_set_private_key(privkey);
+    memcpy(prov_key.pub_key, &prov_link.conf_inputs[81], PUB_KEY_SIZE);
+    sys_memcpy_swap(prov_key.priv_key, pri_key, PRIV_KEY_SIZE);
+    prov_key.valid = true;
 
     bt_mesh_atomic_set_bit(prov_link.flags, OOB_PUB_KEY);
 
@@ -1672,6 +1703,7 @@ int bt_mesh_prov_deinit(void)
 #endif /* CONFIG_BLE_MESH_CERT_BASED_PROV */
 
     (void)memset(&prov_link, 0, sizeof(prov_link));
+    prov_key_clear();
 
     return 0;
 }

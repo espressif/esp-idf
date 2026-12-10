@@ -1,7 +1,7 @@
 /*
  * SPDX-FileCopyrightText: 2017 Intel Corporation
  * SPDX-FileCopyrightText: 2023 Nordic Semiconductor ASA
- * SPDX-FileContributor: 2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileContributor: 2025-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -184,31 +184,51 @@ int bt_mesh_sha256_hmac_raw_key(const uint8_t key[32], struct bt_mesh_sg *sg,
     return 0;
 }
 
-int bt_mesh_pub_key_gen(void)
+int bt_mesh_pub_key_gen_pair_raw(uint8_t pub_key[PUB_KEY_SIZE],
+                                 uint8_t priv_key[PRIV_KEY_SIZE])
 {
     int rc;
 
+    if (pub_key == NULL || priv_key == NULL) {
+        return -EINVAL;
+    }
+
     /* Generate a random private key */
     do {
-        rc = bt_mesh_rand(dh_pair.private_key, sizeof(dh_pair.private_key));
+        rc = bt_mesh_rand(priv_key, PRIV_KEY_SIZE);
         if (rc) {
+            memset(priv_key, 0, PRIV_KEY_SIZE);
+            __asm__ __volatile__("" : : "r"(priv_key) : "memory");
             BT_ERR("Failed to generate random private key");
             return rc;
         }
         /* Ensure the private key is valid (first bytes in BE shall be non-zero) */
-    } while (dh_pair.private_key[0] == 0 &&
-             dh_pair.private_key[1] == 0);
+    } while (priv_key[0] == 0 && priv_key[1] == 0);
 
     /* Compute the public key from the private key */
-    rc = uECC_compute_public_key(dh_pair.private_key, dh_pair.public_key, uECC_secp256r1());
+    rc = uECC_compute_public_key(priv_key, pub_key, uECC_secp256r1());
     if (rc != TC_CRYPTO_SUCCESS) {
-        dh_pair.is_ready = false;
+        memset(priv_key, 0, PRIV_KEY_SIZE);
+        __asm__ __volatile__("" : : "r"(priv_key) : "memory");
         BT_ERR("Failed to compute public key");
         return -EIO;
     }
 
-    dh_pair.is_ready = true;
     return 0;
+}
+
+int bt_mesh_pub_key_gen(void)
+{
+    int rc;
+
+    dh_pair.is_ready = false;
+
+    rc = bt_mesh_pub_key_gen_pair_raw(dh_pair.public_key, dh_pair.private_key);
+    if (rc == 0) {
+        dh_pair.is_ready = true;
+    }
+
+    return rc;
 }
 
 const uint8_t *bt_mesh_pub_key_get_raw(void)
