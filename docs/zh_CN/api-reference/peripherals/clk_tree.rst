@@ -41,13 +41,9 @@
 
                 在运行时，通过在 ``RC_FAST_D256_CLK`` 上校准，可以计算 ``RC_FAST_CLK`` 的实际频率。
 
-            .. only:: not SOC_CLK_RC_FAST_D256_SUPPORTED and SOC_CLK_RC_FAST_SUPPORT_CALIBRATION
+            .. only:: not SOC_CLK_RC_FAST_D256_SUPPORTED
 
                 在运行时，通过校准，可以计算 ``RC_FAST_CLK`` 的实际频率。
-
-            .. only:: not SOC_CLK_RC_FAST_SUPPORT_CALIBRATION
-
-                在运行时，无法通过校准计算 ``RC_FAST_CLK`` 的实际频率，但仍可以将时钟信号引出到 GPIO 管脚，通过示波器或逻辑分析仪获取频率。
 
         - 外部 {IDF_TARGET_XTAL_FREQ} MHz 晶振 (XTAL)
 

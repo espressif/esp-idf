@@ -16,11 +16,7 @@ bool periph_rtc_dig_clk8m_enable(void)
 
 uint32_t periph_rtc_dig_clk8m_get_freq(void)
 {
-#if SOC_CLK_RC_FAST_SUPPORT_CALIBRATION
     return esp_clk_tree_rc_fast_get_freq_hz(ESP_CLK_TREE_SRC_FREQ_PRECISION_EXACT);
-#else
-    return SOC_CLK_RC_FAST_FREQ_APPROX;
-#endif
 }
 
 void periph_rtc_dig_clk8m_disable(void)

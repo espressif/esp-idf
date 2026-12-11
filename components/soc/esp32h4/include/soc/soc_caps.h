@@ -541,8 +541,6 @@
 #define SOC_PM_SUPPORT_BUS_CLK_AUTO_GATE    (1)  /*!<Support hardware auto clock gating for system bus*/
 
 /*-------------------------- CLOCK SUBSYSTEM CAPS ----------------------------------------*/
-#define SOC_CLK_RC_FAST_SUPPORT_CALIBRATION       (1)
-
 #define SOC_MODEM_CLOCK_IS_INDEPENDENT            (1)
 #define SOC_RNG_CLOCK_IS_INDEPENDENT              (1)
 
