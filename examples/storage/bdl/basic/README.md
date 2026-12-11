@@ -61,6 +61,7 @@ Use a different example when you need:
 - FAT on a second NOR chip → [fatfs_ext_flash](../advanced/fatfs_ext_flash/)
 - a journaled whole-card volume → [fatfs_sdmmc_jrnl](../advanced/fatfs_sdmmc_jrnl/)
 - NVS on a slice of external NOR → [nvs_ext_flash](../advanced/nvs_ext_flash/)
+- a journaled slice of an SD card → [fatfs_sdmmc_gpart_jrnl](../advanced/fatfs_sdmmc_gpart_jrnl/)
 
 ## What this example demonstrates
 

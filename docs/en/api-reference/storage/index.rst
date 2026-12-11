@@ -103,6 +103,8 @@ Examples
       - Crash-safe FatFS on a whole SD card.
     * - :example:`wear_leveling <storage/wear_levelling>`
       - Demonstrates using FATFS over wear leveling on internal flash.
+    * - :example:`fatfs_sdmmc_gpart_jrnl_bdl <storage/bdl/advanced/fatfs_sdmmc_gpart_jrnl>`
+      - Journaled FatFS on one slice of an SD card.
 
 .. list-table:: SPIFFS API examples
     :widths: 25 75

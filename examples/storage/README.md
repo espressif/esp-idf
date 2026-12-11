@@ -34,6 +34,7 @@ The examples are grouped into sub-directories by category. Each category directo
 * `partition_api` — partition API examples.
 * `parttool` — common host-side partition tool operations.
 * `sd_card` — SD card examples.
+* `bdl/advanced/fatfs_sdmmc_gpart_jrnl` (`fatfs_sdmmc_gpart_jrnl_bdl`) — journaled FatFS on one SD card slice.
 * `semihost_vfs` — semihosting VFS driver.
 * `spiffs` — SPIFFS on flash.
 * `spiffsgen` — build-time SPIFFS image generation with spiffsgen.py.

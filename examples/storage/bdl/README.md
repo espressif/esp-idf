@@ -10,3 +10,4 @@ Examples that create storage stacks from `esp_blockdev` handles.
 * [`advanced/nvs_ext_flash`](./advanced/nvs_ext_flash/) (`nvs_ext_flash_bdl`) — external NOR → generic partition → NVS.
 * [`advanced/fatfs_sdmmc_jrnl`](./advanced/fatfs_sdmmc_jrnl/) (`fatfs_sdmmc_jrnl_bdl`) — SDMMC → esp_jrnl → FatFS.
 * For run-time MBR partitioning of a whole-disk BDL (flash or SD), see [`../generic_partition_bdl`](../generic_partition_bdl/).
+* [`advanced/fatfs_sdmmc_gpart_jrnl`](./advanced/fatfs_sdmmc_gpart_jrnl/) (`fatfs_sdmmc_gpart_jrnl_bdl`) — SDMMC → generic partition → esp_jrnl → FatFS.
