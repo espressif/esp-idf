@@ -17,6 +17,7 @@
 #if SOC_SPI_SUPPORT_SLAVE_HD_VER2
 #include "esp_serial_slave_link/essl_spi.h"
 #include "driver/spi_slave_hd.h"
+#include "esp_heap_caps.h"
 #endif
 
 //test low frequency, high frequency until freq limit for worst case (both GPIO)
@@ -65,7 +66,7 @@ static void local_test_init(void **arg)
 {
     esp_log_level_set("gpio", ESP_LOG_WARN);
     TEST_ASSERT(*arg == NULL);
-    *arg = malloc(sizeof(spitest_context_t));
+    *arg = heap_caps_malloc(sizeof(spitest_context_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     spitest_context_t *context = (spitest_context_t *)*arg;
     TEST_ASSERT(context != NULL);
     context->slave_context = (spi_slave_task_context_t) {};
@@ -702,7 +703,7 @@ static const ptest_func_t slave_test_func = {
 static void test_master_init(void **arg)
 {
     TEST_ASSERT(*arg == NULL);
-    *arg = malloc(sizeof(spitest_context_t));
+    *arg = heap_caps_malloc(sizeof(spitest_context_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     spitest_context_t *context = *arg;
     TEST_ASSERT(context != NULL);
     context->slave_context = (spi_slave_task_context_t) {};
@@ -838,7 +839,7 @@ static void test_master_loop(const void *arg1, void *arg2)
 static void test_slave_init(void **arg)
 {
     TEST_ASSERT(*arg == NULL);
-    *arg = malloc(sizeof(spitest_context_t));
+    *arg = heap_caps_malloc(sizeof(spitest_context_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     spitest_context_t *context = (spitest_context_t *)*arg;
     TEST_ASSERT(context != NULL);
     context->slave_context = (spi_slave_task_context_t) {};

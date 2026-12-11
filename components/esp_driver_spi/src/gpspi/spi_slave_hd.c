@@ -139,8 +139,8 @@ esp_err_t spi_slave_hd_init(spi_host_device_t host_id, const spi_bus_config_t *b
     SPIHD_CHECK(!append_mode || bus_config->max_transfer_sz > SPI_MAX_DMA_LEN, "max_transfer_sz must greater than 4092 to using append mode", ESP_ERR_INVALID_ARG);
 
     SPIHD_CHECK(ESP_OK == spicommon_bus_alloc(host_id, "slave_hd"), "host already in use", ESP_ERR_INVALID_STATE);
-    // spi_slave_hd_slot_t contains atomic variable, memory must be allocated from internal memory
-    spi_slave_hd_slot_t *host = heap_caps_calloc(1, sizeof(spi_slave_hd_slot_t), MALLOC_CAP_INTERNAL);
+    // spi_slave_hd_slot_t contains an atomic variable. 8BIT keeps it out of IRAM, which is not byte-accessible.
+    spi_slave_hd_slot_t *host = heap_caps_calloc(1, sizeof(spi_slave_hd_slot_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (host == NULL) {
         ret = ESP_ERR_NO_MEM;
         goto cleanup;
@@ -176,8 +176,9 @@ esp_err_t spi_slave_hd_init(spi_host_device_t host_id, const spi_bus_config_t *b
     slave_hd_append_context_t *append_tx = &host->append_tx_ctx;
     slave_hd_append_context_t *append_rx = &host->append_rx_ctx;
     uint32_t dma_desc_num = host->dma_ctx->dma_desc_num;
-    append_tx->desc_root = heap_caps_malloc(sizeof(slave_hd_append_desc_t) * dma_desc_num, MALLOC_CAP_DEFAULT);
-    append_rx->desc_root = heap_caps_malloc(sizeof(slave_hd_append_desc_t) * dma_desc_num, MALLOC_CAP_DEFAULT);
+    // Walked from the append ISR. Must stay in internal byte-accessible RAM when the cache is off.
+    append_tx->desc_root = heap_caps_malloc(sizeof(slave_hd_append_desc_t) * dma_desc_num, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    append_rx->desc_root = heap_caps_malloc(sizeof(slave_hd_append_desc_t) * dma_desc_num, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (!(append_tx->desc_root && append_rx->desc_root)) {
         ret = ESP_ERR_NO_MEM;
         goto cleanup;
