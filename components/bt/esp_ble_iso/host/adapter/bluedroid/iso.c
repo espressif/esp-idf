@@ -77,12 +77,14 @@ static BT_ISO_EXT_RAM_BSS_ATTR struct {
     uint32_t time_offset;
 } tx_sync;
 
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 static BT_ISO_EXT_RAM_BSS_ATTR struct {
     uint8_t  status;
     uint8_t  cig_id;
     uint8_t  cis_count;
     uint16_t cis_handle[CONFIG_BT_ISO_MAX_CHAN];
 } set_cig_params;
+#endif /* (BLE_FEAT_ISO_CENTRAL_EN == TRUE) */
 
 static int hci_cmd_read_iso_tx_sync(struct net_buf *buf, struct net_buf **rsp)
 {
@@ -148,6 +150,7 @@ static int hci_cmd_read_iso_tx_sync(struct net_buf *buf, struct net_buf **rsp)
     return 0;
 }
 
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 static int hci_cmd_set_cig_params(struct net_buf *buf, struct net_buf **rsp)
 {
     tBTM_STATUS status;
@@ -264,6 +267,7 @@ static int hci_cmd_set_cig_params(struct net_buf *buf, struct net_buf **rsp)
     return 0;
 }
 
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
 static int hci_cmd_set_cig_params_test(struct net_buf *buf, struct net_buf **rsp)
 {
     tBTM_STATUS status;
@@ -385,6 +389,7 @@ static int hci_cmd_set_cig_params_test(struct net_buf *buf, struct net_buf **rsp
 
     return 0;
 }
+#endif /* (BLE_FEAT_ISO_TEST_EN == TRUE) */
 
 static int hci_cmd_create_cis(struct net_buf *buf, struct net_buf **rsp)
 {
@@ -434,7 +439,9 @@ static int hci_cmd_remove_cig(struct net_buf *buf, struct net_buf **rsp)
 
     return status;
 }
+#endif /* (BLE_FEAT_ISO_CENTRAL_EN == TRUE) */
 
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 static int hci_cmd_accept_cis_req(struct net_buf *buf, struct net_buf **rsp)
 {
     uint16_t cis_handle;
@@ -474,7 +481,9 @@ static int hci_cmd_reject_cis_req(struct net_buf *buf, struct net_buf **rsp)
 
     return status;
 }
+#endif /* (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE) */
 
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 static int hci_cmd_create_big(struct net_buf *buf, struct net_buf **rsp)
 {
     uint8_t big_handle;
@@ -528,6 +537,7 @@ static int hci_cmd_create_big(struct net_buf *buf, struct net_buf **rsp)
     return status;
 }
 
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
 static int hci_cmd_create_big_test(struct net_buf *buf, struct net_buf **rsp)
 {
     uint8_t big_handle;
@@ -592,6 +602,7 @@ static int hci_cmd_create_big_test(struct net_buf *buf, struct net_buf **rsp)
 
     return status;
 }
+#endif /* (BLE_FEAT_ISO_TEST_EN == TRUE) */
 
 static int hci_cmd_terminate_big(struct net_buf *buf, struct net_buf **rsp)
 {
@@ -614,7 +625,9 @@ static int hci_cmd_terminate_big(struct net_buf *buf, struct net_buf **rsp)
 
     return status;
 }
+#endif /* (BLE_FEAT_ISO_BROADCASTER_EN == TRUE) */
 
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 static int hci_cmd_big_create_sync(struct net_buf *buf, struct net_buf **rsp)
 {
     uint16_t sync_timeout;
@@ -687,6 +700,7 @@ static int hci_cmd_big_terminate_sync(struct net_buf *buf, struct net_buf **rsp)
 
     return 0;
 }
+#endif /* (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE) */
 
 static int hci_cmd_setup_iso_data_path(struct net_buf *buf, struct net_buf **rsp)
 {
@@ -792,13 +806,16 @@ int bt_le_bluedroid_iso_cmd_send_sync(uint16_t opcode,
         rc = hci_cmd_read_iso_tx_sync(buf, rsp);
         break;
 
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
     case BT_HCI_OP_LE_SET_CIG_PARAMS:
         rc = hci_cmd_set_cig_params(buf, rsp);
         break;
 
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
     case BT_HCI_OP_LE_SET_CIG_PARAMS_TEST:
         rc = hci_cmd_set_cig_params_test(buf, rsp);
         break;
+#endif /* (BLE_FEAT_ISO_TEST_EN == TRUE) */
 
     case BT_HCI_OP_LE_CREATE_CIS:
         rc = hci_cmd_create_cis(buf, rsp);
@@ -807,7 +824,9 @@ int bt_le_bluedroid_iso_cmd_send_sync(uint16_t opcode,
     case BT_HCI_OP_LE_REMOVE_CIG:
         rc = hci_cmd_remove_cig(buf, rsp);
         break;
+#endif /* (BLE_FEAT_ISO_CENTRAL_EN == TRUE) */
 
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
     case BT_HCI_OP_LE_ACCEPT_CIS:
         rc = hci_cmd_accept_cis_req(buf, rsp);
         break;
@@ -815,19 +834,25 @@ int bt_le_bluedroid_iso_cmd_send_sync(uint16_t opcode,
     case BT_HCI_OP_LE_REJECT_CIS:
         rc = hci_cmd_reject_cis_req(buf, rsp);
         break;
+#endif /* (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE) */
 
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
     case BT_HCI_OP_LE_CREATE_BIG:
         rc = hci_cmd_create_big(buf, rsp);
         break;
 
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
     case BT_HCI_OP_LE_CREATE_BIG_TEST:
         rc = hci_cmd_create_big_test(buf, rsp);
         break;
+#endif /* (BLE_FEAT_ISO_TEST_EN == TRUE) */
 
     case BT_HCI_OP_LE_TERMINATE_BIG:
         rc = hci_cmd_terminate_big(buf, rsp);
         break;
+#endif /* (BLE_FEAT_ISO_BROADCASTER_EN == TRUE) */
 
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
     case BT_HCI_OP_LE_BIG_CREATE_SYNC:
         rc = hci_cmd_big_create_sync(buf, rsp);
         break;
@@ -835,6 +860,7 @@ int bt_le_bluedroid_iso_cmd_send_sync(uint16_t opcode,
     case BT_HCI_OP_LE_BIG_TERMINATE_SYNC:
         rc = hci_cmd_big_terminate_sync(buf, rsp);
         break;
+#endif /* (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE) */
 
     case BT_HCI_OP_LE_SETUP_ISO_PATH:
         rc = hci_cmd_setup_iso_data_path(buf, rsp);
@@ -881,11 +907,15 @@ static void iso_evt_handler(tBTM_BLE_ISO_EVENT event, tBTM_BLE_ISO_CB_PARAMS *pa
      * will be allocated for each LE meta event.
      */
 
-    if (event != BTM_BLE_ISO_BIGINFO_ADV_REPORT_EVT) {
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
+    if (event != BTM_BLE_ISO_BIGINFO_ADV_REPORT_EVT)
+#endif /* (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE) */
+    {
         LOG_DBG("[B]ISOEvtRx[%02x]", event);
     }
 
     switch (event) {
+#if (BLE_FEAT_ISO_CIG_EN == TRUE)
     case BTM_BLE_ISO_CIS_DISCONNECTED_EVT: {
         struct bt_hci_evt_disconn_complete ev = {0};
 
@@ -933,7 +963,9 @@ static void iso_evt_handler(tBTM_BLE_ISO_EVENT event, tBTM_BLE_ISO_CB_PARAMS *pa
         memcpy(qdata + 3, &ev, sizeof(ev));
         break;
     }
+#endif /* (BLE_FEAT_ISO_CIG_EN == TRUE) */
 
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
     case BTM_BLE_ISO_CIS_REQUEST_EVT: {
         struct bt_hci_evt_le_cis_req ev = {0};
 
@@ -952,7 +984,9 @@ static void iso_evt_handler(tBTM_BLE_ISO_EVENT event, tBTM_BLE_ISO_CB_PARAMS *pa
         memcpy(qdata + 3, &ev, sizeof(ev));
         break;
     }
+#endif /* (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE) */
 
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
     case BTM_BLE_ISO_BIG_CREATE_COMPLETE_EVT: {
         struct bt_hci_evt_le_big_complete ev = {0};
 
@@ -1000,7 +1034,9 @@ static void iso_evt_handler(tBTM_BLE_ISO_EVENT event, tBTM_BLE_ISO_CB_PARAMS *pa
         memcpy(qdata + 3, &ev, sizeof(ev));
         break;
     }
+#endif /* (BLE_FEAT_ISO_BROADCASTER_EN == TRUE) */
 
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
     case BTM_BLE_ISO_BIG_SYNC_ESTABLISHED_EVT: {
         struct bt_hci_evt_le_big_sync_established ev = {0};
 
@@ -1074,6 +1110,7 @@ static void iso_evt_handler(tBTM_BLE_ISO_EVENT event, tBTM_BLE_ISO_CB_PARAMS *pa
         memcpy(qdata + 3, &ev, sizeof(ev));
         break;
     }
+#endif /* (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE) */
 
     default:
         LOG_WRN("[B]IsoEvtUnexp[%u]", event);
@@ -1084,8 +1121,12 @@ static void iso_evt_handler(tBTM_BLE_ISO_EVENT event, tBTM_BLE_ISO_CB_PARAMS *pa
      * carries a BIGInfo field): route them to the droppable floodable queue.
      * Other ISO HCI events (CIS/BIG lifecycle) stay reliable. Keep the
      * classification in sync with nimble/iso.c. */
-    q_type = (event == BTM_BLE_ISO_BIGINFO_ADV_REPORT_EVT)
-             ? ISO_QUEUE_ITEM_TYPE_BIGINFO_ADV_REPORT : ISO_QUEUE_ITEM_TYPE_ISO_HCI_EVENT;
+    q_type = ISO_QUEUE_ITEM_TYPE_ISO_HCI_EVENT;
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
+    if (event == BTM_BLE_ISO_BIGINFO_ADV_REPORT_EVT) {
+        q_type = ISO_QUEUE_ITEM_TYPE_BIGINFO_ADV_REPORT;
+    }
+#endif /* (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE) */
 
     err = bt_le_iso_task_post(q_type, qdata, qdata_len);
     if (err) {
@@ -1103,19 +1144,31 @@ static void iso_evt_handler(tBTM_BLE_ISO_EVENT event, tBTM_BLE_ISO_CB_PARAMS *pa
  * See file-top "Lock order" notes. */
 static void iso_evt_rx(tBTM_BLE_ISO_EVENT event, tBTM_BLE_ISO_CB_PARAMS *params)
 {
-    if (event == BTM_BLE_ISO_CIS_DISCONNECTED_EVT ||
-            event == BTM_BLE_ISO_CIS_ESTABLISHED_EVT ||
-            event == BTM_BLE_ISO_CIS_REQUEST_EVT ||
-            event == BTM_BLE_ISO_BIG_CREATE_COMPLETE_EVT ||
-            event == BTM_BLE_ISO_BIG_TERMINATE_COMPLETE_EVT ||
-            event == BTM_BLE_ISO_BIG_SYNC_ESTABLISHED_EVT ||
-            event == BTM_BLE_ISO_BIG_SYNC_LOST_EVT ||
-            event == BTM_BLE_ISO_BIGINFO_ADV_REPORT_EVT) {
+    switch (event) {
+#if (BLE_FEAT_ISO_CIG_EN == TRUE)
+    case BTM_BLE_ISO_CIS_DISCONNECTED_EVT:
+    case BTM_BLE_ISO_CIS_ESTABLISHED_EVT:
+#endif /* (BLE_FEAT_ISO_CIG_EN == TRUE) */
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
+    case BTM_BLE_ISO_CIS_REQUEST_EVT:
+#endif /* (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE) */
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
+    case BTM_BLE_ISO_BIG_CREATE_COMPLETE_EVT:
+    case BTM_BLE_ISO_BIG_TERMINATE_COMPLETE_EVT:
+#endif /* (BLE_FEAT_ISO_BROADCASTER_EN == TRUE) */
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
+    case BTM_BLE_ISO_BIG_SYNC_ESTABLISHED_EVT:
+    case BTM_BLE_ISO_BIG_SYNC_LOST_EVT:
+    case BTM_BLE_ISO_BIGINFO_ADV_REPORT_EVT:
+#endif /* (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE) */
         iso_evt_handler(event, params);
         return;
+    default:
+        break;
     }
 
     switch (event) {
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
     case BTM_BLE_ISO_SET_CIG_PARAMS_EVT: {
         uint8_t cis_count = params->btm_set_cig_params.cis_count;
 
@@ -1126,7 +1179,7 @@ static void iso_evt_rx(tBTM_BLE_ISO_EVENT event, tBTM_BLE_ISO_CB_PARAMS *params)
             LOG_DBG("[B]CisHdl[%u][0x%03x]", i, params->btm_set_cig_params.conn_hdl[i]);
         }
 
-        /* BTM's source array is sized BLE_ISO_CIS_MAX_COUNT, which can
+        /* BTM's source array is sized BLE_ISO_CIS_PER_CIG_MAX_COUNT, which can
          * exceed CONFIG_BT_ISO_MAX_CHAN per the Static_assert. Runtime
          * clamp so the copy below doesn't overrun set_cig_params.cis_handle;
          * assert alone is unsafe (NDEBUG no-ops it). Mirrors DIRECT_HCI
@@ -1157,7 +1210,9 @@ static void iso_evt_rx(tBTM_BLE_ISO_EVENT event, tBTM_BLE_ISO_CB_PARAMS *params)
     case BTM_BLE_ISO_CREATE_CIS_EVT:
         LOG_DBG("[B]CreateCisEvt[%u]", params->status);
         break;
+#endif /* (BLE_FEAT_ISO_CENTRAL_EN == TRUE) */
 
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
     case BTM_BLE_ISO_ACCEPT_CIS_REQ_EVT:
         LOG_DBG("[B]AcceptCisReqEvt[%u]", params->status);
         break;
@@ -1167,12 +1222,15 @@ static void iso_evt_rx(tBTM_BLE_ISO_EVENT event, tBTM_BLE_ISO_CB_PARAMS *params)
                 params->status, params->btm_reject_cis_req.status,
                 params->btm_reject_cis_req.cis_handle);
         break;
+#endif /* (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE) */
 
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
     case BTM_BLE_ISO_BIG_SYNC_TERMINATE_COMPLETE_EVT:
         LOG_DBG("[B]BigSyncTermCmpl[%u][%u][%u]",
                 params->status, params->btm_big_sync_ter.status,
                 params->btm_big_sync_ter.big_hdl);
         break;
+#endif /* (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE) */
 
     case BTM_BLE_ISO_DATA_PATH_UPFATE_EVT:
         LOG_DBG("[B]DataPathUpdate[%u][%u][%s][0x%03x]",
@@ -1277,8 +1335,14 @@ int bt_le_bluedroid_iso_disconnect(uint16_t conn_handle, uint8_t reason)
     /* No direct_hci variant: HCI Disconnect returns Command_Status;
      * outcome arrives via BTM_BLE_ISO_CIS_DISCONNECTED_EVT.
      * A lost post (file-top TODO) means that event never arrives. */
+#if (BLE_FEAT_ISO_CIG_EN == TRUE)
     status = BTM_BleDisconCis(conn_handle, reason);
     bt_le_bluedroid_hci_drain_downstream();
+#else
+    status = BTM_MODE_UNSUPPORTED;
+    (void)conn_handle;
+    (void)reason;
+#endif /* (BLE_FEAT_ISO_CIG_EN == TRUE) */
 
     if (status != BTM_SUCCESS) {
         LOG_ERR("[B]IsoDisconnFail[0x%03x][%02x]", conn_handle, status);

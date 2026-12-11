@@ -31,7 +31,7 @@ esp_ble_iso_cb_t esp_ble_iso_get_callback(void)
     return (esp_ble_iso_cb_t) btc_profile_cb_get(BTC_PID_ISO_BLE);
 }
 
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 esp_err_t esp_ble_iso_create_big(esp_ble_iso_big_creat_params_t *big_creat_param)
 {
 
@@ -44,7 +44,7 @@ esp_err_t esp_ble_iso_create_big(esp_ble_iso_big_creat_params_t *big_creat_param
     if (big_creat_param == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (big_creat_param->num_bis == 0 || big_creat_param->num_bis > BLE_ISO_BIS_MAX_COUNT) {
+    if (big_creat_param->num_bis == 0 || big_creat_param->num_bis > BLE_ISO_BIS_PER_BIG_MAX_COUNT) {
         return ESP_ERR_INVALID_ARG;
     }
     if (big_creat_param->num_bis > ESP_BLE_MAX_BIS_NUM) {
@@ -87,6 +87,7 @@ esp_err_t esp_ble_iso_create_big(esp_ble_iso_big_creat_params_t *big_creat_param
             == BT_STATUS_SUCCESS ? ESP_OK : ESP_FAIL);
 }
 
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
 esp_err_t esp_ble_iso_create_big_test(esp_ble_iso_big_creat_test_params_t *big_creat_test_param)
 {
     btc_msg_t msg = {0};
@@ -98,7 +99,7 @@ esp_err_t esp_ble_iso_create_big_test(esp_ble_iso_big_creat_test_params_t *big_c
     if (big_creat_test_param == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (big_creat_test_param->num_bis == 0 || big_creat_test_param->num_bis > BLE_ISO_BIS_MAX_COUNT) {
+    if (big_creat_test_param->num_bis == 0 || big_creat_test_param->num_bis > BLE_ISO_BIS_PER_BIG_MAX_COUNT) {
         return ESP_ERR_INVALID_ARG;
     }
     if (big_creat_test_param->num_bis > ESP_BLE_MAX_BIS_NUM) {
@@ -153,6 +154,7 @@ esp_err_t esp_ble_iso_create_big_test(esp_ble_iso_big_creat_test_params_t *big_c
     return (btc_transfer_context(&msg, &arg, sizeof(btc_ble_iso_args_t), NULL, NULL)
             == BT_STATUS_SUCCESS ? ESP_OK : ESP_FAIL);
 }
+#endif /* (BLE_FEAT_ISO_TEST_EN == TRUE) */
 
 esp_err_t esp_ble_iso_terminate_big(uint8_t big_handle, uint8_t reason)
 {
@@ -177,9 +179,9 @@ esp_err_t esp_ble_iso_terminate_big(uint8_t big_handle, uint8_t reason)
     return (btc_transfer_context(&msg, &arg, sizeof(btc_ble_iso_args_t), NULL, NULL)
             == BT_STATUS_SUCCESS ? ESP_OK : ESP_FAIL);
 }
-#endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 esp_err_t esp_ble_iso_big_create_sync(esp_ble_iso_big_sync_creat_params_t *big_sync_create_param)
 {
     btc_msg_t msg = {0};
@@ -191,8 +193,8 @@ esp_err_t esp_ble_iso_big_create_sync(esp_ble_iso_big_sync_creat_params_t *big_s
     if (big_sync_create_param == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    /* num_bis: 0x01 to 0x1F, and not more than BLE_ISO_BIS_MAX_COUNT */
-    if (big_sync_create_param->num_bis == 0 || big_sync_create_param->num_bis > BLE_ISO_BIS_MAX_COUNT) {
+    /* num_bis: 0x01 to 0x1F, and not more than BLE_ISO_BIS_PER_BIG_MAX_COUNT */
+    if (big_sync_create_param->num_bis == 0 || big_sync_create_param->num_bis > BLE_ISO_BIS_PER_BIG_MAX_COUNT) {
         return ESP_ERR_INVALID_ARG;
     }
     if (big_sync_create_param->num_bis > ESP_BLE_MAX_BIS_NUM) {
@@ -265,7 +267,7 @@ esp_err_t esp_ble_iso_big_terminate_sync(uint8_t big_handle)
     return (btc_transfer_context(&msg, &arg, sizeof(btc_ble_iso_args_t), NULL, NULL)
             == BT_STATUS_SUCCESS ? ESP_OK : ESP_FAIL);
 }
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 
 esp_err_t esp_ble_iso_set_iso_data_path(esp_ble_iso_set_data_path_params_t *data_path_params)
 {
@@ -382,7 +384,7 @@ esp_err_t esp_ble_iso_read_link_quality(uint16_t iso_handle)
     return (btc_transfer_context(&msg, &arg, sizeof(btc_ble_iso_args_t), NULL, NULL) == BT_STATUS_SUCCESS ? ESP_OK : ESP_FAIL);
 }
 
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 esp_err_t esp_ble_iso_set_cig_parameters(struct esp_ble_iso_set_cig_params *cig_params)
 {
     btc_msg_t msg = {0};
@@ -396,7 +398,7 @@ esp_err_t esp_ble_iso_set_cig_parameters(struct esp_ble_iso_set_cig_params *cig_
     if (cig_params == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (cig_params->cis_cnt == 0 || cig_params->cis_cnt > BLE_ISO_CIS_MAX_COUNT) {
+    if (cig_params->cis_cnt == 0 || cig_params->cis_cnt > BLE_ISO_CIS_PER_CIG_MAX_COUNT) {
         return ESP_ERR_INVALID_ARG;
     }
     if (cig_params->sdu_int_c_to_p < BLE_ISO_SDU_INT_MIN || cig_params->sdu_int_c_to_p > BLE_ISO_SDU_INT_MAX) {
@@ -437,6 +439,7 @@ esp_err_t esp_ble_iso_set_cig_parameters(struct esp_ble_iso_set_cig_params *cig_
 
 }
 
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
 esp_err_t esp_ble_iso_set_cig_parameters_test(struct esp_ble_iso_set_cig_params_test *cig_params_test)
 {
     btc_msg_t msg = {0};
@@ -450,7 +453,7 @@ esp_err_t esp_ble_iso_set_cig_parameters_test(struct esp_ble_iso_set_cig_params_
     if (cig_params_test == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (cig_params_test->cis_cnt == 0 || cig_params_test->cis_cnt > BLE_ISO_CIS_MAX_COUNT) {
+    if (cig_params_test->cis_cnt == 0 || cig_params_test->cis_cnt > BLE_ISO_CIS_PER_CIG_MAX_COUNT) {
         return ESP_ERR_INVALID_ARG;
     }
     if (cig_params_test->sdu_int_c_to_p < BLE_ISO_SDU_INT_MIN || cig_params_test->sdu_int_c_to_p > BLE_ISO_SDU_INT_MAX) {
@@ -488,6 +491,7 @@ esp_err_t esp_ble_iso_set_cig_parameters_test(struct esp_ble_iso_set_cig_params_
     return (btc_transfer_context(&msg, &arg, sizeof(btc_ble_iso_args_t), NULL, NULL) == BT_STATUS_SUCCESS ? ESP_OK : ESP_FAIL);
 
 }
+#endif /* (BLE_FEAT_ISO_TEST_EN == TRUE) */
 
 esp_err_t esp_ble_iso_create_cis(struct esp_ble_iso_create_cis_params *creat_cis_params)
 {
@@ -545,9 +549,9 @@ esp_err_t esp_ble_iso_remove_cig(uint8_t cig_id)
 
     return (btc_transfer_context(&msg, &arg, sizeof(btc_ble_iso_args_t), NULL, NULL) == BT_STATUS_SUCCESS ? ESP_OK : ESP_FAIL);
 }
-#endif // #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 esp_err_t esp_ble_iso_accept_cis_request(uint16_t cis_handle)
 {
     btc_msg_t msg = {0};
@@ -593,7 +597,7 @@ esp_err_t esp_ble_iso_reject_cis_request(uint16_t cis_handle, uint8_t reason)
 
     return (btc_transfer_context(&msg, &arg, sizeof(btc_ble_iso_args_t), NULL, NULL) == BT_STATUS_SUCCESS ? ESP_OK : ESP_FAIL);
 }
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 
 #if (BLE_FEAT_ISO_CIG_EN == TRUE)
 esp_err_t esp_ble_iso_disconnect_cis(uint16_t cis_handle, uint8_t reason)

@@ -149,6 +149,13 @@ extern int brk_sym_bisBcast_vATQ5EU18M2xnmNZ84fY(void *param);
 extern int brk_sym_bisBcast_vKPkmtQzLc0ZU4R3Mpa1(void *param);
 extern int brk_sym_bisBcast_zlcnIBGOIfWlPC3WJ66f(void *param);
 #endif /* UC_BT_CTRL_LE_BIS_BCAST_ENABLED */
+#if UC_BT_CTRL_LE_BIS_ENABLED
+extern int brk_sym_bis_6rtTMq4VOdbfYBo2VsFt(void *param);
+extern int brk_sym_bis_Ff94uPWvHJgX5QxgTTVa(void *param);
+extern int brk_sym_bis_Ri5htPj5Nxg68BG5IWS1(void *param);
+extern int brk_sym_bis_Rq8bZ5kD23Hx5JZMGz9s(void *param);
+extern int brk_sym_bis_Z9mIZcrIM97dLOA0QdD7(void *param);
+#endif /* UC_BT_CTRL_LE_BIS_ENABLED */
 #if UC_BT_CTRL_LE_BIS_SYNC_ENABLED
 extern int brk_sym_bisSync_0xkTwhqVWK4bwJa6dDH6(void *param);
 extern int brk_sym_bisSync_3FCcFQdSowAGd7aAejeg(void *param);
@@ -170,7 +177,10 @@ extern int brk_sym_cisCent_y03W49d1NFScSUUO32Yn(void *param);
 #if UC_BT_CTRL_LE_CIS_ENABLED
 extern int brk_sym_cis_3DmpJ8V6gGsnSNopbei0(void *param);
 extern int brk_sym_cis_5PzTPmH8LVt7wMSC7YnP(void *param);
+extern int brk_sym_cis_60GsgJXNcFbzjmXKGkqh(void *param);
+extern int brk_sym_cis_ANsmzfULD08wJNShMmaO(void *param);
 extern int brk_sym_cis_Bmj5ai8K8ZKFKqWA8X8B(void *param);
+extern int brk_sym_cis_GnFHQjoXajVS2JE1TCIJ(void *param);
 extern int brk_sym_cis_Guzdzme9CFLxrbjG6HEJ(void *param);
 extern int brk_sym_cis_QxmCCIxcxCfrWCKZmT3X(void *param);
 extern int brk_sym_cis_UBu7crU2pIczpNc5cEcP(void *param);
@@ -211,6 +221,11 @@ extern int brk_sym_dtm_8YKzWpU1Xe3NGGMtUeY6(void *param);
 extern int brk_sym_dtm_Er3Vd8hhSABNIkl9x3At(void *param);
 extern int brk_sym_dtm_wW4wnzkRa1kpb5NfwZVi(void *param);
 #endif /* UC_BT_CTRL_LE_DTM_ENABLED */
+#if UC_BT_CTRL_LE_ISOAL_TX_ENABLED
+extern int brk_sym_isoalTx_TSNWkNnBB9RuQf30I0D5(void *param);
+extern int brk_sym_isoalTx_npiy76xwrbl8OPBj1kcX(void *param);
+extern int brk_sym_isoalTx_scg7fme57lmomLsGgnku(void *param);
+#endif /* UC_BT_CTRL_LE_ISOAL_TX_ENABLED */
 #if UC_BT_CTRL_LE_ISO_ENABLED
 extern int brk_sym_coexIsoHal_RVw8jrRQybFIlwvrONo9(void *param);
 extern int brk_sym_iso_6SFIpEwXw1SsCdgfyN88(void *param);
@@ -218,9 +233,13 @@ extern int brk_sym_iso_8HHndXTSYyYcW1EhDzAN(void *param);
 extern int brk_sym_iso_WJJo4fn6Hkvt9xXAvziZ(void *param);
 extern int brk_sym_iso_Ywq26gNcDI3MQQVQbDEF(void *param);
 extern int brk_sym_iso_gk1uwrtqhb5WsUZoPUJq(void *param);
+extern int brk_sym_iso_mL2KeabqmmqrM98BTTEL(void *param);
 extern int brk_sym_iso_qYKZbEBVIsH27HGf5VCS(void *param);
 extern int brk_sym_iso_xew5NrC4aBwCavwqySPp(void *param);
 #endif /* UC_BT_CTRL_LE_ISO_ENABLED */
+#if UC_BT_CTRL_LE_ISO_TEST_ENABLED
+extern int brk_sym_isoTest_5PdPi383ybOLAxKaMTk5(void *param);
+#endif /* UC_BT_CTRL_LE_ISO_TEST_ENABLED */
 #if UC_BT_CTRL_LE_VS_CMD_EVT_ENABLED && CONFIG_BT_CTRL_SLEEP_ENABLE
 extern int brk_sym_sleep_Ayr8PrlSNd7F6hhsmt13(void *param);
 #endif /* UC_BT_CTRL_LE_VS_CMD_EVT_ENABLED && CONFIG_BT_CTRL_SLEEP_ENABLE */
@@ -294,6 +313,9 @@ const void * const _base_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH(
 #if UC_BT_CTRL_LE_BIS_SYNC_ENABLED
               brk_sym_bisSync_BO46u3KvbiXYsPrQplUT,
 #endif /* UC_BT_CTRL_LE_BIS_SYNC_ENABLED */
+#if UC_BT_CTRL_LE_BIS_ENABLED
+              brk_sym_bis_Z9mIZcrIM97dLOA0QdD7,
+#endif /* UC_BT_CTRL_LE_BIS_ENABLED */
 #if UC_BT_CTRL_LE_CIS_ENABLED
               brk_sym_cis_5PzTPmH8LVt7wMSC7YnP,
 #endif /* UC_BT_CTRL_LE_CIS_ENABLED */
@@ -317,6 +339,9 @@ const void * const _base_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH(
 #if UC_BT_CTRL_LE_ISO_ENABLED
               brk_sym_iso_gk1uwrtqhb5WsUZoPUJq,
 #endif /* UC_BT_CTRL_LE_ISO_ENABLED */
+#if UC_BT_CTRL_LE_ISOAL_TX_ENABLED
+              brk_sym_isoalTx_scg7fme57lmomLsGgnku,
+#endif /* UC_BT_CTRL_LE_ISOAL_TX_ENABLED */
 #if UC_BLE_CTRL_PAWR_BCAST_SUPPORTED
               brk_sym_pawrBcast_7qGF1F9weQ363Ml7Gj0n,
 #endif /* UC_BLE_CTRL_PAWR_BCAST_SUPPORTED */
@@ -337,6 +362,9 @@ const void * const _base_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH(
 #if UC_BT_CTRL_LE_BIS_SYNC_ENABLED
               brk_sym_bisSync_qLbiM85U90F0BvzUDhgt,
 #endif /* UC_BT_CTRL_LE_BIS_SYNC_ENABLED */
+#if UC_BT_CTRL_LE_BIS_ENABLED
+              brk_sym_bis_Rq8bZ5kD23Hx5JZMGz9s,
+#endif /* UC_BT_CTRL_LE_BIS_ENABLED */
 #if UC_BT_CTRL_LE_CIS_ENABLED
               brk_sym_cis_j0GHq32oPR9AN7YHYxEI,
 #endif /* UC_BT_CTRL_LE_CIS_ENABLED */
@@ -360,6 +388,9 @@ const void * const _base_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH(
 #if UC_BT_CTRL_LE_ISO_ENABLED
               brk_sym_iso_xew5NrC4aBwCavwqySPp,
 #endif /* UC_BT_CTRL_LE_ISO_ENABLED */
+#if UC_BT_CTRL_LE_ISOAL_TX_ENABLED
+              brk_sym_isoalTx_npiy76xwrbl8OPBj1kcX,
+#endif /* UC_BT_CTRL_LE_ISOAL_TX_ENABLED */
 #if UC_BLE_CTRL_PAWR_BCAST_SUPPORTED
               brk_sym_pawrBcast_SB1LBCzybPoDd0XYyLM8,
 #endif /* UC_BLE_CTRL_PAWR_BCAST_SUPPORTED */
@@ -381,6 +412,35 @@ const void * const _base_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH(
               brk_sym_bisBcast_BcOOZfvM58VUQK6uC2ew,
           ),
 #endif /* UC_BT_CTRL_LE_BIS_BCAST_ENABLED */
+#if UC_BT_CTRL_LE_ISO_ENABLED
+    [5] = BTDM_BROKER_ENTRY_DEF_FLASH(
+              brk_sym_iso_mL2KeabqmmqrM98BTTEL,
+          ),
+#endif /* UC_BT_CTRL_LE_ISO_ENABLED */
+    [6] = BTDM_BROKER_ENTRY_DEF_FLASH(
+#if UC_BT_CTRL_LE_BIS_ENABLED
+              brk_sym_bis_Ri5htPj5Nxg68BG5IWS1,
+#endif /* UC_BT_CTRL_LE_BIS_ENABLED */
+#if UC_BT_CTRL_LE_CIS_ENABLED
+              brk_sym_cis_ANsmzfULD08wJNShMmaO,
+#endif /* UC_BT_CTRL_LE_CIS_ENABLED */
+          ),
+    [7] = BTDM_BROKER_ENTRY_DEF_FLASH(
+#if UC_BT_CTRL_LE_BIS_ENABLED
+              brk_sym_bis_Ff94uPWvHJgX5QxgTTVa,
+#endif /* UC_BT_CTRL_LE_BIS_ENABLED */
+#if UC_BT_CTRL_LE_CIS_ENABLED
+              brk_sym_cis_60GsgJXNcFbzjmXKGkqh,
+#endif /* UC_BT_CTRL_LE_CIS_ENABLED */
+          ),
+    [8] = BTDM_BROKER_ENTRY_DEF_FLASH(
+#if UC_BT_CTRL_LE_BIS_ENABLED
+              brk_sym_bis_6rtTMq4VOdbfYBo2VsFt,
+#endif /* UC_BT_CTRL_LE_BIS_ENABLED */
+#if UC_BT_CTRL_LE_CIS_ENABLED
+              brk_sym_cis_GnFHQjoXajVS2JE1TCIJ,
+#endif /* UC_BT_CTRL_LE_CIS_ENABLED */
+          ),
 );
 #endif /* UC_BT_CTRL_BLE_IS_ENABLE */
 
@@ -481,9 +541,15 @@ const void * const _btdm_task_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH
               brk_sym_cte_NjXx2EHiiDoBXhq2trhx,
 #endif /* UC_BT_CTRL_LE_CTE_ENABLED */
               brk_sym_extAdv_j9EFs8yTWikhycyNL2tu,
+#if UC_BT_CTRL_LE_ISO_TEST_ENABLED
+              brk_sym_isoTest_5PdPi383ybOLAxKaMTk5,
+#endif /* UC_BT_CTRL_LE_ISO_TEST_ENABLED */
 #if UC_BT_CTRL_LE_ISO_ENABLED
               brk_sym_iso_8HHndXTSYyYcW1EhDzAN,
 #endif /* UC_BT_CTRL_LE_ISO_ENABLED */
+#if UC_BT_CTRL_LE_ISOAL_TX_ENABLED
+              brk_sym_isoalTx_TSNWkNnBB9RuQf30I0D5,
+#endif /* UC_BT_CTRL_LE_ISOAL_TX_ENABLED */
 #if UC_BLE_CTRL_PAWR_BCAST_SUPPORTED
               brk_sym_pawrBcast_Jrj3qAmZkOoWxL1jFdmP,
 #endif /* UC_BLE_CTRL_PAWR_BCAST_SUPPORTED */
@@ -745,7 +811,7 @@ btdm_broker_init(void)
 {
 #if UC_BT_CTRL_BLE_IS_ENABLE
     extern const char *ble_controller_get_compile_version(void);
-    if (memcmp(ble_controller_get_compile_version(), "8ceb32e", 7) != 0) {
+    if (memcmp(ble_controller_get_compile_version(), "fa8c337", 7) != 0) {
         return -1;
     }
 #endif /* UC_BT_CTRL_BLE_IS_ENABLE */

@@ -379,9 +379,103 @@ config BT_LE_CTE_FEATURE_ENABLED
 
 menuconfig BT_LE_ISO_SUPPORT
     bool "Enable BLE ISO feature"
+    default y if BT_ISO || BT_BLE_FEAT_ISO_EN || BT_NIMBLE_ISO
     default n
     help
-        Support BLE 5.2 ISO feature
+        Support BLE 5.2 ISO feature.
+        Disable unused CIS/BIS/ISO Test sub-features below to reduce flash size.
+
+config BT_LE_ISO_CENTRAL
+    bool "Enable BLE ISO CIS Central feature"
+    depends on BT_LE_ISO_SUPPORT
+    # Follow the Host ISO role options; enabled by default in Controller-only builds.
+    default y if BT_ISO_CENTRAL || BT_BLE_FEAT_ISO_CENTRAL || BT_NIMBLE_ISO_CENTRAL
+    default n if BT_ISO || BT_BLE_FEAT_ISO_EN || BT_NIMBLE_ISO
+    default y
+    help
+        Enable the Connected Isochronous Stream (CIS) Central role.
+        Disable to reduce flash if the CIS Central role is not needed.
+        With the on-chip Host, this option follows the Host ISO role option
+        (BT_NIMBLE_ISO_CENTRAL or BT_BLE_FEAT_ISO_CENTRAL) by default. The Host role
+        options are enabled by default even when the BLE ISO component (BT_ISO) selects
+        only some roles, so disable the unused Host roles to trim the Controller roles.
+        In Controller-only builds (BT_CONTROLLER_ONLY), it is enabled by default once
+        BT_LE_ISO_SUPPORT is enabled.
+        Note: the Controller CIS Central and CIS Peripheral roles are not decoupled yet,
+        so enabling either of them links the Controller code of both roles.
+
+config BT_LE_ISO_PERIPHERAL
+    bool "Enable BLE ISO CIS Peripheral feature"
+    depends on BT_LE_ISO_SUPPORT
+    # Follow the Host ISO role options; enabled by default in Controller-only builds.
+    default y if BT_ISO_PERIPHERAL || BT_BLE_FEAT_ISO_PERIPHERAL || BT_NIMBLE_ISO_PERIPHERAL
+    default n if BT_ISO || BT_BLE_FEAT_ISO_EN || BT_NIMBLE_ISO
+    default y
+    help
+        Enable the Connected Isochronous Stream (CIS) Peripheral role.
+        Disable to reduce flash if the CIS Peripheral role is not needed.
+        With the on-chip Host, this option follows the Host ISO role option
+        (BT_NIMBLE_ISO_PERIPHERAL or BT_BLE_FEAT_ISO_PERIPHERAL) by default. The Host role
+        options are enabled by default even when the BLE ISO component (BT_ISO) selects
+        only some roles, so disable the unused Host roles to trim the Controller roles.
+        In Controller-only builds (BT_CONTROLLER_ONLY), it is enabled by default once
+        BT_LE_ISO_SUPPORT is enabled.
+        Note: the Controller CIS Central and CIS Peripheral roles are not decoupled yet,
+        so enabling either of them links the Controller code of both roles.
+
+config BT_LE_ISO_BROADCASTER
+    bool "Enable BLE ISO Broadcaster feature"
+    depends on BT_LE_ISO_SUPPORT
+    # Follow the Host ISO role options; enabled by default in Controller-only builds.
+    default y if BT_ISO_BROADCASTER || BT_BLE_FEAT_ISO_BROADCASTER || BT_NIMBLE_ISO_BROADCASTER
+    default n if BT_ISO || BT_BLE_FEAT_ISO_EN || BT_NIMBLE_ISO
+    default y
+    help
+        Enable the Broadcast Isochronous Group (BIG) Broadcaster role.
+        Disable to reduce flash if the BIG Broadcaster role is not needed.
+        With the on-chip Host, this option follows the Host ISO role option
+        (BT_NIMBLE_ISO_BROADCASTER or BT_BLE_FEAT_ISO_BROADCASTER) by default. The Host role
+        options are enabled by default even when the BLE ISO component (BT_ISO) selects
+        only some roles, so disable the unused Host roles to trim the Controller roles.
+        In Controller-only builds (BT_CONTROLLER_ONLY), it is enabled by default once
+        BT_LE_ISO_SUPPORT is enabled.
+
+config BT_LE_ISO_SYNC_RECEIVER
+    bool "Enable BLE ISO Synchronized Receiver feature"
+    depends on BT_LE_ISO_SUPPORT
+    # Follow the Host ISO role options; enabled by default in Controller-only builds.
+    default y if BT_ISO_SYNC_RECEIVER || BT_BLE_FEAT_ISO_SYNC_RECEIVER || BT_NIMBLE_ISO_SYNC_RECEIVER
+    default n if BT_ISO || BT_BLE_FEAT_ISO_EN || BT_NIMBLE_ISO
+    default y
+    help
+        Enable the Broadcast Isochronous Group (BIG) Synchronized Receiver role.
+        Disable to reduce flash if the Synchronized Receiver role is not needed.
+        With the on-chip Host, this option follows the Host ISO role option
+        (BT_NIMBLE_ISO_SYNC_RECEIVER or BT_BLE_FEAT_ISO_SYNC_RECEIVER) by default. The Host role
+        options are enabled by default even when the BLE ISO component (BT_ISO) selects
+        only some roles, so disable the unused Host roles to trim the Controller roles.
+        In Controller-only builds (BT_CONTROLLER_ONLY), it is enabled by default once
+        BT_LE_ISO_SUPPORT is enabled.
+
+config BT_LE_ISO_TEST
+    bool "Enable BLE ISO Test feature"
+    depends on BT_LE_ISO_SUPPORT
+    default y if BT_NIMBLE_ISO_TEST || BT_BLE_FEAT_ISO_TEST || BT_CONTROLLER_ONLY
+    default n
+    help
+        Enable the ISO test HCI commands: LE Set CIG Parameters Test, LE Create BIG Test,
+        LE ISO Transmit/Receive Test, LE ISO Read Test Counters and LE ISO Test End. When
+        it is disabled, these commands are not reported in Read Local Supported Commands
+        and return Unknown HCI Command.
+
+        These commands are only used for certification or debugging. With the on-chip Host,
+        this option is disabled by default to reduce flash size and follows the ISO test
+        option of the Host (BT_NIMBLE_ISO_TEST or BT_BLE_FEAT_ISO_TEST). In Controller-only
+        builds (BT_CONTROLLER_ONLY), it is enabled by default once BT_LE_ISO_SUPPORT is
+        enabled. Bluetooth Core Vol 6 Part B, Sections
+        4.6.27-4.6.29, requires ISO Transmit/Receive Test Mode for the CIS,
+        Isochronous Broadcaster and Synchronized Receiver roles, so enable this
+        option for certification builds.
 
 config BT_LE_ISO_FRA_UNSEG
     bool "Enable Unsegmented mode for Framed PDU"
@@ -391,7 +485,9 @@ config BT_LE_ISO_FRA_UNSEG
 
 config BT_LE_ISO_NSFC_EN
     bool "Enable Non-standard Flow Control (NSFC) mode"
-    depends on BT_LE_ISO_SUPPORT
+    depends on BT_LE_ISO_SUPPORT && (BT_LE_ISO_BROADCASTER || BT_LE_ISO_CENTRAL || BT_LE_ISO_PERIPHERAL)
+    # Must match the flow control mode of the Host.
+    default n if BT_BLE_ISO_STD_FLOW_CTRL || BT_NIMBLE_ISO_STD_FLOW_CTRL
     default y
     help
         Enable this to support ISO non-standard flow control.
@@ -401,6 +497,7 @@ config BT_LE_ISO_NSFC_EN
         Instead before transmitting an ISO packet, Host needs to
         invoke an API provided by Controller to make sure that
         the ISO packet could be accommodated by Controller.
+        Its default follows the ISO flow control mode selected in the Host.
 
 config BT_LE_ISO_NSFC_NUM
     int "Maximum number of ISO packets for NSFC mode"
@@ -413,7 +510,7 @@ config BT_LE_ISO_NSFC_NUM
 
 config BT_LE_ISO_BUF_COUNT
     int "Number of allocated ISO buffers"
-    depends on BT_LE_ISO_SUPPORT
+    depends on BT_LE_ISO_SUPPORT && (BT_LE_ISO_BROADCASTER || BT_LE_ISO_CENTRAL || BT_LE_ISO_PERIPHERAL)
     range 1 255
     default 12
     help
@@ -421,7 +518,7 @@ config BT_LE_ISO_BUF_COUNT
 
 config BT_LE_ISO_BUF_SIZE
     int "Size of each allocated ISO buffer"
-    depends on BT_LE_ISO_SUPPORT
+    depends on BT_LE_ISO_SUPPORT && (BT_LE_ISO_BROADCASTER || BT_LE_ISO_CENTRAL || BT_LE_ISO_PERIPHERAL)
     range 1 65535
     default 251
     help
@@ -431,53 +528,77 @@ config BT_LE_ISO_BUF_SIZE
         Currently a larger value is meaningless, which only
         increase memory consumption.
 
+# The ISO group/stream counts below follow the Host settings by default. The dependency
+# goes from the Controller to the Host on purpose: the Host Kconfig is parsed on every
+# target, while this file is only parsed on targets with this Controller, so an int
+# default/range in the Host must not refer to the symbols defined here.
 config BT_LE_ISO_BIG
     int "Maximum number of BIGs"
-    depends on BT_LE_ISO_SUPPORT
+    depends on BT_LE_ISO_SUPPORT && (BT_LE_ISO_BROADCASTER || BT_LE_ISO_SYNC_RECEIVER)
     range 1 2
+    default BT_NIMBLE_ISO_BIG if BT_NIMBLE_ISO_BROADCASTER || BT_NIMBLE_ISO_SYNC_RECEIVER
+    default BT_BLE_ISO_BIG if BT_BLE_FEAT_ISO_BROADCASTER || BT_BLE_FEAT_ISO_SYNC_RECEIVER
     default 1
     help
         Maximum number of BIGs.
+        It follows the Host setting (BT_NIMBLE_ISO_BIG or BT_BLE_ISO_BIG) by default.
 
 config BT_LE_ISO_BIS
     int "Maximum number of BISes"
-    depends on BT_LE_ISO_SUPPORT
+    depends on BT_LE_ISO_SUPPORT && (BT_LE_ISO_BROADCASTER || BT_LE_ISO_SYNC_RECEIVER)
     range 1 6
+    default BT_NIMBLE_ISO_BIS if BT_NIMBLE_ISO_BROADCASTER || BT_NIMBLE_ISO_SYNC_RECEIVER
+    default BT_BLE_ISO_BIS if BT_BLE_FEAT_ISO_BROADCASTER || BT_BLE_FEAT_ISO_SYNC_RECEIVER
     default 2
     help
         Maximum number of BISes.
+        It follows the Host setting (BT_NIMBLE_ISO_BIS or BT_BLE_ISO_BIS) by default.
 
 config BT_LE_ISO_BIS_PER_BIG
     int "Maximum number of BISes per BIG"
-    depends on BT_LE_ISO_SUPPORT
+    depends on BT_LE_ISO_SUPPORT && (BT_LE_ISO_BROADCASTER || BT_LE_ISO_SYNC_RECEIVER)
     range 1 BT_LE_ISO_BIS
+    default BT_NIMBLE_ISO_BIS_PER_BIG if BT_NIMBLE_ISO_BROADCASTER || BT_NIMBLE_ISO_SYNC_RECEIVER
+    default BT_BLE_ISO_BIS_PER_BIG if BT_BLE_FEAT_ISO_BROADCASTER || BT_BLE_FEAT_ISO_SYNC_RECEIVER
     default BT_LE_ISO_BIS
     help
         Maximum number of BISes per BIG.
+        It follows the Host setting (BT_NIMBLE_ISO_BIS_PER_BIG or BT_BLE_ISO_BIS_PER_BIG)
+        by default.
 
 config BT_LE_ISO_CIG
     int "Maximum number of CIGs"
-    depends on BT_LE_ISO_SUPPORT
+    depends on BT_LE_ISO_SUPPORT && (BT_LE_ISO_CENTRAL || BT_LE_ISO_PERIPHERAL)
     range 1 2
+    default BT_NIMBLE_ISO_CIG if BT_NIMBLE_ISO_CENTRAL || BT_NIMBLE_ISO_PERIPHERAL
+    default BT_BLE_ISO_CIG if BT_BLE_FEAT_ISO_CENTRAL || BT_BLE_FEAT_ISO_PERIPHERAL
     default 1
     help
         Maximum number of CIGs.
+        It follows the Host setting (BT_NIMBLE_ISO_CIG or BT_BLE_ISO_CIG) by default.
 
 config BT_LE_ISO_CIS
     int "Maximum number of CISes"
-    depends on BT_LE_ISO_SUPPORT
+    depends on BT_LE_ISO_SUPPORT && (BT_LE_ISO_CENTRAL || BT_LE_ISO_PERIPHERAL)
     range 1 6
+    default BT_NIMBLE_ISO_CIS if BT_NIMBLE_ISO_CENTRAL || BT_NIMBLE_ISO_PERIPHERAL
+    default BT_BLE_ISO_CIS if BT_BLE_FEAT_ISO_CENTRAL || BT_BLE_FEAT_ISO_PERIPHERAL
     default 2
     help
         Maximum number of CISes.
+        It follows the Host setting (BT_NIMBLE_ISO_CIS or BT_BLE_ISO_CIS) by default.
 
 config BT_LE_ISO_CIS_PER_CIG
     int "Maximum number of CISes per CIG"
-    depends on BT_LE_ISO_SUPPORT
+    depends on BT_LE_ISO_SUPPORT && (BT_LE_ISO_CENTRAL || BT_LE_ISO_PERIPHERAL)
     range 1 BT_LE_ISO_CIS
+    default BT_NIMBLE_ISO_CIS_PER_CIG if BT_NIMBLE_ISO_CENTRAL || BT_NIMBLE_ISO_PERIPHERAL
+    default BT_BLE_ISO_CIS_PER_CIG if BT_BLE_FEAT_ISO_CENTRAL || BT_BLE_FEAT_ISO_PERIPHERAL
     default BT_LE_ISO_CIS
     help
         Maximum number of CISes per CIG.
+        It follows the Host setting (BT_NIMBLE_ISO_CIS_PER_CIG or BT_BLE_ISO_CIS_PER_CIG)
+        by default.
 
 menu "Memory Settings"
     depends on !BT_NIMBLE_ENABLED

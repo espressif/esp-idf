@@ -71,6 +71,7 @@ static int hci_cmd_read_iso_tx_sync(struct net_buf *buf, struct net_buf **rsp)
     return status;
 }
 
+#if CONFIG_BT_NIMBLE_ISO_CENTRAL
 static int hci_cmd_set_cig_params(struct net_buf *buf, struct net_buf **rsp)
 {
     struct ble_hci_le_cis_params *cis_params = NULL;
@@ -163,6 +164,7 @@ static int hci_cmd_set_cig_params(struct net_buf *buf, struct net_buf **rsp)
     return status;
 }
 
+#if CONFIG_BT_NIMBLE_ISO_TEST
 static int hci_cmd_set_cig_params_test(struct net_buf *buf, struct net_buf **rsp)
 {
     struct ble_hci_le_cis_params_test *cis_params = NULL;
@@ -260,6 +262,7 @@ static int hci_cmd_set_cig_params_test(struct net_buf *buf, struct net_buf **rsp
 
     return status;
 }
+#endif /* CONFIG_BT_NIMBLE_ISO_TEST */
 
 static int hci_cmd_create_cis(struct net_buf *buf, struct net_buf **rsp)
 {
@@ -323,7 +326,9 @@ static int hci_cmd_remove_cig(struct net_buf *buf, struct net_buf **rsp)
 
     return status;
 }
+#endif /* CONFIG_BT_NIMBLE_ISO_CENTRAL */
 
+#if CONFIG_BT_NIMBLE_ISO_PERIPHERAL
 static int hci_cmd_accept_cis_req(struct net_buf *buf, struct net_buf **rsp)
 {
     uint16_t cis_handle;
@@ -375,7 +380,9 @@ static int hci_cmd_reject_cis_req(struct net_buf *buf, struct net_buf **rsp)
 
     return status;
 }
+#endif /* CONFIG_BT_NIMBLE_ISO_PERIPHERAL */
 
+#if CONFIG_BT_NIMBLE_ISO_BROADCASTER
 static int hci_cmd_create_big(struct net_buf *buf, struct net_buf **rsp)
 {
     uint8_t big_handle;
@@ -434,6 +441,7 @@ static int hci_cmd_create_big(struct net_buf *buf, struct net_buf **rsp)
     return status;
 }
 
+#if CONFIG_BT_NIMBLE_ISO_TEST
 static int hci_cmd_create_big_test(struct net_buf *buf, struct net_buf **rsp)
 {
     uint8_t big_handle;
@@ -503,6 +511,7 @@ static int hci_cmd_create_big_test(struct net_buf *buf, struct net_buf **rsp)
 
     return status;
 }
+#endif /* CONFIG_BT_NIMBLE_ISO_TEST */
 
 static int hci_cmd_terminate_big(struct net_buf *buf, struct net_buf **rsp)
 {
@@ -530,7 +539,9 @@ static int hci_cmd_terminate_big(struct net_buf *buf, struct net_buf **rsp)
 
     return status;
 }
+#endif /* CONFIG_BT_NIMBLE_ISO_BROADCASTER */
 
+#if CONFIG_BT_NIMBLE_ISO_SYNC_RECEIVER
 static int hci_cmd_big_create_sync(struct net_buf *buf, struct net_buf **rsp)
 {
     uint16_t sync_timeout;
@@ -611,6 +622,7 @@ static int hci_cmd_big_terminate_sync(struct net_buf *buf, struct net_buf **rsp)
 
     return status;
 }
+#endif /* CONFIG_BT_NIMBLE_ISO_SYNC_RECEIVER */
 
 static int hci_cmd_setup_iso_data_path(struct net_buf *buf, struct net_buf **rsp)
 {
@@ -717,49 +729,71 @@ int bt_le_nimble_iso_cmd_send_sync(uint16_t opcode,
         rc = hci_cmd_read_iso_tx_sync(buf, rsp);
         break;
 
+#if CONFIG_BT_NIMBLE_ISO_CENTRAL
     case BT_HCI_OP_LE_SET_CIG_PARAMS:
         rc = hci_cmd_set_cig_params(buf, rsp);
         break;
+#endif /* CONFIG_BT_NIMBLE_ISO_CENTRAL */
 
+#if CONFIG_BT_NIMBLE_ISO_CENTRAL && CONFIG_BT_NIMBLE_ISO_TEST
     case BT_HCI_OP_LE_SET_CIG_PARAMS_TEST:
         rc = hci_cmd_set_cig_params_test(buf, rsp);
         break;
+#endif /* CONFIG_BT_NIMBLE_ISO_CENTRAL && CONFIG_BT_NIMBLE_ISO_TEST */
 
+#if CONFIG_BT_NIMBLE_ISO_CENTRAL
     case BT_HCI_OP_LE_CREATE_CIS:
         rc = hci_cmd_create_cis(buf, rsp);
         break;
+#endif /* CONFIG_BT_NIMBLE_ISO_CENTRAL */
 
+#if CONFIG_BT_NIMBLE_ISO_CENTRAL
     case BT_HCI_OP_LE_REMOVE_CIG:
         rc = hci_cmd_remove_cig(buf, rsp);
         break;
+#endif /* CONFIG_BT_NIMBLE_ISO_CENTRAL */
 
+#if CONFIG_BT_NIMBLE_ISO_PERIPHERAL
     case BT_HCI_OP_LE_ACCEPT_CIS:
         rc = hci_cmd_accept_cis_req(buf, rsp);
         break;
+#endif /* CONFIG_BT_NIMBLE_ISO_PERIPHERAL */
 
+#if CONFIG_BT_NIMBLE_ISO_PERIPHERAL
     case BT_HCI_OP_LE_REJECT_CIS:
         rc = hci_cmd_reject_cis_req(buf, rsp);
         break;
+#endif /* CONFIG_BT_NIMBLE_ISO_PERIPHERAL */
 
+#if CONFIG_BT_NIMBLE_ISO_BROADCASTER
     case BT_HCI_OP_LE_CREATE_BIG:
         rc = hci_cmd_create_big(buf, rsp);
         break;
+#endif /* CONFIG_BT_NIMBLE_ISO_BROADCASTER */
 
+#if CONFIG_BT_NIMBLE_ISO_BROADCASTER && CONFIG_BT_NIMBLE_ISO_TEST
     case BT_HCI_OP_LE_CREATE_BIG_TEST:
         rc = hci_cmd_create_big_test(buf, rsp);
         break;
+#endif /* CONFIG_BT_NIMBLE_ISO_BROADCASTER && CONFIG_BT_NIMBLE_ISO_TEST */
 
+#if CONFIG_BT_NIMBLE_ISO_BROADCASTER
     case BT_HCI_OP_LE_TERMINATE_BIG:
         rc = hci_cmd_terminate_big(buf, rsp);
         break;
+#endif /* CONFIG_BT_NIMBLE_ISO_BROADCASTER */
 
+#if CONFIG_BT_NIMBLE_ISO_SYNC_RECEIVER
     case BT_HCI_OP_LE_BIG_CREATE_SYNC:
         rc = hci_cmd_big_create_sync(buf, rsp);
         break;
+#endif /* CONFIG_BT_NIMBLE_ISO_SYNC_RECEIVER */
 
+#if CONFIG_BT_NIMBLE_ISO_SYNC_RECEIVER
     case BT_HCI_OP_LE_BIG_TERMINATE_SYNC:
         rc = hci_cmd_big_terminate_sync(buf, rsp);
         break;
+#endif /* CONFIG_BT_NIMBLE_ISO_SYNC_RECEIVER */
 
     case BT_HCI_OP_LE_SETUP_ISO_PATH:
         rc = hci_cmd_setup_iso_data_path(buf, rsp);
@@ -851,7 +885,13 @@ static int iso_disable_cis(void)
 
 int bt_le_nimble_iso_disconnect(uint16_t conn_handle, uint8_t reason)
 {
+#if CONFIG_BT_NIMBLE_ISO_CENTRAL || CONFIG_BT_NIMBLE_ISO_PERIPHERAL
     return nimble_err_to_errno(ble_gap_iso_disconnect(conn_handle, reason));
+#else
+    (void)conn_handle;
+    (void)reason;
+    return -ENOTSUP;
+#endif
 }
 
 int bt_le_nimble_iso_init(void)
