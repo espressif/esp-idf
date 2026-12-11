@@ -1012,3 +1012,32 @@ menu "Adv Tx Options"
         default 20 if BT_LE_DFT_CH39_TX_POWER_LEVEL_P20
         default 0
 endmenu
+
+config BT_LE_CTRL_FLUSHABLE_ACL_DATA
+    bool "Flushable ACL data (EXPERIMENTAL)"
+    default n
+    help
+        The enables flushable acl date feature. The flushable acl data can be
+        flushed when flush timer timeout.
+
+config BT_LE_CTRL_ACL_CTRL_FIELD
+    bool "Use ACL data's first byte as private attribute (READ DOCS FIRST)"
+    default n
+    help
+        Take the first byte of GATT write/notify as the private control bit.
+        When the corresponding bit is set to 1, the packet has the following attributes:
+
+        - bit0: This packet can be flushed when flush timer timeout.
+        - bit1: This packet may be sent ahead of schedule (HCI/OTA packet fragmentation is not allowed).
+
+        This means the first byte will not be transmitted to the peer device and will be discarded internally
+        by the controller.
+
+config BT_LE_CTRL_VS_LINK_QUALITY
+    bool "Enable vs command for connection link quality"
+    default y if BT_NIMBLE_VS_LINK_QUALITY
+    help
+        This enables vendor-specific APIs to get the private link quality which can be used to
+        modify connection parameters. For example, when interference is low, increase the connection
+        interval to reduce power consumption; when interference is high, decrease the connection
+        interval to lower data latency.
