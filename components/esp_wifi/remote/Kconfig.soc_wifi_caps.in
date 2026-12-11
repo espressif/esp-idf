@@ -380,7 +380,7 @@ if SLAVE_IDF_TARGET_ESP32C61
 
     config SLAVE_SOC_WIFI_WAPI_SUPPORT # ignore: multiple-definition
         bool
-        default y
+        default n
 
     config SLAVE_SOC_WIFI_TXOP_SUPPORT # ignore: multiple-definition
         bool
