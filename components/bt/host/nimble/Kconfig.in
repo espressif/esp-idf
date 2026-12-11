@@ -1937,6 +1937,16 @@ menu "Vendor / Optimization"
             duplicate filtering for extended scanning. Enabling this can reduce the unnecessary reception of
             secondary channel PDUs carrying non-targeted ADIs.
 
+    config BT_NIMBLE_VS_LINK_QUALITY
+        bool "Enable private connection link quality feature"
+        depends on SOC_ESP_NIMBLE_CONTROLLER && !(IDF_TARGET_ESP32C2)
+        select BT_NIMBLE_VS_SUPPORT
+        help
+            This enables vendor-specific APIs to get the private link quality which can be used to
+            modify connection parameters. For example, when interference is low, increase the connection
+            interval to reduce power consumption; when interference is high, decrease the connection
+            interval to lower data latency.
+
 endmenu #Vendor
 
 menu "Helper Utils"
