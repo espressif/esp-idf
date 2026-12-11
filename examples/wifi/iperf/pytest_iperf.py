@@ -43,7 +43,7 @@ WIFI_IPERF_THRESHOLDS = {
 }
 
 
-@pytest.mark.temp_skip_ci(targets=['esp32s2', 'esp32c3', 'esp32s3'], reason='lack of runners (run only for ESP32)')
+@pytest.mark.disable_test(targets=['esp32s2', 'esp32c3', 'esp32s3'], reason='lack of runners (run only for ESP32)')
 @pytest.mark.timeout(1200)
 @pytest.mark.wifi_iperf
 @pytest.mark.parametrize('config', [BEST_PERFORMANCE_CONFIG], indirect=True)

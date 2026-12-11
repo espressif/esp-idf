@@ -85,7 +85,7 @@ def test_heap_trace_dump(dut: Dut) -> None:
 
 
 @pytest.mark.generic
-@pytest.mark.temp_skip_ci(targets=['esp32c61'], reason='support TBD')  # TODO [ESP32C61] IDF-9858 IDF-10989
+@pytest.mark.disable_test(targets=['esp32c61'], reason='support TBD')  # TODO [ESP32C61] IDF-9858 IDF-10989
 @pytest.mark.parametrize('config', ['mem_prot'])
 @idf_parametrize('target', ['supported_targets'], indirect=['target'])
 def test_memory_protection(dut: Dut) -> None:

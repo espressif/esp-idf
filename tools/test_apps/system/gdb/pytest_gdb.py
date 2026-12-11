@@ -56,6 +56,6 @@ def test_idf_gdb(openocd_dut: 'OpenOCD', dut: IdfDut) -> None:
     indirect=['target'],
 )
 @idf_parametrize('port', ['/dev/serial_ports/ttyUSB-esp32'], indirect=['port'])
-@pytest.mark.temp_skip_ci(targets=['esp32p4', 'esp32h4', 'esp32h21'], reason='not supported yet # TODO: IDF-13142')
+@pytest.mark.disable_test(targets=['esp32p4', 'esp32h4', 'esp32h21'], reason='not supported yet # TODO: IDF-13142')
 def test_idf_gdb_usj(openocd_dut: 'OpenOCD', dut: IdfDut) -> None:
     _test_idf_gdb(openocd_dut, dut)

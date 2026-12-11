@@ -5,6 +5,13 @@ from pytest_embedded import Dut
 from pytest_embedded_idf.utils import idf_parametrize
 from pytest_embedded_idf.utils import soc_filtered_targets
 
+DISABLED_TARGETS = {
+    'esp32h2': 'flash clock lose in startup',  # TODO: IDF-15212
+    'esp32h21': 'lack of runners',  # TODO: IDF-16185
+    'esp32h4': 'lack of runners',  # TODO: IDFCI-11111
+    'esp32s31': 'lack of runners',  # TODO: IDF-15531
+}
+
 
 @pytest.mark.flash_suspend
 @idf_parametrize('config', ['default', 'rtc_clk'], indirect=['config'])
@@ -13,12 +20,9 @@ from pytest_embedded_idf.utils import soc_filtered_targets
     [
         (
             target,
-            (
-                pytest.mark.temp_skip_ci(targets=['esp32h2'], reason='flash clock lose in startup'),  # TODO: IDF-15212
-                pytest.mark.temp_skip_ci(targets=['esp32h21'], reason='lack of runners'),  # TODO: IDF-16185
-                pytest.mark.temp_skip_ci(targets=['esp32h4'], reason='lack of runners'),  # TODO: IDFCI-11111
-                pytest.mark.temp_skip_ci(targets=['esp32s31'], reason='lack of runners'),  # TODO: IDF-15531
-            ),
+            (pytest.mark.disable_test(targets=[target], reason=DISABLED_TARGETS[target]),)
+            if target in DISABLED_TARGETS
+            else (),
         )
         for target in soc_filtered_targets('SOC_SPI_MEM_SUPPORT_AUTO_SUSPEND == 1')
     ],

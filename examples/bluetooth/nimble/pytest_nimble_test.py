@@ -11,7 +11,10 @@ CUR_DIR = Path(__file__).parent.resolve()
 
 
 # Case 1: BLE power save test
-@pytest.mark.temp_skip_ci(targets=['esp32h4'], reason='lack of runner # TODO: IDFCI-11112')
+@pytest.mark.disable_test(
+    targets=['esp32h4', 'esp32s31'],
+    reason='esp32h4: lack of runner # TODO: IDFCI-11112; esp32s31: lack of runners',
+)
 @pytest.mark.two_duts
 @pytest.mark.parametrize(
     'count, app_path',
@@ -28,7 +31,6 @@ CUR_DIR = Path(__file__).parent.resolve()
     ['esp32c6', 'esp32h2', 'esp32c3', 'esp32s3', 'esp32c5', 'esp32c61', 'esp32', 'esp32h4'],
     indirect=['target'],
 )
-@pytest.mark.temp_skip_ci(targets=['esp32s31'], reason='lack of runners')
 def test_power_save_conn(app_path: str, dut: tuple[IdfDut, IdfDut]) -> None:
     peripheral = dut[0]
     central = dut[1]

@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 #
-# SPDX-FileCopyrightText: 2021-2025 Espressif Systems (Shanghai) CO LTD
+# SPDX-FileCopyrightText: 2021-2026 Espressif Systems (Shanghai) CO LTD
 # SPDX-License-Identifier: Apache-2.0
 import http.client
 import logging
@@ -33,13 +33,13 @@ def test_redirect(ip: str, port: str) -> str:
     resp_hdrs = resp.getheaders()
 
     if resp.status != 302:
-        raise RuntimeError('Redirect failed, response status: {}'.format(resp.status))
+        raise RuntimeError(f'Redirect failed, response status: {resp.status}')
 
     for hdr in resp_hdrs:
         if hdr[0] == 'location':
             uri = hdr[1]
 
-    print('Redirected to uri: {}'.format(uri))
+    print(f'Redirected to uri: {uri}')
 
     # Close HTTP connection
     sess.close()
@@ -59,7 +59,7 @@ def test_captive_page(ip: str, port: str, uri: str) -> bool:
     search_str = 'Redirect to the captive portal'
 
     if search_str not in resp_data:
-        raise RuntimeError('Failed to match {} with data from captive portal: {}'.format(search_str, resp_data))
+        raise RuntimeError(f'Failed to match {search_str} with data from captive portal: {resp_data}')
 
     # Close HTTP connection
     sess.close()
@@ -67,14 +67,14 @@ def test_captive_page(ip: str, port: str, uri: str) -> bool:
 
 
 @pytest.mark.wifi_wlan
-@pytest.mark.temp_skip_ci(targets=['esp32'], reason='unstable case')
+@pytest.mark.disable_test(targets=['esp32'], reason='unstable case')
 @pytest.mark.xfail(reason='Runner unable to connect to target over WiFi', run=False)
 @idf_parametrize('target', ['esp32'], indirect=['target'])
 def test_example_captive_portal(dut: Dut) -> None:
     # Get binary file
     binary_file = os.path.join(dut.app.binary_path, 'captive_portal.bin')
     bin_size = os.path.getsize(binary_file)
-    logging.info('captive_portal_bin_size : {}KB'.format(bin_size // 1024))
+    logging.info(f'captive_portal_bin_size : {bin_size // 1024}KB')
 
     # Parse IP address of STA
     logging.info('Waiting to connect with softAP')
@@ -98,14 +98,14 @@ def test_example_captive_portal(dut: Dut) -> None:
         try:
             ip = ctrl.connect(ssid, password)
         except RuntimeError as err:
-            logging.info('error: {}'.format(err))
+            logging.info(f'error: {err}')
         try:
             got_ip = dut.expect(r'DHCP server assigned IP to a station, IP is: (\d+.\d+.\d+.\d+)', timeout=60)[
                 1
             ].decode()
-            logging.info('got_ip: {}'.format(got_ip))
+            logging.info(f'got_ip: {got_ip}')
             if ip != got_ip:
-                raise RuntimeError('SoftAP connected to another host! {} != {}'.format(ip, got_ip))
+                raise RuntimeError(f'SoftAP connected to another host! {ip} != {got_ip}')
         except pexpect.exceptions.TIMEOUT:
             # print what is happening on DUT side
             logging.info('in exception pexpect.exceptions.TIMEOUT')
@@ -115,7 +115,7 @@ def test_example_captive_portal(dut: Dut) -> None:
 
         host_name = 'www.google.com'
         host = socket.gethostbyname(host_name)
-        print('hostname: {} resolved to: {}'.format(host_name, host))
+        print(f'hostname: {host_name} resolved to: {host}')
         if host != ap_ip:
             raise RuntimeError("DNS server failed to redirect question to the softAP's IP")
 
