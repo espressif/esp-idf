@@ -90,6 +90,14 @@ tools/test_apps/system/g1_components:
   disable:
     - if: IDF_BUILD_V2 == "1"
       reason: the cmake v2 component closure is checked by g1_components_cmakev2
+  disable_test:
+    - if: IDF_TARGET != ""
+      reason: build-only check, the pytest script only makes MR pipelines build this app
+
+tools/test_apps/system/g1_components_cmakev2:
+  disable_test:
+    - if: IDF_TARGET != ""
+      reason: build-only check, the pytest script only makes MR pipelines build this app
 
 tools/test_apps/system/init_array:
   enable:
