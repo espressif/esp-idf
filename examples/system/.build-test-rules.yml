@@ -14,17 +14,11 @@ examples/system/base_mac_address:
     - esp_hw_support
 
 examples/system/console/advanced:
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3"] # IDF-9120 and IDF-9133
-      reason: Sufficient to run this app on one chip with each architecture
   depends_components:
     - console
     - vfs
 
 examples/system/console/basic:
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3"]
-      reason: Sufficient to run this app on one chip with each architecture
   depends_components:
     - console
     - vfs
@@ -146,10 +140,6 @@ examples/system/ota/advanced_https_ota:
     - if: IDF_TARGET in ["esp32h21", "esp32h4"]
       temporary: true
       reason: not supported yet
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3", "esp32s3"]
-      temporary: true
-      reason: lack of runners
   depends_components:
     - app_update
     - esp_https_ota
@@ -167,9 +157,6 @@ examples/system/ota/native_ota_example:
     - if: IDF_TARGET in ["esp32h21", "esp32h4"]
       temporary: true
       reason: not supported yet
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: Only esp32 has ethernet runners
   depends_components:
     - app_update
     - esp_https_ota
@@ -192,13 +179,6 @@ examples/system/ota/partitions_ota:
     - if: CONFIG_NAME == "recovery_bootloader" and SOC_RECOVERY_BOOTLOADER_SUPPORTED != 1
       temporary: true
       reason: disabled for targets that do not support recovery bootloader
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3", "esp32s3"]
-      temporary: true
-      reason: lack of runners
-    - if: CONFIG_NAME == "recovery_bootloader" and SOC_RECOVERY_BOOTLOADER_SUPPORTED == 1
-      temporary: true
-      reason: lack of runners with recovery_bootloader lablel
   depends_components:
     - app_update
     - esp_https_ota
@@ -217,10 +197,6 @@ examples/system/ota/simple_ota_example:
       reason: not supported yet
     - if: CONFIG_NAME == "spiram" and SOC_SPIRAM_SUPPORTED != 1
     - if: CONFIG_NAME == "xip_psram" and SOC_SPIRAM_XIP_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3", "esp32s3"]
-      temporary: true
-      reason: lack of runners
   depends_components:
     - app_update
     - esp_https_ota
@@ -249,9 +225,6 @@ examples/system/pthread:
     - pthread
 
 examples/system/rt_mqueue:
-  disable_test:
-    - if: IDF_TARGET != "esp32" and (NIGHTLY_RUN != "1" or IDF_TARGET == "linux")
-      reason: no target specific functionality, testing on a single target is sufficient
   depends_components:
     - rt
 
@@ -265,24 +238,10 @@ examples/system/select:
 examples/system/sysview_tracing:
   disable:
     - if: SOC_GPTIMER_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET == "esp32h21"
-      temporary: true
-      reason: not supported yet #TODO: OCD-1082
-    - if: IDF_TARGET == "esp32h4"
-      temporary: true
-      reason: not supported yet #TODO: OCD-1136
 
 examples/system/sysview_tracing_heap_log:
   disable:
     - if: SOC_GPTIMER_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET == "esp32h21"
-      temporary: true
-      reason: not supported yet #TODO: OCD-1082
-    - if: IDF_TARGET == "esp32h4"
-      temporary: true
-      reason: not supported yet #TODO: OCD-1136
 
 examples/system/task_watchdog:
   disable:
@@ -300,10 +259,6 @@ examples/system/ulp/lp_core/build_system:
 examples/system/ulp/lp_core/debugging:
   enable:
     - if: SOC_LP_CORE_SUPPORTED == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32c5", "esp32c6", "esp32p4"]
-      temporary: true
-      reason: unstable test
   depends_components:
     - ulp
 

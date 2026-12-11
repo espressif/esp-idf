@@ -61,6 +61,10 @@ def test_examples_sysview_tracing(openocd_dut: 'OpenOCD', dut: IdfDut) -> None:
     _test_examples_sysview_tracing(openocd_dut, dut)
 
 
+@pytest.mark.disable_test(
+    targets=['esp32h21', 'esp32h4'],
+    reason='not supported yet # TODO: OCD-1082 (esp32h21), OCD-1136 (esp32h4)',
+)
 @pytest.mark.usb_serial_jtag
 @idf_parametrize(
     'target',
