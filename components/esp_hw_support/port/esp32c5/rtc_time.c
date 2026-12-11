@@ -36,6 +36,9 @@ static uint32_t rtc_clk_cal_internal(soc_clk_freq_calculation_src_t cal_clk_sel,
 {
     assert(slowclk_cycles < TIMG_RTC_CALI_MAX_V);
 
+    /* An early reset can leave the TIMG0 bus clock off; the calibration needs it, or the wait below never ends */
+    _timg_ll_enable_bus_clock(0, true);
+
     if (cal_clk_sel == CLK_CAL_RTC_SLOW) {
         soc_rtc_slow_clk_src_t slow_clk_src = rtc_clk_slow_src_get();
         if (slow_clk_src == SOC_RTC_SLOW_CLK_SRC_RC_SLOW) {
