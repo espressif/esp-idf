@@ -33,6 +33,11 @@ tools/test_apps/system/g0_components:
   enable:
     - if: INCLUDE_DEFAULT == 1 or IDF_TARGET in ["esp32p4", "esp32c5", "esp32c61"] # preview targets
 
+tools/test_apps/system/g1_components:
+  disable_test:
+    - if: IDF_TARGET != ""
+      reason: build-only check, the pytest script only makes MR pipelines build this app
+
 tools/test_apps/system/longjmp_test:
   enable:
     - if: IDF_TARGET in ["esp32", "esp32s2", "esp32s3"]
