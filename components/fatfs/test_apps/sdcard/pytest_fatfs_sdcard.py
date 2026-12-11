@@ -18,7 +18,7 @@ def test_fatfs_sdcard_generic_sdmmc(dut: Dut) -> None:
     dut.run_all_single_board_cases(group='sdmmc', timeout=180)
 
 
-@pytest.mark.temp_skip_ci(targets=['esp32'], reason='IDFCI-2058, temporary lack runner')
+@pytest.mark.disable_test(targets=['esp32'], reason='IDFCI-2058, temporary lack runner')
 @pytest.mark.sdcard_spimode
 @pytest.mark.parametrize(
     'config',
@@ -45,7 +45,7 @@ def test_fatfs_sdcard_psram_sdmmc(dut: Dut) -> None:
     dut.run_all_single_board_cases(group='sdmmc', timeout=180)
 
 
-@pytest.mark.temp_skip_ci(targets=['esp32'], reason='IDFCI-2058, temporary lack runner')
+@pytest.mark.disable_test(targets=['esp32'], reason='IDFCI-2058, temporary lack runner')
 @pytest.mark.sdcard_spimode
 @pytest.mark.psram
 @pytest.mark.parametrize(

@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2023-2025 Espressif Systems (Shanghai) CO LTD
+# SPDX-FileCopyrightText: 2023-2026 Espressif Systems (Shanghai) CO LTD
 # SPDX-License-Identifier: Unlicense OR CC0-1.0
 import pytest
 from pytest_embedded import Dut
@@ -48,8 +48,10 @@ def test_examples_perf_benchmark_sdcard_sdmmc(dut: Dut) -> None:
     dut.expect('example: SD card unmounted - LittleFS', timeout=180)
 
 
-@pytest.mark.temp_skip_ci(targets=['esp32'], reason='IDFCI-2059, temporary lack runner')
-@pytest.mark.temp_skip_ci(targets=['esp32c61'], reason='C5 C61 GPSPI same, so testing on C5 is enough')
+@pytest.mark.disable_test(
+    targets=['esp32', 'esp32c61'],
+    reason='esp32: IDFCI-2059, temporary lack runner; esp32c61: C5 C61 GPSPI same, so testing on C5 is enough',
+)
 @pytest.mark.sdcard_spimode
 @pytest.mark.parametrize(
     'config',

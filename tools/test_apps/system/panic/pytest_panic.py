@@ -297,8 +297,10 @@ def get_psram_marker(target: str) -> pytest.MarkDecorator:
     ],
     indirect=['config', 'target'],
 )
-@pytest.mark.temp_skip_ci(targets=['esp32p4'], reason='p4 rev3 migration')
-@pytest.mark.temp_skip_ci(targets=['esp32c5', 'esp32c61', 'esp32p4'], reason='TODO: IDF-15623')
+@pytest.mark.disable_test(
+    targets=['esp32c5', 'esp32c61', 'esp32p4'],
+    reason='TODO: IDF-15623; esp32p4: p4 rev3 migration',
+)
 def test_panic_extram_stack_heap_psram(dut: PanicTestDut, config: str) -> None:
     _test_panic_extram_stack_impl(dut, config)
 
@@ -311,8 +313,10 @@ def test_panic_extram_stack_heap_psram(dut: PanicTestDut, config: str) -> None:
     ],
     indirect=['config', 'target'],
 )
-@pytest.mark.temp_skip_ci(targets=['esp32p4'], reason='p4 rev3 migration')
-@pytest.mark.temp_skip_ci(targets=['esp32c5', 'esp32c61', 'esp32p4'], reason='TODO: IDF-15623')
+@pytest.mark.disable_test(
+    targets=['esp32c5', 'esp32c61', 'esp32p4'],
+    reason='TODO: IDF-15623; esp32p4: p4 rev3 migration',
+)
 def test_panic_extram_stack_heap_bss(dut: PanicTestDut, config: str) -> None:
     _test_panic_extram_stack_impl(dut, config)
 
@@ -325,8 +329,10 @@ def test_panic_extram_stack_heap_bss(dut: PanicTestDut, config: str) -> None:
     ],
     indirect=['config', 'target'],
 )
-@pytest.mark.temp_skip_ci(targets=['esp32p4'], reason='p4 rev3 migration')
-@pytest.mark.temp_skip_ci(targets=['esp32c5', 'esp32c61', 'esp32p4'], reason='TODO: IDF-15623')
+@pytest.mark.disable_test(
+    targets=['esp32c5', 'esp32c61', 'esp32p4'],
+    reason='TODO: IDF-15623; esp32p4: p4 rev3 migration',
+)
 def test_panic_extram_stack_heap_bss_xip(dut: PanicTestDut, config: str) -> None:
     _test_panic_extram_stack_impl(dut, config)
 
@@ -952,7 +958,7 @@ def iram_reg_write_violation(dut: PanicTestDut, test_func_name: str) -> None:
 
 
 @pytest.mark.generic
-@pytest.mark.temp_skip_ci(targets=['esp32h21'], reason='lack of runners')
+@pytest.mark.disable_test(targets=['esp32h21'], reason='lack of runners')
 @idf_parametrize('config, target', CONFIGS_MEMPROT_IDRAM, indirect=['config', 'target'])
 def test_iram_reg2_write_violation(dut: PanicTestDut, test_func_name: str) -> None:
     iram_reg_write_violation(dut, test_func_name)
@@ -1092,7 +1098,7 @@ def dram_reg2_execute_violation(dut: PanicTestDut, test_func_name: str) -> None:
 @pytest.mark.xfail(
     'config.getvalue("target") == "esp32s2"', reason='Multiple panic reasons for the same test may surface', run=False
 )
-@pytest.mark.temp_skip_ci(targets=['esp32h21'], reason='lack of runners')
+@pytest.mark.disable_test(targets=['esp32h21'], reason='lack of runners')
 @idf_parametrize('config, target', CONFIGS_MEMPROT_IDRAM, indirect=['config', 'target'])
 def test_dram_reg2_execute_violation(dut: PanicTestDut, test_func_name: str) -> None:
     dram_reg2_execute_violation(dut, test_func_name)
@@ -1114,7 +1120,7 @@ def test_rtc_fast_reg1_execute_violation(dut: PanicTestDut, test_func_name: str)
 
 
 @pytest.mark.generic
-@pytest.mark.temp_skip(
+@pytest.mark.disable_test(
     targets=['esp32c5', 'esp32c6', 'esp32h2', 'esp32p4'],
     reason='Not a violation condition, no PMS peripheral case',
 )
@@ -1419,7 +1425,7 @@ def test_rtc_fast_text_write_violation_core1(dut: PanicTestDut, test_func_name: 
 
 
 @pytest.mark.generic
-@pytest.mark.temp_skip_ci(targets=['esp32h21'], reason='lack of runners')
+@pytest.mark.disable_test(targets=['esp32h21'], reason='lack of runners')
 @idf_parametrize('config, target', CONFIGS_MEMPROT_INVALID_REGION_PROTECTION_USING_PMA, indirect=['config', 'target'])
 def test_invalid_memory_region_write_violation(dut: PanicTestDut, test_func_name: str) -> None:
     dut.run_test_func(test_func_name)

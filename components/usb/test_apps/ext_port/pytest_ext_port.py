@@ -5,7 +5,7 @@ from pytest_embedded import Dut
 from pytest_embedded_idf.utils import idf_parametrize
 
 
-@pytest.mark.temp_skip_ci(targets=['esp32s2', 'esp32s3', 'esp32p4'], reason='no runner with external hub available')
+@pytest.mark.disable_test(targets=['esp32s2', 'esp32s3', 'esp32p4'], reason='no runner with external hub available')
 @idf_parametrize('target', ['esp32s2', 'esp32s3', 'esp32p4'], indirect=['target'])
 def test_usb_ext_port(dut: Dut) -> None:
     if dut.target == 'esp32p4':

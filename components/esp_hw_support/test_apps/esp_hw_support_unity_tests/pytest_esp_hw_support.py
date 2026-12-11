@@ -7,7 +7,7 @@ from pytest_embedded_idf.utils import soc_filtered_targets
 
 
 @pytest.mark.generic
-@pytest.mark.temp_skip_ci(targets=['esp32c5'], reason='c5 eco2 does not support top pd')
+@pytest.mark.disable_test(targets=['esp32c5'], reason='c5 eco2 does not support top pd')
 @idf_parametrize(
     'config,target',
     [('single_core_esp32', 'esp32'), ('default', 'supported_targets'), ('release', 'supported_targets')],

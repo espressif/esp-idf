@@ -1,7 +1,5 @@
-# SPDX-FileCopyrightText: 2022-2025 Espressif Systems (Shanghai) CO LTD
+# SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
 # SPDX-License-Identifier: Unlicense OR CC0-1.0
-from pytest_embedded_idf.utils import idf_parametrize
-
 """
 Test case for iperf example.
 
@@ -17,6 +15,7 @@ The test env wifi_iperf do need the following config::
     pc_nic: "eth1"
 
 """
+
 import os
 from typing import Callable
 
@@ -25,6 +24,7 @@ from common_test_methods import get_env_config_variable
 from common_test_methods import get_host_ip_by_interface
 from idf_iperf_test_util import IperfUtility
 from pytest_embedded import Dut
+from pytest_embedded_idf.utils import idf_parametrize
 
 # configurations
 RETRY_COUNT_FOR_BEST_PERFORMANCE = 2
@@ -34,7 +34,7 @@ NO_BANDWIDTH_LIMIT = -1  # iperf send bandwidth is not limited
 BEST_PERFORMANCE_CONFIG = '99'
 
 
-@pytest.mark.temp_skip_ci(targets=['esp32s2', 'esp32c3', 'esp32s3'], reason='lack of runners (run only for ESP32)')
+@pytest.mark.disable_test(targets=['esp32s2', 'esp32c3', 'esp32s3'], reason='lack of runners (run only for ESP32)')
 @pytest.mark.timeout(1200)
 @pytest.mark.wifi_iperf
 @pytest.mark.parametrize('config', [BEST_PERFORMANCE_CONFIG], indirect=True)
