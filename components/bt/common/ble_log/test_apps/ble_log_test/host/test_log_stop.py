@@ -111,8 +111,8 @@ static bool ble_log_pool_flush_all_trans(void) {
     if (flush_success) { flushed_frames += queued_frames; queued_frames = 0; }
     return flush_success;
 }
-static void ble_log_rt_ts_sample(ble_log_ts_info_t *info, bool toggle_io) {
-    (void)toggle_io; *info = 0;
+static void ble_log_sync_sample(ble_log_ts_info_t *info) {
+    *info = 0;
 }
 static bool ble_log_internal_snapshot(int reason, const ble_log_ts_info_t *info, bool wait) {
     (void)reason; (void)info; (void)wait; return true;
