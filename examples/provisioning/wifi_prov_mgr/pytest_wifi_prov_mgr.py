@@ -30,7 +30,7 @@ def test_wifi_prov_mgr(dut: Dut, sec_ver: int) -> None:
 
     # Parse BLE devname
     devname = dut.expect(b'Provisioning started with service name : PROV_(.{6})')[0].decode('utf-8').split(' : ')[1]
-    logging.info('BLE Device Alias for DUT : {}'.format(devname))
+    logging.info(f'BLE Device Alias for DUT : {devname}')
 
     logging.info('Starting Provisioning')
     verbose = False
