@@ -179,7 +179,7 @@ def test_gcov(openocd_dut: 'OpenOCD', dut: IdfDut) -> None:
 @idf_parametrize('config', ['gcov_jtag'], indirect=['config'])
 @idf_parametrize('target', soc_filtered_targets('SOC_USB_SERIAL_JTAG_SUPPORTED == 1'), indirect=['target'])
 @idf_parametrize('port', ['/dev/serial_ports/ttyUSB-esp32'], indirect=['port'])
-@pytest.mark.disable_test(targets=['esp32h4'], reason='lack of runner # TODO: IDFCI-10703')
+@pytest.mark.disable_test(targets=['esp32h21', 'esp32h4'], reason='lack of runner # TODO: IDFCI-10703')
 def test_gcov_usj(openocd_dut: 'OpenOCD', dut: IdfDut) -> None:
     _test_gcov(openocd_dut, dut)
 

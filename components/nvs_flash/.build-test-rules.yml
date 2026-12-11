@@ -17,8 +17,6 @@ components/nvs_flash/test_apps:
     - nvs_sec_provider
     - esp_blockdev
     - esp_partition
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3"]
 
 components/nvs_flash/test_apps_bootloader:
   depends_components:
@@ -31,5 +29,3 @@ components/nvs_flash/test_apps_bootloader:
     - if: (CONFIG_NAME == "nvs_enc_hmac" or CONFIG_NAME == "nvs_enc_hmac_no_cfg") and (SOC_HMAC_SUPPORTED != 1 or (SOC_HMAC_SUPPORTED == 1 and (SOC_AES_SUPPORTED != 1 and ESP_ROM_HAS_MBEDTLS_CRYPTO_LIB != 1)))
 
       reason: As of now in such cases, we do not have any way to perform AES operations in the bootloader build
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3"]

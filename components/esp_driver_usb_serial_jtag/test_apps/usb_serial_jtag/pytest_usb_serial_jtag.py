@@ -6,6 +6,7 @@ from pytest_embedded_idf.utils import idf_parametrize
 from pytest_embedded_idf.utils import soc_filtered_targets
 
 
+@pytest.mark.disable_test(targets=['esp32h4', 'esp32h21'], reason='No runners.')
 @pytest.mark.usb_serial_jtag
 @pytest.mark.parametrize(
     'port, flash_port, config',
@@ -28,6 +29,7 @@ def test_usb_serial_jtag_dev(dut: Dut) -> None:  # type: ignore
     dut.expect('PASS')
 
 
+@pytest.mark.disable_test(targets=['esp32h4', 'esp32h21'], reason='No runners.')
 @pytest.mark.usb_serial_jtag
 @pytest.mark.parametrize(
     'port, flash_port, config',

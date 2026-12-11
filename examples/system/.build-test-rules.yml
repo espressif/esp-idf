@@ -105,10 +105,6 @@ examples/system/ota/advanced_https_ota:
     - if: IDF_TARGET in ["esp32h21", "esp32h4", "esp32s31"]
       temporary: true
       reason: not supported yet # TODO: [ESP32S31,ESP32H4,ESP32H21] IDF-14944
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3", "esp32s3"]
-      temporary: true
-      reason: lack of runners
   depends_components:
     - app_update
     - esp_https_ota
@@ -126,9 +122,6 @@ examples/system/ota/native_ota_example:
     - if: IDF_TARGET in ["esp32h21", "esp32h4", "esp32s31"]
       temporary: true
       reason: not supported yet # TODO: [ESP32S31,ESP32H4,ESP32H21] IDF-14944
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: Only esp32 has ethernet runners
   depends_components:
     - app_update
     - esp_https_ota
@@ -151,13 +144,6 @@ examples/system/ota/partitions_ota:
     - if: CONFIG_NAME == "recovery_bootloader" and SOC_RECOVERY_BOOTLOADER_SUPPORTED != 1
       temporary: true
       reason: disabled for targets that do not support recovery bootloader
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3", "esp32s3"]
-      temporary: true
-      reason: lack of runners
-    - if: CONFIG_NAME == "recovery_bootloader" and SOC_RECOVERY_BOOTLOADER_SUPPORTED == 1
-      temporary: true
-      reason: lack of runners with recovery_bootloader lablel
   depends_components:
     - app_update
     - esp_https_ota
@@ -185,10 +171,6 @@ examples/system/ota/simple_ota_example:
       reason: Secure Boot V1 is not supported.
     - if: CONFIG_NAME == "on_update_no_sb_rsa" and SOC_SECURE_BOOT_V2_RSA != 1
       reason: Secure Boot V2 with RSA signatures is not supported.
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3", "esp32s3", "esp32c5"]
-      temporary: true
-      reason: lack of runners
   depends_components:
     - app_update
     - esp_https_ota
@@ -219,9 +201,6 @@ examples/system/pthread:
     - pthread
 
 examples/system/rt_mqueue:
-  disable_test:
-    - if: IDF_TARGET != "esp32" and (NIGHTLY_RUN != "1" or IDF_TARGET == "linux")
-      reason: no target specific functionality, testing on a single target is sufficient
   depends_components:
     - rt
 

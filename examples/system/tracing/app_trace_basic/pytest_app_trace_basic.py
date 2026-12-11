@@ -56,7 +56,7 @@ def test_examples_app_trace_basic(openocd_dut: 'OpenOCD', dut: IdfDut) -> None:
 @pytest.mark.usb_serial_jtag
 @idf_parametrize('config', ['apptrace_jtag'], indirect=['config'])
 @idf_parametrize('target', soc_filtered_targets('SOC_USB_SERIAL_JTAG_SUPPORTED == 1'), indirect=['target'])
-@pytest.mark.disable_test(targets=['esp32h4'], reason='lack of runner # TODO: IDFCI-10703')
+@pytest.mark.disable_test(targets=['esp32h21', 'esp32h4'], reason='lack of runner # TODO: IDFCI-10703')
 @idf_parametrize('port', ['/dev/serial_ports/ttyUSB-esp32'], indirect=['port'])
 def test_examples_app_trace_basic_usj(openocd_dut: 'OpenOCD', dut: IdfDut) -> None:
     _test_examples_app_trace_basic(openocd_dut, dut)

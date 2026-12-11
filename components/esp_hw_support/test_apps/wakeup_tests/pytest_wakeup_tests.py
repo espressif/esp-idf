@@ -48,6 +48,7 @@ available_rtcio_nums = {
 }
 
 
+@pytest.mark.disable_test(targets=['esp32h21'], reason='lack of runners')
 @pytest.mark.generic_multi_device
 @pytest.mark.parametrize('count', [2], indirect=True)
 @pytest.mark.parametrize('config', TEST_CONFIGS, indirect=True)
