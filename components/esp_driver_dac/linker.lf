@@ -4,15 +4,13 @@ entries:
     if DAC_ISR_IRAM_SAFE = y:
         dac_continuous: dac_dma_done_callback (noflash)
         dac_continuous: dac_dma_teof_callback (noflash)
+        dac_dma: dac_priv_dma_trans_start (noflash)
 
         if IDF_TARGET_ESP32 = y || IDF_TARGET_ESP32S2 = y:
             dac_dma: dac_priv_dma_intr_handler (noflash)
         else:
             dac_dma: dac_priv_dma_gdma_done_callback (noflash)
             dac_dma: dac_priv_dma_gdma_teof_callback (noflash)
-
-        if IDF_TARGET_ESP32 = y:
-            dac_dma: dac_priv_dma_trans_start (noflash)
 
     if DAC_CTRL_FUNC_IN_IRAM = y:
         dac_oneshot: dac_oneshot_output_code (noflash)
@@ -26,7 +24,6 @@ entries:
     if DAC_ISR_IRAM_SAFE = y:
         gdma_link: gdma_link_get_length (noflash)
         gdma_link: gdma_link_get_item_addr (noflash)
-        gdma_link: gdma_link_check_end (noflash)
 
     # Reached from 'dac_continuous_write_asynchronously' (via 'dac_load_data_into_desc')
     if DAC_CTRL_FUNC_IN_IRAM = y:

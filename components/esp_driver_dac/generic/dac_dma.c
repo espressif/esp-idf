@@ -183,11 +183,17 @@ void dac_priv_dma_disable(void)
 
 void dac_priv_dma_trans_start(uintptr_t desc_addr)
 {
-    gdma_start(s_ddp->tx_chan, (intptr_t)desc_addr);
     /**
-     * @note Start GDMA first to fill the FIFO with samples, then enable the DAC's sample fetching and
-     *       distribution mechanism to ensure the correct channel order.
+     * Disable channel distribution and flush the FIFO to ensure the correct channel
+     * distribution order when resuming synchronous transmission.
      */
+    dac_ll_dma_enable_timer(false);
+    dac_ll_dma_reset_fifo();
+    /**
+     * Start GDMA first to fill the FIFO with samples, then enable the DAC's sample
+     * fetching and distribution mechanism to ensure the correct channel order.
+     */
+    gdma_start(s_ddp->tx_chan, (intptr_t)desc_addr);
     dac_ll_dma_enable_timer(true);
 }
 
@@ -195,9 +201,5 @@ void dac_priv_dma_trans_stop(void)
 {
     dac_ll_dma_enable_timer(false);
     gdma_stop(s_ddp->tx_chan);
-}
-
-void dac_priv_dma_trans_append(void)
-{
-    gdma_append(s_ddp->tx_chan);
+    gdma_reset(s_ddp->tx_chan);
 }

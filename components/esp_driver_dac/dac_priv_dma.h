@@ -74,7 +74,8 @@ void dac_priv_dma_disable(void);
 
 /**
  * @brief Start a DMA transaction
- * @note  DMA transaction will stop when reaches the tail of the descriptor link
+ * @note  DMA stops when it reaches the end of the descriptor chain.
+ * @note  In alternate mode, the first sample of a new transaction should be routed to channel 0.
  *
  * @param[in]   desc_addr   Descriptor address
  */
@@ -84,14 +85,6 @@ void dac_priv_dma_trans_start(uintptr_t desc_addr);
  * @brief Stop the current DMA transaction immediately
  */
 void dac_priv_dma_trans_stop(void);
-
-#if !SOC_IS(ESP32)
-/**
- * @brief Append the newly linked DMA descriptors to the current transaction
- * @note  The caller should link new descriptors to the current tail before calling this function.
- */
-void dac_priv_dma_trans_append(void);
-#endif
 
 #ifdef __cplusplus
 }

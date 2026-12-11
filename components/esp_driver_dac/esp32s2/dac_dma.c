@@ -57,8 +57,12 @@ void dac_priv_dma_intr_handler(void *arg)
 
     bool done = spi_ll_get_intr(ddp->periph_dev, SPI_LL_INTR_OUT_DONE);
     bool teof = spi_ll_get_intr(ddp->periph_dev, SPI_LL_INTR_OUT_TOTAL_EOF);
-    spi_ll_clear_intr(ddp->periph_dev, SPI_LL_INTR_OUT_DONE);
-    spi_ll_clear_intr(ddp->periph_dev, SPI_LL_INTR_OUT_TOTAL_EOF);
+    if (done) {
+        spi_ll_clear_intr(ddp->periph_dev, SPI_LL_INTR_OUT_DONE);
+    }
+    if (teof) {
+        spi_ll_clear_intr(ddp->periph_dev, SPI_LL_INTR_OUT_TOTAL_EOF);
+    }
 
     if (done && ddp->cbs.on_done) {
         need_yield |= ddp->cbs.on_done(ddp->ctx);
@@ -240,32 +244,25 @@ static void s_dac_priv_dma_reset(void)
 void dac_priv_dma_enable(void)
 {
     s_dac_priv_dma_reset();
-    dac_ll_dma_enable_timer(true);
     esp_intr_enable(s_ddp->intr_handle);
 }
 
 void dac_priv_dma_disable(void)
 {
     s_dac_priv_dma_reset();
-    spi_ll_dma_tx_stop(s_ddp->periph_dev, s_ddp->dma_chan);
-    dac_ll_dma_enable_timer(false);
     esp_intr_disable(s_ddp->intr_handle);
 }
 
 void dac_priv_dma_trans_start(uintptr_t desc_addr)
 {
-    spi_ll_dma_tx_reset(s_ddp->periph_dev, s_ddp->dma_chan);
-    spi_ll_dma_tx_fifo_reset(s_ddp->periph_dev);
-    dac_ll_dma_reset_fifo();
+    dac_ll_dma_reset_fsm();
     spi_ll_dma_tx_start(s_ddp->periph_dev, s_ddp->dma_chan, (lldesc_t *)desc_addr);
+    dac_ll_dma_enable_timer(true);
 }
 
 void dac_priv_dma_trans_stop(void)
 {
+    dac_ll_dma_enable_timer(false);
     spi_ll_dma_tx_stop(s_ddp->periph_dev, s_ddp->dma_chan);
-}
-
-void dac_priv_dma_trans_append(void)
-{
-    spi_ll_dma_tx_restart(s_ddp->periph_dev, s_ddp->dma_chan);
+    spi_ll_dma_tx_reset(s_ddp->periph_dev, s_ddp->dma_chan);
 }
