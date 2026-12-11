@@ -254,7 +254,12 @@ void app_main(void)
 {
     bdl_stack_t stack = {};
 
-    ESP_ERROR_CHECK(bdl_stack_create(&stack));
+    /* A slice that overlaps a partition already on the card is a refusal, not a crash. */
+    esp_err_t ret = bdl_stack_create(&stack);
+    if (ret == ESP_ERR_INVALID_STATE) {
+        return;
+    }
+    ESP_ERROR_CHECK(ret);
     ESP_ERROR_CHECK(file_write());
     ESP_ERROR_CHECK(file_verify());
 
