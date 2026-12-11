@@ -2,6 +2,7 @@
 * [`fatfs_sdmmc`](./fatfs_sdmmc/) (`fatfs_sdmmc_bdl`) — SDMMC → FatFS, a dedicated card used as one volume.
 
 Examples that create storage stacks from `esp_blockdev` handles.
+* [`fatfs_sdmmc_gpart`](./fatfs_sdmmc_gpart/) (`fatfs_sdmmc_gpart_bdl`) — SDMMC → generic partition → FatFS, one raw slice of an SD card.
 
 * [`basic`](./basic/) (`fatfs_wl_bdl`) — recommended starter stack: `esp_partition` → wear levelling → FatFS on internal SPI flash.
 * [`nvs_partition`](./nvs_partition/) (`nvs_partition_bdl`) — esp_partition → NVS. No journal; NVS already wear-levels.

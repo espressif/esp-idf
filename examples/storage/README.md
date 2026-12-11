@@ -10,6 +10,7 @@ The examples are grouped into sub-directories by category. Each category directo
 * `fatfs/getting_started` — minimal FATFS on internal SPI flash (mount / write / read / unmount). Wear levelling is used via `esp_vfs_fat_spiflash_mount_rw_wl`.
 * `bdl/fatfs_sdmmc` (`fatfs_sdmmc_bdl`) — FatFS on a whole SD card through BDL.
 * `fatfs/fs_operations` — broader FATFS file and directory operations.
+* `bdl/fatfs_sdmmc_gpart` (`fatfs_sdmmc_gpart_bdl`) — FatFS on one raw slice of an SD card.
 * `fatfs/ext_flash` — FATFS on an external SPI flash chip.
 * `bdl/nvs_partition` (`nvs_partition_bdl`) — NVS on an IDF partition through BDL.
 * `fatfs/fatfsgen` — build-time FATFS image generation.

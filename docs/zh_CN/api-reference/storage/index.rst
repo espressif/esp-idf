@@ -93,6 +93,8 @@
       - 通过 BDL 在整张 SD 卡上使用 FatFS。
     * - :example:`ext_flash_fatfs <storage/fatfs/ext_flash>`
       - 演示了在外部 flash 上使用带有磨损均衡功能的 FATFS。
+    * - :example:`fatfs_sdmmc_gpart_bdl <storage/bdl/fatfs_sdmmc_gpart>`
+      - 在 SD 卡的一个切片上使用 FatFS。
     * - :example:`fatfs_wl_bdl <storage/bdl/basic>`
       - 演示了在内部 flash 上通过 BDL 磨损均衡堆栈使用 FATFS。
     * - :example:`fatfs_wl_jrnl_bdl <storage/bdl/advanced/fatfs_wl_jrnl>`
