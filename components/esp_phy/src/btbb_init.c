@@ -35,7 +35,11 @@ static const char* TAG = "btbb_init";
 #if SOC_PM_RETENTION_HAS_CLOCK_BUG
 #define BTBB_LINK_OWNER  ENTRY(3)
 #else
+#if CONFIG_BT_CTRL_CPU_OFFLOADED_ENABLED
+#define BTBB_LINK_OWNER  ENTRY(0) | ENTRY(1)
+#else
 #define BTBB_LINK_OWNER  ENTRY(0) | ENTRY(2)
+#endif // CONFIG_BT_CTRL_CPU_OFFLOADED_ENABLED
 #endif // SOC_PM_RETENTION_HAS_CLOCK_BUG
 
 static esp_err_t btbb_sleep_retention_init(void *arg)

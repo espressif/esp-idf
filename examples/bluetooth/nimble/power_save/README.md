@@ -11,6 +11,7 @@ In sleep state, RF, PHY and BB are turned off in order to reduce power consumpti
 For more information about sleep modes, please refer to [Sleep Modes](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/system/sleep_modes.html).
 
 This example contains some build configurations. For each configuration, a few configuration options are set:
+
 - `sdkconfig.defaults.esp32`: ESP32 uses 32kHz XTAL as low power clock in light sleep enabled.
 - `sdkconfig.defaults.esp32c3`: ESP32C3 uses 32kHz XTAL as low power clock in light sleep enabled.
 - `sdkconfig.40m.esp32c3`: ESP32C3 uses main XTAL as low power clock in light sleep enabled.
@@ -77,6 +78,28 @@ Turning off unused peripheral modules achieves further power optimization.
 
 - `CONFIG_ESP_SYSTEM_HW_PC_RECORD`
 
+### 3. BLE Configurations to Reduce Power Consumption
+
+#### Enable Hardware Switch RF
+
+Supported chips: ESP32C6,ESP32C5,ESP32C61,ESP32S31,ESP32H4
+
+* `CONFIG_ESP_PHY_HW_SWITCH_RF`
+
+#### Enable ETM Triggered RF
+
+Supported chips: ESP32S31, ESP32H4
+
+* `CONFIF_BT_CTRL_SLEEP_ETM_TRIGGERED_RF`
+
+#### Enable CPU-Offloaded Mode
+
+Supported chips: ESP32H4
+
+* `CONFIF_BT_CTRL_CPU_OFFLOADED_ENABLED`
+
+Note: This feature is disabled by default. When enabled, it allows BLE advertising events to run without keeping the CPU powered on, reducing power consumption. It is experimental and increases RAM and Flash usage by approximately 13 KB. Its implementation may change in future ESP-IDF releases.
+
 ## How to use example
 
 ### Hardware Required
@@ -112,7 +135,7 @@ idf.py menuconfig
 7. Enable power up main XTAL during light sleep:
    - `Component config > Bluetooth > Controller Options > MODEM SLEEP Options > [*] power up main XTAL during light sleep`
 
-#### For Chip ESP32-C6/ESP32-H2/ESP32-C2
+#### For Other Chips
 
 4. Enable bluetooth modem sleep:
    - `Component config > Bluetooth > Controller Options`
@@ -121,7 +144,7 @@ idf.py menuconfig
    - `Component config > Bluetooth > Controller Options > BLE low power clock source`
    - Use RTC clock source as low power clock source during light sleep:
      - `(X) Use system RTC slow clock source`
-6. Power down flash during light sleep:
+6. [ESP32C6/ESP32C2/ESP32H2]Power down flash during light sleep:
    - `Component config > Hardware Settings > Sleep Config`
      - `[*] Power down flash in light sleep when there is no SPIRAM`
 

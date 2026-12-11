@@ -118,6 +118,7 @@ extern int brk_sym_pawrBcast_7qGF1F9weQ363Ml7Gj0n(void *param);
 extern int brk_sym_pawrBcast_JHmbFJCpV155hIYyDVQ8(void *param);
 extern int brk_sym_pawrBcast_JPGtn7AltqyvIRT8iPtF(void *param);
 extern int brk_sym_pawrBcast_Jrj3qAmZkOoWxL1jFdmP(void *param);
+extern int brk_sym_pawrBcast_JslhCPwlnl16jTrR9PtC(void *param);
 extern int brk_sym_pawrBcast_KBuKVEBVXwxouWjaJUva(void *param);
 extern int brk_sym_pawrBcast_OEzQrCBnW7rhUIi6H6gM(void *param);
 extern int brk_sym_pawrBcast_SB1LBCzybPoDd0XYyLM8(void *param);
@@ -129,6 +130,7 @@ extern int brk_sym_pawrBcast_lk2Wpy4u04ukjtC7Ijcb(void *param);
 extern int brk_sym_pawrBcast_on08yxBjym4I0iV3tlPo(void *param);
 extern int brk_sym_pawrBcast_sSbQFGKMJszbA895ddLO(void *param);
 extern int brk_sym_pawrBcast_w9Kcjl02BFd1e11Ic3A0(void *param);
+extern int brk_sym_pawrBcast_yhggZHFPfKUAfyPSTFT3(void *param);
 #endif /* UC_BLE_CTRL_PAWR_BCAST_SUPPORTED */
 #if UC_BLE_CTRL_PAWR_SYNC_SUPPORTED
 extern int brk_sym_pawrSync_1cW8RtQRnVveTqFg9OSR(void *param);
@@ -849,6 +851,14 @@ const void * const _conn_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH(
               brk_sym_cisPrph_bU9vRMdklv6bdZ52yCI5,
 #endif /* UC_BT_CTRL_LE_CIS_PRPH_ENABLED */
           ),
+#if UC_BLE_CTRL_PAWR_BCAST_SUPPORTED
+    [23] = BTDM_BROKER_ENTRY_DEF_FLASH(
+              brk_sym_pawrBcast_yhggZHFPfKUAfyPSTFT3,
+          ),
+    [24] = BTDM_BROKER_ENTRY_DEF_FLASH(
+              brk_sym_pawrBcast_JslhCPwlnl16jTrR9PtC,
+          ),
+#endif /* UC_BLE_CTRL_PAWR_BCAST_SUPPORTED */
 );
 #endif /* UC_BT_CTRL_BLE_IS_ENABLE && UC_BLE_CTRL_CONN_ENABLED */
 
@@ -917,7 +927,7 @@ btdm_broker_init(void)
 {
 #if UC_BT_CTRL_BLE_IS_ENABLE
     extern const char *ble_controller_get_compile_version(void);
-    if (memcmp(ble_controller_get_compile_version(), "fa8c337", 7) != 0) {
+    if (memcmp(ble_controller_get_compile_version(), "1089226", 7) != 0) {
         return -1;
     }
 #endif /* UC_BT_CTRL_BLE_IS_ENABLE */

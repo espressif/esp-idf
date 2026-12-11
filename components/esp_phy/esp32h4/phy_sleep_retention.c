@@ -11,7 +11,7 @@
 
 #if SOC_PM_MODEM_RETENTION_BY_REGDMA && CONFIG_ESP_PHY_HW_SWITCH_RF
 #include "esp_private/sleep_retention.h"
-
+#include "modem/modem_syscon_reg.h"
 static const char* TAG = "phy_sleep";
 
 static esp_err_t sleep_retention_phy_fe_init(void *arg)
@@ -27,10 +27,11 @@ static esp_err_t sleep_retention_phy_fe_init(void *arg)
 
     const static sleep_retention_entries_config_t phy_fe_regs_retention[] = {
         #define PHY_ENTRY() (BIT(SOC_PM_PAU_REGDMA_LINK_IDX_PHY))
-        [0] = { .config = REGDMA_LINK_ADDR_MAP_INIT(REGDMA_MODEM_FE_LINK(0),   REG_FECOEX_BASE, REG_FECOEX_BASE, N_REGS_FE_COEX(),  0, 0, 0x147e89, 0x0, 0x0, 0x0),         .owner = PHY_ENTRY() },
-        [1] = { .config = REGDMA_LINK_ADDR_MAP_INIT(REGDMA_MODEM_FE_LINK(1),   REG_FECTRL_BASE, REG_FECTRL_BASE, N_REGS_FE_CTRL(),  0, 0, 0x370e100b, 0x7ff8084, 0x0, 0x0), .owner = PHY_ENTRY() },
-        [2] = { .config = REGDMA_LINK_ADDR_MAP_INIT(REGDMA_MODEM_FE_LINK(2),   REG_FEDATA_BASE, REG_FEDATA_BASE, N_REGS_FE_DATA(),  0, 0, 0x6b805, 0x0, 0x0, 0x0),          .owner = PHY_ENTRY() },
-        [3] = { .config = REGDMA_LINK_ADDR_MAP_INIT(REGDMA_MODEM_FE_LINK(3),   REG_FEDATABLE_BASE, REG_FEDATABLE_BASE, N_REGS_FE_DATA_BLE(),  0, 0, 0x3, 0x0, 0x0, 0x0),    .owner = PHY_ENTRY() },
+        [0] = { .config = REGDMA_LINK_WRITE_INIT(REGDMA_MODEM_FE_LINK(0),      MODEM_SYSCON_CLK_CONF1_REG,       MODEM_SYSCON_CLK_FE_APB_EN, MODEM_SYSCON_CLK_FE_APB_EN, 1, 0), .owner = PHY_ENTRY() }, /* FE clock */
+        [1] = { .config = REGDMA_LINK_ADDR_MAP_INIT(REGDMA_MODEM_FE_LINK(1),   REG_FECOEX_BASE, REG_FECOEX_BASE, N_REGS_FE_COEX(),  0, 0, 0x147e89, 0x0, 0x0, 0x0),         .owner = PHY_ENTRY() },
+        [2] = { .config = REGDMA_LINK_ADDR_MAP_INIT(REGDMA_MODEM_FE_LINK(2),   REG_FECTRL_BASE, REG_FECTRL_BASE, N_REGS_FE_CTRL(),  0, 0, 0x370e100b, 0x7ff8084, 0x0, 0x0), .owner = PHY_ENTRY() },
+        [3] = { .config = REGDMA_LINK_ADDR_MAP_INIT(REGDMA_MODEM_FE_LINK(3),   REG_FEDATA_BASE, REG_FEDATA_BASE, N_REGS_FE_DATA(),  0, 0, 0x6b805, 0x0, 0x0, 0x0),          .owner = PHY_ENTRY() },
+        [4] = { .config = REGDMA_LINK_ADDR_MAP_INIT(REGDMA_MODEM_FE_LINK(4),   REG_FEDATABLE_BASE, REG_FEDATABLE_BASE, N_REGS_FE_DATA_BLE(),  0, 0, 0x3, 0x0, 0x0, 0x0),    .owner = PHY_ENTRY() },
     };
     esp_err_t err = sleep_retention_entries_create(phy_fe_regs_retention, ARRAY_SIZE(phy_fe_regs_retention), 3, SLEEP_RETENTION_MODULE_PHY_FE);
     ESP_RETURN_ON_ERROR(err, TAG, "failed to allocate memory for modem (%s) retention", "PHY FE");

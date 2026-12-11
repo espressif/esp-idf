@@ -2534,6 +2534,9 @@ esp_err_t esp_sleep_enable_bt_wakeup(void)
 {
 #if SOC_PM_SUPPORT_BT_WAKEUP
     s_config.wakeup_triggers |= RTC_BT_TRIG_EN;
+#if CONFIG_BT_CTRL_CPU_OFFLOADED_ENABLED
+    s_config.wakeup_triggers |= RTC_MODEM_TRIG_EN;
+#endif
     return ESP_OK;
 #else
     return ESP_ERR_NOT_SUPPORTED;
@@ -2543,7 +2546,10 @@ esp_err_t esp_sleep_enable_bt_wakeup(void)
 esp_err_t esp_sleep_disable_bt_wakeup(void)
 {
 #if SOC_PM_SUPPORT_BT_WAKEUP
-    s_config.wakeup_triggers &= (~RTC_BT_TRIG_EN);
+    s_config.wakeup_triggers &= (~(RTC_BT_TRIG_EN));
+#if CONFIG_BT_CTRL_CPU_OFFLOADED_ENABLED
+    s_config.wakeup_triggers &= (~(RTC_MODEM_TRIG_EN));
+#endif
     return ESP_OK;
 #else
     return ESP_ERR_NOT_SUPPORTED;
@@ -2642,6 +2648,10 @@ esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause(void)
 #if SOC_PM_SUPPORT_BT_WAKEUP
     } else if (wakeup_cause & RTC_BT_TRIG_EN) {
         return ESP_SLEEP_WAKEUP_BT;
+#if CONFIG_BT_CTRL_CPU_OFFLOADED_ENABLED
+    } else if (wakeup_cause & RTC_MODEM_TRIG_EN) {
+        return ESP_SLEEP_WAKEUP_BT;
+#endif
 #endif
 #if SOC_RISCV_COPROC_SUPPORTED
     } else if (wakeup_cause & RTC_COCPU_TRIG_EN) {
@@ -2752,6 +2762,11 @@ uint32_t esp_sleep_get_wakeup_causes(void)
     if (wakeup_cause_raw & RTC_BT_TRIG_EN) {
         wakeup_cause |= BIT(ESP_SLEEP_WAKEUP_BT);
     }
+#if CONFIG_BT_CTRL_CPU_OFFLOADED_ENABLED
+    if (wakeup_cause_raw & RTC_MODEM_TRIG_EN) {
+        wakeup_cause |= BIT(ESP_SLEEP_WAKEUP_BT);
+    }
+#endif
 #endif
 #if SOC_RISCV_COPROC_SUPPORTED
     if (wakeup_cause_raw & RTC_COCPU_TRIG_EN) {

@@ -160,13 +160,6 @@
  #define BTDM_CONTROLLER_MODE_EFF                    ESP_BT_MODE_BTDM
  #endif // defined(CONFIG_BTDM_CTRL_MODE_BLE_ONLY)
 
- #if CONFIG_BT_CTRL_SLEEP_ETM_TRIGGERED_RF
- #define MODEM_ETM_CHAN_EN               (0x600C8800)
- #define MODEM_ETM_CHAN_SET              (0x600C8804)
- #define MODEM_ETM_CHAN_CLR              (0x600C8808)
- #define MODEM_ETM_CHAN_MASK             (BIT(11))
- #endif // CONFIG_BT_CTRL_SLEEP_ETM_TRIGGERED_RF
-
  #if SOC_BT_CLASSIC_SUPPORTED
 #define BT_CONTROLLER_INIT_CONFIG_DEFAULT()                                                       \
      {                                                                                             \

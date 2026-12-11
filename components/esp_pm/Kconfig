@@ -345,11 +345,4 @@ menu "Power Management"
             keeping all other peripheral clocks gated to minimize sleep
             power consumption.
 
-    config PM_MODEM_STATE_ENABLED
-        bool
-        depends on SOC_PM_SUPPORT_PMU_MODEM_STATE && IDF_TARGET_ESP32H4
-        default n
-        help
-            If enabled, the modem state is supported. Note: This option is only supported on ESP32H4.
-
 endmenu # "Power Management"

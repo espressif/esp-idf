@@ -107,6 +107,12 @@ extern "C" {
 #define RTC_BT_TRIG_EN              0
 #endif
 
+#if BLE_SUPPORT_CPU_OFFLOADED_MODE
+#define RTC_MODEM_TRIG_EN            (PMU_MODEM_BEACON_WAKEUP_EN|PMU_MODEM_SOC_WAKEUP_EN) //!< Modem wakeup (light sleep only)
+#else
+#define RTC_MODEM_TRIG_EN            0
+#endif
+
 #if SOC_TOUCH_SENSOR_SUPPORTED
 #define RTC_TOUCH_TRIG_EN           PMU_TOUCH_WAKEUP_EN     //!< TOUCH wakeup
 #else
