@@ -227,10 +227,6 @@ examples/bluetooth/esp_hid_device:
 
 examples/bluetooth/esp_hid_host:
   <<: *bt_default_depends
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      temporary: true
-      reason: temporarily test esp32
   disable:
     - if: SOC_BT_SUPPORTED != 1
   depends_components+:

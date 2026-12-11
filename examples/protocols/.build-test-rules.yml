@@ -14,8 +14,6 @@ examples/protocols/esp_http_client:
   <<: *default_dependencies
   enable:
     - if: INCLUDE_DEFAULT == 1 or IDF_TARGET == "linux"
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "linux"]
   depends_filepatterns:
     - components/esp_http_client/**/*
 
@@ -25,24 +23,15 @@ examples/protocols/esp_local_ctrl:
     - if: IDF_TARGET in ["esp32h2"]
       temporary: true
       reason: not supported yet
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3", "esp32s3"]
-      reason: only test on these targets
   depends_filepatterns:
     - components/protocomm/**/*
     - tools/esp_prov/**/*
 
 examples/protocols/http_request:
   <<: *default_dependencies
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: only test on esp32
 
 examples/protocols/http_server:
   <<: *default_dependencies
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3", "esp32s3"]
-      reason: only test on these targets
   depends_filepatterns:
     - components/esp_http_server/**/*
 
@@ -51,9 +40,6 @@ examples/protocols/http_server/captive_portal:
   disable:
     - if: SOC_WIFI_SUPPORTED != 1
       reason: WiFi is required
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: only test on esp32
   depends_filepatterns:
     - components/esp_http_server/**/*
 
@@ -68,9 +54,6 @@ examples/protocols/http_server/restful_server:
 
 examples/protocols/http_server/ws_echo_server:
   <<: *default_dependencies
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: only test on esp32
   depends_filepatterns:
     - components/esp_http_server/**/*
 
@@ -78,9 +61,6 @@ examples/protocols/https_mbedtls:
   <<: *default_dependencies
   enable:
     - if: INCLUDE_DEFAULT == 1 or IDF_TARGET == "linux"
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: only test on esp32
 
 examples/protocols/https_request:
   <<: *default_dependencies
@@ -88,52 +68,34 @@ examples/protocols/https_request:
     - if: IDF_TARGET in ["esp32h2"]
       temporary: true
       reason: not supported on h2
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: only test on esp32
 
 examples/protocols/https_server/simple:
   <<: *default_dependencies
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3", "esp32s3"]
-      reason: only test on these targets
   depends_filepatterns:
     - components/esp_https_server/**/*
     - components/esp_tls/**/*
 
 examples/protocols/https_server/wss_server:
   <<: *default_dependencies
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: only test on esp32
   depends_filepatterns:
     - components/esp_https_server/**/*
 
 examples/protocols/https_x509_bundle:
   <<: *default_dependencies
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: only test on esp32
   depends_filepatterns:
     - components/esp_tls/**/*
 
 examples/protocols/icmp_echo:
   <<: *default_dependencies
-  disable_test:
-    - if: SOC_WIFI_SUPPORTED != 1
 
 examples/protocols/l2tap:
   <<: *default_dependencies
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: only test on esp32
 
 examples/protocols/modbus:
   <<: *default_dependencies
   depends_filepatterns:
     - examples/common_components/protocol_examples_common/**/*
     - examples/protocols/modbus/mb_example_common/**/*
-
 
 examples/protocols/mqtt:
   <<: *default_dependencies
@@ -145,9 +107,6 @@ examples/protocols/mqtt/custom_outbox:
 
 examples/protocols/mqtt/ssl:
   <<: *default_dependencies
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: only test on esp32
 
 examples/protocols/mqtt/ssl_ds:
   <<: *default_dependencies
@@ -158,27 +117,15 @@ examples/protocols/mqtt/ssl_ds:
 
 examples/protocols/mqtt/tcp:
   <<: *default_dependencies
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: only test on esp32
 
 examples/protocols/mqtt/ws:
   <<: *default_dependencies
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: only test on esp32
 
 examples/protocols/mqtt/wss:
   <<: *default_dependencies
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: only test on esp32
 
 examples/protocols/mqtt5:
   <<: *default_dependencies
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: only test on esp32
 
 examples/protocols/smtp_client:
   <<: *default_dependencies
@@ -192,25 +139,13 @@ examples/protocols/sntp:
 
 examples/protocols/sockets:
   <<: *default_dependencies
-  disable_test:
-    - if: SOC_WIFI_SUPPORTED != 1
 
 examples/protocols/sockets/non_blocking:
   <<: *default_dependencies
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      temporary: true
-      reason: lack of runners
 
 examples/protocols/sockets/tcp_client:
   <<: *default_dependencies
-  disable_test:
-    - if: SOC_WIFI_SUPPORTED != 1
   # linux target won't work with CONFIG_EXAMPLE_SOCKET_IP_INPUT_STDIN=y
 
 examples/protocols/static_ip:
   <<: *default_dependencies
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      temporary: true
-      reason: lack of runners

@@ -79,6 +79,7 @@ def test_gcov(openocd_dut: 'OpenOCD', dut: IdfDut) -> None:
     _test_gcov(openocd_dut, dut)
 
 
+@pytest.mark.disable_test(targets=['esp32c5', 'esp32c61'], reason='lack of runners')
 @pytest.mark.usb_serial_jtag
 @idf_parametrize('target', soc_filtered_targets('SOC_USB_SERIAL_JTAG_SUPPORTED == 1'), indirect=['target'])
 def test_gcov_usj(openocd_dut: 'OpenOCD', dut: IdfDut) -> None:
