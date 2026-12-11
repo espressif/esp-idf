@@ -8,7 +8,7 @@ from pytest_embedded import Dut
 from pytest_embedded_idf.utils import idf_parametrize
 
 
-@pytest.mark.temp_skip_ci(targets=['esp32c61'], reason='C5 C61 GPSPI same, so testing on C5 is enough')
+@pytest.mark.disable_test(targets=['esp32c61'], reason='C5 C61 GPSPI same, so testing on C5 is enough')
 @pytest.mark.sdcard_spimode
 @idf_parametrize('target', ['esp32', 'esp32s3', 'esp32c3', 'esp32p4', 'esp32c5'], indirect=['target'])
 def test_examples_sd_card_sdspi(dut: Dut) -> None:
@@ -24,14 +24,14 @@ def test_examples_sd_card_sdspi(dut: Dut) -> None:
     speed = dut.expect(re.compile(rb'Speed: (\S+)'), timeout=20).group(1).decode()
     size = dut.expect(re.compile(rb'Size: (\S+)'), timeout=20).group(1).decode()
 
-    logging.info('Card {} {} {}MHz {} found'.format(name, _type, speed, size))
+    logging.info(f'Card {name} {_type} {speed}MHz {size} found')
 
     message_list1 = (
         'Opening file /sdcard/hello.txt',
         'File written',
         'Renaming file /sdcard/hello.txt to /sdcard/foo.txt',
         'Reading file /sdcard/foo.txt',
-        "Read from file: 'Hello {}!'".format(name),
+        f"Read from file: 'Hello {name}!'",
     )
     sd_card_format = re.compile(str.encode('Formatting card, allocation unit size=\\S+'))
     message_list2 = (
@@ -39,7 +39,7 @@ def test_examples_sd_card_sdspi(dut: Dut) -> None:
         'Opening file /sdcard/nihao.txt',
         'File written',
         'Reading file /sdcard/nihao.txt',
-        "Read from file: 'Nihao {}!'".format(name),
+        f"Read from file: 'Nihao {name}!'",
         'Card unmounted',
     )
 

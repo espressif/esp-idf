@@ -1878,7 +1878,7 @@ def test_rtc_fast_reg1_execute_violation(dut: PanicTestDut, test_func_name: str)
 
 
 @pytest.mark.generic
-@pytest.mark.temp_skip(
+@pytest.mark.disable_test(
     targets=['esp32c5', 'esp32c6', 'esp32h2', 'esp32p4'],
     reason='Not a violation condition, no PMS peripheral cases',
 )
@@ -2188,7 +2188,7 @@ def test_hw_stack_guard_cpu(dut: PanicTestDut, cpu: int) -> None:
     assert end_addr > start_addr
 
 
-@pytest.mark.temp_skip_ci(targets=['esp32c5', 'esp32c61'], reason='TODO: IDF-8662 and IDF-9269')
+@pytest.mark.disable_test(targets=['esp32c5', 'esp32c61'], reason='TODO: IDF-8662 and IDF-9269')
 @pytest.mark.generic
 @idf_parametrize(
     'config',
