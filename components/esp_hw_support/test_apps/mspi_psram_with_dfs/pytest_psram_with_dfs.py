@@ -43,3 +43,16 @@ MSPI_F4R4_configs = [
 @idf_parametrize('target', ['esp32s3'], indirect=['target'])
 def test_flash4_psram4_with_dfs(dut: IdfDut) -> None:
     dut.run_all_single_board_cases()
+
+
+# Cache sync in an ISR on one core during a frequency switch on the other (ESP32-P4 only)
+@pytest.mark.generic
+@pytest.mark.parametrize(
+    'config,target',
+    [
+        ('cache_sync_esp32p4', 'esp32p4'),
+    ],
+    indirect=['config', 'target'],
+)
+def test_cache_sync_with_dfs(dut: IdfDut) -> None:
+    dut.run_all_single_board_cases(group='cache_sync_freq_switch')
