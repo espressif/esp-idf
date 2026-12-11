@@ -532,15 +532,16 @@ static int esp_tls_low_level_conn(const char *hostname, int hostlen, int port, c
             ms_to_timeval(cfg->timeout_ms, &tv);
 
             /* select() modifies both sets, so repopulate them on every connect attempt. */
-            FD_ZERO(&tls->rset);
-            FD_SET(tls->sockfd, &tls->rset);
-            tls->wset = tls->rset;
-            if (select(tls->sockfd + 1, &tls->rset, &tls->wset, NULL,
+            fd_set rset, wset;
+            FD_ZERO(&rset);
+            FD_SET(tls->sockfd, &rset);
+            wset = rset;
+            if (select(tls->sockfd + 1, &rset, &wset, NULL,
                        cfg->timeout_ms>0 ? &tv : NULL) == 0) {
                 ESP_LOGD(TAG, "select() timed out");
                 return 0;
             }
-            if (FD_ISSET(tls->sockfd, &tls->rset) || FD_ISSET(tls->sockfd, &tls->wset)) {
+            if (FD_ISSET(tls->sockfd, &rset) || FD_ISSET(tls->sockfd, &wset)) {
                 int error;
                 socklen_t len = sizeof(error);
                 /* pending error check */
