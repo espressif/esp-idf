@@ -213,6 +213,11 @@ static void gatts_profile_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_
 
         esp_ble_gap_set_device_name(device_name);
 
+        esp_err_t feat_ret = esp_ble_gap_set_host_feature(ESP_BLE_HOST_FEATURE_CONN_SUBRATING_HOST_SUPPORT, 1);
+        if (feat_ret != ESP_OK) {
+            ESP_LOGE(TAG, "Failed to set Connection Subrating host feature, error = 0x%x", feat_ret);
+        }
+
         // Set extended advertising parameters
         esp_ble_gap_ext_adv_set_params(EXT_ADV_HANDLE, &ext_adv_params);
 
