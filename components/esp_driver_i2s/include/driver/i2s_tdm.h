@@ -268,6 +268,75 @@ esp_err_t i2s_channel_reconfig_tdm_slot(i2s_chan_handle_t handle, const i2s_tdm_
  */
 esp_err_t i2s_channel_reconfig_tdm_gpio(i2s_chan_handle_t handle, const i2s_tdm_gpio_config_t *gpio_cfg);
 
+#if SOC_I2S_SUPPORTS_RX_RECOMB
+/**
+ * @brief Fork an I2S TDM RX channel handle to create an independent RX data recombination endpoint
+ * @note  Only supported on I2S0 in TDM RX mode using the DMA data path, with non-mono slot mode
+ *        and 1 to `SOC_I2S_RX_RECOMB_SLOTS_PER_CHAN` active slots.
+ * @note  Must be called on the original RX channel handle created by `i2s_new_channel` when the
+ *        channel group is in READY state and all existing endpoints have valid slot orders. Up to
+ *        `SOC_I2S_RX_RECOMB_CHANNEL_NUM` endpoints (including the original handle) can exist in one group.
+ * @note  Group-level operations (`i2s_channel_enable`, `i2s_channel_disable`,
+ *        `i2s_channel_reconfig_tdm_clock`, `i2s_channel_reconfig_tdm_slot`,
+ *        `i2s_channel_reconfig_tdm_gpio`, `i2s_channel_tune_rate` with non-NULL `tune_cfg`,
+ *        `i2s_channel_fork`, `i2s_new_etm_event`, `i2s_new_etm_task`) are only allowed on the
+ *        original handle. Endpoint-level operations (`i2s_channel_read`,
+ *        `i2s_channel_register_event_callback`, `i2s_channel_clear_data`,
+ *        `i2s_channel_reconfig_tdm_slot_order`, `i2s_channel_get_info`, `i2s_channel_tune_rate`
+ *        with NULL `tune_cfg`) can be called on both the original and forked handles.
+ * @note  All forked handles must be deleted with `i2s_del_channel` before deleting the original handle.
+ * @note  The new handle copies the original handle's current slot order and inherits group DMA
+ *        parameters, but does not inherit registered event callbacks or user context.
+ *
+ * @param[in]   handle      Original I2S TDM RX channel handle created by `i2s_new_channel`
+ * @param[out]  ret_handle  Returned newly forked I2S channel handle
+ * @return
+ *      - ESP_OK                Fork succeeded
+ *      - ESP_ERR_INVALID_ARG   NULL pointer, forked handle passed instead of the original handle,
+ *                              or not an RX channel
+ *      - ESP_ERR_NOT_SUPPORTED Channel is not I2S0 TDM RX over DMA, uses mono slot mode, or exceeds
+ *                              the supported active slot count
+ *      - ESP_ERR_INVALID_STATE Channel group is not READY, duplex peer is stopping, an endpoint slot
+ *                              order is invalid, or the maximum number of endpoints has been reached
+ *      - ESP_ERR_NOT_FOUND     No free GDMA channel available
+ *      - ESP_ERR_NO_MEM        Insufficient memory
+ */
+esp_err_t i2s_channel_fork(i2s_chan_handle_t handle, i2s_chan_handle_t *ret_handle);
+
+/**
+ * @brief TDM RX slot order configuration for data recombination
+ */
+typedef struct {
+    const uint8_t *slot_order; /*!< TDM slot indices in output order; only read during the call */
+    size_t slot_num;           /*!< Number of entries in slot_order, 1..SOC_I2S_RX_RECOMB_SLOTS_PER_CHAN */
+} i2s_tdm_slot_order_config_t;
+
+/**
+ * @brief Reconfigure the output slot order for an I2S TDM RX channel handle
+ * @note  Only supported on I2S0 in TDM RX mode using the DMA data path, with non-mono slot mode
+ *        and 1 to `SOC_I2S_RX_RECOMB_SLOTS_PER_CHAN` active slots.
+ * @note  Must be called when the channel group is in READY state (and duplex peer is not stopping).
+ * @note  Each entry in `config->slot_order` must be enabled in the shared TDM `slot_mask` and
+ *        unique within this handle. Different forked handles may select the same slot.
+ * @note  Calling this API activates hardware RX data recombination on the channel group if not
+ *        already active. Once active, recombination remains enabled until the original channel handle
+ *        is deleted.
+ *
+ * @param[in]   handle      I2S TDM RX channel handle (original or forked)
+ * @param[in]   config      Slot order configuration
+ * @return
+ *      - ESP_OK                Slot order updated successfully
+ *      - ESP_ERR_INVALID_ARG   NULL pointer, invalid slot_num, slot outside slot_mask,
+ *                              duplicate slot, or invalid DMA buffer size
+ *      - ESP_ERR_NOT_SUPPORTED Channel is not I2S0 TDM RX over DMA, uses mono slot mode, or exceeds
+ *                              the supported active slot count
+ *      - ESP_ERR_INVALID_STATE Channel group is not READY or duplex peer is stopping
+ *      - ESP_ERR_NO_MEM        Insufficient memory for DMA buffer reallocation
+ */
+esp_err_t i2s_channel_reconfig_tdm_slot_order(i2s_chan_handle_t handle,
+                                              const i2s_tdm_slot_order_config_t *config);
+#endif // SOC_I2S_SUPPORTS_RX_RECOMB
+
 #ifdef __cplusplus
 }
 #endif

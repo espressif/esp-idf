@@ -350,13 +350,30 @@ I2S 的数据传输（包括数据发送和接收）由 DMA 实现。在传输�
 
 - :cpp:func:`i2s_channel_preload_data`: 用于预加载音频数据到 I2S 内部缓存，使得 TX 通道使能后能够立即发送数据，以此降低音频初始输出延迟。
 - :cpp:func:`i2s_channel_clear_data`: 在通道处于 ``READY`` 状态时手动清空内部 DMA 缓冲区中的所有数据并重置软件队列状态，适用于在不开启自动清零的情况下清除残留或先前预加载的数据。
-- :cpp:func:`i2s_channel_tune_rate`: 用于在运行时动态微调音频速率，以匹配音频数据生产者和消费者的速度，从而防止因速率不匹配导致的中间缓存数据累积或不足。
+- :cpp:func:`i2s_channel_tune_rate`: 用于在运行时动态微调音频速率，以匹配音频数据生产者和消费者的速度，从而防止因速率不匹配导致的中间缓存数据累积或不足。:cpp:member:`i2s_tuning_info_t::water_mark` 表示当前传入通道句柄对应 DMA 缓冲区的占用率（未使用 DMA 数据路径时为 0）。
 
 .. only:: SOC_I2S_SUPPORTS_TX_SYNC_CNT
 
     - :cpp:func:`i2s_channel_get_sync_count`：通过 :cpp:type:`i2s_sync_count_t` 读取
       TX 同步计数器。当支持 TX FIFO 同步时，也会返回 ``diff_count``。
       该 API 也可通过 ``reset`` 参数主动清零计数器。
+
+.. only:: SOC_I2S_SUPPORTS_RX_RECOMB
+
+    RX 数据重组
+    """""""""""
+
+    {IDF_TARGET_NAME} 的 I2S0 支持在 TDM RX 数据进入 DMA 前对已启用的 slot 进行重组。同一个 TDM RX 通道组最多可包含 :c:macro:`SOC_I2S_RX_RECOMB_CHANNEL_NUM` 个 :cpp:type:`i2s_chan_handle_t` 端点句柄（包含最初创建的原始句柄及派生句柄），每个端点按指定顺序选择共享 TDM slot 中的部分或全部 slot。例如，共享 TDM slot mask 启用了 slot 1、3、5、7 时，一个端点可以按 7、1 顺序输出，另一个端点输出 slot 5，第三个端点输出 slot 1。不同端点可以重复选择同一个 slot，但单个端点内不允许重复选择。
+
+    通过 :cpp:func:`i2s_channel_init_tdm_mode` 进行普通 TDM RX 初始化时不会开启硬件数据重组；只有在首次调用 :cpp:func:`i2s_channel_reconfig_tdm_slot_order` 或 :cpp:func:`i2s_channel_fork` 时，驱动才会按需启用重组功能。该功能仅支持 I2S0、TDM RX、DMA 数据路径、非 mono slot 模式以及 1 至 :c:macro:`SOC_I2S_RX_RECOMB_SLOTS_PER_CHAN` 个已启用 slot。重组功能开启后不会自动退回原始 TDM DMA 输出，直至原始 RX 通道句柄被 :cpp:func:`i2s_del_channel` 删除。
+
+    通道组内的操作按原始句柄（由 :cpp:func:`i2s_new_channel` 创建）与派生句柄（由 :cpp:func:`i2s_channel_fork` 创建）划分权限：
+
+    - **组级操作** （仅允许对原始句柄调用）：:cpp:func:`i2s_channel_enable`、:cpp:func:`i2s_channel_disable`、:cpp:func:`i2s_channel_reconfig_tdm_clock`、:cpp:func:`i2s_channel_reconfig_tdm_slot`、:cpp:func:`i2s_channel_reconfig_tdm_gpio`、:cpp:func:`i2s_channel_tune_rate` （时钟微调）、:cpp:func:`i2s_channel_fork`、:cpp:func:`i2s_new_etm_event` 以及 :cpp:func:`i2s_new_etm_task`。
+    - **端点级操作** （原始句柄和派生句柄均可调用，仅作用于传入句柄自身）：:cpp:func:`i2s_channel_read`、:cpp:func:`i2s_channel_register_event_callback`、:cpp:func:`i2s_channel_reconfig_tdm_slot_order`、:cpp:func:`i2s_channel_clear_data`、:cpp:func:`i2s_channel_tune_rate` （当 ``tune_cfg`` 为 ``NULL`` 时）返回的 :cpp:member:`i2s_tuning_info_t::water_mark`，以及 :cpp:func:`i2s_channel_get_info` 返回的 :cpp:member:`i2s_chan_info_t::total_dma_buf_size`。
+    - **派生与删除**：:cpp:func:`i2s_channel_fork` 必须在原始句柄上调用，新创建的端点会复制原始句柄当前的 slot 顺序并继承组内 DMA 参数，但不会继承已注册的事件回调函数和用户上下文。通道组处于 ``READY`` 状态时，可通过 :cpp:func:`i2s_del_channel` 按任意顺序删除各派生句柄；必须先删除所有派生句柄后，才允许删除原始句柄。
+
+    组内所有端点的单个 DMA 缓冲区使用统一的有效采样帧数，使各路完成回调的触发时间窗口保持一致，而各端点的 DMA 缓冲区字节数按各自所选 slot 数量成比例计算。当通过 :cpp:func:`i2s_channel_reconfig_tdm_slot` 修改共享 TDM 的 ``slot_mask`` 时，组内所有端点的 slot 顺序均会失效；此时必须为所有剩余端点重新调用 :cpp:func:`i2s_channel_reconfig_tdm_slot_order` （或删除不需要的端点）后，才能再次使能或派生通道。
 
 .. only:: SOC_I2S_SUPPORTS_TX_FIFO_SYNC
 

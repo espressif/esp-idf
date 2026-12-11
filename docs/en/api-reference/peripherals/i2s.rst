@@ -350,13 +350,30 @@ To satisfy the high quality audio requirement, following advanced APIs are provi
 
 - :cpp:func:`i2s_channel_preload_data`: Preloading audio data into the I2S internal cache, enabling the TX channel to immediately send data upon activation, thereby reducing the initial audio output delay.
 - :cpp:func:`i2s_channel_clear_data`: Manually clearing all data in the channel's internal DMA buffers and resetting its software buffer queue state when the channel is disabled (in the ``READY`` state). This is useful for clearing residual or previously preloaded data without enabling auto-clear.
-- :cpp:func:`i2s_channel_tune_rate`: Dynamically fine-tuning the audio rate at runtime to match the speed of the audio data producer and consumer, thereby preventing the accumulation or shortage of intermediate buffered data that caused by rate mismatches.
+- :cpp:func:`i2s_channel_tune_rate`: Dynamically fine-tuning the audio rate at runtime to match the speed of the audio data producer and consumer, thereby preventing the accumulation or shortage of intermediate buffered data that caused by rate mismatches. :cpp:member:`i2s_tuning_info_t::water_mark` reports the DMA buffer occupancy of the specified channel handle (0 when the channel does not use the DMA data path).
 
 .. only:: SOC_I2S_SUPPORTS_TX_SYNC_CNT
 
     - :cpp:func:`i2s_channel_get_sync_count`: Read the TX synchronization counters through
       :cpp:type:`i2s_sync_count_t`. When TX FIFO synchronization is supported, ``diff_count`` is also returned.
       This API can also actively clear the counters through the ``reset`` argument.
+
+.. only:: SOC_I2S_SUPPORTS_RX_RECOMB
+
+    RX Data Recombination
+    """""""""""""""""""""
+
+    I2S0 on {IDF_TARGET_NAME} can reorganize enabled TDM RX slots before data enters DMA. Up to :c:macro:`SOC_I2S_RX_RECOMB_CHANNEL_NUM` :cpp:type:`i2s_chan_handle_t` endpoints (the original handle plus forked handles) can share the same TDM RX channel group, with each endpoint selecting a subset of the shared active TDM slots in a specified output order. For example, when slots 1, 3, 5, and 7 are enabled in the TDM slot mask, one endpoint can output slots 7 and 1 while another outputs slot 5 and a third outputs slot 1. Different endpoints may select the same slot, whereas duplicate slots within a single endpoint are not allowed.
+
+    Normal TDM RX initialization via :cpp:func:`i2s_channel_init_tdm_mode` does not enable hardware data recombination. Recombination is activated lazily on the first call to :cpp:func:`i2s_channel_reconfig_tdm_slot_order` or :cpp:func:`i2s_channel_fork`. This feature is only available on I2S0 in TDM RX mode using the DMA data path, with non-mono slot mode and 1 to :c:macro:`SOC_I2S_RX_RECOMB_SLOTS_PER_CHAN` enabled slots. Once activated, recombination stays enabled until the original RX channel handle is deleted via :cpp:func:`i2s_del_channel`.
+
+    Operations in a recombination group are divided between the original handle (created by :cpp:func:`i2s_new_channel`) and forked handles (created by :cpp:func:`i2s_channel_fork`):
+
+    - **Group-level operations** (only allowed on the original handle): :cpp:func:`i2s_channel_enable`, :cpp:func:`i2s_channel_disable`, :cpp:func:`i2s_channel_reconfig_tdm_clock`, :cpp:func:`i2s_channel_reconfig_tdm_slot`, :cpp:func:`i2s_channel_reconfig_tdm_gpio`, :cpp:func:`i2s_channel_tune_rate` (clock adjustment), :cpp:func:`i2s_channel_fork`, :cpp:func:`i2s_new_etm_event`, and :cpp:func:`i2s_new_etm_task`.
+    - **Endpoint-level operations** (allowed on both the original and forked handles, applying only to the specified handle): :cpp:func:`i2s_channel_read`, :cpp:func:`i2s_channel_register_event_callback`, :cpp:func:`i2s_channel_reconfig_tdm_slot_order`, :cpp:func:`i2s_channel_clear_data`, :cpp:member:`i2s_tuning_info_t::water_mark` returned by :cpp:func:`i2s_channel_tune_rate` (when ``tune_cfg`` is ``NULL``), and :cpp:member:`i2s_chan_info_t::total_dma_buf_size` returned by :cpp:func:`i2s_channel_get_info`.
+    - **Forking and deletion**: :cpp:func:`i2s_channel_fork` must be called on the original handle and creates a new endpoint that copies the original handle's current slot order and inherits the group's DMA parameters, without inheriting registered callbacks or user context. While the group is in the ``READY`` state, forked handles can be deleted in any order via :cpp:func:`i2s_del_channel`; all forked handles must be deleted before deleting the original handle.
+
+    All endpoints in a group share a unified effective sample frame count per DMA descriptor so that completion callbacks trigger over the same time window, while each endpoint's DMA buffer byte size scales with its own selected slot count. When :cpp:func:`i2s_channel_reconfig_tdm_slot` changes the shared TDM ``slot_mask``, all existing endpoint slot orders become invalid; every remaining endpoint must have its slot order reconfigured via :cpp:func:`i2s_channel_reconfig_tdm_slot_order` (or be deleted) before the group can be enabled or forked again.
 
 .. only:: SOC_I2S_SUPPORTS_TX_FIFO_SYNC
 
