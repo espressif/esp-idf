@@ -1166,14 +1166,6 @@ static void gen_power_default_set(struct bt_mesh_model *model,
         return;
     }
 
-    /**
-     * Value 0x0000 has a special meaning defined: use the value of the
-     * Generic Power Last state as the default value.
-     */
-    if (power == 0x0000) {
-        power = srv->state->power_last;
-    }
-
     if (srv->state->power_default != power) {
         srv->state->power_default = power;
     }
