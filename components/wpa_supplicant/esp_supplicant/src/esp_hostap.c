@@ -10,6 +10,7 @@
 #include "utils/eloop.h"
 #include "crypto/sha1.h"
 #include "common/ieee802_11_defs.h"
+#include "common/ieee802_11_common.h"
 #include "common/eapol_common.h"
 #include "ap/wpa_auth.h"
 #include "ap/ap_config.h"
@@ -250,9 +251,15 @@ void *hostap_init(void)
 #endif /* CONFIG_SAE */
 
     hapd->conf->ap_max_inactivity = 5 * 60;
-    hostapd_setup_wpa_psk(hapd->conf);
+    if (hostapd_setup_wpa_psk(hapd->conf) < 0) {
+        wpa_printf(MSG_ERROR, "hostap_init: failed to derive SAE PT or WPA PSK");
+        goto fail;
+    }
 
-    esp_wifi_get_macaddr_internal(WIFI_IF_AP, hapd->own_addr);
+    if (esp_wifi_get_macaddr_internal(WIFI_IF_AP, hapd->own_addr) != 0) {
+        wpa_printf(MSG_ERROR, "hostap_init: Failed to get MAC address");
+        goto fail;
+    }
 
     hapd->wpa_auth = wpa_init(hapd->own_addr, auth_conf, NULL);
     if (hapd->wpa_auth == NULL) {
@@ -261,6 +268,7 @@ void *hostap_init(void)
 
     esp_wifi_set_appie_internal(WIFI_APPIE_WPA, hapd->wpa_auth->wpa_ie, (uint16_t)hapd->wpa_auth->wpa_ie_len, 0);
     os_free(auth_conf);
+    auth_conf = NULL;
     global_hapd = hapd;
 
     return (void *)hapd;
@@ -295,12 +303,13 @@ fail:
     }
 #endif /* CONFIG_SAE */
     if (hapd->conf->ssid.wpa_passphrase != NULL) {
+        forced_memzero(hapd->conf->ssid.wpa_passphrase, WIFI_PASSWORD_LEN_MAX);
         os_free(hapd->conf->ssid.wpa_passphrase);
     }
     if (auth_conf != NULL) {
         os_free(auth_conf);
     }
-    os_free(hapd->conf);
+    hostapd_config_free_bss(hapd->conf);
     os_free(hapd);
     hapd = NULL;
     return NULL;
@@ -364,6 +373,10 @@ int esp_wifi_build_rsnxe(struct hostapd_data *hapd, u8 *eid, size_t len)
     u8 *pos = eid;
     u16 capab = 0;
     size_t flen;
+
+    if (!hapd || !hapd->conf || !hapd->wpa_auth || !eid) {
+        return 0;
+    }
 
     if (!(hapd->wpa_auth->conf.wpa & WPA_PROTO_RSN)) {
         return 0;
@@ -481,95 +494,141 @@ bool hostap_new_assoc_sta(struct sta_info *sta, uint8_t *bssid,
     uint8_t *rsn_selection_variant_ie = NULL;
 #endif
 
-    if (!sta || !bssid || !assoc_req || !assoc_req->wpa_ie) {
+    if (!hapd || !hapd->conf || !hapd->wpa_auth || !sta || !bssid ||
+            !assoc_req || !assoc_req->wpa_ie || !pmf_enable ||
+            !pairwise_cipher || !reason ||
+            (assoc_req->rsnxe_len && !assoc_req->rsnxe)) {
         return false;
     }
-    if (hapd) {
-        if (hapd->wpa_auth->conf.wpa) {
-            if (sta->wpa_sm) {
-                wpa_auth_sta_deinit(sta->wpa_sm);
-            }
+    /* rsnxe_len covers the whole element, including the 2-octet header */
+    if (assoc_req->rsnxe_len &&
+            (assoc_req->rsnxe_len < 2 ||
+             assoc_req->rsnxe[1] + 2 != assoc_req->rsnxe_len)) {
+        wpa_printf(MSG_ERROR, "Invalid RSNXE length %u",
+                   assoc_req->rsnxe_len);
+        return false;
+    }
+    if (hapd->wpa_auth->conf.wpa) {
+        if (sta->wpa_sm) {
+            wpa_auth_sta_deinit(sta->wpa_sm);
+        }
 
-            sta->wpa_sm = wpa_auth_sta_init(hapd->wpa_auth, bssid);
-            wpa_printf(MSG_DEBUG, "init wpa sm=%p", sta->wpa_sm);
+        sta->wpa_sm = wpa_auth_sta_init(hapd->wpa_auth, bssid);
+        wpa_printf(MSG_DEBUG, "init wpa sm=%p", sta->wpa_sm);
 
-            if (sta->wpa_sm == NULL) {
-                status = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;
-                goto send_resp;
-            }
+        if (sta->wpa_sm == NULL) {
+            status = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;
+            goto send_resp;
+        }
 
 #ifdef CONFIG_WPA3_COMPAT
 #define RSN_SELECTION_IE_OUI_LEN 4
-            if (assoc_req->rsn_selection_ie &&
-                    assoc_req->rsn_selection_ie[1] >= RSN_SELECTION_IE_OUI_LEN) {
-                rsn_selection_variant_len = assoc_req->rsn_selection_ie[1] - RSN_SELECTION_IE_OUI_LEN;
-                rsn_selection_variant_ie = &assoc_req->rsn_selection_ie[RSN_SELECTION_IE_OUI_LEN + 2];
-            }
+        if (assoc_req->rsn_selection_ie &&
+                assoc_req->rsn_selection_ie[1] >= RSN_SELECTION_IE_OUI_LEN) {
+            rsn_selection_variant_len = assoc_req->rsn_selection_ie[1] - RSN_SELECTION_IE_OUI_LEN;
+            rsn_selection_variant_ie = &assoc_req->rsn_selection_ie[RSN_SELECTION_IE_OUI_LEN + 2];
+        }
 
-            wpa_auth_set_rsn_selection(sta->wpa_sm, rsn_selection_variant_ie, rsn_selection_variant_len);
+        wpa_auth_set_rsn_selection(sta->wpa_sm, rsn_selection_variant_ie, rsn_selection_variant_len);
 #endif
 
-            res = wpa_validate_wpa_ie(hapd->wpa_auth, sta->wpa_sm, assoc_req->wpa_ie,
-                                      assoc_req->wpa_ie_len, assoc_req->rsnxe, assoc_req->rsnxe_len);
+        res = wpa_validate_wpa_ie(hapd->wpa_auth, sta->wpa_sm, assoc_req->wpa_ie,
+                                  assoc_req->wpa_ie_len, assoc_req->rsnxe, assoc_req->rsnxe_len);
 #ifdef CONFIG_SAE
-            if (wpa_auth_uses_sae(sta->wpa_sm) && sta->sae &&
-                    sta->sae->state == SAE_ACCEPTED) {
-                sta->wpa_sm->pmk_len = sta->sae->pmk_len;
-                wpa_auth_add_sae_pmkid(sta->wpa_sm, sta->sae->pmkid);
-            }
+        if (wpa_auth_uses_sae(sta->wpa_sm) && sta->sae &&
+                sta->sae->state == SAE_ACCEPTED) {
+            sta->wpa_sm->pmk_len = sta->sae->pmk_len;
+            wpa_auth_add_sae_pmkid(sta->wpa_sm, sta->sae->pmkid);
+        }
 #endif /* CONFIG_SAE */
 
-            status = wpa_res_to_status_code(res);
+        status = wpa_res_to_status_code(res);
+
+#ifdef CONFIG_SAE
+        /*
+         * Match hostapd's downgrade protection for sae_pwe=both: a STA
+         * that advertises H2E support in RSNXE must not complete an SAE
+         * association using Hunt-and-Peck.
+         */
+        if (status == WLAN_STATUS_SUCCESS &&
+                hapd->conf->sae_pwe == SAE_PWE_BOTH &&
+                sta->auth_alg == WLAN_AUTH_SAE &&
+                sta->sae && !sta->sae->h2e &&
+                assoc_req->rsnxe &&
+                ieee802_11_rsnx_capab(assoc_req->rsnxe,
+                                      WLAN_RSNX_CAPAB_SAE_H2E)) {
+#ifdef CONFIG_WPA3_COMPAT
+            /*
+             * RSNXE is omitted from the Beacon in compatible mode and H2E
+             * is advertised only in the RSNXE Override element. A STA that
+             * does not parse the override uses Hunt-and-Peck while still
+             * advertising H2E in its own RSNXE. Do not reject it.
+             */
+            if (hapd->conf->rsn_override_omit_rsnxe) {
+                wpa_printf(MSG_INFO,
+                           "SAE: " MACSTR
+                           " indicates H2E support but authenticated without H2E - accepting in WPA3 compatible mode",
+                           MAC2STR(sta->addr));
+            } else
+#endif /* CONFIG_WPA3_COMPAT */
+            {
+                wpa_printf(MSG_INFO,
+                           "SAE: " MACSTR
+                           " indicates H2E support but authenticated without H2E",
+                           MAC2STR(sta->addr));
+                status = WLAN_STATUS_UNSPECIFIED_FAILURE;
+            }
+        }
+#endif /* CONFIG_SAE */
 
 #ifdef CONFIG_OWE_SOFTAP
-            uint8_t owe_enabled = esp_wifi_ap_get_owe_config_internal();
-            if (status == WLAN_STATUS_SUCCESS &&
-                    (hapd->conf->wpa_key_mgmt & WPA_KEY_MGMT_OWE) &&
-                    sta->wpa_sm->wpa_key_mgmt == WPA_KEY_MGMT_OWE &&
-                    owe_enabled) {
-                if (!assoc_req->owe_dh || assoc_req->owe_ie_len == 0) {
+        uint8_t owe_enabled = esp_wifi_ap_get_owe_config_internal();
+        if (status == WLAN_STATUS_SUCCESS &&
+                (hapd->conf->wpa_key_mgmt & WPA_KEY_MGMT_OWE) &&
+                sta->wpa_sm->wpa_key_mgmt == WPA_KEY_MGMT_OWE &&
+                owe_enabled) {
+            if (!assoc_req->owe_dh || assoc_req->owe_ie_len == 0) {
+                wpa_printf(MSG_ERROR,
+                           "OWE: Association request missing DH Parameter element");
+                status = WLAN_STATUS_AKMP_NOT_VALID;
+            } else {
+                status = owe_process_assoc_req(hapd, sta, assoc_req->owe_dh,
+                                               assoc_req->owe_ie_len);
+                if (status != WLAN_STATUS_SUCCESS) {
                     wpa_printf(MSG_ERROR,
-                               "OWE: Association request missing DH Parameter element");
-                    status = WLAN_STATUS_AKMP_NOT_VALID;
-                } else {
-                    status = owe_process_assoc_req(hapd, sta, assoc_req->owe_dh,
-                                                   assoc_req->owe_ie_len);
-                    if (status != WLAN_STATUS_SUCCESS) {
-                        wpa_printf(MSG_ERROR,
-                                   "OWE: Failed to process assoc req status %d",
-                                   status);
-                    }
+                               "OWE: Failed to process assoc req status %d",
+                               status);
                 }
             }
+        }
 #endif /* CONFIG_OWE_SOFTAP */
 
 send_resp:
-            if (!assoc_req->rsnxe) {
-                omit_rsnxe = true;
-            }
-
-#ifdef CONFIG_WPA3_COMPAT
-            if (hapd->conf->rsn_override_omit_rsnxe) {
-                omit_rsnxe = false;
-            }
-#endif
-
-            if (esp_send_assoc_resp(hapd, bssid, status, omit_rsnxe, assoc_req->subtype) != WLAN_STATUS_SUCCESS) {
-                status = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;
-            }
-
-            if (status != WLAN_STATUS_SUCCESS) {
-                *reason = wpa_status_to_reason_code(status);
-                return false;
-            }
-
-            //Check whether AP uses Management Frame Protection for this connection
-            *pmf_enable = wpa_auth_uses_mfp(sta->wpa_sm);
-            *pairwise_cipher = GET_BIT_POSITION(sta->wpa_sm->pairwise);
+        if (!assoc_req->rsnxe) {
+            omit_rsnxe = true;
         }
 
-        wpa_auth_sta_associated(hapd->wpa_auth, sta->wpa_sm);
+#ifdef CONFIG_WPA3_COMPAT
+        if (hapd->conf->rsn_override_omit_rsnxe) {
+            omit_rsnxe = true;
+        }
+#endif
+
+        if (esp_send_assoc_resp(hapd, bssid, status, omit_rsnxe, assoc_req->subtype) != WLAN_STATUS_SUCCESS) {
+            status = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;
+        }
+
+        if (status != WLAN_STATUS_SUCCESS) {
+            *reason = wpa_status_to_reason_code(status);
+            return false;
+        }
+
+        //Check whether AP uses Management Frame Protection for this connection
+        *pmf_enable = wpa_auth_uses_mfp(sta->wpa_sm);
+        *pairwise_cipher = GET_BIT_POSITION(sta->wpa_sm->pairwise);
     }
+
+    wpa_auth_sta_associated(hapd->wpa_auth, sta->wpa_sm);
 
     return true;
 }

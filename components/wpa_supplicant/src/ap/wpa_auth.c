@@ -128,18 +128,21 @@ static inline int wpa_auth_get_eapol(struct wpa_authenticator *wpa_auth,
 }
 
 static inline const u8 * wpa_auth_get_psk(struct wpa_authenticator *wpa_auth,
-                      const u8 *addr, const u8 *prev_psk)
+                      const u8 *addr, const u8 *prev_psk, size_t *psk_len)
 {
     struct hostapd_data *hapd = (struct hostapd_data *)esp_wifi_get_hostap_private_internal();
 
     if (!hapd){
         return NULL;
     }
+    if (psk_len) {
+        *psk_len = PMK_LEN;
+    }
 
 #if defined(CONFIG_SAE) || defined(CONFIG_OWE_SOFTAP)
 #ifdef CONFIG_SAE
     /* wpa_auth_get_psk runs on the Wi-Fi task only, so sae_pmk_copy is not shared with any other task. */
-    static u8 sae_pmk_copy[PMK_LEN];
+    static u8 sae_pmk_copy[PMK_LEN_MAX];
 #endif
     HOSTAPD_STA_LIST_LOCK(hapd);
     struct sta_info *sta = ap_get_sta_internal(hapd, addr);
@@ -150,7 +153,15 @@ static inline const u8 * wpa_auth_get_psk(struct wpa_authenticator *wpa_auth,
             HOSTAPD_STA_LIST_UNLOCK(hapd);
             return NULL;
         }
-        os_memcpy(sae_pmk_copy, sta->sae->pmk, PMK_LEN);
+        size_t len = sta->sae->pmk_len;
+        if (!len || len > sizeof(sta->sae->pmk) || len > sizeof(sae_pmk_copy)) {
+            HOSTAPD_STA_LIST_UNLOCK(hapd);
+            return NULL;
+        }
+        os_memcpy(sae_pmk_copy, sta->sae->pmk, len);
+        if (psk_len) {
+            *psk_len = len;
+        }
         HOSTAPD_STA_LIST_UNLOCK(hapd);
         return sae_pmk_copy;
     }
@@ -165,6 +176,13 @@ static inline const u8 * wpa_auth_get_psk(struct wpa_authenticator *wpa_auth,
 #ifdef CONFIG_OWE_SOFTAP
     if ((hapd->conf->wpa_key_mgmt & WPA_KEY_MGMT_OWE) &&
         sta && sta->owe_pmk) {
+        if (!sta->owe_pmk_len || sta->owe_pmk_len > PMK_LEN_MAX) {
+            HOSTAPD_STA_LIST_UNLOCK(hapd);
+            return NULL;
+        }
+        if (psk_len) {
+            *psk_len = sta->owe_pmk_len;
+        }
         HOSTAPD_STA_LIST_UNLOCK(hapd);
         return sta->owe_pmk;
     }
@@ -174,6 +192,13 @@ static inline const u8 * wpa_auth_get_psk(struct wpa_authenticator *wpa_auth,
 
         sa = wpa_auth_sta_get_pmksa(sta->wpa_sm);
         if (sa && sa->akmp == WPA_KEY_MGMT_OWE) {
+            if (!sa->pmk_len || sa->pmk_len > PMK_LEN_MAX) {
+                HOSTAPD_STA_LIST_UNLOCK(hapd);
+                return NULL;
+            }
+            if (psk_len) {
+                *psk_len = sa->pmk_len;
+            }
             HOSTAPD_STA_LIST_UNLOCK(hapd);
             return sa->pmk;
         }
@@ -200,26 +225,30 @@ static inline int wpa_auth_set_key(struct wpa_authenticator *wpa_auth,
     int ret;
 
     if (alg == WIFI_WPA_ALG_IGTK) {
-	if (key) {
-	    wpa_printf (MSG_DEBUG, "%s : igtk idx %d", __func__, idx);
-	    wifi_wpa_igtk_t *igtk = os_malloc(sizeof(wifi_wpa_igtk_t));
-	    if (igtk != NULL) {
-		memcpy(&igtk->igtk[0], key, key_len);
-		memset((uint8_t*)&igtk->pn[0],0,6);
-		igtk->keyid[0] = idx;
-		igtk->keyid[1] = 0;
-
-	    } else {
+        if (key) {
+            wpa_printf (MSG_DEBUG, "%s : igtk idx %d", __func__, idx);
+            if (key_len > WPA_IGTK_MAX_LEN) {
+                wpa_printf(MSG_ERROR, "WPA: invalid IGTK length %zu", key_len);
                 return -1;
-	    }
-	    ret = esp_wifi_set_igtk_internal(WIFI_IF_AP, igtk);
-	    os_free(igtk);
-	    return ret;
+            }
+            wifi_wpa_igtk_t *igtk = os_zalloc(sizeof(wifi_wpa_igtk_t));
+            if (igtk != NULL) {
+                memcpy(&igtk->igtk[0], key, key_len);
+                memset((uint8_t*)&igtk->pn[0],0,6);
+                igtk->keyid[0] = idx;
+                igtk->keyid[1] = 0;
 
-	} else {
+            } else {
+                return -1;
+            }
+            ret = esp_wifi_set_igtk_internal(WIFI_IF_AP, igtk);
+            bin_clear_free(igtk, sizeof(*igtk));
+            return ret;
+
+        } else {
             wpa_printf( MSG_DEBUG, "Key is empty");
             return -1;
-	}
+        }
     } else {
 	wpa_printf( MSG_DEBUG, "%s : key idx  %d alg %d vlan_id %d key_len %d key", __func__, idx, alg, vlan_id, key_len);
 	return esp_wifi_set_ap_key_internal(alg, addr, idx, key, key_len);
@@ -650,7 +679,7 @@ static void wpa_free_sta_sm(struct wpa_state_machine *sm)
 #ifdef CONFIG_WPA3_COMPAT
     os_free(sm->rsn_selection);
 #endif
-    os_free(sm);
+    bin_clear_free(sm, sizeof(*sm));
 }
 
 
@@ -1131,9 +1160,21 @@ int wpa_auth_pmksa_add_sae(struct wpa_authenticator *wpa_auth, const u8 *addr,
     if (cache_pmksa)
         return -1;
 
-    wpa_hexdump_key(MSG_DEBUG, "RSN: Cache PMK from SAE", pmk, pmk_len);
-    if (!akmp)
+    /*
+     * sae_data.akmp is zero for ordinary SAE (the Extended Key selector
+     * explicitly sets SAE_EXT_KEY only). PMKSA entries must instead carry
+     * the negotiated WPA_KEY_MGMT_* identity, or strict AKM validation
+     * will reject a legitimate normal SAE cache hit.
+     */
+    if (!akmp) {
         akmp = WPA_KEY_MGMT_SAE;
+    }
+    if (!wpa_key_mgmt_sae(akmp)) {
+        wpa_printf(MSG_DEBUG, "SAE: not caching PMKSA for non-SAE AKM 0x%x", akmp);
+        return -1;
+    }
+
+    wpa_hexdump_key(MSG_DEBUG, "RSN: Cache PMK from SAE", pmk, pmk_len);
     if (pmksa_cache_auth_add(wpa_auth->pmksa, pmk, pmk_len, pmkid,
                   NULL, 0,
                   wpa_auth->addr, addr, 0, NULL,
@@ -1407,7 +1448,7 @@ static int wpa_try_alt_snonce(struct wpa_state_machine *sm, u8 *data,
     for (;;) {
         if (wpa_key_mgmt_wpa_psk(sm->wpa_key_mgmt) &&
             !wpa_key_mgmt_sae(sm->wpa_key_mgmt)) {
-            pmk = wpa_auth_get_psk(sm->wpa_auth, sm->addr, pmk);
+            pmk = wpa_auth_get_psk(sm->wpa_auth, sm->addr, pmk, NULL);
             if (pmk == NULL)
                 break;
             pmk_len = PMK_LEN;
@@ -1746,13 +1787,12 @@ SM_STATE(WPA_PTK, INITPMK)
 SM_STATE(WPA_PTK, INITPSK)
 {
     const u8 *psk;
+    size_t psk_len = PMK_LEN;
     SM_ENTRY_MA(WPA_PTK, INITPSK, wpa_ptk);
-    psk = wpa_auth_get_psk(sm->wpa_auth, sm->addr, NULL);
+    psk = wpa_auth_get_psk(sm->wpa_auth, sm->addr, NULL, &psk_len);
     if (psk) {
-        memcpy(sm->PMK, psk, PMK_LEN);
-#ifdef CONFIG_OWE_SOFTAP
-        sm->pmk_len = PMK_LEN;
-#endif
+        memcpy(sm->PMK, psk, psk_len);
+        sm->pmk_len = psk_len;
 #ifdef CONFIG_IEEE80211R_AP
         memcpy(sm->xxkey, psk, PMK_LEN);
         sm->xxkey_len = PMK_LEN;
@@ -1879,7 +1919,7 @@ SM_STATE(WPA_PTK, PTKCALCNEGOTIATING)
         if (wpa_key_mgmt_wpa_psk(sm->wpa_key_mgmt) &&
             !wpa_key_mgmt_sae(sm->wpa_key_mgmt)) {
             wpa_printf( MSG_DEBUG, "wpa psk");
-            pmk = wpa_auth_get_psk(sm->wpa_auth, sm->addr, pmk);
+            pmk = wpa_auth_get_psk(sm->wpa_auth, sm->addr, pmk, NULL);
             if (pmk == NULL){
                 wpa_printf( MSG_DEBUG, "pmk is null");
                 break;
@@ -2390,7 +2430,7 @@ SM_STEP(WPA_PTK)
         }
         break;
     case WPA_PTK_INITPSK:
-        if (wpa_auth_get_psk(sm->wpa_auth, sm->addr, NULL)) {
+        if (wpa_auth_get_psk(sm->wpa_auth, sm->addr, NULL, NULL)) {
             SM_ENTER(WPA_PTK, PTKSTART);
 #ifdef CONFIG_SAE
         } else if (wpa_auth_uses_sae(sm) && sm->pmksa) {
