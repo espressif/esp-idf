@@ -1292,6 +1292,65 @@ TEST_CASE("Test no-split buffers can receive items if the acquire pointer wraps 
     vRingbufferDelete(buffer_handle);
 }
 
+TEST_CASE("Test no-split buffers do not return the item after a wrap around dummy before it is sent", "[esp_ringbuf][linux]")
+{
+    // When an item does not fit before the tail, a dummy header is written there and the item goes to the
+    // head of the buffer. Sending any later item marks the dummy as written while the wrapped item is still
+    // being written by its owner, and the reader must not hand that item out yet.
+    static uint8_t storage[BUFFER_SIZE] __attribute__((aligned(ITEM_ALIGN)));
+    static StaticRingbuffer_t buffer_struct;
+    RingbufHandle_t buffer_handle = xRingbufferCreateStatic(BUFFER_SIZE, RINGBUF_TYPE_NOSPLIT, storage, &buffer_struct);
+    TEST_ASSERT_MESSAGE(buffer_handle != NULL, "Failed to create ring buffer");
+
+    // 28 byte items: two of them fill the buffer up to a tail gap of at least one header but less than one
+    // item, on both the 32-bit (36 of 80 bytes) and the 64-bit (48 of 128 bytes) layouts, so the next
+    // acquire has to write a dummy and wrap around
+    const size_t item_size = 28;
+    const size_t item_space = ITEM_HDR_SIZE + ITEM_SPACE(item_size);
+    TEST_ASSERT(BUFFER_SIZE % item_space >= ITEM_HDR_SIZE);
+
+    // Send and receive items one at a time, so all pointers advance together up to the tail gap
+    void *item;
+    size_t item_len;
+    for (int i = 0; i < BUFFER_SIZE / item_space; i++) {
+        TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSendAcquire(buffer_handle, &item, item_size, 0));
+        TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSendComplete(buffer_handle, item));
+        item = xRingbufferReceive(buffer_handle, &item_len, 0);
+        TEST_ASSERT_NOT_NULL(item);
+        vRingbufferReturnItem(buffer_handle, item);
+    }
+
+    // Acquire the item that wraps around to the head, then acquire and send the item after it
+    void *wrapped_item;
+    TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSendAcquire(buffer_handle, &wrapped_item, item_size, 0));
+    TEST_ASSERT_EQUAL_PTR(storage + ITEM_HDR_SIZE, wrapped_item);
+    void *next_item;
+    TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSendAcquire(buffer_handle, &next_item, item_size, 0));
+    memset(next_item, 0xBB, item_size);
+    TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSendComplete(buffer_handle, next_item));
+
+    // Nothing can be received while the wrapped item has not been sent
+    TEST_ASSERT_NULL(xRingbufferReceive(buffer_handle, &item_len, 0));
+
+    // Send the wrapped item; both items are now received in order
+    memset(wrapped_item, 0xAA, item_size);
+    TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSendComplete(buffer_handle, wrapped_item));
+    item = xRingbufferReceive(buffer_handle, &item_len, 0);
+    TEST_ASSERT_EQUAL_PTR(wrapped_item, item);
+    TEST_ASSERT_EQUAL(item_size, item_len);
+    TEST_ASSERT_EQUAL_HEX8(0xAA, ((uint8_t *)item)[0]);
+    vRingbufferReturnItem(buffer_handle, item);
+    item = xRingbufferReceive(buffer_handle, &item_len, 0);
+    TEST_ASSERT_EQUAL_PTR(next_item, item);
+    TEST_ASSERT_EQUAL(item_size, item_len);
+    TEST_ASSERT_EQUAL_HEX8(0xBB, ((uint8_t *)item)[0]);
+    vRingbufferReturnItem(buffer_handle, item);
+    TEST_ASSERT_NULL(xRingbufferReceive(buffer_handle, &item_len, 0));
+
+    // Cleanup
+    vRingbufferDelete(buffer_handle);
+}
+
 static void acquire_all_items(RingbufHandle_t buffer_handle, void **items, int capacity)
 {
     // Acquire all items with SendAcquire

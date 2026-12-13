@@ -547,6 +547,12 @@ static BaseType_t prvCheckItemAvail(Ringbuffer_t *pxRingbuffer)
             if ((pxHeader->uxItemFlags & rbITEM_WRITTEN_FLAG) == 0) {
                 return pdFALSE;
             }
+            // A wrap around dummy is marked written as soon as any later item is sent, while the item it
+            // leads to at the head of the buffer may still be acquired and not sent. Wait for that item too.
+            if ((pxHeader->uxItemFlags & rbITEM_DUMMY_DATA_FLAG) &&
+                    ((((ItemHeader_t *)pxRingbuffer->pucHead)->uxItemFlags & rbITEM_WRITTEN_FLAG) == 0)) {
+                return pdFALSE;
+            }
         }
         return pdTRUE;      //Items/data available for retrieval
     } else {
