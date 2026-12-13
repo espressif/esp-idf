@@ -125,6 +125,11 @@ static esp_err_t get_valid_tee_otadata(const esp_partition_pos_t *tee_ota_info, 
             // Copy contents of second tee_otadata sector into first
             write_tee_otadata_sector(&two_otadata[1], tee_ota_info->offset);
             memcpy(tee_otadata, &two_otadata[1], sizeof(esp_tee_ota_select_entry_t));
+        } else if (memcmp(&two_otadata[1], &blank_otadata, sizeof(esp_tee_ota_select_entry_t)) == 0) {
+            /* NOTE: The very first write of the otadata was interrupted: the first sector is partial and the
+             * second was never written. Report it as blank, so that the caller initializes it again. */
+            ESP_LOGW(TAG, "First tee_otadata sector is invalid and the second is blank - treating as blank");
+            memcpy(tee_otadata, &blank_otadata, sizeof(esp_tee_ota_select_entry_t));
         } else {
             ESP_LOGE(TAG, "Both tee_otadata sectors are invalid!");
             abort();
