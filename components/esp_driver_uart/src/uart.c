@@ -2066,7 +2066,7 @@ static uart_obj_t *uart_alloc_driver_obj(uart_port_t uart_num, int event_queue_s
     if (!uart_obj) {
         return NULL;
     }
-    uart_obj->rx_data_buf = heap_caps_calloc(UART_HW_FIFO_LEN(uart_num), sizeof(uint32_t), UART_MALLOC_CAPS);
+    uart_obj->rx_data_buf = heap_caps_calloc(UART_HW_FIFO_LEN(uart_num), sizeof(*uart_obj->rx_data_buf), UART_MALLOC_CAPS);
     if (!uart_obj->rx_data_buf) {
         goto err;
     }
