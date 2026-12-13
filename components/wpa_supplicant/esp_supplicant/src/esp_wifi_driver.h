@@ -10,10 +10,15 @@
 #include "esp_err.h"
 #include "esp_wifi.h"
 #include "esp_wifi_types_generic.h"
-#include "esp_task.h"
 
-#define WPA2_TASK_STACK_SIZE  (6144 + TASK_EXTRA_STACK_SIZE)
-#define WPS_TASK_STACK_SIZE  (12288 + TASK_EXTRA_STACK_SIZE)
+#if CONFIG_NEWLIB_NANO_FORMAT
+#define TASK_STACK_SIZE_ADD 0
+#else
+#define TASK_STACK_SIZE_ADD 512
+#endif
+
+#define WPA2_TASK_STACK_SIZE  (6144 + TASK_STACK_SIZE_ADD)
+#define WPS_TASK_STACK_SIZE  (12288 + TASK_STACK_SIZE_ADD)
 
 enum wpa_alg {
     WIFI_WPA_ALG_NONE   = 0,
