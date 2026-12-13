@@ -247,7 +247,9 @@ int bootloader_utility_tee_get_selected_boot_partition(const bootloader_state_t 
             if (!check_tee_anti_rollback(&bs->tee[boot_partition & 0x01])) {
                 ESP_LOGD(TAG, "New TEE image has a lower secure version, not selected");
                 boot_partition = other_partition;
-                if (update_tee_otadata(tee_ota_info, boot_partition, ESP_TEE_OTA_IMG_INVALID) != ESP_OK) {
+                /* NOTE: Not INVALID, as a reset before esp_tee_init marks the fallback image VALID would then
+                 * reset the bootloader at every boot. UNDEFINED keeps the fallback bootable until confirmed. */
+                if (update_tee_otadata(tee_ota_info, boot_partition, ESP_TEE_OTA_IMG_UNDEFINED) != ESP_OK) {
                     return -1;
                 }
                 break;
@@ -259,7 +261,8 @@ int bootloader_utility_tee_get_selected_boot_partition(const bootloader_state_t 
         case ESP_TEE_OTA_IMG_PENDING_VERIFY:
             ESP_LOGD(TAG, "TEE otadata - Current image state: PENDING_VERIFY");
             boot_partition = other_partition;
-            if (update_tee_otadata(tee_ota_info, boot_partition, ESP_TEE_OTA_IMG_INVALID) != ESP_OK) {
+            /* NOTE: Not INVALID, see the anti-rollback case above */
+            if (update_tee_otadata(tee_ota_info, boot_partition, ESP_TEE_OTA_IMG_UNDEFINED) != ESP_OK) {
                 return -1;
             }
             break;
