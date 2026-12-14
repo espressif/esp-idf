@@ -925,8 +925,15 @@ static inline bool i2c_ll_master_is_cmd_done(i2c_dev_t *hw, int cmd_idx)
  */
 static inline uint32_t i2c_ll_calculate_timeout_us_to_reg_val(uint32_t src_clk_hz, uint32_t timeout_us)
 {
-    uint32_t clk_cycle_num_per_us = src_clk_hz / (1 * 1000 * 1000);
-    return 32 - __builtin_clz(clk_cycle_num_per_us * timeout_us);
+    uint64_t cycles = ((uint64_t)src_clk_hz * timeout_us + 999999ULL) / 1000000ULL;
+    if (cycles <= 1) {
+        return 0;
+    }
+    if (cycles >= (1ULL << I2C_TIME_OUT_VALUE_V)) {
+        return I2C_TIME_OUT_VALUE_V;
+    }
+    // round up to an integer
+    return 32 - __builtin_clz((uint32_t)(cycles - 1));
 }
 
 /**

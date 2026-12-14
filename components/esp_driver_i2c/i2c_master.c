@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <inttypes.h>
 #include <string.h>
 #include <sys/param.h>
 #include <sys/lock.h>
@@ -664,9 +665,12 @@ static void s_i2c_send_command_async(i2c_master_bus_handle_t i2c_master, BaseTyp
 
 static inline bool s_i2c_timeout_range_check(uint32_t *timeout_us, uint32_t sclk_clock_hz)
 {
-    uint32_t max_timeout_us = (I2C_LL_MAX_TIMEOUT_PERIOD * 1000000ULL) / sclk_clock_hz;
+    uint64_t max_timeout_us = ((uint64_t)I2C_LL_MAX_TIMEOUT_PERIOD * 1000000ULL) / sclk_clock_hz;
+    if (max_timeout_us > UINT32_MAX) {
+        max_timeout_us = UINT32_MAX;
+    }
     if (*timeout_us > max_timeout_us) {
-        *timeout_us = max_timeout_us;
+        *timeout_us = (uint32_t)max_timeout_us;
         return true;
     }
     return false;
@@ -702,7 +706,6 @@ static esp_err_t s_i2c_transaction_start(i2c_master_dev_handle_t i2c_dev, int xf
     }
 
     // Set the timeout value
-    bool timeout_range_exceeded = s_i2c_timeout_range_check(&i2c_dev->scl_wait_us, i2c_master->base->clk_src_freq_hz);
     i2c_hal_master_set_scl_timeout_val(hal, i2c_dev->scl_wait_us, i2c_master->base->clk_src_freq_hz);
 
     i2c_ll_master_set_fractional_divider(hal->dev, 0, 0);
@@ -718,10 +721,6 @@ static esp_err_t s_i2c_transaction_start(i2c_master_dev_handle_t i2c_dev, int xf
     i2c_ll_clear_intr_mask(hal->dev, I2C_LL_INTR_MASK);
     i2c_ll_enable_intr_mask(hal->dev, I2C_LL_MASTER_EVENT_INTR);
     portEXIT_CRITICAL(&i2c_master->base->spinlock);
-
-    if (timeout_range_exceeded) {
-        ESP_LOGW(TAG, "Timeout value exceeds the maximum supported value, rounded down to maximum supported value: %d us", i2c_dev->scl_wait_us);
-    }
 
     if (i2c_master->async_trans == true) {
         s_i2c_send_command_async(i2c_master, NULL);
@@ -1201,6 +1200,9 @@ esp_err_t i2c_master_bus_add_device(i2c_master_bus_handle_t bus_handle, const i2
     i2c_dev->master_bus = i2c_master;
     i2c_dev->ack_check_disable = dev_config->flags.disable_ack_check;
     i2c_dev->scl_wait_us = (dev_config->scl_wait_us == 0) ? I2C_LL_SCL_WAIT_US_VAL_DEFAULT : dev_config->scl_wait_us;
+    if (s_i2c_timeout_range_check(&i2c_dev->scl_wait_us, i2c_master->base->clk_src_freq_hz)) {
+        ESP_LOGW(TAG, "Timeout value exceeds the maximum supported value, rounded down to maximum supported value: %" PRIu32 " us", i2c_dev->scl_wait_us);
+    }
 
     i2c_master_device_list_t *device_item = (i2c_master_device_list_t *)heap_caps_calloc(1, sizeof(i2c_master_device_list_t), I2C_MEM_ALLOC_CAPS);
     ESP_GOTO_ON_FALSE((device_item != NULL), ESP_ERR_NO_MEM, err, TAG, "no memory for i2c device item`");
@@ -1415,7 +1417,9 @@ esp_err_t i2c_master_probe(i2c_master_bus_handle_t bus_handle, uint16_t address,
     i2c_ll_clear_intr_mask(hal->dev, I2C_LL_INTR_MASK);
     i2c_ll_enable_intr_mask(hal->dev, I2C_LL_MASTER_EVENT_INTR);
     // 20ms is sufficient for stretch, since there is no device config on probe operation.
-    i2c_hal_master_set_scl_timeout_val(hal, 20 * 1000, bus_handle->base->clk_src_freq_hz);
+    uint32_t probe_timeout_us = 20 * 1000;
+    s_i2c_timeout_range_check(&probe_timeout_us, bus_handle->base->clk_src_freq_hz);
+    i2c_hal_master_set_scl_timeout_val(hal, probe_timeout_us, bus_handle->base->clk_src_freq_hz);
     i2c_ll_update(hal->dev);
 
     s_i2c_send_commands(bus_handle, ticks_to_wait);
