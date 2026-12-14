@@ -6,8 +6,23 @@
 
 #include <string.h>
 #include "sdkconfig.h"
-#include "soc/hp_system_reg.h"
+#include "soc/soc.h"
 #include "esp_dpa_protection.h"
+
+#if CONFIG_IDF_TARGET_ESP32P4 || CONFIG_IDF_TARGET_ESP32S31
+/* The DPA clock control lives in the HP_SYS_CLKRST register block on these targets */
+#include "soc/hp_sys_clkrst_reg.h"
+#define DPA_CONF_REG        HP_SYS_CLKRST_DPA_CTRL0_REG
+#define DPA_CFG_SEL         HP_SYS_CLKRST_REG_SEC_DPA_CFG_SEL
+#define DPA_LEVEL_V         HP_SYS_CLKRST_REG_SEC_DPA_LEVEL_V
+#define DPA_LEVEL_S         HP_SYS_CLKRST_REG_SEC_DPA_LEVEL_S
+#else
+#include "soc/hp_system_reg.h"
+#define DPA_CONF_REG        HP_SYSTEM_SEC_DPA_CONF_REG
+#define DPA_CFG_SEL         HP_SYSTEM_SEC_DPA_CFG_SEL
+#define DPA_LEVEL_V         HP_SYSTEM_SEC_DPA_LEVEL_V
+#define DPA_LEVEL_S         HP_SYSTEM_SEC_DPA_LEVEL_S
+#endif
 
 static inline void esp_crypto_dpa_set_level(esp_crypto_dpa_sec_level_t level)
 {
@@ -15,8 +30,8 @@ static inline void esp_crypto_dpa_set_level(esp_crypto_dpa_sec_level_t level)
         // Out of range, clamp to highest level
         level = ESP_CRYPTO_DPA_SEC_LEVEL_HIGH;
     }
-    REG_SET_BIT(HP_SYSTEM_SEC_DPA_CONF_REG, HP_SYSTEM_SEC_DPA_CFG_SEL);
-    REG_SET_FIELD(HP_SYSTEM_SEC_DPA_CONF_REG, HP_SYSTEM_SEC_DPA_LEVEL, level);
+    REG_SET_BIT(DPA_CONF_REG, DPA_CFG_SEL);
+    REG_SET_FIELD(DPA_CONF_REG, DPA_LEVEL, level);
 }
 
 #if CONFIG_ESP_CRYPTO_DPA_PROTECTION_AT_STARTUP
@@ -33,5 +48,5 @@ void esp_crypto_dpa_protection_enable(esp_crypto_dpa_sec_level_t level)
 
 void esp_crypto_dpa_protection_disable(void)
 {
-    REG_CLR_BIT(HP_SYSTEM_SEC_DPA_CONF_REG, HP_SYSTEM_SEC_DPA_CFG_SEL);
+    REG_CLR_BIT(DPA_CONF_REG, DPA_CFG_SEL);
 }
