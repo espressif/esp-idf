@@ -572,6 +572,165 @@ static void bta_opp_server_act_req_connect(tBTA_OPP_CCB *p_ccb, tBTA_OPP_SERVER_
     osi_free(pkt);
 }
 
+static BOOLEAN bta_opp_server_ascii_contains(const char *hay, const char *needle)
+{
+    size_t nlen;
+
+    if (hay == NULL || needle == NULL || needle[0] == '\0') {
+        return FALSE;
+    }
+    nlen = strlen(needle);
+    for (size_t i = 0; hay[i] != '\0'; i++) {
+        size_t j;
+
+        for (j = 0; j < nlen; j++) {
+            char a = hay[i + j];
+            char b = needle[j];
+
+            if (a == '\0') {
+                return FALSE;
+            }
+            if (a >= 'A' && a <= 'Z') {
+                a = (char)(a - 'A' + 'a');
+            }
+            if (b >= 'A' && b <= 'Z') {
+                b = (char)(b - 'A' + 'a');
+            }
+            if (a != b) {
+                break;
+            }
+        }
+        if (j == nlen) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static BOOLEAN bta_opp_server_name_has_suffix(const char *name, const char *suffix)
+{
+    size_t nlen;
+    size_t slen;
+
+    if (name == NULL || suffix == NULL) {
+        return FALSE;
+    }
+    nlen = strlen(name);
+    slen = strlen(suffix);
+    if (nlen < slen) {
+        return FALSE;
+    }
+    for (size_t i = 0; i < slen; i++) {
+        char a = name[nlen - slen + i];
+        char b = suffix[i];
+
+        if (a >= 'A' && a <= 'Z') {
+            a = (char)(a - 'A' + 'a');
+        }
+        if (a != b) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static BOOLEAN bta_opp_server_format_id_allowed(UINT8 format)
+{
+    if (bta_opp_cb.server_formats_any || bta_opp_cb.server_formats_len == 0) {
+        return TRUE;
+    }
+    for (UINT8 i = 0; i < bta_opp_cb.server_formats_len; i++) {
+        if (bta_opp_cb.server_formats[i] == format) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* OPP v1.2.1 Push: an object whose format is not in Supported Formats List
+ * is rejected with Unsupported Media Type. No Type header still identifies
+ * vCard/vCal/iCal/vNote/vMessage by the object name. 0xFF accepts any object.
+ */
+static BOOLEAN bta_opp_server_object_format_supported(const char *name, const char *type)
+{
+    BOOLEAN known = FALSE;
+    BOOLEAN vcard = FALSE;
+    UINT8 format = BTA_OPP_FORMAT_UNDEFINE;
+
+    if (bta_opp_cb.server_formats_any || bta_opp_cb.server_formats_len == 0) {
+        return TRUE;
+    }
+
+    if (type != NULL && type[0] != '\0') {
+        if (bta_opp_server_ascii_contains(type, "vcard")) {
+            vcard = TRUE;
+            known = TRUE;
+        } else if (bta_opp_server_ascii_contains(type, "vnote")) {
+            format = BTA_OPP_FORMAT_vNote;
+            known = TRUE;
+        } else if (bta_opp_server_ascii_contains(type, "vmessage") || bta_opp_server_ascii_contains(type, "vmsg")) {
+            format = BTA_OPP_FORMAT_vMessage;
+            known = TRUE;
+        } else if (bta_opp_server_ascii_contains(type, "vcalendar") || bta_opp_server_ascii_contains(type, "vcal")) {
+            format = BTA_OPP_FORMAT_vCal_1_0;
+            known = TRUE;
+        } else if (bta_opp_server_ascii_contains(type, "text/calendar") || bta_opp_server_ascii_contains(type, "icalendar")) {
+            format = BTA_OPP_FORMAT_iCal_2_0;
+            known = TRUE;
+        }
+    } else if (name != NULL) {
+        if (bta_opp_server_name_has_suffix(name, ".vcf")) {
+            vcard = TRUE;
+            known = TRUE;
+        } else if (bta_opp_server_name_has_suffix(name, ".vcs")) {
+            format = BTA_OPP_FORMAT_vCal_1_0;
+            known = TRUE;
+        } else if (bta_opp_server_name_has_suffix(name, ".ics")) {
+            format = BTA_OPP_FORMAT_iCal_2_0;
+            known = TRUE;
+        } else if (bta_opp_server_name_has_suffix(name, ".vnt")) {
+            format = BTA_OPP_FORMAT_vNote;
+            known = TRUE;
+        } else if (bta_opp_server_name_has_suffix(name, ".vmg")) {
+            format = BTA_OPP_FORMAT_vMessage;
+            known = TRUE;
+        }
+    }
+
+    if (!known) {
+        return FALSE;
+    }
+    if (vcard) {
+        return bta_opp_server_format_id_allowed(BTA_OPP_FORMAT_vCard_2_1) || bta_opp_server_format_id_allowed(BTA_OPP_FORMAT_vCard_3_0);
+    }
+    return bta_opp_server_format_id_allowed(format);
+}
+
+static void bta_opp_server_store_formats(const tBTA_OPP_SERVER_CFG *cfg)
+{
+    UINT8 len;
+
+    bta_opp_cb.server_formats_len = 0;
+    bta_opp_cb.server_formats_any = FALSE;
+    if (cfg->supported_formats == NULL || cfg->supported_formats_len == 0) {
+        bta_opp_cb.server_formats_any = TRUE;
+        return;
+    }
+
+    len = cfg->supported_formats_len;
+    if (len > BTA_OPP_MAX_FORMATS) {
+        len = BTA_OPP_MAX_FORMATS;
+    }
+    memcpy(bta_opp_cb.server_formats, cfg->supported_formats, len);
+    bta_opp_cb.server_formats_len = len;
+    for (UINT8 i = 0; i < len; i++) {
+        if (bta_opp_cb.server_formats[i] == BTA_OPP_DEFAULT_FORMAT) {
+            bta_opp_cb.server_formats_any = TRUE;
+            break;
+        }
+    }
+}
+
 static void bta_opp_server_act_put_first(tBTA_OPP_CCB *p_ccb, tBTA_OPP_SERVER_DATA *p_data)
 {
     tOBEX_PARSE_INFO info = {0};
@@ -594,6 +753,14 @@ static void bta_opp_server_act_put_first(tBTA_OPP_CCB *p_ccb, tBTA_OPP_SERVER_DA
             p_ccb->type = NULL;
         }
         send_simple_response(p_ccb->goep_handle, info.opcode, OBEX_RESPONSE_CODE_OK, p_ccb->max_rx);
+        return;
+    }
+
+    if (!bta_opp_server_object_format_supported(p_ccb->name, p_ccb->type)) {
+        osi_free(pkt);
+        send_simple_response(p_ccb->goep_handle, info.opcode,
+                             OBEX_RESPONSE_CODE_UNSUPPORTED_MEDIA_TYPE, p_ccb->max_rx);
+        bta_opp_server_reset_transfer(p_ccb);
         return;
     }
 
@@ -760,6 +927,8 @@ static void bta_opp_server_api_stop(tBTA_OPP_SERVER_DATA *p_data)
         bta_opp_cb.goep_svr_handle = 0;
     }
     bta_opp_server_free_scn();
+    bta_opp_cb.server_formats_len = 0;
+    bta_opp_cb.server_formats_any = FALSE;
     data.server.status = BTA_OPP_OK;
     if (bta_opp_cb.p_cback) {
         bta_opp_cb.p_cback(BTA_OPP_SERVER_STOP_EVT, &data);
@@ -852,6 +1021,7 @@ static void bta_opp_server_api_start(tBTA_OPP_SERVER_DATA *p_data)
         goto done;
     }
     status = BTA_OPP_OK;
+    bta_opp_server_store_formats(cfg);
 
 done:
     data.server.status = status;

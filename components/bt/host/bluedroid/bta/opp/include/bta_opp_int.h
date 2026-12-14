@@ -17,7 +17,15 @@
 
 #define BTA_OPP_MAX_CONNECTION          2
 #define BTA_OPP_DEFAULT_SERVER_NAME     "OBEX Object Push"
-#define BTA_OPP_DEFAULT_FORMAT          0xFF
+#define BTA_OPP_FORMAT_UNDEFINE         0x00
+#define BTA_OPP_FORMAT_vCard_2_1        0x01
+#define BTA_OPP_FORMAT_vCard_3_0        0x02
+#define BTA_OPP_FORMAT_vCal_1_0         0x03
+#define BTA_OPP_FORMAT_iCal_2_0         0x04
+#define BTA_OPP_FORMAT_vNote            0x05
+#define BTA_OPP_FORMAT_vMessage         0x06
+#define BTA_OPP_DEFAULT_FORMAT          0xFF    // any type of object
+#define BTA_OPP_MAX_FORMATS             15
 
 /* accept timeout in milliseconds */
 #define BTA_OPP_SERVER_ACCEPT_TIMEOUT_MS       (30 * 1000)
@@ -76,6 +84,10 @@ typedef struct {
     UINT16 server_mtu;
     tBTA_SEC server_sec_mask;
     BOOLEAN server_auto_accept;
+    /* Copy of the SDP Supported Formats List. any==TRUE accepts every object. */
+    UINT8 server_formats[BTA_OPP_MAX_FORMATS];
+    UINT8 server_formats_len;
+    BOOLEAN server_formats_any;
 #endif
 #if BTA_OPP_CLIENT_INCLUDED
     BOOLEAN client_registered;
