@@ -108,11 +108,17 @@ static void tee_mark_app_and_valid_cancel_rollback(void)
     }
 
     ESP_LOGD(TAG, "Rollback succeeded, erasing the passive TEE partition...");
-    uint8_t tee_next_part = bootloader_utility_tee_get_next_update_partition(&tee_ota_pos);
-    esp_partition_info_t tee_next_part_info;
+    int tee_next_part = bootloader_utility_tee_get_next_update_partition(&tee_ota_pos);
+    if (tee_next_part < 0) {
+        ESP_LOGE(TAG, "Failed to get the passive TEE partition!");
+        return;
+    }
 
-    err = esp_tee_flash_find_partition(PART_TYPE_APP, tee_next_part, NULL, &tee_next_part_info);
-    err |= esp_tee_flash_erase_range(tee_next_part_info.pos.offset, tee_next_part_info.pos.size);
+    esp_partition_info_t tee_next_part_info = {};
+    err = esp_tee_flash_find_partition(PART_TYPE_APP, (uint8_t)tee_next_part, NULL, &tee_next_part_info);
+    if (err == ESP_OK) {
+        err = esp_tee_flash_erase_range(tee_next_part_info.pos.offset, tee_next_part_info.pos.size);
+    }
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to find/erase the passive TEE partition!");
         return;
