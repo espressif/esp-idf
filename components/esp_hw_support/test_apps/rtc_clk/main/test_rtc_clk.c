@@ -131,7 +131,6 @@ TEST_CASE("Test RTC_SLOW_CLK sources switching", "[rtc_clk]")
 }
 #endif
 
-#if SOC_CLK_RC_FAST_SUPPORT_CALIBRATION
 TEST_CASE("Calculate RC_FAST clock frequency", "[rtc_clk]")
 {
     uint32_t rc_fast_freq_hz;
@@ -139,7 +138,6 @@ TEST_CASE("Calculate RC_FAST clock frequency", "[rtc_clk]")
     printf("RC_FAST_CLK = %"PRIu32" Hz\n", rc_fast_freq_hz);
     TEST_ASSERT_INT32_WITHIN((uint32_t)(SOC_CLK_RC_FAST_FREQ_APPROX * 0.15), SOC_CLK_RC_FAST_FREQ_APPROX, rc_fast_freq_hz);
 }
-#endif
 
 TEST_CASE("Calculate RC_SLOW clock frequency", "[rtc_clk]")
 {

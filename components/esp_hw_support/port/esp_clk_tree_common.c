@@ -33,7 +33,7 @@ typedef struct esp_clk_tree_calibrated_freq_t esp_clk_tree_calibrated_freq_t;
 struct esp_clk_tree_calibrated_freq_t {
 #if SOC_CLK_RC_FAST_D256_SUPPORTED
     uint32_t rc_fast_d256;
-#elif SOC_CLK_RC_FAST_SUPPORT_CALIBRATION // && !SOC_CLK_RC_FAST_D256_SUPPORTED
+#else
     uint32_t rc_fast;
 #endif
 #if SOC_CLK_XTAL32K_SUPPORTED
@@ -206,7 +206,6 @@ uint32_t esp_clk_tree_lp_slow_get_freq_hz(esp_clk_tree_src_freq_precision_t prec
 
 uint32_t esp_clk_tree_rc_fast_get_freq_hz(esp_clk_tree_src_freq_precision_t precision)
 {
-#if SOC_CLK_RC_FAST_SUPPORT_CALIBRATION
     if (precision == ESP_CLK_TREE_SRC_FREQ_PRECISION_APPROX) {
         return SOC_CLK_RC_FAST_FREQ_APPROX;
     }
@@ -220,13 +219,6 @@ uint32_t esp_clk_tree_rc_fast_get_freq_hz(esp_clk_tree_src_freq_precision_t prec
     }
     return s_calibrated_freq.rc_fast;
 #endif //SOC_CLK_RC_FAST_D256_SUPPORTED
-#else //!SOC_CLK_RC_FAST_SUPPORT_CALIBRATION
-    if (precision != ESP_CLK_TREE_SRC_FREQ_PRECISION_APPROX) {
-        // No way of getting exact rc_fast freq
-        ESP_HW_LOGW(TAG, "unable to get the exact freq of rc_fast_clk, returning its approx. freq value");
-    }
-    return SOC_CLK_RC_FAST_FREQ_APPROX;
-#endif //SOC_CLK_RC_FAST_SUPPORT_CALIBRATION
 }
 
 uint32_t esp_clk_tree_rc_slow_get_freq_hz(esp_clk_tree_src_freq_precision_t precision)

@@ -41,13 +41,7 @@ static __attribute__((unused)) const char *LEDC_TAG = "ledc";
 #define LEDC_TIMER_SPECIFIC_CLK_UNINIT -1
 
 // Precision degree only affects RC_FAST, other clock sources' frequencies are fixed values
-// For targets that do not support RC_FAST calibration, can only use its approx. value. Precision degree other than
-// APPROX will trigger LOGW during the call to `esp_clk_tree_src_get_freq_hz`.
-#if SOC_CLK_RC_FAST_SUPPORT_CALIBRATION
 #define LEDC_CLK_SRC_FREQ_PRECISION     ESP_CLK_TREE_SRC_FREQ_PRECISION_CACHED
-#else
-#define LEDC_CLK_SRC_FREQ_PRECISION     ESP_CLK_TREE_SRC_FREQ_PRECISION_APPROX
-#endif
 
 #define LEDC_USE_RETENTION_LINK  (SOC_LEDC_SUPPORT_SLEEP_RETENTION && CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP)
 
@@ -168,12 +162,7 @@ static bool ledc_slow_clk_calibrate(void)
         ESP_LOGE(LEDC_TAG, "Calibrate RC_FAST_CLK failed");
         return false;
     }
-#if !SOC_CLK_RC_FAST_SUPPORT_CALIBRATION
-    /* Workaround: RC_FAST calibration cannot be performed, we can only use its theoretic freq */
-    ESP_LOGD(LEDC_TAG, "Calibration cannot be performed, approximate RC_FAST_CLK : %"PRIu32" Hz", s_ledc_slow_clk_rc_fast_freq);
-#else
     ESP_LOGD(LEDC_TAG, "Calibrate RC_FAST_CLK : %"PRIu32" Hz", s_ledc_slow_clk_rc_fast_freq);
-#endif
     return true;
 }
 
