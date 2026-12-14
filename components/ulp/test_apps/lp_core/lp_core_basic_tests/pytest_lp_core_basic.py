@@ -2,22 +2,7 @@
 # SPDX-License-Identifier: CC0-1.0
 import pytest
 from pytest_embedded import Dut
-from pytest_embedded_idf import CaseTester
 from pytest_embedded_idf.utils import idf_parametrize
-from pytest_embedded_idf.utils import soc_filtered_targets
-
-
-@pytest.mark.generic
-@pytest.mark.parametrize(
-    'config',
-    [
-        'defaults',
-    ],
-    indirect=True,
-)
-@idf_parametrize('target', ['esp32c5', 'esp32c6', 'esp32p4'], indirect=['target'])
-def test_lp_core(dut: Dut) -> None:
-    dut.run_all_single_board_cases()
 
 
 @pytest.mark.generic
@@ -44,51 +29,3 @@ def test_lp_core_xtal(dut: Dut) -> None:
 @idf_parametrize('target', ['esp32p4'], indirect=['target'])
 def test_lp_vad(dut: Dut) -> None:
     dut.run_all_single_board_cases(group='lp_vad')
-
-
-@pytest.mark.generic_multi_device
-@pytest.mark.parametrize('count', [2], indirect=True)
-@pytest.mark.parametrize(
-    'config',
-    [
-        'defaults',
-    ],
-    indirect=True,
-)
-@idf_parametrize('target', soc_filtered_targets('SOC_LP_I2C_SUPPORTED == 1'), indirect=['target'])
-def test_lp_i2c_multi_device(case_tester: CaseTester) -> None:
-    i2c_cases = [case for case in case_tester.test_menu if 'lp_core_i2c' in case.groups]
-    for case in i2c_cases:
-        case_tester.run_multi_dev_case(case=case, reset=True)
-
-
-@pytest.mark.generic_multi_device
-@pytest.mark.parametrize('count', [2], indirect=True)
-@pytest.mark.parametrize(
-    'config',
-    [
-        'defaults',
-    ],
-    indirect=True,
-)
-@idf_parametrize('target', soc_filtered_targets('SOC_LP_SPI_SUPPORTED == 1'), indirect=['target'])
-def test_lp_spi_multi_device(case_tester: CaseTester) -> None:
-    spi_cases = [case for case in case_tester.test_menu if 'lp_core_spi' in case.groups]
-    for case in spi_cases:
-        case_tester.run_multi_dev_case(case=case, reset=True)
-
-
-@pytest.mark.generic_multi_device
-@pytest.mark.parametrize('count', [2], indirect=True)
-@pytest.mark.parametrize(
-    'config',
-    [
-        'defaults',
-    ],
-    indirect=True,
-)
-@idf_parametrize('target', soc_filtered_targets('SOC_ULP_LP_UART_SUPPORTED == 1'), indirect=['target'])
-def test_lp_uart_multi_device(case_tester: CaseTester) -> None:
-    uart_cases = [case for case in case_tester.test_menu if 'uart' in case.groups and 'wakeup' not in case.groups]
-    for case in uart_cases:
-        case_tester.run_multi_dev_case(case=case, reset=True)

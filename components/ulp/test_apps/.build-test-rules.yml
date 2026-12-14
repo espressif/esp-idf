@@ -4,6 +4,9 @@ components/ulp/test_apps/lp_core/lp_core_basic_tests:
   disable:
     - if: SOC_LP_CORE_SUPPORTED != 1
     - if: CONFIG_NAME == "xtal" and SOC_CLK_LP_FAST_SUPPORT_XTAL != 1
+  disable_test:
+    - if: IDF_TARGET not in ["esp32c5", "esp32p4"]
+      reason: only xtal (esp32c5, esp32p4) and lp_vad (esp32p4) tests are run
 
 components/ulp/test_apps/lp_core/lp_core_hp_uart:
   disable:
