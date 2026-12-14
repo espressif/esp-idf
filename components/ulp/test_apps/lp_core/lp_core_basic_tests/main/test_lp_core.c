@@ -296,6 +296,60 @@ TEST_CASE("Test delay calibration for ulp_lp_core_delay_us", "[lp_core]")
     run_delay_calibration_test(LP_CORE_DELAY_US_CALIBRATION_TEST, "ulp_lp_core_delay_us");
 }
 
+static void run_delay_wrap_test(lp_core_test_commands_t delay_wrap_cmd, uint32_t requested_delay,
+                                uint32_t expected_ticks)
+{
+    volatile uint32_t *main_cpu_reply = (volatile uint32_t *)&ulp_main_cpu_reply;
+    volatile uint32_t *command_resp = (volatile uint32_t *)&ulp_command_resp;
+    volatile uint32_t *main_cpu_command = (volatile uint32_t *)&ulp_main_cpu_command;
+    volatile uint32_t *test_data_in = (volatile uint32_t *)&ulp_test_data_in;
+    const int64_t timeout_us = 1000000;
+
+    ulp_lp_core_cfg_t cfg = {
+        .wakeup_source = ULP_LP_CORE_WAKEUP_SOURCE_HP_CPU,
+    };
+
+    load_and_start_lp_core_firmware(&cfg, lp_core_main_bin_start, lp_core_main_bin_end);
+
+    *main_cpu_reply = LP_CORE_COMMAND_INVALID;
+    *test_data_in = requested_delay;
+    *main_cpu_command = delay_wrap_cmd;
+
+    const int64_t wait_start = esp_timer_get_time();
+    while (*main_cpu_reply != LP_CORE_COMMAND_OK && esp_timer_get_time() - wait_start < timeout_us) {
+    }
+    TEST_ASSERT_EQUAL_MESSAGE(LP_CORE_COMMAND_OK, *main_cpu_reply, "The LP core did not finish the delay");
+    TEST_ASSERT_EQUAL(delay_wrap_cmd, *command_resp);
+
+    const uint32_t start = ulp_delay_start_cycles;
+    const uint32_t end = ulp_delay_end_cycles;
+    const uint32_t elapsed_ticks = end - start;
+    printf("mcycle start: 0x%08" PRIx32 ", end: 0x%08" PRIx32 "\n", start, end);
+    printf("elapsed: %" PRIu32 " ticks, expected: %" PRIu32 " ticks\n", elapsed_ticks, expected_ticks);
+
+    TEST_ASSERT_LESS_THAN_UINT32_MESSAGE(100, start - LP_CORE_DELAY_WRAP_MCYCLE_START,
+                                         "The LP core did not take the mcycle value written by software");
+    TEST_ASSERT_UINT32_WITHIN(expected_ticks / 10, expected_ticks, elapsed_ticks);
+    TEST_ASSERT_LESS_THAN_UINT32_MESSAGE(start, end, "The delay did not cross the mcycle wrap");
+
+    clear_test_cmds();
+}
+
+TEST_CASE("Test ulp_lp_core_delay_cycles across the mcycle wrap", "[lp_core]")
+{
+    const uint32_t delay_cycles = 20000;
+
+    run_delay_wrap_test(LP_CORE_DELAY_CYCLES_WRAP_TEST, delay_cycles, delay_cycles);
+}
+
+TEST_CASE("Test ulp_lp_core_delay_us across the mcycle wrap", "[lp_core]")
+{
+    const uint32_t delay_us = 1000;
+    const uint32_t expected_ticks = (uint32_t)((uint64_t)delay_us * LP_CORE_CPU_FREQUENCY_HZ / 1000000);
+
+    run_delay_wrap_test(LP_CORE_DELAY_US_WRAP_TEST, delay_us, expected_ticks);
+}
+
 #define LP_TIMER_TEST_DURATION_S        (5)
 #define LP_TIMER_TEST_SLEEP_DURATION_US (20000)
 
