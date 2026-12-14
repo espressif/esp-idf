@@ -151,7 +151,7 @@ void esp_trace_lock_init(esp_trace_lock_t *lock)
 esp_err_t esp_trace_lock_take(esp_trace_lock_t *lock, uint32_t tmo_us)
 {
     /* Skip tmo_init's esp_timer read when the lock is free. */
-    if (portTRY_ENTER_CRITICAL(&lock->mux, 0) == pdTRUE) {
+    if (portTRY_ENTER_CRITICAL_ISR(&lock->mux, 0) == pdTRUE) {
         return ESP_OK;
     }
 
@@ -160,7 +160,7 @@ esp_err_t esp_trace_lock_take(esp_trace_lock_t *lock, uint32_t tmo_us)
 
     while (1) {
         // Try to enter critical section (take the spinlock) with 0 timeout
-        if (portTRY_ENTER_CRITICAL(&lock->mux, 0) == pdTRUE) {
+        if (portTRY_ENTER_CRITICAL_ISR(&lock->mux, 0) == pdTRUE) {
             return ESP_OK;
         }
 
@@ -173,7 +173,7 @@ esp_err_t esp_trace_lock_take(esp_trace_lock_t *lock, uint32_t tmo_us)
 
 esp_err_t esp_trace_lock_give(esp_trace_lock_t *lock)
 {
-    portEXIT_CRITICAL(&lock->mux);
+    portEXIT_CRITICAL_ISR(&lock->mux);
     return ESP_OK;
 }
 
