@@ -29,7 +29,7 @@
 #include "esp_private/critical_section.h"
 #include "esp_private/esp_clk_tree_common.h"
 
-#define ETM_MEM_ALLOC_CAPS   MALLOC_CAP_DEFAULT
+#define ETM_MEM_ALLOC_CAPS   MALLOC_CAP_DEFAULT|MALLOC_CAP_INTERNAL
 
 #define ETM_USE_RETENTION_LINK  (SOC_ETM_SUPPORT_SLEEP_RETENTION && CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP)
 
