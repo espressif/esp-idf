@@ -5,10 +5,11 @@
 8-bit codes are packed as uint8_t; 10-bit and 12-bit codes are packed as uint16_t.
 
 Examples:
-    python generate_audio_file.py --bitwidth 12 -o audio_example_file.h hi_idf_audio.wav
+    python generate_audio_file.py --channels 2 --bitwidth 12 -o audio_example_file.h stereo_test_audio.wav
 """
 
 import struct
+import warnings
 import wave
 from collections.abc import Iterable
 from collections.abc import Iterator
@@ -35,14 +36,18 @@ class PcmData(NamedTuple):
     sample_rate: int
 
 
-def _read_signed_pcm(filename: Path) -> PcmData:
+def _read_signed_pcm(filename: Path, channels: int) -> PcmData:
     """Read signed samples and their bit width from a PCM WAV file.
 
-    Multi-channel files use the first channel only. 8-bit WAV is unsigned and is
-    converted to signed PCM; 16-bit WAV is treated as signed little-endian.
+    When channel counts differ, use the left channel for mono output or duplicate
+    mono samples for stereo output. 8-bit WAV is unsigned; 16-bit WAV is signed.
     """
     with wave.open(str(filename), 'r') as wav:
         params = wav.getparams()
+        if params.nchannels not in (1, 2):
+            raise ValueError(
+                f'{filename}: only mono and stereo WAV files are supported (got {params.nchannels} channels)'
+            )
         raw = wav.readframes(params.nframes)
 
     if params.sampwidth == 1:
@@ -56,8 +61,16 @@ def _read_signed_pcm(filename: Path) -> PcmData:
             f'{filename}: only 8-bit and 16-bit PCM WAV are supported (got {params.sampwidth}-byte samples)'
         )
 
-    if params.nchannels > 1:
-        signed = signed[0 :: params.nchannels]
+    if params.nchannels != channels:
+        conversion = 'using the left channel' if channels == 1 else 'duplicating the mono channel'
+        warnings.warn(
+            f'{filename}: selected {channels} channel(s), WAV has {params.nchannels}; {conversion}',
+            stacklevel=2,
+        )
+        if channels == 1:
+            signed = signed[::2]
+        else:
+            signed = [sample for pcm in signed for sample in (pcm, pcm)]
     return PcmData(signed, src_bits, params.framerate)
 
 
@@ -91,8 +104,8 @@ def c_elem_type(bitwidth: int) -> str:
     return C_ELEM_TYPES[bitwidth]
 
 
-def gen_wave_table(wav_file: Path, target_file_name: Path, scale_bits: int = 8) -> None:
-    pcm_data = _read_signed_pcm(wav_file)
+def gen_wave_table(wav_file: Path, target_file_name: Path, channels: int, scale_bits: int = 8) -> None:
+    pcm_data = _read_signed_pcm(wav_file, channels)
     elem_type = c_elem_type(scale_bits)
     with target_file_name.open('w', encoding='utf-8') as audio_table:
         audio_table.write('#include <stdint.h>\n')
@@ -105,6 +118,13 @@ def gen_wave_table(wav_file: Path, target_file_name: Path, scale_bits: int = 8) 
 @click.command(
     context_settings={'help_option_names': ['-h', '--help']},
     help='Generate a C array of DAC codes from one WAV file.',
+)
+@click.option(
+    '-c',
+    '--channels',
+    type=click.Choice(('1', '2')),
+    required=True,
+    help='Number of output channels: 1 (mono) or 2 (stereo).',
 )
 @click.option(
     '-b',
@@ -126,10 +146,17 @@ def gen_wave_table(wav_file: Path, target_file_name: Path, scale_bits: int = 8) 
     'wav_file',
     type=click.Path(exists=True, dir_okay=False, readable=True, path_type=Path),
 )
-def cli(bitwidth: str, output: Path, wav_file: Path) -> None:
+def cli(channels: str, bitwidth: str, output: Path, wav_file: Path) -> None:
     scale_bits = int(bitwidth)
-    log.print(f'Generating audio array from {wav_file} (bitwidth={scale_bits})...', markup=False, soft_wrap=True)
-    gen_wave_table(wav_file=wav_file, target_file_name=output, scale_bits=scale_bits)
+    log.print(
+        f'Generating audio array from {wav_file} (channels={channels}, bitwidth={scale_bits})...',
+        markup=False,
+        soft_wrap=True,
+    )
+    try:
+        gen_wave_table(wav_file=wav_file, target_file_name=output, channels=int(channels), scale_bits=scale_bits)
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
     log.print(f'Wrote {output}', markup=False, soft_wrap=True)
 
 
