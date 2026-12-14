@@ -17,6 +17,7 @@
 #include "soc/io_mux_reg.h"
 #include "soc/interrupt_matrix_reg.h"
 #include "soc/clic_reg.h"
+#include "soc/hp_mem_apm_reg.h"
 
 /* Interrupt Matrix Registers Context */
 #define N_REGS_INTR_MATRIX(i)    (((INTERRUPT_CORE0_CLOCK_GATE_REG(i) - INTERRUPT_CORE0_BT_MAC_INTR_MAP_REG(i)) / 4) + 1)
@@ -49,6 +50,17 @@ const regdma_entries_config_t tee_apm_highpri_regs_retention[] = {
     [0] = { .config = REGDMA_LINK_WRITE_INIT(REGDMA_TEEAPM_LINK(3), TEE_M4_MODE_CTRL_REG, 0x0, 0xffffffff, 1, 0), .owner = ENTRY(2) }
 };
 _Static_assert((ARRAY_SIZE(tee_apm_regs_retention) == TEE_APM_RETENTION_LINK_LEN) && (ARRAY_SIZE(tee_apm_highpri_regs_retention) == TEE_APM_HIGH_PRI_RETENTION_LINK_LEN), "Inconsistent TEE_APM retention link length definitions");
+
+#if !SOC_APM_SUPPORTED
+/* Workaround (IDF-14620): until full TEE/APM retention is supported, just disable all APM control
+ * filters (equivalent to apm_hal_enable_ctrl_filter_all(false)) by writing 0 to the APM control
+ * registers at the retention backup/restore stages. */
+const regdma_entries_config_t tee_apm_filter_disable_regs_retention[] = {
+    [0] = { .config = REGDMA_LINK_WRITE_INIT(REGDMA_TEEAPM_LINK(0x0f), HP_APM_FUNC_CTRL_REG,     0, 0xFFFFFFFF, 0, 0), .owner = ENTRY(0) | ENTRY(1) },
+    [1] = { .config = REGDMA_LINK_WRITE_INIT(REGDMA_TEEAPM_LINK(0x10), HP_MEM_APM_FUNC_CTRL_REG, 0, 0xFFFFFFFF, 0, 0), .owner = ENTRY(0) | ENTRY(1) },
+};
+_Static_assert(ARRAY_SIZE(tee_apm_filter_disable_regs_retention) == TEE_APM_FILTER_DISABLE_RETENTION_LINK_LEN, "Inconsistent TEE_APM filter disable retention link length definitions");
+#endif // !SOC_APM_SUPPORTED
 
 /* IO MUX Registers Context */
 #define N_REGS_IOMUX_0()    (SOC_GPIO_PIN_COUNT)
