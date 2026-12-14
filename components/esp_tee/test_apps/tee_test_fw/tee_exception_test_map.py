@@ -35,6 +35,8 @@ _BASE_CONFIG = {
         'RSA PCR': 'APM - Space exception',
         'ECC PCR': 'APM - Space exception',
         'ECDSA PCR': 'APM - Space exception',
+        'TRACE': 'APM - Space exception',
+        'ASSIST_DEBUG': 'APM - Space exception',
     },
 }
 
@@ -59,6 +61,8 @@ _TARGET_OVERRIDES: dict[str, dict[str, Any]] = {
             'SHA PCR': 'APM - Authority exception',
             'RSA PCR': 'APM - Authority exception',
             'ECC PCR': 'APM - Authority exception',
+            'TRACE': 'APM - Authority exception',
+            'ASSIST_DEBUG': 'APM - Authority exception',
             # NOTE: ESP32-C6 has no ECDSA peripheral
             '_remove': ['ECDSA PCR'],
         },
@@ -80,6 +84,8 @@ _TARGET_OVERRIDES: dict[str, dict[str, Any]] = {
             'RSA PCR': 'APM - Authority exception',
             'ECC PCR': 'APM - Authority exception',
             'ECDSA PCR': 'APM - Authority exception',
+            'TRACE': 'APM - Authority exception',
+            'ASSIST_DEBUG': 'APM - Authority exception',
         },
     },
     'esp32c5': {
@@ -92,6 +98,7 @@ _TARGET_OVERRIDES: dict[str, dict[str, Any]] = {
         'apm_violation': {
             'HUK': 'Store access fault',
             'KM PCR': 'APM - Space exception',
+            'TRACE': 'Store access fault',
         },
     },
     'esp32c61': {
