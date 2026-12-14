@@ -1173,7 +1173,7 @@ config SOC_WIFI_GCMP_SUPPORT
 
 config SOC_WIFI_WAPI_SUPPORT
     bool
-    default y
+    default n
 
 config SOC_WIFI_TXOP_SUPPORT
     bool
