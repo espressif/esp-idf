@@ -10,3 +10,5 @@ entries:
     if SOC_RTC_MEM_SUPPORTED = y:
         src1:func2 (rtc)
     consts : const_array (noflash)
+    if SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
+        src2:extram_bss_probe (extram_bss)

@@ -54,6 +54,11 @@ entries:
     bss -> tcm_bss
     common -> tcm_bss
 
+[scheme:extram_bss]
+entries:
+    bss -> extern_ram
+    common -> extern_ram
+
 [mapping:default]
 archive: *
 entries:
