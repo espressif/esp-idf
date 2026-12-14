@@ -343,6 +343,30 @@ uint32_t twai_hal_get_events(twai_hal_context_t *hal_ctx)
     return events;
 }
 
+#if TWAI_LL_HAS_RX_RELEASE_ISSUE
+bool twai_hal_reset_rx_fifo(twai_hal_context_t *hal_ctx, uint32_t *events)
+{
+    uint32_t status = twai_ll_get_status(hal_ctx->dev);
+    twai_ll_enter_reset_mode(hal_ctx->dev);
+    (void) twai_ll_get_and_clear_intrs(hal_ctx->dev);
+    twai_ll_exit_reset_mode(hal_ctx->dev);
+
+    if (!(hal_ctx->state_flags & TWAI_HAL_STATE_FLAG_TX_BUFF_OCCUPIED)) {
+        return false;
+    }
+    if (status & TWAI_LL_STATUS_TBS) {
+        // The transmission ended after the events were read, and its interrupt has just been cleared
+        TWAI_HAL_CLEAR_BITS(hal_ctx->state_flags, TWAI_HAL_STATE_FLAG_TX_BUFF_OCCUPIED);
+        TWAI_HAL_SET_BITS(*events, TWAI_HAL_EVENT_TX0_DONE);
+        if (status & TWAI_LL_STATUS_TCS) {
+            TWAI_HAL_SET_BITS(*events, TWAI_HAL_EVENT_TX0_SUCCESS);
+        }
+        return false;
+    }
+    return true;    // Even if it ends right now: worst case the same message is sent twice
+}
+#endif // TWAI_LL_HAS_RX_RELEASE_ISSUE
+
 #if TWAI_LL_HAS_RX_FRAME_ISSUE || TWAI_LL_HAS_RX_FIFO_ISSUE
 bool twai_hal_is_hw_busy(twai_hal_context_t *hal_ctx)
 {

@@ -22,6 +22,13 @@
 
 #define TWAI_LL_SUPPORT_RX_STATUS   1
 
+// When the controller stores a received message that doesn't fit into the RX FIFO at the very moment when the software
+// releases one, the FIFO breaks until the controller goes through reset mode: later messages are handed over with wrong
+// bytes, or lost. The software can't see it.
+#define TWAI_LL_HAS_RX_RELEASE_ISSUE    1
+// With fewer waiting messages the next one always fits: 64 bytes, at most 13 a message
+#define TWAI_LL_RX_RELEASE_ISSUE_THRESH 4
+
 #define TWAI_LL_GET_HW(controller_id) ((controller_id == 0) ? (&TWAI0) : (controller_id == 1) ? (&TWAI1) : (&TWAI2))
 
 #ifdef __cplusplus

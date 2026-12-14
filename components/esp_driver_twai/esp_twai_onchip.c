@@ -269,7 +269,18 @@ static void _node_isr_main(void *arg)
 
     // deal RX event, then TX later, TODO: DIG-620
     if (events & TWAI_HAL_EVENT_RX_BUFF_FRAME) {
+#if TWAI_LL_HAS_RX_RELEASE_ISSUE
+        // Errata workaround: if the next message may not fit, take only the whole messages that were stored before the
+        // first one is released, then reset the RX FIFO
+        uint32_t safe_num = twai_hal_get_rx_msg_count(twai_ctx->hal);
+        const bool need_reset = safe_num >= TWAI_LL_RX_RELEASE_ISSUE_THRESH;
+#endif
         while (twai_hal_get_rx_msg_count(twai_ctx->hal)) {
+#if TWAI_LL_HAS_RX_RELEASE_ISSUE
+            if (need_reset && safe_num-- == 0) {
+                break;
+            }
+#endif
             if (twai_hal_read_rx_fifo(twai_ctx->hal, &twai_ctx->rcv_buff)) {
 #if !SOC_HAS(TWAI_FD)
                 // the legacy hardware filter don't support split frame format std/ext in filter, check in software
@@ -288,8 +299,18 @@ static void _node_isr_main(void *arg)
                 twai_hal_clear_rx_fifo_overrun(twai_ctx->hal);
                 break;
 #endif
+#if TWAI_LL_HAS_RX_RELEASE_ISSUE
+                if (need_reset) {
+                    break;  // the messages behind it are overrun too
+                }
+#endif
             }
         }
+#if TWAI_LL_HAS_RX_RELEASE_ISSUE
+        if (need_reset && twai_hal_reset_rx_fifo(twai_ctx->hal, &events)) {
+            _node_start_trans(twai_ctx, 0);     // the reset cut off a transmission
+        }
+#endif
     }
 
     // deal TX event

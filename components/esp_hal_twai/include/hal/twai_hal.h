@@ -419,6 +419,17 @@ bool twai_hal_read_rx_fifo(twai_hal_context_t *hal_ctx, twai_hal_frame_t *rx_fra
  */
 uint32_t twai_hal_clear_rx_fifo_overrun(twai_hal_context_t *hal_ctx);
 
+/**
+ * @brief Empty and repair the RX FIFO by taking the controller through reset mode
+ *
+ * The configuration is kept. Waiting messages are lost, and so may be the one that is on the bus.
+ *
+ * @param hal_ctx Context of the HAL layer
+ * @param[inout] events The TX done event is added if a transmission ended that was not reported yet
+ * @return True if a transmission was cut off and must be started again
+ */
+bool twai_hal_reset_rx_fifo(twai_hal_context_t *hal_ctx, uint32_t *events);
+
 /* --------------------------- Errata Workarounds --------------------------- */
 
 /**
