@@ -11,7 +11,7 @@ function(set_nimble_host_compile_flags)
 
     if(CMAKE_C_COMPILER_ID MATCHES "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_GREATER 15.0)
         if(CONFIG_BT_NIMBLE_MESH)
-            set_source_files_properties("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/nimble/nimble/host/mesh/src/prov.c"
+            set_source_files_properties("${COMPONENT_DIR}/host/nimble/nimble/nimble/host/mesh/src/prov.c"
                 PROPERTIES COMPILE_FLAGS "-Wno-unterminated-string-initialization")
         endif()
     endif()

@@ -3,13 +3,13 @@ function(replace_log_compression_srcs)
         return()
     endif()
 
-    get_filename_component(CODE_BASE_PATH "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/.." ABSOLUTE)
+    get_filename_component(CODE_BASE_PATH "${COMPONENT_DIR}" ABSOLUTE)
     # When log compression is enabled, selected logs are replaced
     # by auto-generated macros that emit pre-encoded data.
     # This eliminates the original format strings, reducing firmware size and
     # removing runtime formatting overhead, so logs are produced faster and
     # with less system impact.
-    add_subdirectory(${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ble_log/extension/log_compression)
+    add_subdirectory(${COMPONENT_DIR}/common/ble_log/extension/log_compression)
     set(LOG_COMPRESSION_TARGET "${LOG_COMPRESSION_TARGET}" PARENT_SCOPE)
 
     if(LOG_COMPRESSION_TARGET)
