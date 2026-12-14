@@ -29,10 +29,7 @@
 #include "esp_eth_driver.h"
 #include "esp_eth_security.h"
 #include "esp_private/esp_eth_security_internal.h"
-#if CONFIG_ETH_SUBLAYER_IODRIVER_PROVIDER
 #include "esp_private/esp_eth_sublayer_iodriver.h"
-#include "sublayer/esp_eth_sublayer_core.h"
-#endif
 
 #if CONFIG_ETH_MACSEC_ENABLE
 #include "esp_private/esp_eth_macsec_internal.h"
@@ -124,10 +121,8 @@ struct esp_eth_security_ctx_s {
     void *macsec_ctx;
     esp_eth_security_eapol_rx_cb_t eapol_rx_cb;
     void *eapol_rx_priv;
-#if CONFIG_ETH_SUBLAYER_IODRIVER_PROVIDER
     esp_eth_iodriver_io_fns_t eapol_io;
-    bool eapol_io_valid;
-#endif
+    esp_eth_sublayer_handle_t sublayer;
 #if CONFIG_ETH_MACSEC_ENABLE
     /* TX hook scratch; serialized by the sublayer transmit mutex. */
     uint8_t *tx_plain_scratch;
@@ -724,6 +719,8 @@ esp_err_t esp_eth_security_deinit(esp_eth_security_ctx_t *ctx)
 {
     ESP_RETURN_ON_FALSE(ctx, ESP_ERR_INVALID_ARG, TAG, "ctx is NULL");
 
+    ESP_RETURN_ON_FALSE(!esp_eth_security_get_sublayer(ctx), ESP_ERR_INVALID_STATE, TAG,
+                        "delete the sublayer before releasing its hook context");
     atomic_store(&ctx->shutting_down, true);
     esp_err_t ret = esp_eth_security_quiesce_events(ctx);
     if (ret != ESP_OK) {
@@ -767,8 +764,7 @@ esp_err_t esp_eth_security_deinit(esp_eth_security_ctx_t *ctx)
     }
 
 #if CONFIG_ETH_MACSEC_ENABLE
-    /* The TX hook is detached from the sublayer before deinit, so no
-     * transmit can still be using the scratch buffers. */
+    /* The sublayer has already been deleted and TX has drained. */
     free(ctx->tx_plain_scratch);
     ctx->tx_plain_scratch = NULL;
     ctx->tx_plain_capacity = 0;
@@ -1073,28 +1069,11 @@ esp_err_t esp_eth_security_set_eapol_rx_cb(esp_eth_security_ctx_t *ctx,
     return ESP_OK;
 }
 
-#if CONFIG_ETH_SUBLAYER_SUPPORT && CONFIG_ETH_SUBLAYER_IODRIVER_PROVIDER
-bool esp_eth_security_sublayer_matches_binding(esp_eth_security_ctx_t *ctx,
-                                                esp_eth_sublayer_handle_t sublayer)
+static esp_err_t security_attach(esp_eth_sublayer_handle_t sublayer, void *hook_ctx)
 {
-    return ctx && sublayer &&
-           esp_eth_sublayer_get_eth_handle(sublayer) == ctx->eth_handle &&
-           eth_sublayer_binding_matches(sublayer,
-                                        esp_eth_security_rx_hook,
-                                        esp_eth_security_tx_hook,
-                                        NULL,
-                                        ctx,
-                                        ETH_SECURITY_GATE_EVENT, ctx->gate_ready_event_id,
-                                        ETH_SECURITY_GATE_EVENT, ctx->gate_unready_event_id);
-}
-
-esp_err_t esp_eth_security_attach_sublayer(esp_eth_security_ctx_t *ctx,
-                                           esp_eth_sublayer_handle_t sublayer)
-{
-    ESP_RETURN_ON_FALSE(ctx && sublayer, ESP_ERR_INVALID_ARG, TAG, "invalid arguments");
-    ESP_RETURN_ON_FALSE(esp_eth_security_sublayer_matches_binding(ctx, sublayer),
-                        ESP_ERR_INVALID_STATE, TAG,
-                        "sublayer does not match this security binding");
+    esp_eth_security_ctx_t *ctx = hook_ctx;
+    ESP_RETURN_ON_FALSE(ctx && esp_eth_sublayer_get_eth_handle(sublayer) == ctx->eth_handle,
+                        ESP_ERR_INVALID_ARG, TAG, "wrong Ethernet driver");
     esp_eth_iodriver_provider_base_t *provider = (esp_eth_iodriver_provider_base_t *)sublayer;
     ESP_RETURN_ON_FALSE(provider->get_io_fns, ESP_ERR_NOT_SUPPORTED, TAG, "sublayer IO provider unavailable");
 
@@ -1105,25 +1084,39 @@ esp_err_t esp_eth_security_attach_sublayer(esp_eth_security_ctx_t *ctx,
                         ESP_ERR_NOT_SUPPORTED, TAG, "incomplete sublayer IO provider");
 
     xSemaphoreTake(ctx->control_lock, portMAX_DELAY);
-    if (atomic_load(&ctx->shutting_down) || ctx->eapol_io_valid) {
+    if (ctx->sublayer || atomic_load(&ctx->shutting_down) || atomic_load(&ctx->event_quiesced) ||
+            !esp_eth_security_is_physical_stopped(ctx)) {
         xSemaphoreGive(ctx->control_lock);
         return ESP_ERR_INVALID_STATE;
     }
     ctx->eapol_io = io;
-    ctx->eapol_io_valid = true;
+    ctx->sublayer = sublayer;
     xSemaphoreGive(ctx->control_lock);
     return ESP_OK;
 }
 
-void esp_eth_security_detach_sublayer(esp_eth_security_ctx_t *ctx)
+static esp_err_t security_detach(esp_eth_sublayer_handle_t sublayer, void *hook_ctx)
 {
-    if (!ctx || !ctx->control_lock) {
-        return;
-    }
+    esp_eth_security_ctx_t *ctx = hook_ctx;
     xSemaphoreTake(ctx->control_lock, portMAX_DELAY);
-    ctx->eapol_io_valid = false;
+    // Keep the endpoint alive until the supplicant has drained every owned RX buffer.
+    if (ctx->sublayer != sublayer || !atomic_load(&ctx->event_quiesced) ||
+            !esp_eth_security_is_physical_stopped(ctx)) {
+        xSemaphoreGive(ctx->control_lock);
+        return ESP_ERR_INVALID_STATE;
+    }
+    ctx->sublayer = NULL;
     memset(&ctx->eapol_io, 0, sizeof(ctx->eapol_io));
     xSemaphoreGive(ctx->control_lock);
+    return ESP_OK;
+}
+
+esp_eth_sublayer_handle_t esp_eth_security_get_sublayer(esp_eth_security_ctx_t *ctx)
+{
+    xSemaphoreTake(ctx->control_lock, portMAX_DELAY);
+    esp_eth_sublayer_handle_t sublayer = ctx->sublayer;
+    xSemaphoreGive(ctx->control_lock);
+    return sublayer;
 }
 
 esp_err_t esp_eth_security_send_eapol(esp_eth_security_ctx_t *ctx, void *frame, size_t len)
@@ -1137,8 +1130,7 @@ esp_err_t esp_eth_security_send_eapol(esp_eth_security_ctx_t *ctx, void *frame, 
     ESP_RETURN_ON_FALSE(ethertype == ESP_ETH_SECURITY_EAPOL_ETHERTYPE, ESP_ERR_INVALID_ARG, TAG, "not an EAPOL frame");
 
     xSemaphoreTake(ctx->control_lock, portMAX_DELAY);
-    if (atomic_load(&ctx->shutting_down) || !ctx->eapol_io_valid ||
-        !ctx->eapol_io.iodriver_transmit) {
+    if (atomic_load(&ctx->shutting_down) || !ctx->sublayer) {
         xSemaphoreGive(ctx->control_lock);
         return ESP_ERR_INVALID_STATE;
     }
@@ -1154,30 +1146,11 @@ void esp_eth_security_release_rx_buffer(esp_eth_security_ctx_t *ctx, void *buffe
     }
 
     xSemaphoreTake(ctx->control_lock, portMAX_DELAY);
-    if (ctx->eapol_io_valid && ctx->eapol_io.iodriver_free_rx_buffer) {
+    if (ctx->sublayer) {
         ctx->eapol_io.iodriver_free_rx_buffer(ctx->eapol_io.io_handle, buffer);
     }
     xSemaphoreGive(ctx->control_lock);
 }
-#elif CONFIG_ETH_SUBLAYER_SUPPORT
-esp_err_t esp_eth_security_attach_sublayer(esp_eth_security_ctx_t *ctx,
-                                           esp_eth_sublayer_handle_t sublayer)
-{
-    (void)ctx;
-    (void)sublayer;
-    return ESP_ERR_NOT_SUPPORTED;
-}
-void esp_eth_security_detach_sublayer(esp_eth_security_ctx_t *ctx) { (void)ctx; }
-esp_err_t esp_eth_security_send_eapol(esp_eth_security_ctx_t *ctx, void *frame, size_t len)
-{
-    (void)ctx; (void)frame; (void)len;
-    return ESP_ERR_NOT_SUPPORTED;
-}
-void esp_eth_security_release_rx_buffer(esp_eth_security_ctx_t *ctx, void *buffer)
-{
-    (void)ctx; (void)buffer;
-}
-#endif
 
 /* -------------------------------------------------------------------------- */
 /*  MACsec context + utility                                                  */
@@ -1274,13 +1247,11 @@ esp_err_t esp_eth_security_rx_hook(esp_eth_handle_t eth, uint8_t **buf, uint32_t
         security_release_eapol_cb(sec_ctx);
 
         if (ret == ESP_OK) {
-#if CONFIG_ETH_SUBLAYER_IODRIVER_PROVIDER
             if (relocated) {
                 /* The queued copy is freed later via the IO provider;
                  * the original driver-owned base is freed right now. */
                 esp_eth_security_release_rx_buffer(sec_ctx, info->l2_buffer);
             }
-#endif
             *len = 0;
             return ESP_OK;
         }
@@ -1288,14 +1259,10 @@ esp_err_t esp_eth_security_rx_hook(esp_eth_handle_t eth, uint8_t **buf, uint32_t
         if (relocated) {
             free(owned_frame);
         }
-#if CONFIG_ETH_SUBLAYER_IODRIVER_PROVIDER
         /* Queue overflow consumes/drops the original allocation. */
         esp_eth_security_release_rx_buffer(sec_ctx, info->l2_buffer);
         *len = 0;
         return ESP_OK;
-#else
-        return ret;
-#endif
     }
 
     /* READY is the single admission decision for controlled traffic. This is
@@ -1472,15 +1439,25 @@ esp_err_t esp_eth_security_tx_hook(esp_eth_handle_t eth, esp_eth_sublayer_tx_buf
 
 static bool security_sublayer_config_has_hooks(const esp_eth_sublayer_config_t *c)
 {
-    return c->rx_hook || c->tx_hook || c->post_tx_hook || c->hook_ctx ||
+    return c->attach_hook || c->detach_hook || c->rx_hook || c->tx_hook || c->post_tx_hook || c->hook_ctx ||
            c->connect_confirm_event.base || c->connect_confirm_event.event_id != 0 ||
            c->connect_confirm_event.event_data ||
            c->disconnect_trigger_event.base || c->disconnect_trigger_event.event_id != 0 ||
            c->disconnect_trigger_event.event_data;
 }
 
-static void security_fill_sublayer_config(esp_eth_security_ctx_t *sec_ctx, esp_eth_sublayer_config_t *sub_config)
+esp_err_t esp_eth_security_bind_sublayer(esp_eth_security_ctx_t *sec_ctx, esp_eth_sublayer_config_t *sub_config)
 {
+    ESP_RETURN_ON_FALSE(sec_ctx && sub_config, ESP_ERR_INVALID_ARG, TAG, "invalid arguments");
+    ESP_RETURN_ON_FALSE(sub_config->eth_handle == sec_ctx->eth_handle,
+                        ESP_ERR_INVALID_ARG, TAG,
+                        "security session must bind the sublayer's physical Ethernet handle");
+    ESP_RETURN_ON_FALSE(!security_sublayer_config_has_hooks(sub_config),
+                        ESP_ERR_INVALID_STATE, TAG,
+                        "security binding cannot replace existing hooks/gates");
+
+    sub_config->attach_hook = security_attach;
+    sub_config->detach_hook = security_detach;
     sub_config->rx_hook = esp_eth_security_rx_hook;
     sub_config->tx_hook = esp_eth_security_tx_hook;
     sub_config->hook_ctx = sec_ctx;
@@ -1500,58 +1477,6 @@ static void security_fill_sublayer_config(esp_eth_security_ctx_t *sec_ctx, esp_e
         sub_config->disconnect_trigger_event.base = ETH_SECURITY_GATE_EVENT;
         sub_config->disconnect_trigger_event.event_id = sec_ctx->gate_unready_event_id;
     }
-}
-
-esp_err_t esp_eth_security_bind_sublayer(esp_eth_security_ctx_t *sec_ctx, esp_eth_sublayer_config_t *sub_config)
-{
-    ESP_RETURN_ON_FALSE(sec_ctx && sub_config, ESP_ERR_INVALID_ARG, TAG, "invalid arguments");
-    ESP_RETURN_ON_FALSE(sub_config->eth_handle == sec_ctx->eth_handle,
-                        ESP_ERR_NOT_SUPPORTED, TAG,
-                        "security session must bind the sublayer's physical Ethernet handle");
-    ESP_RETURN_ON_FALSE(!security_sublayer_config_has_hooks(sub_config),
-                        ESP_ERR_INVALID_STATE, TAG,
-                        "security binding cannot replace existing hooks/gates");
-    security_fill_sublayer_config(sec_ctx, sub_config);
     return ESP_OK;
 }
-
-#if CONFIG_ETH_SUBLAYER_IODRIVER_PROVIDER
-esp_err_t esp_eth_security_install_on_sublayer(esp_eth_security_ctx_t *sec_ctx,
-                                               esp_eth_sublayer_handle_t sublayer)
-{
-    ESP_RETURN_ON_FALSE(sec_ctx && sublayer, ESP_ERR_INVALID_ARG, TAG, "invalid arguments");
-    ESP_RETURN_ON_FALSE(esp_eth_sublayer_get_eth_handle(sublayer) == sec_ctx->eth_handle,
-                        ESP_ERR_INVALID_ARG, TAG,
-                        "sublayer is bound to a different Ethernet driver");
-
-    esp_eth_sublayer_config_t c = ESP_ETH_SUBLAYER_CONFIG_DEFAULT();
-    c.eth_handle = sec_ctx->eth_handle;
-    security_fill_sublayer_config(sec_ctx, &c);
-    const eth_sublayer_hooks_t hooks = {
-        .connect_confirm_event = c.connect_confirm_event,
-        .disconnect_trigger_event = c.disconnect_trigger_event,
-        .tx_hook = c.tx_hook,
-        .post_tx_hook = c.post_tx_hook,
-        .rx_hook = c.rx_hook,
-        .hook_ctx = c.hook_ctx,
-        .netif_mtu_overhead = c.netif_mtu_overhead,
-    };
-    ESP_RETURN_ON_ERROR(eth_sublayer_install_hooks(sublayer, &hooks), TAG,
-                        "failed to install security hooks on the sublayer");
-
-    esp_err_t ret = esp_eth_security_attach_sublayer(sec_ctx, sublayer);
-    if (ret != ESP_OK) {
-        (void)eth_sublayer_uninstall_hooks(sublayer, sec_ctx);
-    }
-    return ret;
-}
-
-esp_err_t esp_eth_security_uninstall_from_sublayer(esp_eth_security_ctx_t *sec_ctx,
-                                                   esp_eth_sublayer_handle_t sublayer)
-{
-    ESP_RETURN_ON_FALSE(sec_ctx && sublayer, ESP_ERR_INVALID_ARG, TAG, "invalid arguments");
-    esp_eth_security_detach_sublayer(sec_ctx);
-    return eth_sublayer_uninstall_hooks(sublayer, sec_ctx);
-}
-#endif /* CONFIG_ETH_SUBLAYER_IODRIVER_PROVIDER */
 #endif

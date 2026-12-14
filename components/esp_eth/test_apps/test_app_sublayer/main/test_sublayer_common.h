@@ -85,6 +85,9 @@ esp_netif_t *sublayer_test_create_eth_netif(sublayer_test_ctx_t *ctx,
  */
 void sublayer_test_start_and_wait_connect(sublayer_test_ctx_t *ctx);
 
+/** Destroy tracked netifs and the sublayer while keeping the driver installed. */
+void sublayer_test_delete_sublayer(sublayer_test_ctx_t *ctx);
+
 /**
  * Graceful teardown: stop ETH, destroy tracked netifs, delete sublayer,
  * unregister events, deinit ETH drivers, unregister L2TAP, delete event loop.

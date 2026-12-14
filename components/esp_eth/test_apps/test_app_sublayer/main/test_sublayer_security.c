@@ -1383,16 +1383,13 @@ static void security_send_and_expect(security_sublayer_test_ctx_t *ctx,
 static const uint8_t s_security_test_eap_identity[] = "test-user";
 static const uint8_t s_security_test_eap_password[] = "test-password";
 
-/* The application owns the sublayer; the security session installs on it.
- * sublayer_test_teardown() deletes base->sub after the session is gone. */
-static esp_eth_sublayer_handle_t security_test_app_sublayer(sublayer_test_ctx_t *base)
+static void security_test_create_sublayer(sublayer_test_ctx_t *base, esp_eth_security_session_t *session)
 {
-    if (base->sub == NULL) {
-        esp_eth_sublayer_config_t sub_cfg = ESP_ETH_SUBLAYER_CONFIG_DEFAULT();
-        sub_cfg.eth_handle = base->eth_handles[0];
-        TEST_ESP_OK(esp_eth_sublayer_new(&sub_cfg, &base->sub));
-    }
-    return base->sub;
+    esp_eth_sublayer_config_t sub_cfg = ESP_ETH_SUBLAYER_CONFIG_DEFAULT();
+    sub_cfg.eth_handle = base->eth_handles[0];
+    TEST_ESP_OK(esp_eth_security_session_configure_sublayer(session, &sub_cfg));
+    TEST_ESP_OK(esp_eth_sublayer_new(&sub_cfg, &base->sub));
+    TEST_ASSERT_EQUAL_PTR(base->sub, esp_eth_security_session_get_sublayer(session));
 }
 
 static void security_set_valid_tunneled_eap_credentials(esp_eth_security_session_config_t *cfg)
@@ -1444,7 +1441,7 @@ static void security_eapol_ownership_setup(sublayer_test_ctx_t *base)
     sub_cfg.eth_handle = base->eth_handles[0];
     TEST_ESP_OK(esp_eth_security_bind_sublayer(base->security_ctx, &sub_cfg));
     TEST_ESP_OK(esp_eth_sublayer_new(&sub_cfg, &base->sub));
-    TEST_ESP_OK(esp_eth_security_attach_sublayer(base->security_ctx, base->sub));
+    TEST_ASSERT_EQUAL_PTR(base->sub, esp_eth_security_get_sublayer(base->security_ctx));
 }
 
 TEST_CASE("security EAPOL RX owns relocated switch-demux frames",
@@ -1581,7 +1578,7 @@ static void security_test_setup(security_sublayer_test_ctx_t *ctx)
     TEST_ASSERT_EQUAL_UINT16(ESP_ETH_MACSEC_OVERHEAD, sub_cfg.netif_mtu_overhead);
 
     TEST_ESP_OK(esp_eth_sublayer_new(&sub_cfg, &ctx->base.sub));
-    TEST_ESP_OK(esp_eth_security_attach_sublayer(ctx->base.security_ctx, ctx->base.sub));
+    TEST_ASSERT_EQUAL_PTR(ctx->base.sub, esp_eth_security_get_sublayer(ctx->base.security_ctx));
 
     TEST_ESP_OK(esp_eth_sublayer_vlan_add(ctx->base.sub, ESP_ETH_SUBLAYER_UNTAGGED_VID,
                                           &ctx->vlan_untagged));
@@ -1898,7 +1895,7 @@ TEST_CASE("security teardown retries after full default event queue",
 
     esp_eth_security_session_config_t cfg =
         ESP_ETH_SECURITY_SESSION_CONFIG_DEFAULT();
-    cfg.sublayer = security_test_app_sublayer(&base);
+    cfg.eth_handle = base.eth_handles[0];
     cfg.mode = ESP_ETH_SECURITY_MODE_MKA_PSK;
     cfg.eap_auto_start = false;
     memset(cfg.mka_psk.cak, 0x5a, 16);
@@ -1908,6 +1905,7 @@ TEST_CASE("security teardown retries after full default event queue",
 
     esp_eth_security_session_t *session = NULL;
     TEST_ESP_OK(esp_eth_security_session_new(&cfg, &session));
+    security_test_create_sublayer(&base, session);
 
     security_teardown_event_ctx_t teardown = {
         .session = session,
@@ -1946,6 +1944,7 @@ TEST_CASE("security teardown retries after full default event queue",
      * still-registered handler alive. Retrying from this task can synchronously
      * detach the handlers and finish destruction without a stale callback. */
     TEST_ESP_OK(esp_eth_security_session_quiesce(session));
+    sublayer_test_delete_sublayer(&base);
     TEST_ESP_OK(esp_eth_security_session_del(session));
 
     sublayer_test_teardown(&base);
@@ -1988,7 +1987,7 @@ TEST_CASE("security link enqueue failures reconcile MKA stop and restart",
 
     esp_eth_security_session_config_t cfg =
         ESP_ETH_SECURITY_SESSION_CONFIG_DEFAULT();
-    cfg.sublayer = security_test_app_sublayer(&base);
+    cfg.eth_handle = base.eth_handles[0];
     cfg.mode = ESP_ETH_SECURITY_MODE_MKA_PSK;
     cfg.eap_auto_start = false;
     memset(cfg.mka_psk.cak, 0x11, 16);
@@ -1998,6 +1997,7 @@ TEST_CASE("security link enqueue failures reconcile MKA stop and restart",
 
     esp_eth_security_session_t *session = NULL;
     TEST_ESP_OK(esp_eth_security_session_new(&cfg, &session));
+    security_test_create_sublayer(&base, session);
     TEST_ESP_OK(esp_eth_mka_start(base.eth_handles[0]));
 
     esp_eth_mka_runtime_status_t status = {0};
@@ -2116,6 +2116,7 @@ TEST_CASE("security link enqueue failures reconcile MKA stop and restart",
                                pdMS_TO_TICKS(1000)));
     vTaskDelay(pdMS_TO_TICKS(SUBLAYER_TEST_EVENT_PROPAGATION_MS));
     TEST_ESP_OK(esp_eth_security_session_quiesce(session));
+    sublayer_test_delete_sublayer(&base);
     TEST_ESP_OK(esp_eth_security_session_del(session));
     sublayer_test_teardown(&base);
     sublayer_test_unregister_ctx();
@@ -2131,7 +2132,7 @@ TEST_CASE("integrated MKA permanently fail-closes a second remote SCI",
 
     esp_eth_security_session_config_t cfg =
         ESP_ETH_SECURITY_SESSION_CONFIG_DEFAULT();
-    cfg.sublayer = security_test_app_sublayer(&base);
+    cfg.eth_handle = base.eth_handles[0];
     cfg.mode = ESP_ETH_SECURITY_MODE_MKA_PSK;
     cfg.eap_auto_start = false;
     memset(cfg.mka_psk.cak, 0x31, 16);
@@ -2141,6 +2142,7 @@ TEST_CASE("integrated MKA permanently fail-closes a second remote SCI",
 
     esp_eth_security_session_t *session = NULL;
     TEST_ESP_OK(esp_eth_security_session_new(&cfg, &session));
+    security_test_create_sublayer(&base, session);
 
     uint8_t sci_a[8] = {0x02, 0, 0, 0, 0, 1, 0, 1};
     uint8_t sci_b[8] = {0x02, 0, 0, 0, 0, 2, 0, 1};
@@ -2159,6 +2161,7 @@ TEST_CASE("integrated MKA permanently fail-closes a second remote SCI",
     TEST_ASSERT_EQUAL(ESP_ETH_PORT_AUTH_UNAUTHORIZED, state);
 
     TEST_ESP_OK(esp_eth_security_session_quiesce(session));
+    sublayer_test_delete_sublayer(&base);
     TEST_ESP_OK(esp_eth_security_session_del(session));
     sublayer_test_teardown(&base);
     sublayer_test_unregister_ctx();
@@ -2176,7 +2179,7 @@ TEST_CASE("Ethernet EAP NAK is session-scoped and password copy is zeroized",
     static const uint8_t password[] = "sensitive-test-password";
     esp_eth_security_session_config_t cfg =
         ESP_ETH_SECURITY_SESSION_CONFIG_DEFAULT();
-    cfg.sublayer = security_test_app_sublayer(&base);
+    cfg.eth_handle = base.eth_handles[0];
     cfg.mode = ESP_ETH_SECURITY_MODE_EAP_ONLY;
     cfg.eap_auto_start = false;
     cfg.eap.ca_cert = dummy_ca;
@@ -2190,6 +2193,7 @@ TEST_CASE("Ethernet EAP NAK is session-scoped and password copy is zeroized",
 
     esp_eth_security_session_t *session = NULL;
     TEST_ESP_OK(esp_eth_security_session_new(&cfg, &session));
+    security_test_create_sublayer(&base, session);
 
     uint8_t nak[32] = {0};
     size_t nak_len = 0;
@@ -2211,6 +2215,7 @@ TEST_CASE("Ethernet EAP NAK is session-scoped and password copy is zeroized",
     TEST_ASSERT_EQUAL_UINT32(sizeof(password) - 1, zeroized_len);
 
     TEST_ESP_OK(esp_eth_security_session_quiesce(session));
+    sublayer_test_delete_sublayer(&base);
     TEST_ESP_OK(esp_eth_security_session_del(session));
     sublayer_test_teardown(&base);
     sublayer_test_unregister_ctx();
@@ -2227,7 +2232,7 @@ TEST_CASE("malformed EAP Request cannot claim authenticator or tear down authori
     static const uint8_t dummy_ca[] = "test-ca";
     esp_eth_security_session_config_t cfg =
         ESP_ETH_SECURITY_SESSION_CONFIG_DEFAULT();
-    cfg.sublayer = security_test_app_sublayer(&base);
+    cfg.eth_handle = base.eth_handles[0];
     cfg.mode = ESP_ETH_SECURITY_MODE_EAP_ONLY;
     cfg.eap_auto_start = false;
     cfg.eap.ca_cert = dummy_ca;
@@ -2239,6 +2244,7 @@ TEST_CASE("malformed EAP Request cannot claim authenticator or tear down authori
 
     esp_eth_security_session_t *session = NULL;
     TEST_ESP_OK(esp_eth_security_session_new(&cfg, &session));
+    security_test_create_sublayer(&base, session);
 
     esp_eth_handle_t handle = base.eth_handles[0];
     TEST_ESP_OK(esp_event_post(ETH_EVENT, ETHERNET_EVENT_CONNECTED,
@@ -2330,6 +2336,7 @@ TEST_CASE("malformed EAP Request cannot claim authenticator or tear down authori
                                pdMS_TO_TICKS(1000)));
     vTaskDelay(pdMS_TO_TICKS(SUBLAYER_TEST_EVENT_PROPAGATION_MS));
     TEST_ESP_OK(esp_eth_security_session_quiesce(session));
+    sublayer_test_delete_sublayer(&base);
     TEST_ESP_OK(esp_eth_security_session_del(session));
     sublayer_test_teardown(&base);
     sublayer_test_unregister_ctx();
@@ -2346,7 +2353,7 @@ TEST_CASE("EAP STOP linearizes against an admitted START",
     static const uint8_t dummy_ca[] = "test-ca";
     esp_eth_security_session_config_t cfg =
         ESP_ETH_SECURITY_SESSION_CONFIG_DEFAULT();
-    cfg.sublayer = security_test_app_sublayer(&base);
+    cfg.eth_handle = base.eth_handles[0];
     cfg.mode = ESP_ETH_SECURITY_MODE_EAP_ONLY;
     cfg.eap_auto_start = false;
     cfg.eap.ca_cert = dummy_ca;
@@ -2358,6 +2365,7 @@ TEST_CASE("EAP STOP linearizes against an admitted START",
 
     esp_eth_security_session_t *session = NULL;
     TEST_ESP_OK(esp_eth_security_session_new(&cfg, &session));
+    security_test_create_sublayer(&base, session);
 
     esp_eth_handle_t handle = base.eth_handles[0];
     TEST_ESP_OK(esp_event_post(ETH_EVENT, ETHERNET_EVENT_CONNECTED,
@@ -2425,6 +2433,7 @@ TEST_CASE("EAP STOP linearizes against an admitted START",
                                pdMS_TO_TICKS(1000)));
     vTaskDelay(pdMS_TO_TICKS(SUBLAYER_TEST_EVENT_PROPAGATION_MS));
     TEST_ESP_OK(esp_eth_security_session_quiesce(session));
+    sublayer_test_delete_sublayer(&base);
     TEST_ESP_OK(esp_eth_security_session_del(session));
     sublayer_test_teardown(&base);
     sublayer_test_unregister_ctx();
@@ -2442,7 +2451,7 @@ TEST_CASE("link loss linearizes against EAP Success and READY publication",
     static const uint8_t dummy_ca[] = "test-ca";
     esp_eth_security_session_config_t cfg =
         ESP_ETH_SECURITY_SESSION_CONFIG_DEFAULT();
-    cfg.sublayer = security_test_app_sublayer(&base);
+    cfg.eth_handle = base.eth_handles[0];
     cfg.mode = ESP_ETH_SECURITY_MODE_EAP_ONLY;
     cfg.eap_auto_start = false;
     cfg.eap.ca_cert = dummy_ca;
@@ -2454,6 +2463,7 @@ TEST_CASE("link loss linearizes against EAP Success and READY publication",
 
     esp_eth_security_session_t *session = NULL;
     TEST_ESP_OK(esp_eth_security_session_new(&cfg, &session));
+    security_test_create_sublayer(&base, session);
 
     esp_eth_handle_t handle = base.eth_handles[0];
     TEST_ESP_OK(esp_event_post(ETH_EVENT, ETHERNET_EVENT_CONNECTED,
@@ -2532,6 +2542,7 @@ TEST_CASE("link loss linearizes against EAP Success and READY publication",
                                pdMS_TO_TICKS(1000)));
     vTaskDelay(pdMS_TO_TICKS(SUBLAYER_TEST_EVENT_PROPAGATION_MS));
     TEST_ESP_OK(esp_eth_security_session_quiesce(session));
+    sublayer_test_delete_sublayer(&base);
     TEST_ESP_OK(esp_eth_security_session_del(session));
     sublayer_test_teardown(&base);
     sublayer_test_unregister_ctx();
@@ -2549,7 +2560,7 @@ TEST_CASE("EAP STOP linearizes against an admitted Success",
     static const uint8_t dummy_ca[] = "test-ca";
     esp_eth_security_session_config_t cfg =
         ESP_ETH_SECURITY_SESSION_CONFIG_DEFAULT();
-    cfg.sublayer = security_test_app_sublayer(&base);
+    cfg.eth_handle = base.eth_handles[0];
     cfg.mode = ESP_ETH_SECURITY_MODE_EAP_ONLY;
     cfg.eap_auto_start = false;
     cfg.eap.ca_cert = dummy_ca;
@@ -2561,6 +2572,7 @@ TEST_CASE("EAP STOP linearizes against an admitted Success",
 
     esp_eth_security_session_t *session = NULL;
     TEST_ESP_OK(esp_eth_security_session_new(&cfg, &session));
+    security_test_create_sublayer(&base, session);
 
     /* Model an admitted Success on a live link. Without the generation fence
      * this callback would be capable of authorizing the EAP-only port. */
@@ -2614,6 +2626,7 @@ TEST_CASE("EAP STOP linearizes against an admitted Success",
     vTaskDelay(pdMS_TO_TICKS(SUBLAYER_TEST_EVENT_PROPAGATION_MS));
 
     TEST_ESP_OK(esp_eth_security_session_quiesce(session));
+    sublayer_test_delete_sublayer(&base);
     TEST_ESP_OK(esp_eth_security_session_del(session));
     sublayer_test_teardown(&base);
     sublayer_test_unregister_ctx();
@@ -2631,7 +2644,7 @@ TEST_CASE("EAP method and timer failures fail closed without stale work",
     static const uint8_t dummy_ca[] = "test-ca";
     esp_eth_security_session_config_t cfg =
         ESP_ETH_SECURITY_SESSION_CONFIG_DEFAULT();
-    cfg.sublayer = security_test_app_sublayer(&base);
+    cfg.eth_handle = base.eth_handles[0];
     cfg.mode = ESP_ETH_SECURITY_MODE_EAP_ONLY;
     cfg.eap_auto_start = false;
     cfg.eap.ca_cert = dummy_ca;
@@ -2645,6 +2658,7 @@ TEST_CASE("EAP method and timer failures fail closed without stale work",
 
     esp_eth_security_session_t *session = NULL;
     TEST_ESP_OK(esp_eth_security_session_new(&cfg, &session));
+    security_test_create_sublayer(&base, session);
 
     /* Make the security core observe a physical link before exercising the
      * start callback's initial-deadline path. */
@@ -2754,6 +2768,7 @@ TEST_CASE("EAP method and timer failures fail closed without stale work",
                                pdMS_TO_TICKS(1000)));
     vTaskDelay(pdMS_TO_TICKS(SUBLAYER_TEST_EVENT_PROPAGATION_MS));
     TEST_ESP_OK(esp_eth_security_session_quiesce(session));
+    sublayer_test_delete_sublayer(&base);
     TEST_ESP_OK(esp_eth_security_session_del(session));
     sublayer_test_teardown(&base);
     sublayer_test_unregister_ctx();
@@ -2770,7 +2785,7 @@ TEST_CASE("manual EAP STOP retires only the EAP-derived MKA generation",
     static const uint8_t dummy_ca[] = "test-ca";
     esp_eth_security_session_config_t cfg =
         ESP_ETH_SECURITY_SESSION_CONFIG_DEFAULT();
-    cfg.sublayer = security_test_app_sublayer(&base);
+    cfg.eth_handle = base.eth_handles[0];
     cfg.mode = ESP_ETH_SECURITY_MODE_EAP_MKA;
     cfg.eap_auto_start = false;
     cfg.eap.ca_cert = dummy_ca;
@@ -2781,6 +2796,7 @@ TEST_CASE("manual EAP STOP retires only the EAP-derived MKA generation",
 
     esp_eth_security_session_t *session = NULL;
     TEST_ESP_OK(esp_eth_security_session_new(&cfg, &session));
+    security_test_create_sublayer(&base, session);
 
     uint8_t msk[32];
     uint8_t peer[ETH_ALEN] = {0x02, 0, 0, 0, 0, 0x55};
@@ -2808,6 +2824,7 @@ TEST_CASE("manual EAP STOP retires only the EAP-derived MKA generation",
     TEST_ASSERT_EQUAL_UINT8(0, after.tx_sa_enabled_mask);
 
     TEST_ESP_OK(esp_eth_security_session_quiesce(session));
+    sublayer_test_delete_sublayer(&base);
     TEST_ESP_OK(esp_eth_security_session_del(session));
     sublayer_test_teardown(&base);
     sublayer_test_unregister_ctx();
@@ -2823,7 +2840,7 @@ TEST_CASE("Ethernet EAP requires trusted server identity and validates method po
 
     static const uint8_t dummy_ca[] = "test-ca";
     esp_eth_security_session_config_t cfg = ESP_ETH_SECURITY_SESSION_CONFIG_DEFAULT();
-    cfg.sublayer = security_test_app_sublayer(&base);
+    cfg.eth_handle = base.eth_handles[0];
     cfg.mode = ESP_ETH_SECURITY_MODE_EAP_ONLY;
     cfg.eap_auto_start = false;
 
@@ -2878,8 +2895,10 @@ TEST_CASE("Ethernet EAP requires trusted server identity and validates method po
     cfg.eap.server_domain = "radius.test.local";
     cfg.eap.server_domain_len = -1;
     TEST_ESP_OK(esp_eth_security_session_new(&cfg, &session));
+    security_test_create_sublayer(&base, session);
     TEST_ASSERT_NOT_NULL(session);
     TEST_ESP_OK(esp_eth_security_session_quiesce(session));
+    sublayer_test_delete_sublayer(&base);
     TEST_ESP_OK(esp_eth_security_session_del(session));
     session = NULL;
 
@@ -2894,7 +2913,7 @@ static esp_err_t security_test_foreign_rx_hook(esp_eth_handle_t eth, uint8_t **b
     return ESP_OK;
 }
 
-TEST_CASE("security session installs on the application sublayer and enforces STOP lifetime",
+TEST_CASE("security session attaches during sublayer construction and outlives STOP",
           "[sublayer_security][ownership]")
 {
     sublayer_test_ctx_t base = {0};
@@ -2918,34 +2937,42 @@ TEST_CASE("security session installs on the application sublayer and enforces ST
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, esp_eth_security_session_new(&eap_cfg, &session));
     TEST_ASSERT_NULL(session);
 
-    /* A sublayer has a single hook owner: the session must not stack on, or
-     * replace, hooks the application configured itself. */
-    esp_eth_sublayer_config_t hooked_cfg = ESP_ETH_SUBLAYER_CONFIG_DEFAULT();
-    hooked_cfg.eth_handle = base.eth_handles[0];
-    hooked_cfg.rx_hook = security_test_foreign_rx_hook;
-    esp_eth_sublayer_handle_t hooked_sub = NULL;
-    TEST_ESP_OK(esp_eth_sublayer_new(&hooked_cfg, &hooked_sub));
-    eap_cfg.sublayer = hooked_sub;
-    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, esp_eth_security_session_new(&eap_cfg, &session));
-    TEST_ASSERT_NULL(session);
-    TEST_ESP_OK(esp_eth_sublayer_del(hooked_sub));
+    eap_cfg.eth_handle = base.eth_handles[0];
+    TEST_ESP_OK(esp_eth_security_session_new(&eap_cfg, &session));
+    TEST_ASSERT_NULL(esp_eth_security_session_get_sublayer(session));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, esp_eth_driver_uninstall(eap_cfg.eth_handle));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, esp_eth_security_session_auth_start(session));
 
-    /* The application builds its netifs on its own sublayer, before or after
-     * the session is created; the session's hooks cover all of them. */
-    esp_eth_sublayer_handle_t sub = security_test_app_sublayer(&base);
+    esp_eth_sublayer_config_t sub_cfg = ESP_ETH_SUBLAYER_CONFIG_DEFAULT();
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, esp_eth_security_session_configure_sublayer(session, &sub_cfg));
+    sub_cfg.eth_handle = eap_cfg.eth_handle;
+    sub_cfg.rx_hook = security_test_foreign_rx_hook;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, esp_eth_security_session_configure_sublayer(session, &sub_cfg));
+    TEST_ASSERT_TRUE(sub_cfg.rx_hook == security_test_foreign_rx_hook);
+    TEST_ASSERT_NULL(sub_cfg.hook_ctx);
+    sub_cfg.rx_hook = NULL;
+    sub_cfg.netif_mtu_overhead = 48;
+    sub_cfg.transmit_mutex_timeout_ms = 25;
+    TEST_ESP_OK(esp_eth_security_session_configure_sublayer(session, &sub_cfg));
+    TEST_ASSERT_NOT_NULL(sub_cfg.attach_hook);
+    TEST_ASSERT_NOT_NULL(sub_cfg.detach_hook);
+    TEST_ASSERT_EQUAL_UINT16(48, sub_cfg.netif_mtu_overhead);
+    TEST_ASSERT_EQUAL_UINT32(25, sub_cfg.transmit_mutex_timeout_ms);
+    TEST_ASSERT_NULL(esp_eth_security_session_get_sublayer(session));
+
+    TEST_ESP_OK(esp_eth_sublayer_new(&sub_cfg, &base.sub));
+    esp_eth_sublayer_handle_t sub = base.sub;
+    TEST_ASSERT_EQUAL_PTR(sub, esp_eth_security_session_get_sublayer(session));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, esp_eth_sublayer_del(sub));
+    esp_eth_sublayer_handle_t duplicate_sub = NULL;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, esp_eth_sublayer_new(&sub_cfg, &duplicate_sub));
+    TEST_ASSERT_NULL(duplicate_sub);
+    TEST_ASSERT_EQUAL_PTR(sub, esp_eth_security_session_get_sublayer(session));
+
     esp_netif_t *netif = sublayer_test_create_eth_netif(&base, "sec_own", "sec_own");
     esp_eth_sublayer_vlan_handle_t untagged = NULL;
     TEST_ESP_OK(esp_eth_sublayer_vlan_add(sub, ESP_ETH_SUBLAYER_UNTAGGED_VID, &untagged));
     TEST_ESP_OK(esp_netif_attach(netif, untagged));
-
-    eap_cfg.sublayer = sub;
-    TEST_ESP_OK(esp_eth_security_session_new(&eap_cfg, &session));
-    TEST_ASSERT_NOT_NULL(session);
-    TEST_ASSERT_EQUAL_PTR(sub, esp_eth_security_session_get_sublayer(session));
-#if CONFIG_ETH_MACSEC_TEST_ENABLE
-    TEST_ASSERT_TRUE(esp_eth_security_sublayer_matches_binding(
-                         esp_eth_security_session_test_get_security_ctx(session), sub));
-#endif
 
 #if CONFIG_ETH_SUBLAYER_VLAN_SUPPORT
     esp_netif_t *tagged_netif =
@@ -2959,7 +2986,7 @@ TEST_CASE("security session installs on the application sublayer and enforces ST
      * registry. A cross-mode MKA-only session must be rejected as well. */
     esp_eth_security_session_config_t mka_cfg =
         ESP_ETH_SECURITY_SESSION_CONFIG_DEFAULT();
-    mka_cfg.sublayer = sub;
+    mka_cfg.eth_handle = base.eth_handles[0];
     mka_cfg.mode = ESP_ETH_SECURITY_MODE_MKA_PSK;
     mka_cfg.eap_auto_start = false;
     memset(mka_cfg.mka_psk.cak, 0x11, 16);
@@ -3023,6 +3050,8 @@ TEST_CASE("security session installs on the application sublayer and enforces ST
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE,
                       esp_eth_security_session_del(session));
 
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, esp_eth_sublayer_del(sub));
+    TEST_ASSERT_EQUAL_PTR(sub, esp_eth_security_session_get_sublayer(session));
     TEST_ESP_OK(esp_eth_stop(base.eth_handles[0]));
     bits = xEventGroupWaitBits(base.eg, SUBLAYER_TEST_ETH_STOP_BIT,
                                pdTRUE, pdTRUE,
@@ -3030,18 +3059,20 @@ TEST_CASE("security session installs on the application sublayer and enforces ST
     TEST_ASSERT_BITS(SUBLAYER_TEST_ETH_STOP_BIT, SUBLAYER_TEST_ETH_STOP_BIT, bits);
     vTaskDelay(pdMS_TO_TICKS(SUBLAYER_TEST_EVENT_PROPAGATION_MS));
 
-    TEST_ESP_OK(esp_eth_security_session_del(session));
-
-    /* Deleting the session only removes its hooks: the application's netifs
-     * stay attached to the application's sublayer. */
+    /* Even after STOP the hooks borrow session state until sublayer deletion. */
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, esp_eth_security_session_del(session));
     TEST_ASSERT_EQUAL_PTR(untagged, esp_netif_get_io_driver(netif));
 #if CONFIG_ETH_SUBLAYER_VLAN_SUPPORT
     TEST_ASSERT_EQUAL_PTR(tagged, esp_netif_get_io_driver(tagged_netif));
 #endif
+    sublayer_test_delete_sublayer(&base);
+    TEST_ASSERT_NULL(esp_eth_security_session_get_sublayer(session));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, esp_eth_sublayer_new(&sub_cfg, &base.sub));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, esp_eth_driver_uninstall(eap_cfg.eth_handle));
+    TEST_ESP_OK(esp_eth_security_session_del(session));
 
-    /* The hooks are gone, so a new session can install on the same sublayer.
-     * It is a distinct session lifetime, allowing applications to reject a
-     * queued event from the old session. */
+    /* A fresh session may reuse the driver. It can also be torn down if the
+     * application never finished constructing a sublayer. */
     esp_eth_security_session_t *replacement = NULL;
     TEST_ESP_OK(esp_eth_security_session_new(&eap_cfg, &replacement));
     TEST_ASSERT_NOT_NULL(replacement);

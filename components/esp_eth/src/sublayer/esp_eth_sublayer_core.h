@@ -73,57 +73,6 @@ esp_err_t eth_sublayer_remove_vlan(esp_eth_sublayer_handle_t sub, esp_eth_sublay
 uint16_t eth_sublayer_get_netif_mtu_overhead(esp_eth_sublayer_handle_t sublayer);
 
 /**
- * @brief Hooks and gate events installed on an existing sublayer by its single
- *        hook owner (for example the Ethernet security session).
- */
-typedef struct {
-    esp_eth_sublayer_event_t connect_confirm_event;  /*!< See esp_eth_sublayer_config_t::connect_confirm_event */
-    esp_eth_sublayer_event_t disconnect_trigger_event; /*!< See esp_eth_sublayer_config_t::disconnect_trigger_event */
-    esp_eth_sublayer_tx_hook_t tx_hook;              /*!< See esp_eth_sublayer_config_t::tx_hook */
-    esp_eth_sublayer_post_tx_hook_t post_tx_hook;    /*!< See esp_eth_sublayer_config_t::post_tx_hook */
-    esp_eth_sublayer_rx_hook_t rx_hook;              /*!< See esp_eth_sublayer_config_t::rx_hook */
-    void *hook_ctx;                                  /*!< Hook owner identity; required, used again on uninstall */
-    uint16_t netif_mtu_overhead;                     /*!< See esp_eth_sublayer_config_t::netif_mtu_overhead */
-} eth_sublayer_hooks_t;
-
-/**
- * @brief Install hooks and gate events on a sublayer created without them.
- *
- * A sublayer has at most one hook owner: this fails with ESP_ERR_INVALID_STATE
- * if hooks or gate events are already present, whether they came from
- * esp_eth_sublayer_config_t or from an earlier install. Call only while the
- * underlying Ethernet driver is stopped: the RX path reads the hooks without a
- * lock. The sublayer keeps the larger of its current and the requested MTU
- * overhead; it is applied to child netifs on the next Ethernet START and on
- * every IP_EVENT_ETH_GOT_IP.
- */
-esp_err_t eth_sublayer_install_hooks(esp_eth_sublayer_handle_t sublayer, const eth_sublayer_hooks_t *hooks);
-
-/**
- * @brief Remove hooks and gate events installed by eth_sublayer_install_hooks().
- *
- * @p hook_ctx must match the installed owner. Call only while the underlying
- * Ethernet driver is stopped. The MTU overhead the sublayer had before the
- * install is restored; child netif MTUs are not raised back.
- */
-esp_err_t eth_sublayer_uninstall_hooks(esp_eth_sublayer_handle_t sublayer, void *hook_ctx);
-
-/**
- * @brief Verify the hook/gate identity copied into a concrete sublayer.
- *
- * Used by the Ethernet security owner to prove attach() refers to the exact
- * sublayer created from its bound configuration, not merely another sublayer
- * on the same physical driver.
- */
-bool eth_sublayer_binding_matches(esp_eth_sublayer_handle_t sublayer,
-                                  esp_eth_sublayer_rx_hook_t rx_hook,
-                                  esp_eth_sublayer_tx_hook_t tx_hook,
-                                  esp_eth_sublayer_post_tx_hook_t post_tx_hook,
-                                  void *hook_ctx,
-                                  esp_event_base_t connect_base, int32_t connect_id,
-                                  esp_event_base_t disconnect_base, int32_t disconnect_id);
-
-/**
  * @brief Transmit a frame through the sublayer.
  *
  * @param sub The sublayer handle.

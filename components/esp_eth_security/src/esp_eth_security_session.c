@@ -37,8 +37,7 @@ static void session_zeroize(void *ptr, size_t len)
 #endif
 
 struct esp_eth_security_session_s {
-    esp_eth_sublayer_handle_t sublayer; /*!< Application-owned; must outlive the session */
-    esp_eth_handle_t eth_handle;        /*!< Derived from @c sublayer; key for EAP/MKA state */
+    esp_eth_handle_t eth_handle; /*!< Referenced until all session callbacks have been removed */
     uint64_t session_id;
     esp_eth_security_mode_t mode;
     esp_eth_security_ctx_t *security_ctx;
@@ -46,8 +45,6 @@ struct esp_eth_security_session_s {
     bool eap_initialized;
     bool mka_initialized;
     bool handler_initialized;
-    bool hooks_installed;  /*!< Security hooks/gates installed on @c sublayer */
-    bool attached;         /*!< EAPOL endpoint resolved through @c sublayer */
     bool quiesce_started;
     bool quiesced;
     bool registry_claimed;
@@ -153,6 +150,7 @@ static void session_free_struct(esp_eth_security_session_t *session)
         return;
     }
     session_release_physical_handle(session);
+    esp_eth_decrease_reference(session->eth_handle);
     if (session->lock) {
         vSemaphoreDelete(session->lock);
         session->lock = NULL;
@@ -257,16 +255,8 @@ static esp_err_t session_configure_eap(esp_eth_security_session_t *session,
 
 static void session_cleanup_partial(esp_eth_security_session_t *session)
 {
-    if (!session) {
-        return;
-    }
-
-    bool dispatch_held = false;
-    if (session->handler_initialized) {
-        (void)esp_eth_security_handler_quiesce(session->security_ctx);
-        esp_eth_security_protocol_dispatch_acquire();
-        dispatch_held = true;
-    }
+    // Handler registration is the last step of construction. Only the protocol
+    // contexts and security core can need rollback before it succeeds.
 #if CONFIG_ETH_802_1X_ENABLE
     if (session->eap_initialized) {
         (void)esp_eth_eap_deinit(session->eth_handle);
@@ -279,22 +269,8 @@ static void session_cleanup_partial(esp_eth_security_session_t *session)
         session->mka_initialized = false;
     }
 #endif
-    if (dispatch_held) {
-        esp_eth_security_protocol_dispatch_release();
-    }
-    if (session->handler_initialized) {
-        (void)esp_eth_security_handler_deinit(session->security_ctx);
-        session->handler_initialized = false;
-    }
-    if (session->hooks_installed) {
-        (void)esp_eth_security_uninstall_from_sublayer(session->security_ctx, session->sublayer);
-        session->hooks_installed = false;
-        session->attached = false;
-    }
-    if (session->security_ctx) {
-        (void)esp_eth_security_deinit(session->security_ctx);
-        session->security_ctx = NULL;
-    }
+    (void)esp_eth_security_deinit(session->security_ctx);
+    session_free_struct(session);
 }
 
 esp_err_t esp_eth_security_session_new(const esp_eth_security_session_config_t *config,
@@ -302,10 +278,8 @@ esp_err_t esp_eth_security_session_new(const esp_eth_security_session_config_t *
 {
     ESP_RETURN_ON_FALSE(out_session, ESP_ERR_INVALID_ARG, TAG, "out_session is NULL");
     *out_session = NULL;
-    ESP_RETURN_ON_FALSE(config && config->sublayer,
+    ESP_RETURN_ON_FALSE(config && config->eth_handle,
                         ESP_ERR_INVALID_ARG, TAG, "invalid arguments");
-    esp_eth_handle_t eth_handle = esp_eth_sublayer_get_eth_handle(config->sublayer);
-    ESP_RETURN_ON_FALSE(eth_handle, ESP_ERR_INVALID_ARG, TAG, "sublayer has no Ethernet driver");
     ESP_RETURN_ON_FALSE(config->mode >= ESP_ETH_SECURITY_MODE_EAP_ONLY &&
                         config->mode <= ESP_ETH_SECURITY_MODE_EAP_MKA,
                         ESP_ERR_INVALID_ARG, TAG, "invalid security mode");
@@ -388,8 +362,12 @@ esp_err_t esp_eth_security_session_new(const esp_eth_security_session_config_t *
     esp_err_t ret = ESP_OK;
     esp_eth_security_session_t *session = calloc(1, sizeof(*session));
     ESP_RETURN_ON_FALSE(session, ESP_ERR_NO_MEM, TAG, "no memory for security session");
-    session->sublayer = config->sublayer;
-    session->eth_handle = eth_handle;
+    ret = esp_eth_increase_reference(config->eth_handle);
+    if (ret != ESP_OK) {
+        free(session);
+        return ret;
+    }
+    session->eth_handle = config->eth_handle;
     session->lock = xSemaphoreCreateMutex();
     if (!session->lock) {
         session_free_struct(session);
@@ -444,7 +422,6 @@ esp_err_t esp_eth_security_session_new(const esp_eth_security_session_config_t *
         }
         if (ret != ESP_OK) {
             session_cleanup_partial(session);
-            session_free_struct(session);
             return ret;
         }
         session->mka_initialized = true;
@@ -456,7 +433,6 @@ esp_err_t esp_eth_security_session_new(const esp_eth_security_session_config_t *
         ret = session_configure_eap(session, config);
         if (ret != ESP_OK) {
             session_cleanup_partial(session);
-            session_free_struct(session);
             return ret;
         }
     }
@@ -466,23 +442,25 @@ esp_err_t esp_eth_security_session_new(const esp_eth_security_session_config_t *
                                         config->eap_auto_start, enable_mka);
     if (ret != ESP_OK) {
         session_cleanup_partial(session);
-        session_free_struct(session);
         return ret;
     }
     session->handler_initialized = true;
 
-    /* Install last: from here on the sublayer gates all child netif traffic
-     * and carries the uncontrolled EAPOL endpoint. */
-    ret = esp_eth_security_install_on_sublayer(session->security_ctx, session->sublayer);
-    if (ret != ESP_OK) {
-        session_cleanup_partial(session);
-        session_free_struct(session);
-        return ret;
-    }
-    session->hooks_installed = true;
-    session->attached = true;
     *out_session = session;
     return ESP_OK;
+}
+
+esp_err_t esp_eth_security_session_configure_sublayer(esp_eth_security_session_t *session,
+                                                      esp_eth_sublayer_config_t *config)
+{
+    ESP_RETURN_ON_FALSE(session && config, ESP_ERR_INVALID_ARG, TAG, "invalid arguments");
+    session_lock(session);
+    esp_err_t ret = ESP_ERR_INVALID_STATE;
+    if (!session->quiesce_started && !esp_eth_security_get_sublayer(session->security_ctx)) {
+        ret = esp_eth_security_bind_sublayer(session->security_ctx, config);
+    }
+    session_unlock(session);
+    return ret;
 }
 
 esp_err_t esp_eth_security_session_auth_start(esp_eth_security_session_t *session)
@@ -490,7 +468,8 @@ esp_err_t esp_eth_security_session_auth_start(esp_eth_security_session_t *sessio
     ESP_RETURN_ON_FALSE(session, ESP_ERR_INVALID_ARG, TAG, "session is NULL");
 #if CONFIG_ETH_802_1X_ENABLE
     session_lock(session);
-    if (session->quiesce_started || !session->eap_initialized || !session->attached) {
+    if (session->quiesce_started || !session->eap_initialized ||
+            !esp_eth_security_get_sublayer(session->security_ctx)) {
         session_unlock(session);
         return ESP_ERR_INVALID_STATE;
     }
@@ -631,9 +610,11 @@ esp_err_t esp_eth_security_session_quiesce(esp_eth_security_session_t *session)
         session->handler_initialized = false;
     }
 
-    if (session->attached) {
-        esp_eth_security_detach_sublayer(session->security_ctx);
-        session->attached = false;
+    // Keep EAPOL IO installed until the sublayer detaches after STOP.
+    ret = esp_eth_security_quiesce_events(session->security_ctx);
+    if (ret != ESP_OK) {
+        session_unlock(session);
+        return ret;
     }
     session->quiesced = true;
     session_unlock(session);
@@ -644,28 +625,15 @@ esp_err_t esp_eth_security_session_del(esp_eth_security_session_t *session)
 {
     ESP_RETURN_ON_FALSE(session, ESP_ERR_INVALID_ARG, TAG, "session is NULL");
     session_lock(session);
-    if (!session->quiesced || session->attached ||
-            !esp_eth_security_is_physical_stopped(session->security_ctx)) {
+    if (!session->quiesced || !esp_eth_security_is_physical_stopped(session->security_ctx)) {
         session_unlock(session);
         return ESP_ERR_INVALID_STATE;
     }
 
-    esp_err_t ret = ESP_OK;
-    if (session->hooks_installed) {
-        ret = esp_eth_security_uninstall_from_sublayer(session->security_ctx, session->sublayer);
-        if (ret != ESP_OK) {
-            session_unlock(session);
-            return ret;
-        }
-        session->hooks_installed = false;
-    }
-    if (session->security_ctx) {
-        ret = esp_eth_security_deinit(session->security_ctx);
-        if (ret != ESP_OK) {
-            session_unlock(session);
-            return ret;
-        }
-        session->security_ctx = NULL;
+    esp_err_t ret = esp_eth_security_deinit(session->security_ctx);
+    if (ret != ESP_OK) {
+        session_unlock(session);
+        return ret;
     }
     session_unlock(session);
     session_free_struct(session);
@@ -674,7 +642,7 @@ esp_err_t esp_eth_security_session_del(esp_eth_security_session_t *session)
 
 esp_eth_sublayer_handle_t esp_eth_security_session_get_sublayer(const esp_eth_security_session_t *session)
 {
-    return session ? session->sublayer : NULL;
+    return session ? esp_eth_security_get_sublayer(session->security_ctx) : NULL;
 }
 
 uint64_t esp_eth_security_session_get_id(const esp_eth_security_session_t *session)

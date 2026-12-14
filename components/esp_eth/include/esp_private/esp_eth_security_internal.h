@@ -57,10 +57,10 @@ esp_err_t esp_eth_security_init(esp_eth_handle_t eth_handle,
 esp_err_t esp_eth_security_deinit(esp_eth_security_ctx_t *ctx);
 
 /**
- * @brief Terminally unregister physical ETH_EVENT handlers and drain callbacks
+ * @brief Unregister link handlers and drain callbacks while keeping START/STOP observers
  *
  * The unified session keeps these handlers alive through esp_eth_stop() so the
- * security core observes the hard STOP boundary. They are quiesced during
+ * security core observes the hard STOP boundary. They are removed during
  * final security-context destruction after the sublayer has been deleted.
  */
 esp_err_t esp_eth_security_quiesce_events(esp_eth_security_ctx_t *ctx);
@@ -83,26 +83,7 @@ esp_err_t esp_eth_security_tx_hook(esp_eth_handle_t eth,
 esp_err_t esp_eth_security_bind_sublayer(esp_eth_security_ctx_t *sec_ctx,
                                          esp_eth_sublayer_config_t *sub_config);
 
-#if CONFIG_ETH_SUBLAYER_IODRIVER_PROVIDER
-/**
- * @brief Install the security hooks and gate events on an existing sublayer
- *
- * The sublayer must be bound to this context's Ethernet driver, must not have
- * hooks or gate events of its own, and the driver must be stopped. On success
- * the uncontrolled EAPOL endpoint is resolved through the sublayer as well.
- */
-esp_err_t esp_eth_security_install_on_sublayer(esp_eth_security_ctx_t *sec_ctx,
-                                               esp_eth_sublayer_handle_t sublayer);
-
-/**
- * @brief Remove what esp_eth_security_install_on_sublayer() installed
- *
- * Call only after Ethernet STOP; until then the installed hooks keep the
- * controlled port closed.
- */
-esp_err_t esp_eth_security_uninstall_from_sublayer(esp_eth_security_ctx_t *sec_ctx,
-                                                   esp_eth_sublayer_handle_t sublayer);
-#endif
+esp_eth_sublayer_handle_t esp_eth_security_get_sublayer(esp_eth_security_ctx_t *ctx);
 #endif
 
 /**
@@ -180,26 +161,6 @@ esp_err_t esp_eth_security_set_eapol_rx_cb(esp_eth_security_ctx_t *ctx,
                                            void *priv);
 
 #if CONFIG_ETH_SUBLAYER_SUPPORT
-#include "esp_eth_sublayer.h"
-
-/**
- * @brief Resolve the session's untagged physical endpoint through the sublayer IO provider
- *
- * This deliberately fails when the requested physical endpoint cannot be
- * represented by the provider, including unsupported integrated-switch
- * per-port security configurations.
- */
-bool esp_eth_security_sublayer_matches_binding(esp_eth_security_ctx_t *ctx,
-                                                esp_eth_sublayer_handle_t sublayer);
-
-esp_err_t esp_eth_security_attach_sublayer(esp_eth_security_ctx_t *ctx,
-                                           esp_eth_sublayer_handle_t sublayer);
-
-/**
- * @brief Invalidate the resolved sublayer IO endpoint after control work is quiesced
- */
-void esp_eth_security_detach_sublayer(esp_eth_security_ctx_t *ctx);
-
 /**
  * @brief Send an uncontrolled EAPOL frame through the resolved sublayer endpoint
  */

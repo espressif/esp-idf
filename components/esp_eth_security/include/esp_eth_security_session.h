@@ -26,32 +26,30 @@ extern "C" {
  *
  * One session owns all 802.1X/MKA/MACsec control state for one physical
  * Ethernet interface. Session operations are internally serialized. Except for
- * the trivial handle/id accessors, APIs are task-context operations and may
- * block; they are not ISR-safe. The default event loop must exist before
+ * the immutable ID accessor, APIs run in task context and may block.
+ * The default event loop must exist before
  * esp_eth_security_session_new() and remain alive until session deletion.
  *
  * The terminal esp_eth_security_session_del() call must not race any other
  * session API because successful deletion invalidates the handle itself.
  *
- * The Ethernet sublayer is the single entry point into the shared Ethernet
- * interface, and the session works through it: it installs its hooks and
- * link gating on the application's sublayer, so every child netif of that
- * sublayer (and L2 TAP on it) is protected. The application keeps ownership of
- * the Ethernet driver, the sublayer and the esp-netifs, and attaches netifs
- * with the usual sublayer API (esp_eth_sublayer_vlan_add() +
- * esp_netif_attach()). Direct physical-driver transmit calls bypass security.
+ * The application owns the Ethernet driver, sublayer and esp-netifs. The
+ * session uses the driver for interface identity, properties and link events.
+ * All frames, including EAPOL, go through the sublayer so its hooks cover
+ * both L2 TAP and every child netif. Direct driver TX bypasses those hooks.
  *
- * Lifecycle, in the usual Ethernet order:
- * 1. install the Ethernet driver and create the sublayer;
- * 2. create the session on the sublayer;
- * 3. add sublayer children and attach esp-netifs;
- * 4. esp_eth_start().
- * The session must be created while Ethernet is stopped; this is a contract,
- * not something the session can check reliably. Use
- * ESP_ETH_SECURITY_EVENT_READY (or status.ready) as the data-plane usability
- * decision. Teardown: quiesce the session, stop Ethernet and observe physical
- * STOP, delete the session, then release the sublayer children, esp-netifs and
- * sublayer as usual. The sublayer must outlive the session.
+ * Serialize construction and teardown with Ethernet start/stop and other
+ * sublayer management operations. Initialize the interface in this order.
+ * 1. Install the Ethernet driver and create the session for that driver.
+ * 2. Call esp_eth_security_session_configure_sublayer() on the application's
+ *    sublayer configuration, then esp_eth_sublayer_new().
+ * 3. Add VLAN children and attach esp-netifs.
+ * 4. Call esp_eth_start(). Wait for ESP_ETH_SECURITY_EVENT_READY or check
+ *    status.ready before using the controlled port.
+ *
+ * To tear down, quiesce the session, stop Ethernet and observe physical STOP,
+ * drain IO, destroy esp-netifs, delete the sublayer, then delete the session.
+ * The session must outlive the sublayer that uses its hooks.
  */
 typedef struct esp_eth_security_session_s esp_eth_security_session_t;
 
@@ -132,7 +130,7 @@ typedef struct {
  * data needed after esp_eth_security_session_new() returns.
  */
 typedef struct {
-    esp_eth_sublayer_handle_t sublayer; /*!< Application-owned sublayer of the secured Ethernet interface */
+    esp_eth_handle_t eth_handle; /*!< Physical Ethernet driver to secure */
     esp_eth_security_mode_t mode;
     esp_eth_security_macsec_protection_t macsec_protection;
 
@@ -165,7 +163,7 @@ typedef struct {
 } esp_eth_security_session_status_t;
 
 #define ESP_ETH_SECURITY_SESSION_CONFIG_DEFAULT() { \
-    .sublayer = NULL, \
+    .eth_handle = NULL, \
     .mode = ESP_ETH_SECURITY_MODE_EAP_ONLY, \
     .macsec_protection = ESP_ETH_SECURITY_MACSEC_ENCRYPT, \
     .eap_auto_start = true, \
@@ -182,24 +180,34 @@ typedef struct {
 }
 
 /**
- * @brief Create security state on an Ethernet sublayer
+ * @brief Create security state for a physical Ethernet interface
  *
- * Installs the security hooks and link gating on @p config->sublayer. The
- * sublayer must have been created without hooks or gate events of its own.
- * Exactly one live security session may exist per Ethernet driver. Create the
- * session while Ethernet is stopped, so it observes the complete physical
- * lifecycle. The function deep-copies EAP credential material and MKA PSK
- * material before returning ESP_OK.
+ * Create the session before starting Ethernet. The session holds a driver
+ * reference until deletion and copies all credential and MKA PSK material.
+ * Only one live session may exist per driver.
  *
- * @return ESP_OK on success; ESP_ERR_INVALID_ARG for inconsistent policy or
- * credential pointer/length pairs; ESP_ERR_INVALID_STATE if the Ethernet driver
- * already has a session or the sublayer already has hooks or gate events;
- * ESP_ERR_NOT_SUPPORTED when the selected mode is not built; ESP_ERR_NO_MEM on
- * allocation failure; or a propagated initialization error from the
- * Ethernet/security backend.
+ * @return ESP_OK on success, ESP_ERR_INVALID_ARG for invalid configuration,
+ * ESP_ERR_INVALID_STATE for a duplicate session, ESP_ERR_NOT_SUPPORTED for
+ * a mode that was not built, or an allocation or backend initialization error.
  */
 esp_err_t esp_eth_security_session_new(const esp_eth_security_session_config_t *config,
                                        esp_eth_security_session_t **out_session);
+
+/**
+ * @brief Prepare an application-owned configuration for esp_eth_sublayer_new().
+ *
+ * Set config->eth_handle to the session's driver. This fills the hooks,
+ * context and gate events and reserves at least the required MACsec overhead.
+ * Other settings are preserved. Pass the result unchanged to the constructor
+ * before starting Ethernet. The attach hook resolves the EAPOL IO endpoint.
+ * The configuration borrows the session and must not be used after deletion.
+ *
+ * @return ESP_OK on success, ESP_ERR_INVALID_ARG for invalid arguments or a
+ * different driver, ESP_ERR_INVALID_STATE for conflicting hooks or gate events,
+ * an attached session or a session that has begun quiescing.
+ */
+esp_err_t esp_eth_security_session_configure_sublayer(esp_eth_security_session_t *session,
+                                                      esp_eth_sublayer_config_t *config);
 
 /**
  * @brief Start EAP authentication through the owning session
@@ -228,30 +236,29 @@ esp_err_t esp_eth_security_session_get_status(const esp_eth_security_session_t *
 /**
  * @brief Quiesce all security control work
  *
- * Call before stopping Ethernet, while the sublayer still exists. This is a terminal, fail-closed transition and may be retried if a
- * retryable teardown error is returned. Prefer a normal application task for
- * teardown; if event-loop queue pressure makes a callback-context attempt
- * retryable, retry from task context.
+ * Call before stopping Ethernet and deleting the sublayer, or to clean up
+ * after failed sublayer construction. This terminal transition closes the
+ * controlled port and drains EAPOL work. Prefer a normal application task.
+ * If the event loop queue is full during a callback, retry from task context.
  */
 esp_err_t esp_eth_security_session_quiesce(esp_eth_security_session_t *session);
 
 /**
  * @brief Destroy a quiesced session
  *
- * Call after esp_eth_security_session_quiesce() and after physical Ethernet
- * STOP has been observed. Removes the security hooks and gating from the
- * sublayer; the sublayer, its children and esp-netifs stay with the
- * application. The owner must serialize this terminal destruction against all
- * other session API calls. On ESP_OK the pointer becomes invalid.
+ * Call after esp_eth_security_session_quiesce() and successful deletion of
+ * any attached sublayer. Returns ESP_ERR_INVALID_STATE while attached or
+ * before physical STOP if Ethernet was started. Serialize this call against
+ * all other session operations. On ESP_OK the pointer becomes invalid.
  */
 esp_err_t esp_eth_security_session_del(esp_eth_security_session_t *session);
 
 /**
- * @brief Get the Ethernet sublayer the session is installed on
+ * @brief Get the application-owned sublayer attached to this session
  *
  * Use esp_eth_sublayer_get_eth_handle() for the Ethernet driver handle.
  *
- * @return Sublayer handle, or NULL for a NULL session.
+ * @return Sublayer handle, or NULL if unattached or the session is NULL.
  */
 esp_eth_sublayer_handle_t esp_eth_security_session_get_sublayer(const esp_eth_security_session_t *session);
 
