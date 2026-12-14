@@ -16,6 +16,12 @@
 #define NESTED_IDLE_MS        (DEMO_PERIOD_MS - NESTED_ACTIVE_MS)
 #define PM_DUMP_INTERVAL_MS   10000
 
+#ifndef CONFIG_EXAMPLE_PM_LIGHT_SLEEP_ENABLE
+#define EXAMPLE_PM_LIGHT_SLEEP_ENABLE 0
+#else
+#define EXAMPLE_PM_LIGHT_SLEEP_ENABLE 1
+#endif
+
 static void task_demo_nested_locks(void *arg)
 {
     (void)arg;
@@ -70,7 +76,7 @@ void app_main(void)
     esp_pm_config_t pm_config = {
         .max_freq_mhz = CONFIG_EXAMPLE_PM_MAX_FREQ,
         .min_freq_mhz = CONFIG_EXAMPLE_PM_MIN_FREQ,
-        .light_sleep_enable = CONFIG_EXAMPLE_PM_LIGHT_SLEEP_ENABLE,
+        .light_sleep_enable = EXAMPLE_PM_LIGHT_SLEEP_ENABLE,
     };
     ESP_ERROR_CHECK(esp_pm_configure(&pm_config));
     printf("PM configured: max=%d min=%d MHz, light_sleep_enable=%d\n",
