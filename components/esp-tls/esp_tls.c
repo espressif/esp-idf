@@ -523,11 +523,6 @@ static int esp_tls_low_level_conn(const char *hostname, int hostlen, int port, c
             ESP_LOGD(TAG, "non-tls connection established");
             return 1;
         }
-        if (cfg && cfg->non_block) {
-            FD_ZERO(&tls->rset);
-            FD_SET(tls->sockfd, &tls->rset);
-            tls->wset = tls->rset;
-        }
         tls->conn_state = ESP_TLS_CONNECTING;
     /* falls through */
     case ESP_TLS_CONNECTING:
@@ -536,14 +531,17 @@ static int esp_tls_low_level_conn(const char *hostname, int hostlen, int port, c
             struct timeval tv;
             ms_to_timeval(cfg->timeout_ms, &tv);
 
-            /* In case of non-blocking I/O, we use the select() API to check whether
-               connection has been established or not*/
-            if (select(tls->sockfd + 1, &tls->rset, &tls->wset, NULL,
+            /* select() modifies both sets, so repopulate them on every connect attempt. */
+            fd_set rset, wset;
+            FD_ZERO(&rset);
+            FD_SET(tls->sockfd, &rset);
+            wset = rset;
+            if (select(tls->sockfd + 1, &rset, &wset, NULL,
                        cfg->timeout_ms>0 ? &tv : NULL) == 0) {
                 ESP_LOGD(TAG, "select() timed out");
                 return 0;
             }
-            if (FD_ISSET(tls->sockfd, &tls->rset) || FD_ISSET(tls->sockfd, &tls->wset)) {
+            if (FD_ISSET(tls->sockfd, &rset) || FD_ISSET(tls->sockfd, &wset)) {
                 int error;
                 socklen_t len = sizeof(error);
                 /* pending error check */

@@ -79,10 +79,6 @@ struct esp_tls {
 
     esp_tls_conn_state_t  conn_state;                                           /*!< ESP-TLS Connection state */
 
-    fd_set rset;                                                                /*!< read file descriptors */
-
-    fd_set wset;                                                                /*!< write file descriptors */
-
     bool is_tls;                                                                /*!< indicates connection type (TLS or NON-TLS) */
 
     esp_tls_role_t role;                                                        /*!< esp-tls role
