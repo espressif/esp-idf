@@ -3172,6 +3172,10 @@ void bt_mesh_provisioner_prov_adv_recv(struct net_buf_simple *buf,
 int bt_mesh_rpr_cli_pdu_recv(struct bt_mesh_prov_link *link, uint8_t type,
                              struct net_buf_simple *buf)
 {
+    if (!link || !buf) {
+        return -EINVAL;
+    }
+
     if (type >= ARRAY_SIZE(prov_handlers)) {
         BT_ERR("NPPI, unknown provisioning PDU type 0x%02x", type);
         return -EINVAL;
@@ -3179,6 +3183,11 @@ int bt_mesh_rpr_cli_pdu_recv(struct bt_mesh_prov_link *link, uint8_t type,
 
     if (type != PROV_FAILED && type != link->expect) {
         BT_ERR("PB-Remote, unexpected msg 0x%02x != 0x%02x", type, link->expect);
+        return -EINVAL;
+    }
+
+    if (!bt_mesh_prov_pdu_check_link(link, type, buf->len, NULL)) {
+        close_link(link, CLOSE_REASON_FAILED);
         return -EINVAL;
     }
 
