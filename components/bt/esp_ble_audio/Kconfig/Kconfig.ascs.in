@@ -44,7 +44,7 @@ if BT_ASCS
     config BT_ASCS_MAX_ACTIVE_ASES
         int "Number of simultaneously supported ASE sessions"
         default BT_ISO_MAX_CHAN
-        range 1 65535
+        range 1 255
         help
             The number of simultaneously supported active ASEs, in particular
             meaning the number of ASEs that are allowed to be in a non-idle state at

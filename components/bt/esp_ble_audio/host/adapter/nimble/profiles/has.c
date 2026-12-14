@@ -23,6 +23,7 @@
 #include "host/ble_gatt.h"
 #include "host/ble_hs_mbuf.h"
 
+#include "nimble/init.h"
 #include "nimble/server.h"
 
 #include "common/host.h"
@@ -112,6 +113,13 @@ static void has_svc_add_preset_index_chr(struct ble_gatt_chr_def *chr)
     chr->val_handle = &has_preset_index_handle;
 }
 #endif /* CONFIG_BT_HAS_ACTIVE_PRESET_INDEX */
+
+static BT_AUDIO_EXT_RAM_BSS_ATTR bool has_registered;
+
+bool bt_le_nimble_has_is_registered(void)
+{
+    return has_registered;
+}
 
 int bt_le_nimble_has_attr_handle_set(void)
 {
@@ -215,10 +223,18 @@ static int has_svc_check(void)
 
 int bt_le_nimble_has_init(void)
 {
-    bool has_added = false;
     uint8_t chr_count;
     uint8_t chr_idx = 0;
     int rc;
+
+    if (has_registered) {
+        return 0;
+    }
+
+    if (bt_le_nimble_is_gatts_started()) {
+        LOG_ERR("[N]HasInitAfterStart");
+        return -EBUSY;
+    }
 
     /* Features, the optional Preset Control Point and Active Preset Index, and an
      * all-0 entry ending the characteristics; the lib table has the same set. */
@@ -245,18 +261,13 @@ int bt_le_nimble_has_init(void)
     has_svc_add_preset_index_chr((void *)(gatt_svc_has->characteristics + chr_idx++));
 #endif /* CONFIG_BT_HAS_ACTIVE_PRESET_INDEX */
 
-    rc = ble_gatts_count_cfg(gatt_svc_has);
-    if (rc) {
-        LOG_ERR("[N]HasCountCfgFail[%d]", rc);
-        goto free;
-    }
-
-    rc = ble_gatts_add_svcs(gatt_svc_has);
+    rc = bt_le_nimble_svc_add(gatt_svc_has);
     if (rc) {
         LOG_ERR("[N]HasAddSvcsFail[%d]", rc);
         goto free;
     }
-    has_added = true;
+
+    has_registered = true;
 
     rc = has_svc_check();
     if (rc) {
@@ -266,12 +277,14 @@ int bt_le_nimble_has_init(void)
     return 0;
 
 free:
-    /* Once ble_gatts_add_svcs() succeeds NimBLE keeps the svc_def pointer and
+    /* Once bt_le_nimble_svc_add() succeeds NimBLE keeps the svc_def pointer and
      * offers no per-service unregister, so an added service must be leaked
      * rather than freed into a dangling entry of its global list. */
-    if (!has_added) {
-        free((void *)gatt_svc_has->characteristics);
-        gatt_svc_has->characteristics = NULL;
+    if (!has_registered) {
+        if (gatt_svc_has->characteristics != NULL) {
+            free((void *)gatt_svc_has->characteristics);
+            gatt_svc_has->characteristics = NULL;
+        }
     }
     return rc;
 }

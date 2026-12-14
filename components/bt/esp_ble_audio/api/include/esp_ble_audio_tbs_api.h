@@ -396,7 +396,9 @@ esp_err_t esp_ble_audio_tbs_register_cb(esp_ble_audio_tbs_cb_t *cbs);
  * @param   param           The parameters to initialize the bearer.
  * @param   bearer_index    The registered bearer index on success.
  *
- * @return  ESP_OK on success, or an error code on failure.
+ * @return  ESP_OK on success, ESP_ERR_INVALID_STATE if first-time registration
+ *          is attempted after esp_ble_audio_common_start() on NimBLE (or before
+ *          esp_ble_audio_common_init()), or an error code on failure.
  */
 esp_err_t esp_ble_audio_tbs_register_bearer(const esp_ble_audio_tbs_register_param_t *param,
                                             uint8_t *bearer_index);

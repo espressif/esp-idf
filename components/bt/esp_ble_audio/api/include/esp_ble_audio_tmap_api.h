@@ -49,12 +49,16 @@ typedef struct bt_tmap_cb   esp_ble_audio_tmap_cb_t;
  *
  * @param   role    TMAP role(s) of the device (one or multiple).
  *
- * @return  ESP_OK on success, or an error code on failure.
+ * @return  ESP_OK on success, ESP_ERR_INVALID_STATE if first-time registration
+ *          is attempted after esp_ble_audio_common_start() on NimBLE (or before
+ *          esp_ble_audio_common_init()), or an error code on failure.
  */
 esp_err_t esp_ble_audio_tmap_register(esp_ble_audio_tmap_role_t role);
 
 /**
  * @brief   Perform service discovery as TMAP Client.
+ *
+ * @note    Concurrent discovery on the same connection is not supported and returns an error.
  *
  * @param   conn_handle Connection handle.
  * @param   tmap_cb     Pointer to struct of TMAP callbacks.

@@ -25,6 +25,7 @@
 #include "host/ble_gatt.h"
 #include "host/ble_hs_mbuf.h"
 
+#include "nimble/init.h"
 #include "nimble/server.h"
 
 #include "common/host.h"
@@ -89,6 +90,11 @@ static BT_AUDIO_EXT_RAM_BSS_ATTR uint8_t csis_svc_count;
 
 static BT_AUDIO_EXT_RAM_BSS_ATTR uint8_t csis_reg_count;
 static BT_AUDIO_EXT_RAM_BSS_ATTR bool csis_registered;
+
+bool bt_le_nimble_csis_is_registered(void)
+{
+    return csis_registered;
+}
 
 /* Extra one for terminating the CSIS service array */
 static BT_AUDIO_EXT_RAM_BSS_ATTR struct ble_gatt_svc_def gatt_svc_csis[CSIS_SVC_COUNT + 1];
@@ -317,6 +323,17 @@ int bt_le_nimble_csis_init(void *svc, uint8_t count)
 
     LOG_DBG("[N]CsisInit[%u]", count);
 
+    if (count == 0) {
+        csis_svc_count = 0;
+
+        if (csis_registered) {
+            LOG_ERR("[N]CsisCountChanged[%u][0]", csis_reg_count);
+            return -1;
+        }
+
+        return 0;
+    }
+
     if (count > CSIS_SVC_COUNT) {
         LOG_ERR("[N]InvCsisCount[%u][%u]", count, CSIS_SVC_COUNT);
         return -1;
@@ -342,17 +359,17 @@ int bt_le_nimble_csis_init(void *svc, uint8_t count)
         return 0;
     }
 
+    if (bt_le_nimble_is_gatts_started()) {
+        LOG_ERR("[N]CsisInitAfterStart");
+        csis_svc_count = 0;
+        return -EBUSY;
+    }
+
     for (size_t i = 0; i < csis_svc_count; i++) {
         csis_svc_init(&csis_insts[i], &gatt_svc_csis[i], csis_insts[i].svc_p);
     }
 
-    rc = ble_gatts_count_cfg(gatt_svc_csis);
-    if (rc) {
-        LOG_ERR("[N]CsisCountCfgFail[%d]", rc);
-        goto free;
-    }
-
-    rc = ble_gatts_add_svcs(gatt_svc_csis);
+    rc = bt_le_nimble_svc_add(gatt_svc_csis);
     if (rc) {
         LOG_ERR("[N]CsisAddSvcsFail[%d]", rc);
         goto free;
@@ -370,13 +387,15 @@ int bt_le_nimble_csis_init(void *svc, uint8_t count)
     return 0;
 
 free:
-    /* Once ble_gatts_add_svcs() succeeds NimBLE keeps the svc_def pointer and
+    /* Once bt_le_nimble_svc_add() succeeds NimBLE keeps the svc_def pointer and
      * offers no per-service unregister, so an added service must be leaked
      * rather than freed into a dangling entry of its global list. */
     if (!csis_added) {
         for (size_t i = 0; i < csis_svc_count; i++) {
-            free((void *)gatt_svc_csis[i].characteristics);
-            gatt_svc_csis[i].characteristics = NULL;
+            if (gatt_svc_csis[i].characteristics != NULL) {
+                free((void *)gatt_svc_csis[i].characteristics);
+                gatt_svc_csis[i].characteristics = NULL;
+            }
         }
     }
     csis_svc_count = 0;

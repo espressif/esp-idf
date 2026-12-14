@@ -34,7 +34,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
     return 0;
 }
 
-#if CONFIG_EXAMPLE_SCAN_SELF
+#if CONFIG_EXAMPLE_BROADCAST
 int ext_scan_start(void)
 {
     struct ble_gap_disc_params params = {0};
@@ -66,7 +66,7 @@ int ext_scan_stop(void)
 {
     return ble_gap_disc_cancel();
 }
-#endif /* CONFIG_EXAMPLE_SCAN_SELF */
+#endif /* CONFIG_EXAMPLE_BROADCAST */
 
 int pa_sync_create(uint8_t addr_type, const uint8_t addr[6], uint8_t sid)
 {
@@ -83,6 +83,24 @@ int pa_sync_create(uint8_t addr_type, const uint8_t addr[6], uint8_t sid)
                                            gap_event_cb, NULL);
     if (err) {
         ESP_LOGE(TAG, "Failed to create PA sync, err %d", err);
+    }
+
+    return err;
+}
+
+int pa_sync_cancel(void)
+{
+    int err;
+
+    err = ble_gap_periodic_adv_sync_create_cancel();
+    if (err) {
+        if (err == BLE_HS_EALREADY) {
+            /* Sync already completed or failed; the queued PA_SYNC event will
+             * drive cleanup (or immediate terminate) under the cancel flag. */
+            return 0;
+        }
+
+        ESP_LOGE(TAG, "Failed to cancel PA sync, err %d", err);
     }
 
     return err;

@@ -21,6 +21,7 @@
 #include "host/ble_gatt.h"
 #include "host/ble_hs_mbuf.h"
 
+#include "nimble/init.h"
 #include "nimble/server.h"
 
 #include "common/host.h"
@@ -32,7 +33,8 @@ LOG_MODULE_REGISTER(LEA_GMAS, CONFIG_BT_ISO_LOG_LEVEL);
 
 /* Gaming Audio Service: GMAP Role + one feature char per registered role. The char
  * list is built at init from the lib's runtime table (gmas_build_svc) so the NimBLE DB
- * matches it 1:1 — handles map by index, no phantom chars. All chars encrypted reads. */
+ * matches it 1:1 — handles map by index, no phantom chars. Readable before encryption
+ * per GMAP 1.0.1 §4.8. */
 #define GMAS_MAX_CHRS  (1 + 4)   /* GMAP Role + up to one feature char per role */
 
 static const ble_uuid16_t gmas_svc_uuid = BLE_UUID16_INIT(BT_UUID_GMAS_VAL);
@@ -75,8 +77,8 @@ static int gmas_build_svc(struct bt_gatt_service *gmas_svc)
         gmas_chrs[count] = (struct ble_gatt_chr_def) {
             .uuid = &gmas_chr_uuids[count].u,
             .access_cb = bt_le_nimble_gatts_access_cb_safe,
-            .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC,
-            .min_key_size = 16,
+            .flags = BLE_GATT_CHR_F_READ,
+            .min_key_size = 0,
         };
         count++;
     }
@@ -92,6 +94,13 @@ static int gmas_build_svc(struct bt_gatt_service *gmas_svc)
     gatt_svc_gmas[1] = (struct ble_gatt_svc_def){0};
 
     return 0;
+}
+
+static BT_AUDIO_EXT_RAM_BSS_ATTR bool gmas_registered;
+
+bool bt_le_nimble_gmas_is_registered(void)
+{
+    return gmas_registered;
 }
 
 int bt_le_nimble_gmas_attr_handle_set(void)
@@ -178,22 +187,22 @@ int bt_le_nimble_gmas_init(void)
         return 0;
     }
 
+    if (gmas_registered) {
+        return gmas_svc_check();
+    }
+
     rc = gmas_build_svc(gmas_svc);
     if (rc) {
         return rc;
     }
 
-    rc = ble_gatts_count_cfg(gatt_svc_gmas);
-    if (rc) {
-        LOG_ERR("[N]GmasCountCfgFail[%d]", rc);
-        return rc;
-    }
-
-    rc = ble_gatts_add_svcs(gatt_svc_gmas);
+    rc = bt_le_nimble_svc_add(gatt_svc_gmas);
     if (rc) {
         LOG_ERR("[N]GmasAddSvcsFail[%d]", rc);
         return rc;
     }
+
+    gmas_registered = true;
 
     rc = gmas_svc_check();
     if (rc) {

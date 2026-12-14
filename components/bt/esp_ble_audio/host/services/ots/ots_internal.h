@@ -123,11 +123,14 @@ struct bt_gatt_ots_indicate {
     struct bt_gatt_indicate_params params;
     struct bt_gatt_attr attr;
     struct bt_gatt_ccc_managed_user_data ccc;
-    bool is_enabled;
     /* True from schedule until indication confirm (or indicate submit fail). */
     bool ind_in_flight;
     /* Peer that wrote the control point; indication must target this conn only. */
     struct bt_conn *conn;
+    /* OACP only: true while the in-flight indication belongs to an accepted
+     * Read/Write command whose validate already locked cur_obj.
+     */
+    bool proc_locked;
     struct k_work_delayable work;
     uint8_t res[OACP_OLCP_RES_MAX_SIZE];
 };
@@ -135,6 +138,11 @@ struct bt_gatt_ots_indicate {
 struct bt_ots {
     struct bt_ots_feat features;
     struct bt_gatt_ots_object *cur_obj;
+    /* Active client owning cur_obj/OACP/OLCP session (MAX_CONCURRENCY = 1). */
+    struct bt_conn *cur_conn;
+    /* Peer that owns the active Read/Write procedure on cur_obj. */
+    struct bt_conn *proc_conn;
+    struct k_work_delayable xfer_work;
     struct bt_gatt_service *service;
     struct bt_gatt_ots_indicate oacp_ind;
     struct bt_gatt_ots_indicate olcp_ind;
@@ -144,9 +152,24 @@ struct bt_ots {
     void *obj_manager;
 };
 
+static inline bool bt_ots_conn_acquire(struct bt_ots *ots, struct bt_conn *conn)
+{
+    if (ots->cur_conn == NULL) {
+        ots->cur_conn = conn;
+        return true;
+    }
+
+    return (ots->cur_conn == conn);
+}
+
 int bt_ots_obj_add_internal(struct bt_ots *ots, struct bt_conn *conn,
                             const struct bt_ots_obj_add_param *param,
                             struct bt_gatt_ots_object **obj);
+
+void bt_gatt_ots_oacp_abort(struct bt_ots *ots);
+void bt_gatt_ots_oacp_conn_disconnected(struct bt_ots *ots, struct bt_conn *conn);
+void bt_gatt_ots_oacp_xfer_timeout_handler(struct k_work *work);
+
 #ifdef __cplusplus
 }
 #endif

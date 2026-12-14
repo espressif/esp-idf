@@ -148,6 +148,10 @@ struct bt_l2cap_chan {
     bt_l2cap_chan_destroy_t     destroy;
 
     ATOMIC_DEFINE(status, BT_L2CAP_NUM_STATUS);
+    /** True while a synthetic disconnect event is queued for this channel */
+    bool                    disc_pending;
+    /** Generation counter guarding stale queued disconnect events */
+    uint32_t                disc_gen;
 };
 
 /** @brief LE L2CAP Endpoint structure. */

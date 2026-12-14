@@ -74,7 +74,9 @@ esp_err_t esp_ble_audio_vcp_vol_rend_included_get(esp_ble_audio_vcp_included_t *
  *
  * @param   param   Volume Control Service register parameters.
  *
- * @return  ESP_OK on success, or an error code on failure.
+ * @return  ESP_OK on success, ESP_ERR_INVALID_STATE if first-time registration
+ *          is attempted after esp_ble_audio_common_start() on NimBLE (or before
+ *          esp_ble_audio_common_init()), or an error code on failure.
  */
 esp_err_t esp_ble_audio_vcp_vol_rend_register(esp_ble_audio_vcp_vol_rend_register_param_t *param);
 

@@ -122,6 +122,10 @@ static ssize_t ots_feature_read(struct bt_conn *conn,
 
     LOG_DBG("OtsFeatRd");
 
+    if (!bt_ots_conn_acquire(ots, conn)) {
+        return BT_GATT_ERR(BT_GATT_OTS_CONCURRENCY_LIMIT_EXCEEDED);
+    }
+
     return bt_gatt_attr_read(conn, attr, buf, len, offset, &ots->features,
                              sizeof(ots->features));
 }
@@ -133,6 +137,10 @@ static ssize_t ots_obj_name_read(struct bt_conn *conn,
     struct bt_ots *ots = (struct bt_ots *) attr->user_data;
 
     LOG_DBG("OtsObjNameRd");
+
+    if (!bt_ots_conn_acquire(ots, conn)) {
+        return BT_GATT_ERR(BT_GATT_OTS_CONCURRENCY_LIMIT_EXCEEDED);
+    }
 
     if (!ots->cur_obj) {
         LOG_WRN("OtsCurObjNotSel");
@@ -161,6 +169,10 @@ ssize_t ots_obj_name_write(struct bt_conn *conn,
     char name[CONFIG_BT_OTS_OBJ_MAX_NAME_LEN + 1];
 
     LOG_DBG("OtsObjNameWr");
+
+    if (!bt_ots_conn_acquire(ots, conn)) {
+        return BT_GATT_ERR(BT_GATT_OTS_CONCURRENCY_LIMIT_EXCEEDED);
+    }
 
     if (!ots->cur_obj) {
         LOG_WRN("OtsCurObjNotSel");
@@ -221,6 +233,10 @@ static ssize_t ots_obj_type_read(struct bt_conn *conn,
 
     LOG_DBG("OtsObjTypeRd");
 
+    if (!bt_ots_conn_acquire(ots, conn)) {
+        return BT_GATT_ERR(BT_GATT_OTS_CONCURRENCY_LIMIT_EXCEEDED);
+    }
+
     if (!ots->cur_obj) {
         LOG_WRN("OtsCurObjNotSel");
         return BT_GATT_ERR(BT_GATT_OTS_OBJECT_NOT_SELECTED);
@@ -249,6 +265,10 @@ static ssize_t ots_obj_size_read(struct bt_conn *conn,
 
     LOG_DBG("OtsObjSizeRd");
 
+    if (!bt_ots_conn_acquire(ots, conn)) {
+        return BT_GATT_ERR(BT_GATT_OTS_CONCURRENCY_LIMIT_EXCEEDED);
+    }
+
     if (!ots->cur_obj) {
         LOG_WRN("OtsCurObjNotSel");
         return BT_GATT_ERR(BT_GATT_OTS_OBJECT_NOT_SELECTED);
@@ -268,6 +288,10 @@ static ssize_t ots_obj_id_read(struct bt_conn *conn,
     char id_str[BT_OTS_OBJ_ID_STR_LEN];
 
     LOG_DBG("OtsObjIdRd");
+
+    if (!bt_ots_conn_acquire(ots, conn)) {
+        return BT_GATT_ERR(BT_GATT_OTS_CONCURRENCY_LIMIT_EXCEEDED);
+    }
 
     if (!ots->cur_obj) {
         LOG_WRN("OtsCurObjNotSel");
@@ -290,6 +314,10 @@ static ssize_t ots_obj_prop_read(struct bt_conn *conn,
     struct bt_ots *ots = (struct bt_ots *) attr->user_data;
 
     LOG_DBG("OtsObjPropRd");
+
+    if (!bt_ots_conn_acquire(ots, conn)) {
+        return BT_GATT_ERR(BT_GATT_OTS_CONCURRENCY_LIMIT_EXCEEDED);
+    }
 
     if (!ots->cur_obj) {
         LOG_WRN("OtsCurObjNotSel");
@@ -497,7 +525,7 @@ static void oacp_indicate_work_handler(struct k_work *work)
 
     if (!ind->conn) {
         LOG_WRN("OtsOacpIndNoConn");
-        ots->oacp_ind.ind_in_flight = false;
+        bt_gatt_ots_oacp_abort(ots);
         return;
     }
 
@@ -506,7 +534,7 @@ static void oacp_indicate_work_handler(struct k_work *work)
     err = bt_gatt_indicate(ind->conn, &ots->oacp_ind.params);
     if (err) {
         LOG_ERR("OtsOacpIndFail[%04x][%d]", ind->conn->handle, err);
-        ots->oacp_ind.ind_in_flight = false;
+        bt_gatt_ots_oacp_abort(ots);
     }
 }
 
@@ -530,6 +558,7 @@ static void olcp_indicate_work_handler(struct k_work *work)
     if (err) {
         LOG_ERR("OtsOlcpIndFail[%04x][%d]", ind->conn->handle, err);
         ots->olcp_ind.ind_in_flight = false;
+        ots->olcp_ind.conn = NULL;
     }
 }
 
@@ -582,7 +611,9 @@ int bt_ots_init(struct bt_ots *ots,
     ots->features.olcp = ots_init->features.olcp;
     LOG_DBG("OtsOlcpFeat[%04x]", ots->features.olcp);
 
-    /* Register L2CAP context. */
+    /* Register L2CAP context (server-side pool entry). */
+    ots->l2cap.is_server = true;
+
     err = bt_gatt_ots_l2cap_register(&ots->l2cap);
     if (err) {
         ots->cb = NULL;
@@ -607,6 +638,7 @@ int bt_ots_init(struct bt_ots *ots,
 
     k_work_init_delayable(&ots->oacp_ind.work, oacp_indicate_work_handler);
     k_work_init_delayable(&ots->olcp_ind.work, olcp_indicate_work_handler);
+    k_work_init_delayable(&ots->xfer_work, bt_gatt_ots_oacp_xfer_timeout_handler);
 
     LOG_DBG("OtsInit");
 
@@ -621,46 +653,46 @@ int bt_ots_init(struct bt_ots *ots,
 
 #if defined(CONFIG_BT_OTS_OBJ_NAME_WRITE_SUPPORT)
 #define BT_OTS_OBJ_NAME_GATT_CHRC  (BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE)
-#define BT_OTS_OBJ_NAME_GATT_PERM  (BT_GATT_PERM_READ | BT_GATT_PERM_WRITE)
+#define BT_OTS_OBJ_NAME_GATT_PERM  (BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT)
 #define BT_OTS_OBJ_NAME_GATT_WRITE (ots_obj_name_write)
 #else
 #define BT_OTS_OBJ_NAME_GATT_CHRC  (BT_GATT_CHRC_READ)
-#define BT_OTS_OBJ_NAME_GATT_PERM  (BT_GATT_PERM_READ)
+#define BT_OTS_OBJ_NAME_GATT_PERM  (BT_GATT_PERM_READ_ENCRYPT)
 #define BT_OTS_OBJ_NAME_GATT_WRITE (NULL)
 #endif
 
 #define BT_GATT_OTS_ATTRS(_ots) {                   \
     BT_GATT_OTS_SERVICE(BT_UUID_OTS),               \
     BT_GATT_CHARACTERISTIC(BT_UUID_OTS_FEATURE,         \
-        BT_GATT_CHRC_READ, BT_GATT_PERM_READ,           \
+        BT_GATT_CHRC_READ, BT_GATT_PERM_READ_ENCRYPT,       \
         ots_feature_read, NULL, &_ots),             \
     BT_GATT_CHARACTERISTIC(BT_UUID_OTS_NAME,            \
         BT_OTS_OBJ_NAME_GATT_CHRC, BT_OTS_OBJ_NAME_GATT_PERM,   \
         ots_obj_name_read, BT_OTS_OBJ_NAME_GATT_WRITE, &_ots),  \
     BT_GATT_CHARACTERISTIC(BT_UUID_OTS_TYPE,            \
-        BT_GATT_CHRC_READ, BT_GATT_PERM_READ,           \
+        BT_GATT_CHRC_READ, BT_GATT_PERM_READ_ENCRYPT,       \
         ots_obj_type_read, NULL, &_ots),            \
     BT_GATT_CHARACTERISTIC(BT_UUID_OTS_SIZE,            \
-        BT_GATT_CHRC_READ, BT_GATT_PERM_READ,           \
+        BT_GATT_CHRC_READ, BT_GATT_PERM_READ_ENCRYPT,       \
         ots_obj_size_read, NULL, &_ots),            \
     BT_GATT_CHARACTERISTIC(BT_UUID_OTS_ID,              \
-        BT_GATT_CHRC_READ, BT_GATT_PERM_READ,           \
+        BT_GATT_CHRC_READ, BT_GATT_PERM_READ_ENCRYPT,       \
         ots_obj_id_read, NULL, &_ots),              \
     BT_GATT_CHARACTERISTIC(BT_UUID_OTS_PROPERTIES,          \
-        BT_GATT_CHRC_READ, BT_GATT_PERM_READ,           \
+        BT_GATT_CHRC_READ, BT_GATT_PERM_READ_ENCRYPT,       \
         ots_obj_prop_read, NULL, &_ots),            \
     BT_GATT_CHARACTERISTIC(BT_UUID_OTS_ACTION_CP,           \
         BT_GATT_CHRC_WRITE | BT_GATT_CHRC_INDICATE,     \
-        BT_GATT_PERM_WRITE, NULL,               \
+        BT_GATT_PERM_WRITE_ENCRYPT, NULL,           \
         bt_gatt_ots_oacp_write, &_ots),             \
     BT_GATT_CCC_MANAGED(&_ots.oacp_ind.ccc,             \
-        BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),        \
+        BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT), \
     BT_GATT_CHARACTERISTIC(BT_UUID_OTS_LIST_CP,         \
         BT_GATT_CHRC_WRITE | BT_GATT_CHRC_INDICATE,     \
-        BT_GATT_PERM_WRITE, NULL,               \
+        BT_GATT_PERM_WRITE_ENCRYPT, NULL,           \
         bt_gatt_ots_olcp_write, &_ots),             \
     BT_GATT_CCC_MANAGED(&_ots.olcp_ind.ccc,             \
-        BT_GATT_PERM_READ | BT_GATT_PERM_WRITE)         \
+        BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT) \
 }
 
 #define BT_GATT_OTS_INSTANCE_LIST_SIZE  (ARRAY_SIZE(ots_instances))
@@ -693,7 +725,9 @@ static void ots_delete_empty_name_objects(struct bt_ots *ots, struct bt_conn *co
          */
         err = bt_gatt_ots_obj_manager_next_obj_get(ots->obj_manager, obj, &next_obj);
 
-        if (strlen(obj->metadata.name) == 0) {
+        /* Another peer disconnecting must not delete an object with an active transfer. */
+        if (strlen(obj->metadata.name) == 0 &&
+                obj->state.type == BT_GATT_OTS_OBJECT_IDLE_STATE) {
             bt_ots_obj_id_to_str(obj->id, id_str, sizeof(id_str));
             LOG_DBG("OtsDelEmptyNameObj[%s]", id_str);
 
@@ -732,6 +766,7 @@ static void ots_ind_on_disconnect(struct bt_gatt_ots_indicate *ind, struct bt_co
     (void)k_work_cancel_delayable(&ind->work);
     ind->ind_in_flight = false;
     ind->conn = NULL;
+    ind->proc_locked = false;
 }
 
 static void ots_conn_disconnected(struct bt_conn *conn, uint8_t reason)
@@ -748,14 +783,19 @@ static void ots_conn_disconnected(struct bt_conn *conn, uint8_t reason)
         ots_ind_on_disconnect(&instance->oacp_ind, conn);
         ots_ind_on_disconnect(&instance->olcp_ind, conn);
 
-        if (instance->cur_obj != NULL) {
-            __ASSERT(instance->cur_obj->state.type == BT_GATT_OTS_OBJECT_IDLE_STATE,
-                     "The current object is expected to be in idle state as part "
-                     "of cleanup of the L2CAP channel connection close.");
-            instance->cur_obj = NULL;
-        }
+        /* IDF runs conn_cbs before L2CAP teardown and L2CAP disconnect events
+         * may arrive later or be dropped; release this peer's active transfer here. */
+        bt_gatt_ots_oacp_conn_disconnected(instance, conn);
 
-        ots_delete_empty_name_objects(instance, conn);
+        if (instance->cur_conn == conn) {
+            if (instance->cur_obj != NULL &&
+                    instance->cur_obj->state.type == BT_GATT_OTS_OBJECT_IDLE_STATE) {
+                instance->cur_obj = NULL;
+            }
+
+            ots_delete_empty_name_objects(instance, conn);
+            instance->cur_conn = NULL;
+        }
     }
 }
 
@@ -783,6 +823,7 @@ void bt_ots_instances_rewind(void)
          * cleared again on every failure path, so it is exactly the set of
          * instances with something to reverse. Reverse order of that function. */
         if (instance->cb != NULL) {
+            k_work_deinit_delayable(&instance->xfer_work);
             k_work_deinit_delayable(&instance->olcp_ind.work);
             k_work_deinit_delayable(&instance->oacp_ind.work);
 
@@ -791,9 +832,19 @@ void bt_ots_instances_rewind(void)
             }
 
             (void)bt_gatt_service_unregister(instance->service);
-            (void)bt_gatt_ots_l2cap_unregister(&instance->l2cap);
+            bt_gatt_ots_l2cap_force_unregister(&instance->l2cap);
             instance->cb = NULL;
         }
+
+        instance->cur_obj = NULL;
+        instance->cur_conn = NULL;
+        instance->proc_conn = NULL;
+        instance->oacp_ind.ind_in_flight = false;
+        instance->oacp_ind.conn = NULL;
+        instance->oacp_ind.proc_locked = false;
+        instance->olcp_ind.ind_in_flight = false;
+        instance->olcp_ind.conn = NULL;
+        instance->olcp_ind.proc_locked = false;
 
         if (instance->obj_manager != NULL) {
             bt_gatt_ots_obj_manager_release(instance->obj_manager);

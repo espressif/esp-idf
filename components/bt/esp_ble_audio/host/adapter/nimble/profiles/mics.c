@@ -23,6 +23,7 @@
 #include "host/ble_gatt.h"
 #include "host/ble_hs_mbuf.h"
 
+#include "nimble/init.h"
 #include "nimble/server.h"
 
 #include "common/host.h"
@@ -230,6 +231,14 @@ static int inc_aics_attr_handle_set(void)
     return 0;
 }
 
+static BT_AUDIO_EXT_RAM_BSS_ATTR bool mics_registered;
+static BT_AUDIO_EXT_RAM_BSS_ATTR uint8_t mics_reg_aics_cnt;
+
+bool bt_le_nimble_mics_is_registered(void)
+{
+    return mics_registered;
+}
+
 int bt_le_nimble_mics_attr_handle_set(void)
 {
     struct bt_gatt_service *mics_svc;
@@ -362,6 +371,33 @@ int bt_le_nimble_mics_init(void *micp_inc)
 
     micp_included = micp_inc;
 
+    if (mics_registered) {
+        uint8_t aics_cnt = micp_included ? micp_included->aics_cnt : 0;
+
+        if (aics_cnt != mics_reg_aics_cnt) {
+            LOG_ERR("[N]MicsAicsCountChanged[%u][%u]", mics_reg_aics_cnt, aics_cnt);
+            return -1;
+        }
+
+        inc_aics_svc_count = aics_cnt;
+
+        for (size_t i = 0; i < inc_aics_svc_count; i++) {
+            inc_aics_insts[i].svc_p = lib_aics_svc_get(micp_included->aics[i]);
+            if (!inc_aics_insts[i].svc_p) {
+                LOG_ERR("[N]AicsReRegSvcGetFail[%zu]", i);
+                inc_aics_svc_count = 0;
+                return -ENODEV;
+            }
+        }
+
+        return 0;
+    }
+
+    if (bt_le_nimble_is_gatts_started()) {
+        LOG_ERR("[N]MicsInitAfterStart");
+        return -EBUSY;
+    }
+
     if (micp_included) {
         LOG_DBG("[N]MicpIncCount[%u]", micp_included->aics_cnt);
 
@@ -401,13 +437,7 @@ int bt_le_nimble_mics_init(void *micp_inc)
                 mics_inc_svcs[i] = &gatt_svc_inc_aics[i];
             }
 
-            rc = ble_gatts_count_cfg(gatt_svc_inc_aics);
-            if (rc) {
-                LOG_ERR("[N]IncAicsCountCfgFail[%d]", rc);
-                goto free;
-            }
-
-            rc = ble_gatts_add_svcs(gatt_svc_inc_aics);
+            rc = bt_le_nimble_svc_add(gatt_svc_inc_aics);
             if (rc) {
                 LOG_ERR("[N]IncAicsAddSvcsFail[%d]", rc);
                 goto free;
@@ -426,17 +456,14 @@ int bt_le_nimble_mics_init(void *micp_inc)
 
     gatt_svc_mics[0].includes = (const struct ble_gatt_svc_def **)mics_inc_svcs;
 
-    rc = ble_gatts_count_cfg(gatt_svc_mics);
-    if (rc) {
-        LOG_ERR("[N]MicsCountCfgFail[%d]", rc);
-        goto free;
-    }
-
-    rc = ble_gatts_add_svcs(gatt_svc_mics);
+    rc = bt_le_nimble_svc_add(gatt_svc_mics);
     if (rc) {
         LOG_ERR("[N]MicsAddSvcsFail[%d]", rc);
         goto free;
     }
+
+    mics_reg_aics_cnt = inc_aics_svc_count;
+    mics_registered = true;
 
     rc = mics_svc_check();
     if (rc) {
@@ -446,31 +473,39 @@ int bt_le_nimble_mics_init(void *micp_inc)
     return 0;
 
 free:
-    /* Once ble_gatts_add_svcs() succeeds NimBLE keeps the svc_def pointer and
+    /* Once bt_le_nimble_svc_add() succeeds NimBLE keeps the svc_def pointer and
      * offers no per-service unregister, so an added service must be leaked
      * rather than freed into a dangling entry of its global list. That covers
      * inc_aics_insts too: the registered chr_defs point at its handle fields. */
-    if (micp_included) {
-        free(mics_inc_svcs);
-        mics_inc_svcs = NULL;
+    if (micp_included && !mics_registered) {
+        if (mics_inc_svcs != NULL) {
+            free(mics_inc_svcs);
+            mics_inc_svcs = NULL;
+        }
 
         if (inc_aics_svc_count) {
             if (!inc_aics_added) {
-                free(inc_aics_insts);
-                inc_aics_insts = NULL;
-
-                for (size_t i = 0; i < inc_aics_svc_count; i++) {
-                    free((void *)gatt_svc_inc_aics[i].characteristics);
-                    gatt_svc_inc_aics[i].characteristics = NULL;
+                if (inc_aics_insts != NULL) {
+                    free(inc_aics_insts);
+                    inc_aics_insts = NULL;
                 }
 
-                free(gatt_svc_inc_aics);
-                gatt_svc_inc_aics = NULL;
+                for (size_t i = 0; i < inc_aics_svc_count; i++) {
+                    if (gatt_svc_inc_aics[i].characteristics != NULL) {
+                        free((void *)gatt_svc_inc_aics[i].characteristics);
+                        gatt_svc_inc_aics[i].characteristics = NULL;
+                    }
+                }
+
+                if (gatt_svc_inc_aics != NULL) {
+                    free(gatt_svc_inc_aics);
+                    gatt_svc_inc_aics = NULL;
+                }
             }
 
             inc_aics_svc_count = 0;
         }
+        gatt_svc_mics[0].includes = NULL;
     }
-    gatt_svc_mics[0].includes = NULL;
     return rc;
 }

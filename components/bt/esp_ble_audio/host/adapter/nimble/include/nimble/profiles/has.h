@@ -18,6 +18,8 @@ extern "C" {
 
 int bt_le_nimble_has_attr_handle_set(void);
 
+bool bt_le_nimble_has_is_registered(void);
+
 int bt_le_nimble_has_init(void);
 
 #ifdef __cplusplus

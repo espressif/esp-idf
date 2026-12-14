@@ -15,6 +15,10 @@
 #include <zephyr/net_buf.h>
 
 #include "ots_l2cap_internal.h"
+#if CONFIG_BT_OTS
+#include "ots_internal.h"
+#endif /* CONFIG_BT_OTS */
+#include "ots/adapter/l2cap.h"
 
 #include <zephyr/logging/log.h>
 
@@ -68,6 +72,9 @@ static int ots_l2cap_send(struct bt_gatt_ots_l2cap *l2cap_ctx)
 
     /* Mark that L2CAP TX was accepted. */
     l2cap_ctx->tx.len_sent += len;
+    if (l2cap_ctx->tx_progress) {
+        l2cap_ctx->tx_progress(l2cap_ctx, l2cap_ctx->ot_chan.chan.conn);
+    }
 
     LOG_DBG("OtsL2capTxChunk[%u]", len);
 
@@ -91,6 +98,13 @@ static void l2cap_sent(struct bt_l2cap_chan *chan)
     LOG_DBG("OtsL2capSent");
 
     l2cap_ctx = CONTAINER_OF(l2chan, struct bt_gatt_ots_l2cap, ot_chan);
+
+    /* The transfer was aborted while this SDU was in flight. Its object may be
+     * deleted by now, so drop the rest instead of reading tx.data again. */
+    if (l2cap_ctx->tx_done == NULL) {
+        memset(&l2cap_ctx->tx, 0, sizeof(l2cap_ctx->tx));
+        return;
+    }
 
     /* Ongoing TX - sending next chunk. */
     if (l2cap_ctx->tx.len != l2cap_ctx->tx.len_sent) {
@@ -125,6 +139,10 @@ static int l2cap_recv(struct bt_l2cap_chan *chan, struct net_buf *buf)
     l2cap_ctx = CONTAINER_OF(l2chan, struct bt_gatt_ots_l2cap, ot_chan);
 
     if (!l2cap_ctx->rx_done) {
+        if (l2cap_ctx->is_server) {
+            LOG_WRN("OtsL2capUnsolicitedSdu");
+            (void)bt_l2cap_chan_disconnect(chan);
+        }
         return -ENODEV;
     }
 
@@ -162,6 +180,7 @@ static void l2cap_disconnected(struct bt_l2cap_chan *chan)
     l2cap_ctx->closed = NULL;
     l2cap_ctx->rx_done = NULL;
     l2cap_ctx->tx_done = NULL;
+    l2cap_ctx->tx_progress = NULL;
 }
 
 static const struct bt_l2cap_chan_ops l2cap_ops = {
@@ -183,12 +202,16 @@ static inline void l2cap_chan_init(struct bt_l2cap_le_chan *chan)
     LOG_DBG("OtsL2capRxMtu[%u]", chan->rx.mtu);
 }
 
-static struct bt_gatt_ots_l2cap *find_free_l2cap_ctx(void)
+static struct bt_gatt_ots_l2cap *find_free_l2cap_ctx(bool server_only)
 {
     struct bt_gatt_ots_l2cap *l2cap_ctx;
 
     SYS_SLIST_FOR_EACH_CONTAINER(&channels, l2cap_ctx, node) {
         if (l2cap_ctx->ot_chan.chan.conn) {
+            continue;
+        }
+
+        if (l2cap_ctx->is_server != server_only) {
             continue;
         }
 
@@ -198,6 +221,7 @@ static struct bt_gatt_ots_l2cap *find_free_l2cap_ctx(void)
     return NULL;
 }
 
+#if CONFIG_BT_OTS
 static int l2cap_accept(struct bt_conn *conn, struct bt_l2cap_server *server,
                         struct bt_l2cap_chan **chan)
 {
@@ -205,8 +229,22 @@ static int l2cap_accept(struct bt_conn *conn, struct bt_l2cap_server *server,
 
     LOG_DBG("OtsL2capIncomingConn");
 
-    l2cap_ctx = find_free_l2cap_ctx();
-    if (l2cap_ctx) {
+    SYS_SLIST_FOR_EACH_CONTAINER(&channels, l2cap_ctx, node) {
+        struct bt_ots *ots;
+
+        if (l2cap_ctx->ot_chan.chan.conn || !l2cap_ctx->is_server) {
+            continue;
+        }
+
+        /* Enforce MAX_CONCURRENCY=1 on OTC too: prevent a second client
+         * (rejected with 0x82 on GATT) from stealing the active session's OTC.
+         * Accepting the single server channel claims the session as well. */
+        ots = CONTAINER_OF(l2cap_ctx, struct bt_ots, l2cap);
+
+        if (!bt_ots_conn_acquire(ots, conn)) {
+            continue;
+        }
+
         l2cap_chan_init(&l2cap_ctx->ot_chan);
         memset(&l2cap_ctx->tx, 0, sizeof(l2cap_ctx->tx));
 
@@ -220,20 +258,22 @@ static int l2cap_accept(struct bt_conn *conn, struct bt_l2cap_server *server,
 
 static struct bt_l2cap_server l2cap_server = {
     .psm = BT_GATT_OTS_L2CAP_PSM,
+    .sec_level = BT_SECURITY_L2,
     .accept = l2cap_accept,
 };
+#endif /* CONFIG_BT_OTS */
 
 int bt_gatt_ots_l2cap_init(void)
 {
-    int err;
-
     sys_slist_init(&channels);
 
-    err = bt_l2cap_server_register(&l2cap_server);
+#if CONFIG_BT_OTS
+    int err = bt_l2cap_server_register(&l2cap_server);
     if (err) {
         LOG_ERR("OtsL2capPsmRegFail");
         return err;
     }
+#endif /* CONFIG_BT_OTS */
 
     LOG_DBG("OtsL2capInit");
 
@@ -296,6 +336,21 @@ int bt_gatt_ots_l2cap_unregister(struct bt_gatt_ots_l2cap *l2cap_ctx)
     return 0;
 }
 
+void bt_gatt_ots_l2cap_force_unregister(struct bt_gatt_ots_l2cap *l2cap_ctx)
+{
+    if (l2cap_ctx == NULL) {
+        return;
+    }
+
+    bt_le_l2cap_chan_force_detach(&l2cap_ctx->ot_chan.chan);
+    memset(&l2cap_ctx->tx, 0, sizeof(l2cap_ctx->tx));
+    l2cap_ctx->tx_done = NULL;
+    l2cap_ctx->tx_progress = NULL;
+    l2cap_ctx->rx_done = NULL;
+    l2cap_ctx->closed = NULL;
+    sys_slist_find_and_remove(&channels, &l2cap_ctx->node);
+}
+
 /* Similar to l2cap_accept(), but for the client side */
 int bt_gatt_ots_l2cap_connect(struct bt_conn *conn,
                               struct bt_gatt_ots_l2cap **l2cap_ctx)
@@ -321,7 +376,7 @@ int bt_gatt_ots_l2cap_connect(struct bt_conn *conn,
     *l2cap_ctx = NULL;
 
     if (!ctx) {
-        ctx = find_free_l2cap_ctx();
+        ctx = find_free_l2cap_ctx(false);
         if (!ctx) {
             return -ENOMEM;
         }
@@ -347,5 +402,8 @@ int bt_gatt_ots_l2cap_connect(struct bt_conn *conn,
 
 int bt_gatt_ots_l2cap_disconnect(struct bt_gatt_ots_l2cap *l2cap_ctx)
 {
+    /* Ends the transfer: a late sent event must not continue it. */
+    l2cap_ctx->tx_done = NULL;
+
     return bt_l2cap_chan_disconnect(&l2cap_ctx->ot_chan.chan);
 }

@@ -7,10 +7,12 @@
 
 #include <string.h>
 
+#include <zephyr/bluetooth/uuid.h>
+
 #include "esp_ble_audio_mcs_defs.h"
 #include "esp_ble_audio_media_proxy_api.h"
 
-#if CONFIG_BT_MCTL_LOCAL_PLAYER_LOCAL_CONTROL
+#if CONFIG_BT_MCTL_LOCAL_PLAYER_LOCAL_CONTROL || CONFIG_BT_MCTL_REMOTE_PLAYER_CONTROL
 esp_err_t esp_ble_audio_media_proxy_ctrl_register(esp_ble_audio_media_proxy_ctrl_cbs_t *ctrl_cbs)
 {
     int err;
@@ -19,7 +21,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_register(esp_ble_audio_media_proxy_ctrl
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_register(ctrl_cbs);
 
@@ -31,7 +33,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_register(esp_ble_audio_media_proxy_ctrl
 
     return ESP_OK;
 }
-#endif /* CONFIG_BT_MCTL_LOCAL_PLAYER_LOCAL_CONTROL */
+#endif /* CONFIG_BT_MCTL_LOCAL_PLAYER_LOCAL_CONTROL || CONFIG_BT_MCTL_REMOTE_PLAYER_CONTROL */
 
 #if CONFIG_BT_MCTL_REMOTE_PLAYER_CONTROL
 esp_err_t esp_ble_audio_media_proxy_ctrl_discover_player(uint16_t conn_handle)
@@ -40,7 +42,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_discover_player(uint16_t conn_handle)
     void *conn;
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     conn = bt_le_acl_conn_find(conn_handle);
     if (conn == NULL) {
@@ -68,7 +70,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_get_player_name(esp_ble_audio_media_pla
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_get_player_name(player);
 
@@ -89,7 +91,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_get_icon_id(esp_ble_audio_media_player_
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_get_icon_id(player);
 
@@ -110,7 +112,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_get_icon_url(esp_ble_audio_media_player
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_get_icon_url(player);
 
@@ -131,7 +133,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_get_track_title(esp_ble_audio_media_pla
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_get_track_title(player);
 
@@ -152,7 +154,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_get_track_duration(esp_ble_audio_media_
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_get_track_duration(player);
 
@@ -173,7 +175,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_get_track_position(esp_ble_audio_media_
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_get_track_position(player);
 
@@ -195,7 +197,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_set_track_position(esp_ble_audio_media_
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_set_track_position(player, position);
 
@@ -216,7 +218,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_get_playback_speed(esp_ble_audio_media_
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_get_playback_speed(player);
 
@@ -238,7 +240,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_set_playback_speed(esp_ble_audio_media_
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_set_playback_speed(player, speed);
 
@@ -259,7 +261,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_get_seeking_speed(esp_ble_audio_media_p
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_get_seeking_speed(player);
 
@@ -280,7 +282,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_get_track_segments_id(esp_ble_audio_med
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_get_track_segments_id(player);
 
@@ -301,7 +303,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_get_current_track_id(esp_ble_audio_medi
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_get_current_track_id(player);
 
@@ -324,7 +326,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_set_current_track_id(esp_ble_audio_medi
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_set_current_track_id(player, id);
 
@@ -345,7 +347,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_get_next_track_id(esp_ble_audio_media_p
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_get_next_track_id(player);
 
@@ -368,7 +370,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_set_next_track_id(esp_ble_audio_media_p
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_set_next_track_id(player, id);
 
@@ -389,7 +391,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_get_parent_group_id(esp_ble_audio_media
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_get_parent_group_id(player);
 
@@ -410,7 +412,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_get_current_group_id(esp_ble_audio_medi
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_get_current_group_id(player);
 
@@ -433,7 +435,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_set_current_group_id(esp_ble_audio_medi
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_set_current_group_id(player, id);
 
@@ -454,7 +456,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_get_playing_order(esp_ble_audio_media_p
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_get_playing_order(player);
 
@@ -476,7 +478,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_set_playing_order(esp_ble_audio_media_p
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_set_playing_order(player, order);
 
@@ -497,7 +499,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_get_playing_orders_supported(esp_ble_au
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_get_playing_orders_supported(player);
 
@@ -518,7 +520,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_get_media_state(esp_ble_audio_media_pla
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_get_media_state(player);
 
@@ -547,7 +549,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_send_command(esp_ble_audio_media_player
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_send_command(player, command);
 
@@ -568,7 +570,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_get_commands_supported(esp_ble_audio_me
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_get_commands_supported(player);
 
@@ -592,7 +594,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_send_search(esp_ble_audio_media_player_
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_send_search(player, search);
 
@@ -613,7 +615,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_get_search_results_id(esp_ble_audio_med
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_get_search_results_id(player);
 
@@ -634,7 +636,7 @@ esp_err_t esp_ble_audio_media_proxy_ctrl_get_content_ctrl_id(esp_ble_audio_media
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_ctrl_get_content_ctrl_id(player);
 
@@ -657,7 +659,7 @@ esp_err_t esp_ble_audio_media_proxy_pl_register(esp_ble_audio_media_proxy_pl_cal
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_pl_register(pl_calls);
 
@@ -678,7 +680,14 @@ esp_err_t esp_ble_audio_media_proxy_pl_init(void)
     esp_err_t ret = ESP_OK;
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
+
+#if CONFIG_BT_MCS && BLE_AUDIO_SVC_DEFERRED_ADD
+    if (!bt_le_audio_svc_add_allowed(BT_UUID_MCS_VAL)) {
+        ret = ESP_ERR_INVALID_STATE;
+        goto end;
+    }
+#endif /* CONFIG_BT_MCS && BLE_AUDIO_SVC_DEFERRED_ADD */
 
     err = bt_media_proxy_pl_init();
     if (err) {
@@ -690,9 +699,9 @@ esp_err_t esp_ble_audio_media_proxy_pl_init(void)
     err = bt_le_media_proxy_pl_init();
     if (err) {
         /* TODO: rollback pl_init once lib exposes an undo API;
-         * retry will hit -EALREADY. Only reachable on GATT alloc failure.
+         * retry will hit -EALREADY on unexpected GATT init failure.
          */
-        ret = ESP_FAIL;
+        ret = (err == -EBUSY) ? ESP_ERR_INVALID_STATE : ESP_FAIL;
         goto end;
     }
 #endif /* CONFIG_BT_MCS && BLE_AUDIO_SVC_DEFERRED_ADD */
@@ -710,7 +719,7 @@ esp_err_t esp_ble_audio_media_proxy_pl_set_player_name(char *name)
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_pl_set_player_name(name);
 
@@ -731,7 +740,7 @@ esp_err_t esp_ble_audio_media_proxy_pl_set_track_title(char *title)
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_media_proxy_pl_set_track_title(title);
 

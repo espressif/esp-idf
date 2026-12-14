@@ -112,6 +112,9 @@ esp_ble_audio_context_t esp_ble_audio_pacs_get_available_contexts(esp_ble_audio_
  * This function sets the available contexts value for a given connection.
  * The Available Context Value is reset to default on ACL disconnection.
  *
+ * @note    When @p contexts is non-NULL, the requested bitmask must be a subset
+ *          of the currently registered supported contexts for @p dir.
+ *
  * @param   conn_handle Connection handle.
  * @param   dir         Direction of the endpoints to change available contexts for.
  * @param   contexts    The contexts to be set or NULL to reset to default.
@@ -137,6 +140,10 @@ esp_ble_audio_context_t esp_ble_audio_pacs_get_available_contexts_for_conn(uint1
 
 /**
  * @brief   Set the supported contexts for an endpoint type.
+ *
+ * @note    Narrowing the supported contexts bitmask also masks (clips) any
+ *          per-connection available-context overrides set via
+ *          esp_ble_audio_pacs_conn_set_available_contexts_for_conn().
  *
  * @param   dir         Direction of the endpoints to change available contexts for.
  * @param   contexts    The contexts to be set.

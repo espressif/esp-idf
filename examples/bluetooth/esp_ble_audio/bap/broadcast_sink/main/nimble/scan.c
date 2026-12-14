@@ -119,6 +119,24 @@ int pa_sync_create(uint8_t addr_type, const uint8_t addr[6], uint8_t sid)
                                             gap_event_cb, NULL);
 }
 
+int pa_sync_cancel(void)
+{
+    int err;
+
+    err = ble_gap_periodic_adv_sync_create_cancel();
+    if (err) {
+        if (err == BLE_HS_EALREADY) {
+            /* Sync already completed or failed; the queued PA_SYNC event will
+             * drive cleanup (or immediate terminate) under the cancel flag. */
+            return 0;
+        }
+
+        ESP_LOGE(TAG, "Failed to cancel PA sync, err %d", err);
+    }
+
+    return err;
+}
+
 #if CONFIG_EXAMPLE_PAST
 int pa_sync_with_past(uint16_t conn_handle, const uint8_t addr[6])
 {
@@ -131,6 +149,14 @@ int pa_sync_with_past(uint16_t conn_handle, const uint8_t addr[6])
 
     return ble_gap_periodic_adv_sync_receive(conn_handle, &params,
                                              gap_event_cb, NULL);
+}
+
+int pa_past_cancel(uint16_t conn_handle, const uint8_t addr[6])
+{
+    (void)addr;
+
+    /* params=NULL -> mode=0: controller no longer auto-syncs incoming PAST. */
+    return ble_gap_periodic_adv_sync_receive(conn_handle, NULL, NULL, NULL);
 }
 #endif /* CONFIG_EXAMPLE_PAST */
 

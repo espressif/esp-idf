@@ -57,7 +57,7 @@ esp_err_t esp_ble_audio_gattc_disc_start(uint16_t conn_handle)
 {
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_gattc_disc_start(conn_handle);
 
@@ -170,14 +170,14 @@ esp_err_t esp_ble_audio_common_deinit(const esp_ble_iso_deinit_info_t *info)
 
     err = bt_le_iso_task_deinit();
     if (err) {
-        return ESP_ERR_TIMEOUT;
+        return (err == -EBUSY || err == -EINVAL) ? ESP_ERR_INVALID_STATE : ESP_ERR_TIMEOUT;
     }
 
     bt_le_audio_deinit();
 
     err = bt_le_host_deinit();
     if (err) {
-        return ESP_ERR_TIMEOUT;
+        return (err == -EBUSY || err == -EINVAL) ? ESP_ERR_INVALID_STATE : ESP_ERR_TIMEOUT;
     }
 
     if (reset_ext_adv) {
@@ -220,7 +220,7 @@ esp_err_t esp_ble_audio_common_start(esp_ble_audio_start_info_t *info)
 
     /* One lock for the whole start rather than one per service registration:
      * iso_task must not see a half-registered GATT table. See common_init. */
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_le_audio_start(info);
 

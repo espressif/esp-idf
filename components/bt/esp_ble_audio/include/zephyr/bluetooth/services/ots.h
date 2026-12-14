@@ -947,7 +947,9 @@ struct bt_ots_client_cb {
      *  called after obj_data_read() returned BT_OTS_STOP.
      *
      *  @param ots_inst  Pointer to the OTC instance.
-     *  @param conn      The connection to the peer device.
+     *  @param conn      The connection to the peer device, or NULL if the ACL
+     *                   connection was already removed before asynchronous
+     *                   disconnect handling ran.
      *  @param err       GATT error of the OACP write, -EIO if the server
      *                   rejected the Read procedure, or -ECONNABORTED if the
      *                   channel closed early.

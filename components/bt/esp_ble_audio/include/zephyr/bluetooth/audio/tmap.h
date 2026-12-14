@@ -106,6 +106,8 @@ int bt_tmap_register(enum bt_tmap_role role);
 /**
  * @brief Perform service discovery as TMAP Client
  *
+ * @note Concurrent discovery on the same connection is not supported (returns -EBUSY).
+ *
  * @param conn     Pointer to the connection.
  * @param tmap_cb  Pointer to struct of TMAP callbacks.
  *

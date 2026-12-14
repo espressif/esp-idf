@@ -18,6 +18,8 @@ int bt_le_nimble_vcs_attr_handle_set(void);
 
 void bt_le_nimble_vcs_state_reset(void);
 
+bool bt_le_nimble_vcs_is_registered(void);
+
 int bt_le_nimble_vcs_init(void *vcp_inc);
 
 #ifdef __cplusplus

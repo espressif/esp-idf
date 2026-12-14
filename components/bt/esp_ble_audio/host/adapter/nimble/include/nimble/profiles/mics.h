@@ -21,6 +21,8 @@ int bt_le_nimble_mics_attr_handle_set(void);
 
 void bt_le_nimble_mics_state_reset(void);
 
+bool bt_le_nimble_mics_is_registered(void);
+
 int bt_le_nimble_mics_init(void *micp_inc);
 
 #ifdef __cplusplus

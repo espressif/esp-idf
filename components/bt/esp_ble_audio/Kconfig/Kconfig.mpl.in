@@ -88,7 +88,7 @@ if BT_MPL
         config BT_MPL_MAX_OBJ_SIZE
             int "Total memory size to use for storing the content of objects"
             default 127
-            range 0 65536
+            range 0 65535
             help
                 Sets the total memory size (in octets) to use for storing the content of objects.
                 This is used for the total memory pool buffer size from which memory
@@ -97,12 +97,14 @@ if BT_MPL
         config BT_MPL_ICON_BITMAP_SIZE
             int "Media player Icon bitmap object size"
             default 127
+            range 0 65535
             help
                 This option sets the maximum size (in octets) of the icon object.
 
         config BT_MPL_TRACK_MAX_SIZE
             int "Maximum size for a track object"
             default 127
+            range 0 65535
             help
                 This option sets the maximum size (in octets) of a track object.
 

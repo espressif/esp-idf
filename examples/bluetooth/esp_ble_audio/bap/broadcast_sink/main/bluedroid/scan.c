@@ -150,6 +150,13 @@ int pa_sync_create(uint8_t addr_type, const uint8_t addr[6], uint8_t sid)
     return esp_ble_gap_periodic_adv_create_sync(&params);
 }
 
+int pa_sync_cancel(void)
+{
+    /* Fire-and-forget: PERIODIC_ADV_SYNC_ESTAB_EVT arrives asynchronously
+     * with either Operation Cancelled by Host or an already-established sync. */
+    return esp_ble_gap_periodic_adv_sync_cancel();
+}
+
 int pa_sync_terminate(uint16_t sync_handle)
 {
     return esp_ble_gap_periodic_adv_sync_terminate(sync_handle);
@@ -176,6 +183,26 @@ int pa_sync_with_past(uint16_t conn_handle, const uint8_t addr[6])
     WAIT_API(esp_ble_gap_set_periodic_adv_sync_trans_params(peer_addr, &params));
 
     /* Sync handle arrives later on the PA_SYNC_PAST event. */
+    return ESP_OK;
+}
+
+int pa_past_cancel(uint16_t conn_handle, const uint8_t addr[6])
+{
+    /* mode=0 -> controller no longer auto-syncs incoming PAST from Assistant. */
+    esp_ble_gap_past_params_t params = {
+        .mode = ESP_BLE_GAP_PAST_MODE_NO_SYNC_EVT,
+        .skip = PA_SYNC_SKIP,
+        .sync_timeout = PA_SYNC_TIMEOUT,
+        .cte_type = 0,
+    };
+    esp_bd_addr_t peer_addr;
+
+    (void)conn_handle;
+
+    example_addr_le_to_host(peer_addr, addr);
+
+    WAIT_API(esp_ble_gap_set_periodic_adv_sync_trans_params(peer_addr, &params));
+
     return ESP_OK;
 }
 #endif /* CONFIG_EXAMPLE_PAST */

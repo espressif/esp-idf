@@ -12,7 +12,6 @@
 
 #include "esp_ble_audio_codec_api.h"
 
-#if CONFIG_BT_BAP_STREAM
 esp_err_t esp_ble_audio_codec_cfg_freq_to_freq_hz(esp_ble_audio_codec_cfg_freq_t freq,
                                                   uint32_t *freq_hz)
 {
@@ -1711,4 +1710,3 @@ esp_err_t esp_ble_audio_codec_cap_meta_set_vendor(esp_ble_audio_codec_cap_t *cod
 
     return ESP_OK;
 }
-#endif /* CONFIG_BT_BAP_STREAM */

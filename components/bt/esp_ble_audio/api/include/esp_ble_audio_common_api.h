@@ -180,6 +180,29 @@ void esp_ble_audio_gatt_app_post_event(uint8_t type, void *param);
 /**
  * @brief   Initialize BLE Audio common functionality.
  *
+ * @note    Calling public BLE Audio or BLE ISO APIs before this succeeds or
+ *          after esp_ble_audio_common_deinit() returns ESP_ERR_INVALID_STATE
+ *          (or the API's sentinel failure value for non-esp_err_t getters)
+ *          rather than aborting.
+ *
+ * @note    On NimBLE, when re-initializing after a NimBLE host restart
+ *          (after a prior esp_ble_audio_common_start() has succeeded) or
+ *          retrying after any ble_gatts_start() failure, follow the same order
+ *          as initial boot: call esp_ble_audio_common_init() and register
+ *          profiles before esp_ble_audio_common_start(). Any application custom
+ *          GATT services must also be re-registered before
+ *          esp_ble_audio_common_start(), as ble_gatts_start() clears the
+ *          pending service table on failure and rebuilds the ATT database from
+ *          services added since the prior start. Restarting the NimBLE host
+ *          before the first successful esp_ble_audio_common_start() is not
+ *          supported and requires a chip reset.
+ *
+ * @note    Standard initialization flow: BLE advertising, scanning, and
+ *          connection establishment must only be started after
+ *          esp_ble_audio_common_start() completes successfully. Do not start
+ *          advertising, scanning, or connections concurrently with
+ *          esp_ble_audio_common_start().
+ *
  * @param   info    Initialization parameters.
  *
  * @return  ESP_OK on success, or an error code on failure.
@@ -212,17 +235,43 @@ typedef struct {
  * @note    Also releases the ISO layer, so esp_ble_iso_common_deinit() must not
  *          be called as well. @p info has the same meaning as there.
  *
+ * @note    Must not be called from an audio or ISO callback (they run on the
+ *          ISO task, which this stops).
+ *
+ * @note    Host difference (Bluedroid vs NimBLE):
+ *          - On Bluedroid Host, this function deletes all registered BLE Audio
+ *            GATT services from the ATT database; a subsequent init/start cycle
+ *            may register a different set of audio services.
+ *          - On NimBLE Host, NimBLE does not support removing individual GATT
+ *            services, so BLE Audio GATT services remain in the ATT database
+ *            across deinit/re-init, and the same services are added again after
+ *            a NimBLE Host restart. Changing the set of registered audio
+ *            services (or included service instance counts) is therefore not
+ *            supported on NimBLE Host until the chip is reset, not even by
+ *            restarting the NimBLE Host.
+ *
  * @param   info    Which ISO-layer records to clear, or NULL to clear all.
  *
  * @return  ESP_OK on success,
- *          ESP_ERR_INVALID_STATE if something is still active,
- *          ESP_ERR_TIMEOUT if the ISO task could not be stopped.
- *          Nothing is released unless ESP_OK is returned.
+ *          ESP_ERR_INVALID_STATE if something is still active; nothing is
+ *          released,
+ *          ESP_ERR_TIMEOUT if the ISO task, or a producer still posting to it,
+ *          did not stop in time; the ISO task may already be stopped and its
+ *          pending events dropped, nothing else is released. Call this again
+ *          until ESP_OK is returned, init is refused until then.
  */
 esp_err_t esp_ble_audio_common_deinit(const esp_ble_iso_deinit_info_t *info);
 
 /**
  * @brief   Start BLE Audio services.
+ *
+ * @note    Standard flow: BLE advertising, scanning, and connection
+ *          establishment must only begin after this function returns ESP_OK.
+ *          Do not call this function again while BLE Audio is already started
+ *          (call esp_ble_audio_common_deinit() and esp_ble_audio_common_init()
+ *          first). On NimBLE, if this call fails because ble_gatts_start()
+ *          failed, application custom GATT services must be re-registered
+ *          before retrying.
  *
  * @param   info    Service instances to start.
  *

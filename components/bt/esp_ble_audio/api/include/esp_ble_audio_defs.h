@@ -213,7 +213,10 @@ typedef enum bt_bearer_tech                             esp_ble_audio_bearer_tec
  * @param   _type   Metadata type.
  */
 #define ESP_BLE_AUDIO_METADATA_TYPE_IS_KNOWN(_type) \
-    BT_AUDIO_METADATA_TYPE_IS_KNOWN(_type)
+    (IN_RANGE((_type), ESP_BLE_AUDIO_METADATA_TYPE_PREF_CONTEXT, \
+              ESP_BLE_AUDIO_METADATA_TYPE_BROADCAST_NAME) || \
+     (_type) == ESP_BLE_AUDIO_METADATA_TYPE_EXTENDED || \
+     (_type) == ESP_BLE_AUDIO_METADATA_TYPE_VENDOR)
 /** Metadata types defined by the Generic Audio assigned numbers */
 typedef enum bt_audio_metadata_type                             esp_ble_audio_metadata_type_t;
 
