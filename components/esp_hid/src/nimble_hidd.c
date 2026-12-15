@@ -287,9 +287,9 @@ static int ble_hid_init_config(esp_ble_hidd_dev_t *dev, const esp_hid_device_con
             }
             dev->appearance = rmap->appearance;
             dev->devices[d].reports_len = rmap->reports_len;
-            dev->devices[d].reports = (hidd_le_report_item_t *)malloc(rmap->reports_len * sizeof(hidd_le_report_item_t));
+            dev->devices[d].reports = (hidd_le_report_item_t *)calloc(rmap->reports_len, sizeof(hidd_le_report_item_t));
             if (dev->devices[d].reports == NULL) {
-                ESP_LOGE(TAG, "reports malloc(%d) failed", rmap->reports_len * sizeof(hidd_le_report_item_t));
+                ESP_LOGE(TAG, "reports calloc(%d) failed", rmap->reports_len * sizeof(hidd_le_report_item_t));
                 free(rmap->reports);
                 free(rmap);
                 return ESP_FAIL;
@@ -311,6 +311,17 @@ static int ble_hid_init_config(esp_ble_hidd_dev_t *dev, const esp_hid_device_con
 
 static int ble_hid_free_config(esp_ble_hidd_dev_t *dev)
 {
+    if (ble_svc_dis_pnp_id() == (const char *)dev->pnp) {
+        ble_svc_dis_pnp_id_set(NULL);
+    }
+    if (dev->config.manufacturer_name != NULL &&
+            ble_svc_dis_manufacturer_name() == dev->config.manufacturer_name) {
+        ble_svc_dis_manufacturer_name_set(NULL);
+    }
+    if (dev->config.serial_number != NULL &&
+            ble_svc_dis_serial_number() == dev->config.serial_number) {
+        ble_svc_dis_serial_number_set(NULL);
+    }
     for (uint8_t d = 0; d < dev->devices_len; d++) {
         free((void *)dev->devices[d].reports);
         free((void *)dev->devices[d].reports_map.data);
@@ -581,17 +592,23 @@ static int nimble_hidd_dev_input_set(void *devp, size_t index, size_t id, uint8_
         return ESP_FAIL;
     }
     rc = ble_hs_mbuf_to_flat(om, &dev->protocol, sizeof(dev->protocol), NULL);
-    if (rc != 0) {
-        return ESP_FAIL;
-    }
     /* free the mbuf */
     os_mbuf_free_chain(om);
     om = NULL;
+    if (rc != 0) {
+        return ESP_FAIL;
+    }
 
     p_rpt = find_report(id, ESP_HID_REPORT_TYPE_INPUT, &dev->protocol);
-    assert(p_rpt != NULL);
+    if (p_rpt == NULL) {
+        ESP_LOGE(TAG, "%s input report %zu not found in protocol mode %u", __func__, id, dev->protocol);
+        return ESP_FAIL;
+    }
     om = ble_hs_mbuf_from_flat((void*)data, length);
-    assert(om != NULL);
+    if (om == NULL) {
+        ESP_LOGE(TAG, "%s mbuf alloc failed", __func__);
+        return ESP_FAIL;
+    }
 
     /* NOTE : om is freed by stack */
     rc = ble_gatts_notify_custom(s_dev->conn_id, p_rpt->handle, om);
@@ -632,17 +649,23 @@ static int nimble_hidd_dev_feature_set(void *devp, size_t index, size_t id, uint
         return ESP_FAIL;
     }
     rc = ble_hs_mbuf_to_flat(om, &dev->protocol, sizeof(dev->protocol), NULL);
-    if (rc != 0) {
-        return ESP_FAIL;
-    }
     /* free the mbuf */
     os_mbuf_free_chain(om);
     om = NULL;
+    if (rc != 0) {
+        return ESP_FAIL;
+    }
 
     p_rpt = find_report(id, ESP_HID_REPORT_TYPE_FEATURE, &dev->protocol);
-    assert(p_rpt != NULL);
+    if (p_rpt == NULL) {
+        ESP_LOGE(TAG, "%s feature report %zu not found in protocol mode %u", __func__, id, dev->protocol);
+        return ESP_FAIL;
+    }
     om = ble_hs_mbuf_from_flat((void*)data, length);
-    assert(om != NULL);
+    if (om == NULL) {
+        ESP_LOGE(TAG, "%s mbuf alloc failed", __func__);
+        return ESP_FAIL;
+    }
     /* NOTE : om is freed by stack*/
     rc = ble_att_svr_write_local(p_rpt->handle, om);
     if (rc != 0) {
