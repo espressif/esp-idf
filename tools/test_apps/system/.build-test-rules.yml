@@ -29,25 +29,9 @@ tools/test_apps/system/eh_frame:
     - if: IDF_TARGET not in ["esp32", "esp32s2", "esp32s3", "linux"]
       reason: Only relevant for riscv targets
 
-tools/test_apps/system/esp_intr_dump:
-
 tools/test_apps/system/g0_components:
   enable:
     - if: INCLUDE_DEFAULT == 1 or IDF_TARGET in ["esp32p4", "esp32c5", "esp32c61"] # preview targets
-
-tools/test_apps/system/g1_components:
-
-tools/test_apps/system/gdb:
-  disable_test:
-    - if: IDF_TARGET in ["esp32p4", "esp32c5", "esp32c61"]
-      temporary: true
-      reason: not supported yet # TODO: IDF-13142
-
-tools/test_apps/system/gdb_loadable_elf:
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      temporary: true
-      reason: lack of runners
 
 tools/test_apps/system/longjmp_test:
   enable:
@@ -79,10 +63,6 @@ tools/test_apps/system/no_embedded_paths:
 tools/test_apps/system/panic:
   enable:
     - if: INCLUDE_DEFAULT == 1 or IDF_TARGET in ["esp32p4", "esp32c61"] # preview targets
-  disable_test:
-    - if: CONFIG_NAME == "gdbstub" and IDF_TARGET == "esp32p4"
-      temporary: true
-      reason: gdbstub panic test is constantly failing on release/v5.4 # TODO IDFCI-11699
 
 tools/test_apps/system/rtc_mem_reserve:
   enable:

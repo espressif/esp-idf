@@ -64,6 +64,7 @@ def test_examples_sysview_tracing_heap_log(openocd_dut: 'OpenOCD', idf_path: str
 
 
 @pytest.mark.parametrize('config', ['app_trace_jtag'], indirect=True)
+@pytest.mark.disable_test(targets=['esp32c5', 'esp32c61'], reason='lack of runners')
 @pytest.mark.usb_serial_jtag
 @idf_parametrize('target', soc_filtered_targets('SOC_USB_SERIAL_JTAG_SUPPORTED == 1'), indirect=['target'])
 def test_examples_sysview_tracing_heap_log_usj(openocd_dut: 'OpenOCD', idf_path: str, dut: IdfDut) -> None:

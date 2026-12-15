@@ -1,9 +1,6 @@
 # Documentation: .gitlab/ci/README.md#manifest-file-to-control-the-buildtest-apps
 
 components/fatfs/test_apps/flash_ro:
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3"]
-      reason: only one target per arch needed
 
   depends_components:
     - esp_partition
@@ -12,9 +9,6 @@ components/fatfs/test_apps/flash_ro:
     - vfs
 
 components/fatfs/test_apps/flash_wl:
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3", "linux"]
-      reason: only one target per arch needed
   depends_components:
     - esp_partition
     - spi_flash
@@ -23,10 +17,6 @@ components/fatfs/test_apps/flash_wl:
     - wear_leveling
 
 components/fatfs/test_apps/sdcard:
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3"]
-      temporary: true
-      reason: lack of runners
   depends_components:
     - esp_driver_sdmmc
     - esp_driver_spi

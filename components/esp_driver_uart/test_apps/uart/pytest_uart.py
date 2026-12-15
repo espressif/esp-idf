@@ -49,7 +49,7 @@ def _run_uart_flow_ctrl_case(dut, case) -> None:  # type: ignore
     dut.expect_unity_test_output()
 
 
-@pytest.mark.temp_skip_ci(targets=['esp32s3'], reason='skip due to duplication with test_uart_single_dev_psram')
+@pytest.mark.disable_test(targets=['esp32s3'], reason='skip due to duplication with test_uart_single_dev_psram')
 @pytest.mark.generic
 @pytest.mark.parametrize(
     'config',

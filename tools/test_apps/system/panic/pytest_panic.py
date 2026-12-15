@@ -13,6 +13,12 @@ import pytest
 from pytest_embedded_idf.utils import idf_parametrize
 from test_panic_util import PanicTestDut
 
+pytestmark = pytest.mark.disable_test(
+    targets=['esp32p4'],
+    configs=['gdbstub'],
+    reason='gdbstub panic test is constantly failing on release/v5.4',  # TODO IDFCI-11699
+)
+
 # Some tests run on all targets but need to behave differently on the dual-core ones.
 # This list is used to check if the target is a dual-core one.
 TARGETS_DUAL_CORE_NAMES = ['esp32', 'esp32s3', 'esp32p4']
@@ -1878,7 +1884,7 @@ def test_rtc_fast_reg1_execute_violation(dut: PanicTestDut, test_func_name: str)
 
 
 @pytest.mark.generic
-@pytest.mark.temp_skip(
+@pytest.mark.disable_test(
     targets=['esp32c5', 'esp32c6', 'esp32h2', 'esp32p4'],
     reason='Not a violation condition, no PMS peripheral cases',
 )
@@ -2188,7 +2194,13 @@ def test_hw_stack_guard_cpu(dut: PanicTestDut, cpu: int) -> None:
     assert end_addr > start_addr
 
 
-@pytest.mark.temp_skip_ci(targets=['esp32c5', 'esp32c61'], reason='TODO: IDF-8662 and IDF-9269')
+@pytest.mark.disable_test(
+    'IDF_TARGET in ["esp32c5", "esp32c61"] or (IDF_TARGET == "esp32p4" and CONFIG_NAME == "gdbstub")',
+    reason=(
+        'esp32c5, esp32c61: TODO: IDF-8662 and IDF-9269; '
+        'esp32p4 gdbstub: panic test is constantly failing on release/v5.4 (TODO IDFCI-11699)'
+    ),
+)
 @pytest.mark.generic
 @idf_parametrize(
     'config',

@@ -5,7 +5,7 @@ from pytest_embedded import Dut
 from pytest_embedded_idf.utils import idf_parametrize
 
 
-@pytest.mark.temp_skip_ci(targets=['esp32p4'], reason='esp32p4 runners do not support touch pins')
+@pytest.mark.disable_test(targets=['esp32p4'], reason='esp32p4 runners do not support touch pins')
 @pytest.mark.generic
 @pytest.mark.parametrize(
     'config',

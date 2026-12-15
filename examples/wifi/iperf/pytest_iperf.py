@@ -34,7 +34,7 @@ NO_BANDWIDTH_LIMIT = -1  # iperf send bandwidth is not limited
 BEST_PERFORMANCE_CONFIG = '99'
 
 
-@pytest.mark.temp_skip_ci(targets=['esp32s2', 'esp32c3', 'esp32s3'], reason='lack of runners (run only for ESP32)')
+@pytest.mark.disable_test(targets=['esp32s2', 'esp32c3', 'esp32s3'], reason='lack of runners (run only for ESP32)')
 @pytest.mark.timeout(1200)
 @pytest.mark.wifi_iperf
 @pytest.mark.parametrize('config', [BEST_PERFORMANCE_CONFIG], indirect=True)
@@ -80,12 +80,12 @@ def test_wifi_throughput_basic(
     # 4. log performance and compare with pass standard
     for throughput_type in test_result:
         log_performance(
-            '{}_throughput'.format(throughput_type),
-            '{:.02f} Mbps'.format(test_result[throughput_type].get_best_throughput()),
+            f'{throughput_type}_throughput',
+            f'{test_result[throughput_type].get_best_throughput():.02f} Mbps',
         )
 
     # do check after logging, otherwise test will exit immediately if check fail, some performance can't be logged.
     for throughput_type in test_result:
         check_performance(
-            '{}_throughput'.format(throughput_type), test_result[throughput_type].get_best_throughput(), dut.target
+            f'{throughput_type}_throughput', test_result[throughput_type].get_best_throughput(), dut.target
         )
