@@ -88,6 +88,12 @@ test_partition_table_on_host:
     - cd components/partition_table/test_gen_esp32part_host
     - pytest_for_ut ./gen_esp32part_tests.py
 
+test_otatool_on_host:
+  extends: .host_test_template
+  script:
+    - cd components/app_update/test_otatool_host
+    - pytest_for_ut ./otatool_tests.py
+
 test_blockdev_ioctl_overlap_checker:
   extends:
     - .host_test_template

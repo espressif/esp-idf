@@ -46,6 +46,7 @@ def get_components_test_files() -> set[str]:
         'components/*/test_apps/**/*',
         'components/*/host_test/**/*',
         # other test files
+        'components/app_update/test_otatool_host/**/*',
         'components/efuse/test_efuse_host/**/*',
         'components/esp_coex/test_md5/**/*',
         'components/esp_gdbstub/test_gdbstub_host/**/*',

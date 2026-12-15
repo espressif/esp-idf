@@ -52,12 +52,15 @@ if(NOT BOOTLOADER_BUILD)
         set(otatool_py "${python}" "${COMPONENT_DIR}/otatool.py")
 
         set(esptool_args --esptool-args before=${CONFIG_ESPTOOLPY_BEFORE} after=${CONFIG_ESPTOOLPY_AFTER})
-        set(otatool_args --partition-table-file ${PARTITION_CSV_PATH})
+        # Use the built binary partition table: unlike the CSV, it does not need the bootloader offsets
+        # and custom partition subtypes to be parsed
+        idf_build_get_property(partition_table_bin_path PARTITION_TABLE_BIN_PATH)
+        set(otatool_args --partition-table-file ${partition_table_bin_path})
         list(APPEND otatool_args --partition-table-offset ${PARTITION_TABLE_OFFSET})
 
         idf_component_get_property(esptool_py_dir esptool_py COMPONENT_DIR)
 
-        add_custom_target(read-otadata DEPENDS "${PARTITION_CSV_PATH}"
+        add_custom_target(read-otadata
             COMMAND ${CMAKE_COMMAND}
             -D "IDF_PATH=${idf_path}"
             -D "SERIAL_TOOL=${otatool_py}"
@@ -68,9 +71,10 @@ if(NOT BOOTLOADER_BUILD)
             USES_TERMINAL
             VERBATIM
             )
+        add_dependencies(read-otadata partition_table_bin)
         add_deprecated_target_alias(read_otadata read-otadata)
 
-        add_custom_target(erase-otadata DEPENDS "${PARTITION_CSV_PATH}"
+        add_custom_target(erase-otadata
             COMMAND ${CMAKE_COMMAND}
             -D "IDF_PATH=${idf_path}"
             -D "SERIAL_TOOL=${otatool_py}"
@@ -81,6 +85,7 @@ if(NOT BOOTLOADER_BUILD)
             USES_TERMINAL
             VERBATIM
             )
+        add_dependencies(erase-otadata partition_table_bin)
         add_deprecated_target_alias(erase_otadata erase-otadata)
 
         idf_component_get_property(main_args esptool_py FLASH_ARGS)
