@@ -70,6 +70,7 @@ typedef struct {
     atomic_bool rx_isr;
     const twai_frame_t *p_curr_tx[TWAI_HAL_TX_BUFFER_SLOT_NUM];
     twai_hal_frame_t rcv_buff;
+    portMUX_TYPE reset_lock;    // the interrupt resets the RX FIFO, against the other core's transmit and disable
 } twai_onchip_ctx_t;
 
 typedef struct twai_platform_s {
@@ -180,6 +181,14 @@ static void _node_start_trans(twai_onchip_ctx_t *node, uint8_t buffer_idx)
     twai_hal_set_tx_buffer_and_transmit(hal, &hal_buf, buffer_idx);
 }
 
+// Start a transmission while the interrupt on the other core may be resetting the RX FIFO: a command in reset mode is lost
+static void _node_start_trans_safe(twai_onchip_ctx_t *node)
+{
+    portENTER_CRITICAL_SAFE(&node->reset_lock);
+    _node_start_trans(node, 0);
+    portEXIT_CRITICAL_SAFE(&node->reset_lock);
+}
+
 static uint8_t _node_start_tx_batch_from_isr(twai_onchip_ctx_t *node, BaseType_t *yield_required)
 {
     uint8_t tx_idx = 0;
@@ -213,11 +222,49 @@ static inline bool _node_is_tx_all_done(twai_onchip_ctx_t *node)
     return true;
 }
 
+// Take one message out of the RX FIFO and hand it over, false if it was overrun
+__attribute__((always_inline))
+static inline bool _node_isr_read_one(twai_onchip_ctx_t *twai_ctx, BaseType_t *do_yield)
+{
+    if (!twai_hal_read_rx_fifo(twai_ctx->hal, &twai_ctx->rcv_buff)) {
+        return false;
+    }
+#if !SOC_HAS(TWAI_FD)
+    // the legacy hardware filter don't support split frame format std/ext in filter, check in software
+    if (!twai_hal_soft_filter_check_msg(twai_ctx->hal, &twai_ctx->rcv_buff)) {
+        return true;    // soft filter to check if id type match the filter config
+    }
+#endif
+    if (twai_ctx->cbs.on_rx_done) {
+        atomic_store(&twai_ctx->rx_isr, true);  //todo: using compare_exchange to avoid intr from 2nd core
+        twai_rx_done_event_data_t rx_ev = {};
+        *do_yield |= twai_ctx->cbs.on_rx_done(&twai_ctx->api_base, &rx_ev, twai_ctx->user_data);
+        atomic_store(&twai_ctx->rx_isr, false);
+    }
+    return true;
+}
+
 static void _node_isr_main(void *arg)
 {
     BaseType_t do_yield = pdFALSE;
     twai_onchip_ctx_t *twai_ctx = arg;
+#if TWAI_LL_HAS_RX_RELEASE_ISSUE
+    // Errata workaround: if the next message may not fit into the RX FIFO, a release can break it. Take only the whole
+    // messages that were stored before the first release, then reset the FIFO, right after the events were read.
+    uint32_t num = twai_hal_get_rx_msg_count(twai_ctx->hal);
+    const bool need_reset = num >= TWAI_LL_RX_RELEASE_ISSUE_THRESH;
+    while (need_reset && num-- && _node_isr_read_one(twai_ctx, &do_yield)) {}
+    portENTER_CRITICAL_ISR(&twai_ctx->reset_lock);  // the other core must not start a transmission or disable the node now
+#endif
     uint32_t events = twai_hal_get_events(twai_ctx->hal);    //Get the events that triggered the interrupt
+#if TWAI_LL_HAS_RX_RELEASE_ISSUE
+    // the state is also bus-off if the node was disabled by the other core meanwhile
+    if (need_reset && !(events & TWAI_HAL_EVENT_BUS_OFF) && (atomic_load(&twai_ctx->state) != TWAI_ERROR_BUS_OFF)
+            && twai_hal_reset_rx_fifo(twai_ctx->hal, &events)) {
+        _node_start_trans(twai_ctx, 0);
+    }
+    portEXIT_CRITICAL_ISR(&twai_ctx->reset_lock);
+#endif
 
 #if TWAI_LL_HAS_RX_FRAME_ISSUE || TWAI_LL_HAS_RX_FIFO_ISSUE
     // Errata workaround: Reset the peripheral on detection of this errata condition.
@@ -269,48 +316,19 @@ static void _node_isr_main(void *arg)
 
     // deal RX event, then TX later, TODO: DIG-620
     if (events & TWAI_HAL_EVENT_RX_BUFF_FRAME) {
-#if TWAI_LL_HAS_RX_RELEASE_ISSUE
-        // Errata workaround: if the next message may not fit, take only the whole messages that were stored before the
-        // first one is released, then reset the RX FIFO
-        uint32_t safe_num = twai_hal_get_rx_msg_count(twai_ctx->hal);
-        const bool need_reset = safe_num >= TWAI_LL_RX_RELEASE_ISSUE_THRESH;
-#endif
         while (twai_hal_get_rx_msg_count(twai_ctx->hal)) {
 #if TWAI_LL_HAS_RX_RELEASE_ISSUE
-            if (need_reset && safe_num-- == 0) {
-                break;
+            if (twai_hal_get_rx_msg_count(twai_ctx->hal) >= TWAI_LL_RX_RELEASE_ISSUE_THRESH) {
+                break;  // filled up meanwhile: the interrupt is still pending and starts over with the workaround
             }
 #endif
-            if (twai_hal_read_rx_fifo(twai_ctx->hal, &twai_ctx->rcv_buff)) {
-#if !SOC_HAS(TWAI_FD)
-                // the legacy hardware filter don't support split frame format std/ext in filter, check in software
-                if (!twai_hal_soft_filter_check_msg(twai_ctx->hal, &twai_ctx->rcv_buff)) {
-                    continue;   // soft filter to check if id type match the filter config
-                }
-#endif
-                if (twai_ctx->cbs.on_rx_done) {
-                    atomic_store(&twai_ctx->rx_isr, true);  //todo: using compare_exchange to avoid intr from 2nd core
-                    twai_rx_done_event_data_t rx_ev = {};
-                    do_yield |= twai_ctx->cbs.on_rx_done(&twai_ctx->api_base, &rx_ev, twai_ctx->user_data);
-                    atomic_store(&twai_ctx->rx_isr, false);
-                }
-            } else {    // failed to read from RX fifo because message is overrun
+            if (!_node_isr_read_one(twai_ctx, &do_yield)) {
 #if !TWAI_LL_SUPPORT(RX_STATUS)
                 twai_hal_clear_rx_fifo_overrun(twai_ctx->hal);
                 break;
 #endif
-#if TWAI_LL_HAS_RX_RELEASE_ISSUE
-                if (need_reset) {
-                    break;  // the messages behind it are overrun too
-                }
-#endif
             }
         }
-#if TWAI_LL_HAS_RX_RELEASE_ISSUE
-        if (need_reset && twai_hal_reset_rx_fifo(twai_ctx->hal, &events)) {
-            _node_start_trans(twai_ctx, 0);     // the reset cut off a transmission
-        }
-#endif
     }
 
     // deal TX event
@@ -542,8 +560,10 @@ static esp_err_t _node_disable(twai_node_handle_t node)
     }
 #endif
     ESP_RETURN_ON_ERROR(esp_intr_disable(twai_ctx->intr_hdl), TAG, "disable interrupt failed");
+    portENTER_CRITICAL(&twai_ctx->reset_lock);      // the interrupt on the other core may be resetting the RX FIFO
     atomic_store(&twai_ctx->state, TWAI_ERROR_BUS_OFF);
     twai_hal_stop(twai_ctx->hal);
+    portEXIT_CRITICAL(&twai_ctx->reset_lock);
 #if TWAI_LL_HAS_RX_FRAME_ISSUE
     // when `disable` happens during hardware busy, the next RX frame is corrupted, a HW reset can fix it
     if (twai_hal_is_hw_busy(twai_ctx->hal)) {
@@ -644,7 +664,7 @@ static esp_err_t _node_queue_tx(twai_node_handle_t node, const twai_frame_t *fra
     bool false_var = false;
     if (atomic_compare_exchange_strong(&twai_ctx->hw_busy, &false_var, true)) {
         twai_ctx->p_curr_tx[0] = frame; // here only has one frame, using slot 0
-        _node_start_trans(twai_ctx, 0);
+        _node_start_trans_safe(twai_ctx);
     } else {
         // Hardware busy, need to queue the frame
         ESP_RETURN_ON_ERROR_ISR(twai_frame_queue_push_safe(twai_ctx->tx_queue, frame, frame->tx_queue_priority, timeout), TAG, "tx queue full");
@@ -653,7 +673,7 @@ static esp_err_t _node_queue_tx(twai_node_handle_t node, const twai_frame_t *fra
         false_var = false;
         if (atomic_compare_exchange_strong(&twai_ctx->hw_busy, &false_var, true)) {
             if (twai_frame_queue_pop_safe(twai_ctx->tx_queue, &twai_ctx->p_curr_tx[0]) == ESP_OK) {
-                _node_start_trans(twai_ctx, 0);
+                _node_start_trans_safe(twai_ctx);
             } else {
                 // any reason here means frame already taken and maybe finished by fast hardware, so back `hw_busy` to false
                 atomic_store(&twai_ctx->hw_busy, false);
@@ -733,6 +753,7 @@ esp_err_t twai_new_node_onchip(const twai_onchip_node_config_t *node_config, twa
 
     // state is in bus_off before enabled
     atomic_store(&node->state, TWAI_ERROR_BUS_OFF);
+    node->reset_lock = (portMUX_TYPE) portMUX_INITIALIZER_UNLOCKED;
     if (!node_config->flags.enable_listen_only) {
         ESP_GOTO_ON_ERROR(twai_frame_queue_new(&node->tx_queue, node_config->tx_queue_depth, TWAI_MALLOC_CAPS), err, TAG, "no_mem");
     }

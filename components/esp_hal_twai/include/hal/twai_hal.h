@@ -422,10 +422,12 @@ uint32_t twai_hal_clear_rx_fifo_overrun(twai_hal_context_t *hal_ctx);
 /**
  * @brief Empty and repair the RX FIFO by taking the controller through reset mode
  *
- * The configuration is kept. Waiting messages are lost, and so may be the one that is on the bus.
+ * The configuration is kept. Waiting messages are lost, and maybe the one on the bus. The pending interrupts are
+ * cleared: call this right after `twai_hal_get_events`. A controller that went bus-off stays in reset mode.
+ * No other core may start a transmission meanwhile: in reset mode the TX buffer's registers are the acceptance filter's.
  *
  * @param hal_ctx Context of the HAL layer
- * @param[inout] events The TX done event is added if a transmission ended that was not reported yet
+ * @param[inout] events TX done is added if a transmission ended that was not reported yet
  * @return True if a transmission was cut off and must be started again
  */
 bool twai_hal_reset_rx_fifo(twai_hal_context_t *hal_ctx, uint32_t *events);
