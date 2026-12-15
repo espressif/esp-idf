@@ -1,0 +1,5 @@
+# sdkconfig.ci.spiflash sets QIO after sdkconfig.defaults.esp32h4, so the
+# SPI-flash CI build needs the same override.
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_ESPTOOLPY_FLASHMODE="dio"
+# CONFIG_ESPTOOLPY_FLASHMODE_QIO is not set
