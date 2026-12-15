@@ -30,7 +30,8 @@ menu "ESP Security Specific"
                 there is also associated performance impact based on the security level
                 set. Please refer to the TRM for more details.
 
-                This overrides the SEC_DPA_LEVEL eFuse. Disable this option to use the eFuse value.
+                At startup, the higher of the configured level and the SEC_DPA_LEVEL eFuse
+                is used. Disable this option to use the eFuse value alone.
 
         choice ESP_CRYPTO_DPA_PROTECTION_LEVEL
             prompt "DPA protection level"

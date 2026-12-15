@@ -5,11 +5,10 @@
  */
 
 #include <string.h>
+#include <sys/param.h>
 #include "sdkconfig.h"
 #include "soc/soc.h"
-#include "esp_log.h"
-#include "esp_efuse.h"
-#include "esp_efuse_table.h"
+#include "hal/efuse_ll.h"
 #include "esp_dpa_protection.h"
 
 #if CONFIG_IDF_TARGET_ESP32P4 || CONFIG_IDF_TARGET_ESP32S31
@@ -27,8 +26,6 @@
 #define DPA_LEVEL_S         HP_SYSTEM_SEC_DPA_LEVEL_S
 #endif
 
-__attribute__((unused)) static const char *TAG = "esp_dpa";
-
 static inline void esp_crypto_dpa_set_level(esp_crypto_dpa_sec_level_t level)
 {
     if (level < ESP_CRYPTO_DPA_SEC_LEVEL_OFF || level > ESP_CRYPTO_DPA_SEC_LEVEL_HIGH) {
@@ -43,13 +40,9 @@ static inline void esp_crypto_dpa_set_level(esp_crypto_dpa_sec_level_t level)
 #if CONFIG_ESP_CRYPTO_DPA_PROTECTION_AT_STARTUP
 void esp_crypto_dpa_protection_startup(void)
 {
-    uint8_t efuse_level = 0;
-    esp_efuse_read_field_blob(ESP_EFUSE_SEC_DPA_LEVEL, &efuse_level, esp_efuse_get_field_size(ESP_EFUSE_SEC_DPA_LEVEL));
-    if (efuse_level > CONFIG_ESP_CRYPTO_DPA_PROTECTION_LEVEL) {
-        ESP_EARLY_LOGW(TAG, "DPA level %d in eFuse is lowered to the configured level %d",
-                       efuse_level, CONFIG_ESP_CRYPTO_DPA_PROTECTION_LEVEL);
-    }
-    esp_crypto_dpa_set_level(CONFIG_ESP_CRYPTO_DPA_PROTECTION_LEVEL);
+    // Do not go below the level burned in eFuse
+    uint32_t efuse_level = efuse_ll_get_sec_dpa_level();
+    esp_crypto_dpa_set_level((esp_crypto_dpa_sec_level_t)MAX(efuse_level, CONFIG_ESP_CRYPTO_DPA_PROTECTION_LEVEL));
 }
 #endif
 
