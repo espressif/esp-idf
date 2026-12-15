@@ -5,7 +5,7 @@ from pytest_embedded import Dut
 from pytest_embedded_idf.utils import idf_parametrize
 
 
-@pytest.mark.temp_skip_ci(targets=['esp32s3'], reason='skip due to duplication with test_uart_vfs_psram')
+@pytest.mark.disable_test(targets=['esp32s3'], reason='skip due to duplication with test_uart_vfs_psram')
 @pytest.mark.generic
 @pytest.mark.parametrize(
     'config',

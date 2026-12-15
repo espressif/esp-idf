@@ -3,10 +3,6 @@
 components/driver/test_apps/legacy_i2c_driver:
   disable:
     - if: SOC_I2C_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET != "none"
-      temporary: false
-      reason: disable target test for legacy i2c driver.
   depends_filepatterns:
     - components/driver/i2c/**/*
   depends_components:

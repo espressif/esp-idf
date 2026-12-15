@@ -15,7 +15,10 @@ BLE50_SECURITY_APP_PATH = f'{str(CUR_DIR / "ble50_security_server")}|{str(CUR_DI
 BLE50_SECURITY_CI_CONFIGS = ['name']
 
 
-@pytest.mark.temp_skip_ci(targets=['esp32h4'], reason='lack of runner # TODO: IDFCI-11112')
+@pytest.mark.disable_test(
+    targets=['esp32h4', 'esp32s31'],
+    reason='esp32h4: lack of runner # TODO: IDFCI-11112; esp32s31: lack of runner',
+)
 @pytest.mark.two_duts
 @pytest.mark.parametrize(
     'count, app_path, config, erase_nvs',
@@ -25,7 +28,6 @@ BLE50_SECURITY_CI_CONFIGS = ['name']
 @idf_parametrize(
     'target', ['esp32c3', 'esp32c6', 'esp32c5', 'esp32h2', 'esp32s3', 'esp32c61', 'esp32h4'], indirect=['target']
 )
-@pytest.mark.temp_skip_ci(targets=['esp32s31'], reason='lack of runner')
 def test_ble50_security_func(app_path: str, dut: tuple[IdfDut, IdfDut]) -> None:
     server = dut[0]
     client = dut[1]
@@ -98,7 +100,10 @@ def test_c2_26mhz_xtal_ble50_security_func(app_path: str, dut: tuple[IdfDut, Idf
 
 # Case 3: period_adv and period_sync test
 # EXAMPLE_CI_ID=8
-@pytest.mark.temp_skip_ci(targets=['esp32h4'], reason='lack of runner # TODO: IDFCI-11112')
+@pytest.mark.disable_test(
+    targets=['esp32h4', 'esp32s31'],
+    reason='esp32h4: lack of runner # TODO: IDFCI-11112; esp32s31: lack of runner',
+)
 @pytest.mark.two_duts
 @pytest.mark.parametrize(
     'count, app_path, config, erase_nvs',
@@ -115,7 +120,6 @@ def test_c2_26mhz_xtal_ble50_security_func(app_path: str, dut: tuple[IdfDut, Idf
 @idf_parametrize(
     'target', ['esp32c3', 'esp32c6', 'esp32c5', 'esp32h2', 'esp32s3', 'esp32c61', 'esp32h4'], indirect=['target']
 )
-@pytest.mark.temp_skip_ci(targets=['esp32s31'], reason='lack of runner')
 def test_period_adv_sync_func(app_path: str, dut: tuple[IdfDut, IdfDut]) -> None:
     adv_dut = dut[0]
     sync_dut = dut[1]
@@ -172,7 +176,10 @@ def test_c2_26mhz_xtal_period_adv_sync_func(app_path: str, dut: tuple[IdfDut, Id
 
 # Case 5: ble50 security client and ble50 security server config test
 # EXAMPLE_CI_ID=7
-@pytest.mark.temp_skip_ci(targets=['esp32h4'], reason='lack of runner # TODO: IDFCI-11112')
+@pytest.mark.disable_test(
+    targets=['esp32h4', 'esp32s31'],
+    reason='esp32h4: lack of runner # TODO: IDFCI-11112; esp32s31: lack of runner',
+)
 @pytest.mark.two_duts
 @pytest.mark.parametrize(
     'count, app_path, config, erase_nvs',
@@ -189,7 +196,6 @@ def test_c2_26mhz_xtal_period_adv_sync_func(app_path: str, dut: tuple[IdfDut, Id
 @idf_parametrize(
     'target', ['esp32c3', 'esp32c6', 'esp32c5', 'esp32h2', 'esp32s3', 'esp32c61', 'esp32h4'], indirect=['target']
 )
-@pytest.mark.temp_skip_ci(targets=['esp32s31'], reason='lack of runner')
 def test_ble50_security_config_func(app_path: str, dut: tuple[IdfDut, IdfDut]) -> None:
     server = dut[0]
     client = dut[1]

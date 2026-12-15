@@ -137,6 +137,7 @@ def _test_function_tracing_jtag(openocd_dut: 'OpenOCD', idf_path: str, dut: IdfD
     _validate_function_trace(trace_log, idf_path, dut.app.elf_file, dut.app.binary_path)
 
 
+@pytest.mark.disable_test(targets=['esp32h4', 'esp32h21'], reason='lack of runners')
 @pytest.mark.jtag
 @idf_parametrize('config', ['jtag'], indirect=['config'])
 @idf_parametrize('target', ['esp32', 'esp32c2', 'esp32s2'], indirect=['target'])
@@ -144,6 +145,7 @@ def test_function_tracing_jtag(openocd_dut: 'OpenOCD', idf_path: str, dut: IdfDu
     _test_function_tracing_jtag(openocd_dut, idf_path, dut)
 
 
+@pytest.mark.disable_test(targets=['esp32h4', 'esp32h21'], reason='lack of runners')
 @pytest.mark.usb_serial_jtag
 @idf_parametrize('config', ['jtag'], indirect=['config'])
 @idf_parametrize(

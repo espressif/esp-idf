@@ -15,9 +15,5 @@ components/esp_rom/test_apps/rom_impl_components:
     - esp_rom
 
 components/esp_rom/test_apps/rom_tests:
-  disable_test:
-    - if: IDF_TARGET in ["esp32", "esp32c2"]
-      temporary: false
-      reason: lack of memory for testing miniz compressing
   depends_components:
     - esp_rom

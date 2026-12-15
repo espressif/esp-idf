@@ -136,8 +136,10 @@ def get_psram_marker(target: str) -> pytest.mark:
     ],
     indirect=True,
 )
-@pytest.mark.temp_skip_ci(targets=['esp32p4'], reason='p4 rev3 migration')
-@pytest.mark.temp_skip_ci(targets=['esp32c5', 'esp32c61', 'esp32p4', 'esp32s31'], reason='TODO: IDF-15623')
+@pytest.mark.disable_test(
+    targets=['esp32c5', 'esp32c61', 'esp32p4', 'esp32s31'],
+    reason='TODO: IDF-15623; esp32p4: p4 rev3 migration',
+)
 def test_panic_extram_stack_heap_psram(dut: PanicTestDut, config: str) -> None:
     _test_panic_extram_stack_impl(dut, config)
 
@@ -150,8 +152,10 @@ def test_panic_extram_stack_heap_psram(dut: PanicTestDut, config: str) -> None:
     ],
     indirect=True,
 )
-@pytest.mark.temp_skip_ci(targets=['esp32p4'], reason='p4 rev3 migration')
-@pytest.mark.temp_skip_ci(targets=['esp32c5', 'esp32c61', 'esp32p4', 'esp32s31'], reason='TODO: IDF-15623')
+@pytest.mark.disable_test(
+    targets=['esp32c5', 'esp32c61', 'esp32p4', 'esp32s31'],
+    reason='TODO: IDF-15623; esp32p4: p4 rev3 migration',
+)
 def test_panic_extram_stack_heap_bss(dut: PanicTestDut, config: str) -> None:
     _test_panic_extram_stack_impl(dut, config)
 
@@ -164,8 +168,10 @@ def test_panic_extram_stack_heap_bss(dut: PanicTestDut, config: str) -> None:
     ],
     indirect=True,
 )
-@pytest.mark.temp_skip_ci(targets=['esp32p4'], reason='p4 rev3 migration')
-@pytest.mark.temp_skip_ci(targets=['esp32c5', 'esp32c61', 'esp32p4', 'esp32s31'], reason='TODO: IDF-15623')
+@pytest.mark.disable_test(
+    targets=['esp32c5', 'esp32c61', 'esp32p4', 'esp32s31'],
+    reason='TODO: IDF-15623; esp32p4: p4 rev3 migration',
+)
 def test_panic_extram_stack_heap_bss_xip(dut: PanicTestDut, config: str) -> None:
     _test_panic_extram_stack_impl(dut, config)
 

@@ -9,7 +9,7 @@ from pytest_embedded_idf.utils import idf_parametrize
 @pytest.mark.flaky(reruns=2, reruns_delay=5)
 @pytest.mark.parametrize('config', ['spiflash'], indirect=True)
 @idf_parametrize('target', ['supported_targets'], indirect=['target'])
-@pytest.mark.temp_skip_ci(targets=['esp32s31'], reason='s31 bringup on this module is not done')
+@pytest.mark.disable_test(targets=['esp32s31'], reason='s31 bringup on this module is not done')
 def test_examples_perf_benchmark_spiflash(dut: Dut) -> None:
     # SPI flash
     dut.expect('example: Mountig WL layer...', timeout=10)
@@ -49,9 +49,13 @@ def test_examples_perf_benchmark_sdcard_sdmmc(dut: Dut) -> None:
     dut.expect('example: SD card unmounted - LittleFS', timeout=180)
 
 
-@pytest.mark.temp_skip_ci(targets=['esp32'], reason='IDFCI-2059, temporary lack runner')
-@pytest.mark.temp_skip_ci(targets=['esp32c61'], reason='GPSPI is same, testing on C5 is enough')
-@pytest.mark.temp_skip_ci(targets=['esp32s31'], reason='GPSPI is same, testing on C5 is enough')
+@pytest.mark.disable_test(
+    targets=['esp32', 'esp32c61', 'esp32s31'],
+    reason=(
+        'esp32: IDFCI-2059, temporary lack runner; esp32c61: GPSPI is same, testing on C5 is enough; '
+        'esp32s31: GPSPI is same, testing on C5 is enough'
+    ),
+)
 @pytest.mark.sdcard_spimode
 @pytest.mark.parametrize(
     'config',
