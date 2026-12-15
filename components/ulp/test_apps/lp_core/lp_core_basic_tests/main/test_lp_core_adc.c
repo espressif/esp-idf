@@ -30,6 +30,8 @@ extern const uint8_t lp_core_main_adc_bin_end[]   asm("_binary_lp_core_test_app_
 
 #define ADC_GET_IO_NUM(unit, channel) (adc_channel_io_map[unit][channel])
 
+#define ADC_ALTERNATING_SCANS    10  /* snapshots checked per alternating level pattern */
+
 static void test_adc_set_io_level(adc_unit_t unit, adc_channel_t channel, bool level)
 {
     TEST_ASSERT(channel < SOC_ADC_CHANNEL_NUM(unit) && "invalid channel");
@@ -127,6 +129,34 @@ void test_lp_adc(adc_unit_t unit_id)
     for (int i = 0; i < SOC_ADC_CHANNEL_NUM(unit_id); i++) {
         printf("LP ADC high[%d] = %d\n", i, adc_raw[i]);
         TEST_ASSERT_GREATER_THAN_INT(ADC_TEST_HIGH_VAL, adc_raw[i]);
+    }
+
+    /* Drive neighbouring channels to opposite levels, so that a conversion
+     * returning the result of the previously scanned channel is caught.
+     * The failure is timing dependent, so check several scans.
+     */
+    int n = SOC_ADC_CHANNEL_NUM(unit_id);
+    for (int phase = 0; phase < 2; phase++) {
+        for (int ch = 0; ch < n; ch++) {
+            test_adc_set_io_level(unit_id, (adc_channel_t)ch, (ch + phase) % 2);
+        }
+        vTaskDelay(10);
+
+        for (int scan = 0; scan < ADC_ALTERNATING_SCANS; scan++) {
+            if (scan > 0) {
+                vTaskDelay(10);
+            }
+            for (int i = 0; i < n; i++) {
+                if (scan == 0) {
+                    printf("LP ADC alternating%d[%d] = %d\n", phase, i, adc_raw[i]);
+                }
+                if ((i + phase) % 2) {
+                    TEST_ASSERT_GREATER_THAN_INT(ADC_TEST_HIGH_VAL, adc_raw[i]);
+                } else {
+                    TEST_ASSERT_LESS_THAN_INT(ADC_TEST_LOW_VAL, adc_raw[i]);
+                }
+            }
+        }
     }
 
     /* Deinit LP ADC */

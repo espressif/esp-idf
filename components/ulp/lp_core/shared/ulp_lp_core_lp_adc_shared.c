@@ -12,6 +12,11 @@
 #include "hal/adc_ll.h"
 #include "hal/adc_hal_common.h"
 #include "esp_private/adc_share_hw_ctrl.h"
+#if IS_ULP_COCPU
+#include "riscv/csr.h"
+#include "riscv/encoding.h"
+#include "ulp_lp_core_utils.h"
+#endif
 
 #define VREF            (1100)  /* Internal Reference voltage in millivolts (1.1V) */
 #define INV_ATTEN_0DB   (1000)  /* Inverse of 10^0 * 1000 */
@@ -49,6 +54,23 @@ static esp_err_t lp_adc_validate_channel(adc_unit_t unit_id, adc_channel_t chann
 
     return ESP_OK;
 }
+
+#if IS_ULP_COCPU
+/* Upper bound on polling iterations, well above one conversion even with a large SAR clock divider */
+#define LP_ADC_DONE_POLL_MAX            (100000)
+/* Bound for the stale done flag to drop after triggering a conversion, it takes a few cycles */
+#define LP_ADC_DONE_CLEAR_POLL_MAX      (1000)
+
+static bool lp_adc_wait_done(uint32_t event, bool done, int max_polls)
+{
+    for (int i = 0; i < max_polls; i++) {
+        if (adc_oneshot_ll_get_event(event) == done) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif /* IS_ULP_COCPU */
 
 /************************************************** Public API **************************************************/
 
@@ -152,10 +174,30 @@ esp_err_t lp_core_lp_adc_read_channel_raw(adc_unit_t unit_id, adc_channel_t chan
     adc_oneshot_ll_enable(unit_id);
     adc_oneshot_ll_set_channel(unit_id, channel);
 
+    /* The done flag stays set from the previous conversion until a few cycles after starting
+     * a new one. Wait for it to clear first so we don't read the stale result, with interrupts
+     * disabled so an ISR can't make us miss the clear.
+     */
+    uint32_t mstatus = RV_CLEAR_CSR(mstatus, MSTATUS_MIE);
     adc_oneshot_ll_start(unit_id, true);
-    while (!adc_oneshot_ll_get_event(event)) {
-        ;
+    bool cleared = lp_adc_wait_done(event, false, LP_ADC_DONE_CLEAR_POLL_MAX);
+    if (mstatus & MSTATUS_MIE) {
+        RV_SET_CSR(mstatus, MSTATUS_MIE);
     }
+
+    if (!cleared || !lp_adc_wait_done(event, true, LP_ADC_DONE_POLL_MAX)) {
+        adc_oneshot_ll_disable_all_unit();
+        return ESP_ERR_TIMEOUT;
+    }
+
+    /* The result needs a few SAR clock cycles after done before it is valid. The SAR clock is
+     * divided from LP_FAST_CLK, which also clocks the LP core.
+     */
+    uint32_t clk_div = LP_ADC.reader1_ctrl.sar1_clk_div;
+    if (clk_div == 0) {
+        clk_div = 1;
+    }
+    ulp_lp_core_delay_cycles(ADC_LL_DELAY_CYCLE_AFTER_DONE_SIGNAL * clk_div);
     *adc_raw = adc_oneshot_ll_get_raw_result(unit_id);
 
     adc_oneshot_ll_disable_all_unit();
