@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2025-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -180,7 +180,7 @@ struct bt_hci_vs_ble_csa_enable {
 struct bt_hci_vs_ble_log_params {
     uint8_t type;           /*!< Operation type */
     uint32_t output_enable; /*!< Enable/disable output */
-    uint8_t buffer_optoin   /*!< Select log buffers */
+    uint8_t buffer_optoin;   /*!< Select log buffers */
 };
 
 /**
@@ -208,6 +208,46 @@ struct bt_hci_vs_ble_set_vs_evts_mask {
 struct bt_hci_vs_ble_set_const_peer_sca {
     uint16_t peer_sca;  /*!< Peer SCA */
 };
+
+/**
+ * @brief Set the specified scanning channel (OCF: 0x0119)
+ *
+ * @note The init function is `scan_stack_enableSpecifiedScanChannelVsCmd(true)`
+ */
+#define ESP_BT_VS_SPECIFY_SCAN_CHANNEL_OCF                            (0x0119)
+/**
+ * @brief Specify scanning channel cmd parameters
+ */
+struct bt_hci_vs_ble_specify_scan_channel {
+    uint8_t type;  /*!< 0, scanning; 1, initiating */
+    uint8_t channel[5];  /*!< Scanning channel */
+};
+
+/**
+ * @brief Get connection link quality (OCF: 0x012d)
+ *
+ * @note The init function is `conn_stack_vsLinkQualityEnable()`
+ */
+#define ESP_BT_VS_GET_CONN_LINK_QUALITY_OCF                            (0x012d)
+/**
+ * @brief Get connection link quality cmd parameters
+ */
+struct bt_hci_vs_ble_get_conn_link_quality_cp {
+    uint16_t handle;  /*!< Connection handle */
+    uint8_t clear;  /*!< Clear the link quality statistics */
+} __attribute__((packed));
+
+/**
+ * @brief Get connection link quality cmd response
+ */
+struct bt_hci_vs_ble_get_conn_link_quality_rsp {
+    uint16_t handle;  /*!< Connection handle */
+    uint32_t num_evts_without_packet; /*!< Number of events without receiving any packet */
+    uint32_t num_evts_with_invalid_packet; /*!< Number of events with invalid packet (CRC error) */
+    uint32_t num_evts_with_valid_packet; /*!< Number of events with valid packet */
+    uint16_t max_consec_no_packet; /*!< Maximum consecutive number of events without receiving any packet */
+    uint16_t max_consec_invalid_packet; /*!< Maximum consecutive number of events with invalid packet (CRC error) */
+} __attribute__((packed));
 
 // @brief HCI VS Events for Espressif's Bluetooth Host
 //
