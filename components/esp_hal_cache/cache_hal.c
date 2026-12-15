@@ -108,8 +108,8 @@ void cache_hal_init(const cache_hal_config_t *config)
                              SOC_DRAM_PSRAM_ADDRESS_HIGH - SOC_DRAM_PSRAM_ADDRESS_LOW);
     cache_hal_init_l2_cache(config);
 #endif
-    //CACHE_LL_PRELOAD_ARBITRARY will have better performance for preload
-    cache_ll_preload_set_strategy(CACHE_LL_LEVEL_ALL, CACHE_TYPE_ALL, CACHE_LL_ID_ALL, CACHE_LL_PRELOAD_ARBITRARY);
+    //CACHE_LL_ARBITER_ARBITRARY will have better performance for preload
+    cache_ll_arbiter_set_strategy(CACHE_LL_LEVEL_ALL, CACHE_TYPE_ALL, CACHE_LL_ID_ALL, CACHE_LL_ARBITER_ARBITRARY);
 }
 
 #if CACHE_LL_ENABLE_DISABLE_STATE_SW

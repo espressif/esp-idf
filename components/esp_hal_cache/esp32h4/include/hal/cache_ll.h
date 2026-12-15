@@ -36,13 +36,13 @@ extern "C" {
 #define CACHE_LL_CACHE_AUTOLOAD                     (1<<0)
 
 /**
- * @brief Preload strategy
+ * @brief Arbiter strategy
  */
 typedef enum {
-    CACHE_LL_PRELOAD_UNTIL_FETCH_DONE = 0,
-    CACHE_LL_PRELOAD_AFTER_FETCH = 1,
-    CACHE_LL_PRELOAD_ARBITRARY = 2,
-} cache_ll_preload_strategy_t;
+    CACHE_LL_ARBITER_UNTIL_FETCH_DONE = 0,          //Round-robin, hold bus until data fetch completes.
+    CACHE_LL_ARBITER_AFTER_FETCH = 1,               //Round-robin, release bus after request is issued.
+    CACHE_LL_ARBITER_ARBITRARY = 2,                 //Random arbitration.
+} cache_ll_arbiter_strategy_t;
 
 /**
  * @brief Initialize the cache clock
@@ -722,15 +722,27 @@ static inline void cache_ll_unfreeze_cache(uint32_t cache_level, cache_type_t ty
  * Cache Preload
  *----------------------------------------------------------------------------*/
 /**
- * @brief Set the preload strategy (no-op)
+ * @brief Set the arbiter strategy (L1 unified)
  */
 __attribute__((always_inline))
-static inline void cache_ll_preload_set_strategy(uint32_t cache_level, cache_type_t type, uint32_t cache_id, cache_ll_preload_strategy_t strategy)
+static inline void cache_ll_arbiter_set_strategy(uint32_t cache_level, cache_type_t type, uint32_t cache_id, cache_ll_arbiter_strategy_t strategy)
 {
-    (void)cache_level;
-    (void)type;
     (void)cache_id;
-    (void)strategy;
+    if (cache_level == CACHE_LL_LEVEL_EXT_MEM || cache_level == CACHE_LL_LEVEL_ALL) {
+        switch (type) {
+        case CACHE_TYPE_INSTRUCTION:
+            CACHE.l1_icache_ctrl.l1_icache_arb_mode = strategy;
+            break;
+        case CACHE_TYPE_DATA:
+            CACHE.l1_dcache_ctrl.l1_dcache_arb_mode = strategy;
+            break;
+        case CACHE_TYPE_ALL:
+        default:
+            CACHE.l1_icache_ctrl.l1_icache_arb_mode = strategy;
+            CACHE.l1_dcache_ctrl.l1_dcache_arb_mode = strategy;
+            break;
+        }
+    }
 }
 
 /**
@@ -739,7 +751,7 @@ static inline void cache_ll_preload_set_strategy(uint32_t cache_level, cache_typ
  * Starts preload for the given map and does not wait. Use cache_ll_preload_wait_done() to wait for completion.
  *
  * @param cache_level  level of the cache (must be CACHE_LL_LEVEL_EXT_MEM)
- * @param type         see `cache_type_t` (selects instruction/data/all cache map)
+ * @param type         see `cache_type_t`
  * @param cache_id     id of the cache (unused on H4; pass 0)
  * @param vaddr        start virtual address of the preload region
  * @param size         size of the preload region in bytes

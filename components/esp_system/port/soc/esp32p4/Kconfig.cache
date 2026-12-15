@@ -46,7 +46,7 @@ menu "Cache config"
 
     config CACHE_ARBITER_LIVELOCK_FIX
         bool "Enable L1 D-cache arbiter strategy 2 with livelock workaround"
-        depends on SOC_CACHE_HAS_ARBITER_LIVELOCK_BUG && !ESP_SYSTEM_SINGLE_CORE_MODE && !ESP32P4_SELECTS_REV_LESS_V3
+        depends on SOC_CACHE_HAS_ARBITER_LIVELOCK_BUG && !ESP_SYSTEM_SINGLE_CORE_MODE
         default y
         help
             Enable the workaround for the dual-core L1 D-cache arbiter strategy 2

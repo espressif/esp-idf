@@ -44,13 +44,14 @@ extern "C" {
 #define CACHE_LL_L1_ICACHE_AUTOLOAD                 0
 
 /**
- * @brief Preload strategy
+ * @brief Arbiter strategy
+ * note: The arbiter strategy is not supported on ESP32C2, only for compatibility
  */
 typedef enum {
-    CACHE_LL_PRELOAD_UNTIL_FETCH_DONE = 0,
-    CACHE_LL_PRELOAD_AFTER_FETCH = 1,
-    CACHE_LL_PRELOAD_ARBITRARY = 2,
-} cache_ll_preload_strategy_t;
+    CACHE_LL_ARBITER_UNTIL_FETCH_DONE = 0,          //Round-robin, hold bus until data fetch completes.
+    CACHE_LL_ARBITER_AFTER_FETCH = 1,               //Round-robin, release bus after request is issued.
+    CACHE_LL_ARBITER_ARBITRARY = 2,                 //Random arbitration.
+} cache_ll_arbiter_strategy_t;
 
 /**
  * @brief Initialize the cache clock
@@ -206,10 +207,10 @@ static inline void cache_ll_unfreeze_cache(uint32_t cache_level, cache_type_t ty
 }
 
 /**
- * @brief Set the preload strategy (no-op)
+ * @brief Set the arbiter strategy (no-op)
  */
 __attribute__((always_inline))
-static inline void cache_ll_preload_set_strategy(uint32_t cache_level, cache_type_t type, uint32_t cache_id, cache_ll_preload_strategy_t strategy)
+static inline void cache_ll_arbiter_set_strategy(uint32_t cache_level, cache_type_t type, uint32_t cache_id, cache_ll_arbiter_strategy_t strategy)
 {
     (void)cache_level;
     (void)type;

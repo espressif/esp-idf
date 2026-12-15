@@ -11,13 +11,13 @@
 #include "hal/cache_ll.h"
 
 #if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
-static cache_ll_preload_strategy_t s_l1_dcache_arbiter_strategy;
+static cache_ll_arbiter_strategy_t s_l1_dcache_arbiter_strategy;
 
 void IRAM_ATTR esp_cache_arbiter_sleep_prepare(void)
 {
     // Set the arbiter strategy to strategy 0 before sleep to avoid a cache arbiter livelock.
     s_l1_dcache_arbiter_strategy = cache_ll_dcache_arbiter_get_strategy();
-    cache_ll_dcache_arbiter_set_strategy(CACHE_LL_PRELOAD_UNTIL_FETCH_DONE);
+    cache_ll_dcache_arbiter_set_strategy(CACHE_LL_ARBITER_UNTIL_FETCH_DONE);
 }
 
 void IRAM_ATTR esp_cache_arbiter_sleep_restore(void)
@@ -41,7 +41,7 @@ ESP_PRE_APP_MAIN_HANDLER_REGISTER(configure_dcache_arbiter_strategy, 0)
     (void)user_arg;
     (void)ctx;
 
-    cache_ll_dcache_arbiter_set_strategy(CACHE_LL_PRELOAD_ARBITRARY);
+    cache_ll_dcache_arbiter_set_strategy(CACHE_LL_ARBITER_ARBITRARY);
     return ESP_OK;
 }
 

@@ -10,41 +10,6 @@
 extern "C" {
 #endif
 
-/** Group: Control and configuration registers */
-/** Type of l1_icache_ctrl register
- *  L1 instruction Cache(L1-ICache) control register
- */
-typedef union {
-    struct {
-        /** l1_icache_shut_ibus0 : HRO; bitpos: [0]; default: 0;
-         *  The bit is used to disable core0 ibus access L1-ICache, 0: enable, 1: disable
-         */
-        uint32_t l1_icache_shut_ibus0:1;
-        /** l1_icache_shut_ibus1 : HRO; bitpos: [1]; default: 0;
-         *  The bit is used to disable core1 ibus access L1-ICache, 0: enable, 1: disable
-         */
-        uint32_t l1_icache_shut_ibus1:1;
-        /** l1_icache_shut_ibus2 : HRO; bitpos: [2]; default: 0;
-         *  Reserved
-         */
-        uint32_t l1_icache_shut_ibus2:1;
-        /** l1_icache_shut_ibus3 : HRO; bitpos: [3]; default: 0;
-         *  Reserved
-         */
-        uint32_t l1_icache_shut_ibus3:1;
-        /** l1_icache_undef_op : HRO; bitpos: [7:4]; default: 0;
-         *  Internal debug control field.
-         *  bits[1:0]: Arbitration mode.
-         *    0: Round-robin, hold bus until data fetch completes.
-         *    1: Round-robin, release bus after request is issued.
-         *    2/3: Random arbitration.
-         */
-        uint32_t l1_icache_undef_op:4;
-        uint32_t reserved_8:24;
-    };
-    uint32_t val;
-} extmem_l1_icache_ctrl_reg_t;
-
 /** Type of l1_cache_ctrl register
  *  L1 data Cache(L1-Cache) control register
  */
@@ -70,16 +35,7 @@ typedef union {
          *  The bit is used to disable DMA access L1-Cache, 0: enable, 1: disable
          */
         uint32_t l1_cache_shut_dma:1;
-        uint32_t reserved_5:3;
-        /** l1_cache_undef_op : R/W; bitpos: [11:8]; default: 0;
-         *  Internal debug control field.
-         *  bits[1:0]: Arbitration mode.
-         *    0: Round-robin, hold bus until data fetch completes.
-         *    1: Round-robin, release bus after request is issued.
-         *    2/3: Random arbitration.
-         */
-        uint32_t l1_cache_undef_op:4;
-        uint32_t reserved_12:20;
+        uint32_t reserved_5:27;
     };
     uint32_t val;
 } extmem_l1_cache_ctrl_reg_t;
@@ -5503,7 +5459,7 @@ typedef union {
 
 
 typedef struct extmem_dev_s {
-    volatile extmem_l1_icache_ctrl_reg_t l1_icache_ctrl;
+    uint32_t reserved_000;
     volatile extmem_l1_cache_ctrl_reg_t l1_cache_ctrl;
     volatile extmem_l1_bypass_cache_conf_reg_t l1_bypass_cache_conf;
     volatile extmem_l1_cache_atomic_conf_reg_t l1_cache_atomic_conf;
