@@ -7,6 +7,9 @@
 #include <stdlib.h>
 #include <stdbool.h>
 #include <string.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/socket.h>
 #include <esp_system.h>
 #include <esp_http_server.h>
 #include <esp_heap_caps.h>
@@ -471,6 +474,130 @@ TEST_CASE("Interface Binding Test", "[HTTP SERVER]")
     TEST_ASSERT(httpd_start(&hd2, &config2) == ESP_OK);
     TEST_ASSERT(httpd_stop(hd1) == ESP_OK);
     TEST_ASSERT(httpd_stop(hd2) == ESP_OK);
+}
+
+static int s_open_fn_calls;
+
+static esp_err_t count_open_fn(httpd_handle_t hd, int sockfd)
+{
+    s_open_fn_calls++;
+    return ESP_OK;
+}
+
+/* A new fd that matches a stale session record must be closed, not served through that record */
+TEST_CASE("httpd_sess_new closes an fd that matches a stale session", "[HTTP SERVER][security]")
+{
+    test_case_uses_tcpip();
+
+    struct httpd_data *hd = calloc(1, sizeof(*hd));
+    struct sock_db *sessions = calloc(2, sizeof(*sessions));
+    TEST_ASSERT_NOT_NULL(hd);
+    TEST_ASSERT_NOT_NULL(sessions);
+
+    hd->config = (httpd_config_t)HTTPD_DEFAULT_CONFIG();
+    hd->config.max_open_sockets = 2;
+    hd->config.open_fn = count_open_fn;
+    hd->hd_sd = sessions;
+    sessions[0].fd = -1;
+    sessions[1].fd = -1;
+
+    /* A fresh socket stands in for the fd that accept() returned. Its number
+     * is already in the table, as if the old session's socket was closed and
+     * the number was reused. */
+    int newfd = socket(AF_INET, SOCK_STREAM, 0);
+    TEST_ASSERT_GREATER_OR_EQUAL(0, newfd);
+    sessions[0].fd = newfd;
+    sessions[0].handle = (httpd_handle_t)hd;
+    sessions[0].lru_counter = 42;
+    hd->hd_sd_active_count = 1;
+    s_open_fn_calls = 0;
+
+    TEST_ASSERT_EQUAL(ESP_FAIL, httpd_sess_new(hd, newfd));
+
+    /* The new socket is closed, so the client is refused. */
+    errno = 0;
+    TEST_ASSERT_EQUAL(-1, fcntl(newfd, F_GETFD));
+    TEST_ASSERT_EQUAL(EBADF, errno);
+
+    /* No new session was set up for it. */
+    TEST_ASSERT_EQUAL(0, s_open_fn_calls);
+    TEST_ASSERT_EQUAL(-1, sessions[1].fd);
+    TEST_ASSERT_EQUAL(1, hd->hd_sd_active_count);
+
+    free(sessions);
+    free(hd);
+}
+
+static int s_close_fn_calls;
+static int s_close_fn_fd;
+
+static esp_err_t failing_open_fn(httpd_handle_t hd, int sockfd)
+{
+    s_open_fn_calls++;
+    return ESP_ERR_INVALID_STATE;
+}
+
+static void record_close_fn(httpd_handle_t hd, int sockfd)
+{
+    /* Do not close: the test checks that the server leaves this to close_fn */
+    s_close_fn_calls++;
+    s_close_fn_fd = sockfd;
+}
+
+static void check_open_fn_failure(bool use_close_fn)
+{
+    struct httpd_data *hd = calloc(1, sizeof(*hd));
+    struct sock_db *sessions = calloc(1, sizeof(*sessions));
+    TEST_ASSERT_NOT_NULL(hd);
+    TEST_ASSERT_NOT_NULL(sessions);
+
+    hd->config = (httpd_config_t)HTTPD_DEFAULT_CONFIG();
+    hd->config.max_open_sockets = 1;
+    hd->config.open_fn = failing_open_fn;
+    hd->config.close_fn = use_close_fn ? record_close_fn : NULL;
+    hd->hd_sd = sessions;
+    sessions[0].fd = -1;
+
+    int newfd = socket(AF_INET, SOCK_STREAM, 0);
+    TEST_ASSERT_GREATER_OR_EQUAL(0, newfd);
+    s_open_fn_calls = 0;
+    s_close_fn_calls = 0;
+    s_close_fn_fd = -1;
+
+    /* The open_fn error is returned to the caller */
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, httpd_sess_new(hd, newfd));
+    TEST_ASSERT_EQUAL(1, s_open_fn_calls);
+
+    /* The session slot is free again */
+    TEST_ASSERT_EQUAL(-1, sessions[0].fd);
+    TEST_ASSERT_EQUAL(0, hd->hd_sd_active_count);
+
+    if (use_close_fn) {
+        /* close_fn got the socket, and the server did not close it itself */
+        TEST_ASSERT_EQUAL(1, s_close_fn_calls);
+        TEST_ASSERT_EQUAL(newfd, s_close_fn_fd);
+        /* lwIP answers F_GETFD with ENOSYS even on an open socket, so use F_GETFL */
+        TEST_ASSERT_GREATER_OR_EQUAL(0, fcntl(newfd, F_GETFL));
+        close(newfd);
+    } else {
+        /* With no close_fn, the server closed the socket */
+        TEST_ASSERT_EQUAL(0, s_close_fn_calls);
+        errno = 0;
+        TEST_ASSERT_EQUAL(-1, fcntl(newfd, F_GETFD));
+        TEST_ASSERT_EQUAL(EBADF, errno);
+    }
+
+    free(sessions);
+    free(hd);
+}
+
+/* A failing open_fn ends the session: the socket goes to close_fn if set, else the server closes it */
+TEST_CASE("httpd_sess_new ends the session when open_fn fails", "[HTTP SERVER]")
+{
+    test_case_uses_tcpip();
+
+    check_open_fn_failure(false);
+    check_open_fn_failure(true);
 }
 
 TEST_CASE("httpd_resp_set_hdr rejects CRLF in header field and value", "[HTTP SERVER][security]")
