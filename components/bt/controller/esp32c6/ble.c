@@ -54,6 +54,24 @@ void conn_stack_deinitEnv(void);
 int conn_stack_enable(void);
 void conn_stack_disable(void);
 
+#if CONFIG_BT_LE_CTRL_ACL_CTRL_FIELD
+void api_conn_ll_enableVsAclCtrlField(bool en);
+#endif // CONFIG_BT_LE_CTRL_ACL_CTRL_FIELD
+
+#if CONFIG_BT_LE_CTRL_VS_LINK_QUALITY
+int vsLinkQuality_stack_initEnv(void);
+void vsLinkQuality_stack_deinitEnv(void);
+int vsLinkQuality_stack_enable(void);
+void vsLinkQuality_stack_disable(void);
+#endif // CONFIG_BT_LE_CTRL_VS_LINK_QUALITY
+
+#if CONFIG_BT_LE_CTRL_FLUSHABLE_ACL_DATA
+int flushableAclData_stack_initEnv(void);
+void flushableAclData_stack_deinitEnv(void);
+int flushableAclData_stack_enable(void);
+void flushableAclData_stack_disable(void);
+#endif // CONFIG_BT_LE_CTRL_FLUSHABLE_ACL_DATA
+
 #if CONFIG_BT_LE_ERROR_SIM_ENABLED
 int conn_errorSim_initEnv(void);
 void conn_errorSim_deinitEnv(void);
@@ -90,6 +108,7 @@ void advFastTx_stack_disable(void);
 #if (CONFIG_BT_NIMBLE_ENABLED || CONFIG_BT_BLUEDROID_ENABLED)
 void adv_stack_enableClearLegacyAdvVsCmd(bool en);
 void scan_stack_enableAdvFlowCtrlVsCmd(bool en);
+void scan_stack_enableSpecifiedScanChanVsCmd(bool en);
 void advFilter_stack_enableDupExcListVsCmd(bool en);
 void arr_stack_enableMultiConnVsCmd(bool en);
 void pcl_stack_enableSetRssiThreshVsCmd(bool en);
@@ -121,6 +140,7 @@ void ble_stack_enableVsCmds(bool en)
     adv_stack_enableClearLegacyAdvVsCmd(en);
     advFilter_stack_enableDupExcListVsCmd(en);
     scan_stack_enableAdvFlowCtrlVsCmd(en);
+    scan_stack_enableSpecifiedScanChanVsCmd(en);
     arr_stack_enableMultiConnVsCmd(en);
     pcl_stack_enableSetRssiThreshVsCmd(en);
     chanSel_stack_enableSetCsaVsCmd(en);
@@ -187,6 +207,18 @@ int ble_stack_initEnv(void)
     if (rc) {
         return rc;
     }
+#if CONFIG_BT_LE_CTRL_VS_LINK_QUALITY
+    rc = vsLinkQuality_stack_initEnv();
+    if (rc) {
+        return rc;
+    }
+#endif // CONFIG_BT_LE_CTRL_VS_LINK_QUALITY
+#if CONFIG_BT_LE_CTRL_FLUSHABLE_ACL_DATA
+    rc = flushableAclData_stack_initEnv();
+    if (rc) {
+        return rc;
+    }
+#endif // CONFIG_BT_LE_CTRL_FLUSHABLE_ACL_DATA
 #if CONFIG_BT_LE_ERROR_SIM_ENABLED
     rc = conn_errorSim_initEnv();
     if (rc) {
@@ -245,6 +277,12 @@ void ble_stack_deinitEnv(void)
 #if CONFIG_BT_LE_ERROR_SIM_ENABLED
     conn_errorSim_deinitEnv();
 #endif // CONFIG_BT_LE_ERROR_SIM_ENABLED
+#if CONFIG_BT_LE_CTRL_FLUSHABLE_ACL_DATA
+    flushableAclData_stack_deinitEnv();
+#endif // CONFIG_BT_LE_CTRL_FLUSHABLE_ACL_DATA
+#if CONFIG_BT_LE_CTRL_VS_LINK_QUALITY
+    vsLinkQuality_stack_deinitEnv();
+#endif // CONFIG_BT_LE_CTRL_VS_LINK_QUALITY
     conn_stack_deinitEnv();
 #endif // DEFAULT_BT_LE_MAX_CONNECTIONS
 #if CONFIG_BT_LE_DTM_ENABLED
@@ -299,6 +337,25 @@ int ble_stack_enable(void)
     if (rc) {
         return rc;
     }
+
+#if CONFIG_BT_LE_CTRL_ACL_CTRL_FIELD
+    api_conn_ll_enableVsAclCtrlField(true);
+#endif // CONFIG_BT_LE_CTRL_ACL_CTRL_FIELD
+
+#if CONFIG_BT_LE_CTRL_VS_LINK_QUALITY
+    rc = vsLinkQuality_stack_enable();
+    if (rc) {
+        return rc;
+    }
+#endif // CONFIG_BT_LE_CTRL_VS_LINK_QUALITY
+
+#if CONFIG_BT_LE_CTRL_FLUSHABLE_ACL_DATA
+    rc = flushableAclData_stack_enable();
+    if (rc) {
+        return rc;
+    }
+#endif // CONFIG_BT_LE_CTRL_FLUSHABLE_ACL_DATA
+
 #if CONFIG_BT_LE_ERROR_SIM_ENABLED
     rc = conn_errorSim_enable();
     if (rc) {
@@ -352,6 +409,12 @@ void ble_stack_disable(void)
 #if CONFIG_BT_LE_ERROR_SIM_ENABLED
     conn_errorSim_disable();
 #endif // CONFIG_BT_LE_ERROR_SIM_ENABLED
+#if CONFIG_BT_LE_CTRL_FLUSHABLE_ACL_DATA
+    flushableAclData_stack_disable();
+#endif // CONFIG_BT_LE_CTRL_FLUSHABLE_ACL_DATA
+#if CONFIG_BT_LE_CTRL_VS_LINK_QUALITY
+    vsLinkQuality_stack_disable();
+#endif // CONFIG_BT_LE_CTRL_VS_LINK_QUALITY
     conn_stack_disable();
 #endif // DEFAULT_BT_LE_MAX_CONNECTIONS
 #if CONFIG_BT_LE_DTM_ENABLED
