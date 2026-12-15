@@ -190,7 +190,9 @@ static inline void _node_start_trans_safe(twai_onchip_ctx_t *node)
     portENTER_CRITICAL_SAFE(&node->reset_lock);
     // Disabled since the caller checked: in reset mode the TX buffer's registers are the acceptance filter.
     // The frame stays in p_curr_tx[0] with hw_busy set, and _node_enable starts it.
-    if (atomic_load(&node->state) != TWAI_ERROR_BUS_OFF) {
+    // Enabled again meanwhile: _node_enable has started it already.
+    if ((atomic_load(&node->state) != TWAI_ERROR_BUS_OFF)
+            && !(node->hal->state_flags & TWAI_HAL_STATE_FLAG_TX_BUFF_OCCUPIED)) {
         _node_start_trans(node, 0);
     }
     portEXIT_CRITICAL_SAFE(&node->reset_lock);
@@ -229,17 +231,14 @@ static inline bool _node_is_tx_all_done(twai_onchip_ctx_t *node)
     return true;
 }
 
-// Take one message out of the RX FIFO and hand it over, false if it was overrun
+// Hand over the message just taken out of the RX FIFO
 __attribute__((always_inline))
-static inline bool _node_isr_read_one(twai_onchip_ctx_t *twai_ctx, BaseType_t *do_yield)
+static inline void _node_isr_hand_over(twai_onchip_ctx_t *twai_ctx, BaseType_t *do_yield)
 {
-    if (!twai_hal_read_rx_fifo(twai_ctx->hal, &twai_ctx->rcv_buff)) {
-        return false;
-    }
 #if !SOC_HAS(TWAI_FD)
     // the legacy hardware filter don't support split frame format std/ext in filter, check in software
     if (!twai_hal_soft_filter_check_msg(twai_ctx->hal, &twai_ctx->rcv_buff)) {
-        return true;    // soft filter to check if id type match the filter config
+        return;     // soft filter to check if id type match the filter config
     }
 #endif
     if (twai_ctx->cbs.on_rx_done) {
@@ -248,8 +247,34 @@ static inline bool _node_isr_read_one(twai_onchip_ctx_t *twai_ctx, BaseType_t *d
         *do_yield |= twai_ctx->cbs.on_rx_done(&twai_ctx->api_base, &rx_ev, twai_ctx->user_data);
         atomic_store(&twai_ctx->rx_isr, false);
     }
+}
+
+// Take one message out of the RX FIFO and hand it over, false if it was overrun
+__attribute__((always_inline))
+static inline bool _node_isr_read_one(twai_onchip_ctx_t *twai_ctx, BaseType_t *do_yield)
+{
+    if (!twai_hal_read_rx_fifo(twai_ctx->hal, &twai_ctx->rcv_buff)) {
+        return false;
+    }
+    _node_isr_hand_over(twai_ctx, do_yield);
     return true;
 }
+
+#if TWAI_LL_HAS_RX_RELEASE_ISSUE
+// The same before the FIFO reset, false also if the other core disabled the node since the interrupt began: reset mode
+// emptied the FIFO, and what is in it now belongs to the next start. The lock covers the read and release only
+__attribute__((always_inline))
+static inline bool _node_isr_drain_one(twai_onchip_ctx_t *twai_ctx, uint32_t disable_count, BaseType_t *do_yield)
+{
+    portENTER_CRITICAL_ISR(&twai_ctx->reset_lock);
+    const bool got = (twai_ctx->disable_count == disable_count) && twai_hal_read_rx_fifo(twai_ctx->hal, &twai_ctx->rcv_buff);
+    portEXIT_CRITICAL_ISR(&twai_ctx->reset_lock);
+    if (got) {
+        _node_isr_hand_over(twai_ctx, do_yield);
+    }
+    return got;
+}
+#endif
 
 static void _node_isr_main(void *arg)
 {
@@ -263,7 +288,7 @@ static void _node_isr_main(void *arg)
     // messages that were stored before the first release, then reset the FIFO, right after the events were read.
     uint32_t num = twai_hal_get_rx_msg_count(twai_ctx->hal);
     const bool need_reset = !disabled && num >= TWAI_LL_RX_RELEASE_ISSUE_THRESH;
-    while (need_reset && num-- && _node_isr_read_one(twai_ctx, &do_yield)) {}
+    while (need_reset && num-- && _node_isr_drain_one(twai_ctx, disable_count, &do_yield)) {}
     portENTER_CRITICAL_ISR(&twai_ctx->reset_lock);  // the other core must not start a transmission or disable the node now
 #endif
     uint32_t events = twai_hal_get_events(twai_ctx->hal);    //Get the events that triggered the interrupt
@@ -545,6 +570,7 @@ static esp_err_t _node_enable(twai_node_handle_t node)
     }
 #endif
     twai_error_state_t hw_state = twai_hal_get_err_state(twai_ctx->hal);
+    portENTER_CRITICAL(&twai_ctx->reset_lock);  // a transmit on the other core must see the node either off or restarted
     atomic_store(&twai_ctx->state, hw_state);
     // continuing the transaction if there be
     if (atomic_load(&twai_ctx->hw_busy) && hw_state != TWAI_ERROR_BUS_OFF) {
@@ -554,6 +580,7 @@ static esp_err_t _node_enable(twai_node_handle_t node)
             }
         }
     }
+    portEXIT_CRITICAL(&twai_ctx->reset_lock);
     ESP_RETURN_ON_ERROR(esp_intr_enable(twai_ctx->intr_hdl), TAG, "enable interrupt failed");
     return ESP_OK;
 }
