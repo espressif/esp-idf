@@ -22,6 +22,15 @@
 /* PIE instructions set is currently only supported in GCC compiler */
 #if SOC_CPU_HAS_PIE
 
+#if CONFIG_IDF_TARGET_ESP32S31
+#define TEST_PIE_CORE   1   // Only core 1 has the PIE on the ESP32-S31
+#else
+#define TEST_PIE_CORE   0
+#endif
+
+/* The tests use the PIE, so the build must run on the core that has it */
+#if TEST_PIE_CORE < CONFIG_FREERTOS_NUMBER_OF_CORES
+
 /**
  * @brief Performs the signed sum of two 4-word vectors using the PIE.
  *
@@ -53,12 +62,6 @@ void pie_load_q_regs(const uint32_t src[32]);
  * @param dst 16-byte aligned buffer of 32 words
  */
 void pie_store_q_regs(uint32_t dst[32]);
-
-#if CONFIG_IDF_TARGET_ESP32S31
-#define TEST_PIE_CORE   1   // Only core 1 has the PIE on the ESP32-S31
-#else
-#define TEST_PIE_CORE   0
-#endif
 
 /* ------------------------------------------------------------------------------------------------------------------ */
 
@@ -667,5 +670,7 @@ TEST_CASE_MULTIPLE_STAGES("PIE: Blacklisted owner aborts after yield",
                           check_pie_panic_reset);
 
 #endif /* CONFIG_FREERTOS_DEBUG_TASK_PIE_BLACKLIST */
+
+#endif /* TEST_PIE_CORE < CONFIG_FREERTOS_NUMBER_OF_CORES */
 
 #endif /* SOC_CPU_HAS_PIE */
