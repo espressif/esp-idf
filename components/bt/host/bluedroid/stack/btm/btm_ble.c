@@ -3022,6 +3022,13 @@ void btm_ble_conn_complete(UINT8 *p, UINT16 evt_len, BOOLEAN enhanced, BOOLEAN e
 
     BOOLEAN bg_con = btm_ble_update_mode_operation(role, bda, status);
     if (status != HCI_SUCCESS && !bg_con) {
+        /* LE Create Connection Cancel completes with no valid connection handle.
+         * Restore scanning/advertising without tearing down an unrelated link. */
+        if (status == HCI_ERR_NO_CONNECTION) {
+            BTM_Recovery_Pre_State();
+            return;
+        }
+
         // notify connection failed
         l2c_link_hci_disc_comp (handle, status);
 #if (SMP_INCLUDED == TRUE)
