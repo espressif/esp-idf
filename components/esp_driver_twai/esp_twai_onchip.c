@@ -71,6 +71,7 @@ typedef struct {
     const twai_frame_t *p_curr_tx[TWAI_HAL_TX_BUFFER_SLOT_NUM];
     twai_hal_frame_t rcv_buff;
     portMUX_TYPE reset_lock;    // the interrupt resets the RX FIFO, against the other core's transmit and disable
+    uint32_t disable_count;     // counts `_node_disable` calls, under reset_lock
 } twai_onchip_ctx_t;
 
 typedef struct twai_platform_s {
@@ -181,11 +182,17 @@ static void _node_start_trans(twai_onchip_ctx_t *node, uint8_t buffer_idx)
     twai_hal_set_tx_buffer_and_transmit(hal, &hal_buf, buffer_idx);
 }
 
-// Start a transmission while the interrupt on the other core may be resetting the RX FIFO: a command in reset mode is lost
-static void _node_start_trans_safe(twai_onchip_ctx_t *node)
+// Start a transmission while the interrupt on the other core may be resetting the RX FIFO: a command in reset mode is lost.
+// Inline: the callers may have to run from IRAM
+__attribute__((always_inline))
+static inline void _node_start_trans_safe(twai_onchip_ctx_t *node)
 {
     portENTER_CRITICAL_SAFE(&node->reset_lock);
-    _node_start_trans(node, 0);
+    // Disabled since the caller checked: in reset mode the TX buffer's registers are the acceptance filter.
+    // The frame stays in p_curr_tx[0] with hw_busy set, and _node_enable starts it.
+    if (atomic_load(&node->state) != TWAI_ERROR_BUS_OFF) {
+        _node_start_trans(node, 0);
+    }
     portEXIT_CRITICAL_SAFE(&node->reset_lock);
 }
 
@@ -249,18 +256,21 @@ static void _node_isr_main(void *arg)
     BaseType_t do_yield = pdFALSE;
     twai_onchip_ctx_t *twai_ctx = arg;
 #if TWAI_LL_HAS_RX_RELEASE_ISSUE
+    // An interrupt that began before a disable on the other core may still run after it, or after the next enable
+    const uint32_t disable_count = twai_ctx->disable_count;
+    const bool disabled = atomic_load(&twai_ctx->state) == TWAI_ERROR_BUS_OFF;
     // Errata workaround: if the next message may not fit into the RX FIFO, a release can break it. Take only the whole
     // messages that were stored before the first release, then reset the FIFO, right after the events were read.
     uint32_t num = twai_hal_get_rx_msg_count(twai_ctx->hal);
-    const bool need_reset = num >= TWAI_LL_RX_RELEASE_ISSUE_THRESH;
+    const bool need_reset = !disabled && num >= TWAI_LL_RX_RELEASE_ISSUE_THRESH;
     while (need_reset && num-- && _node_isr_read_one(twai_ctx, &do_yield)) {}
     portENTER_CRITICAL_ISR(&twai_ctx->reset_lock);  // the other core must not start a transmission or disable the node now
 #endif
     uint32_t events = twai_hal_get_events(twai_ctx->hal);    //Get the events that triggered the interrupt
 #if TWAI_LL_HAS_RX_RELEASE_ISSUE
-    // the state is also bus-off if the node was disabled by the other core meanwhile
+    // Not if the other core disabled the node meanwhile, even if it enabled it again: that is a new start
     if (need_reset && !(events & TWAI_HAL_EVENT_BUS_OFF) && (atomic_load(&twai_ctx->state) != TWAI_ERROR_BUS_OFF)
-            && twai_hal_reset_rx_fifo(twai_ctx->hal, &events)) {
+            && (twai_ctx->disable_count == disable_count) && twai_hal_reset_rx_fifo(twai_ctx->hal, &events)) {
         _node_start_trans(twai_ctx, 0);
     }
     portEXIT_CRITICAL_ISR(&twai_ctx->reset_lock);
@@ -562,6 +572,7 @@ static esp_err_t _node_disable(twai_node_handle_t node)
     ESP_RETURN_ON_ERROR(esp_intr_disable(twai_ctx->intr_hdl), TAG, "disable interrupt failed");
     portENTER_CRITICAL(&twai_ctx->reset_lock);      // the interrupt on the other core may be resetting the RX FIFO
     atomic_store(&twai_ctx->state, TWAI_ERROR_BUS_OFF);
+    twai_ctx->disable_count++;
     twai_hal_stop(twai_ctx->hal);
     portEXIT_CRITICAL(&twai_ctx->reset_lock);
 #if TWAI_LL_HAS_RX_FRAME_ISSUE
