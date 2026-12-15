@@ -52,24 +52,49 @@ typedef struct {
 
 static usb_serial_jtag_obj_t *p_usb_serial_jtag_obj = NULL;
 
+// Serializes driver INT_ENA read-modify-write updates across task and ISR.
+static portMUX_TYPE s_intr_lock = portMUX_INITIALIZER_UNLOCKED;
+
 static const char* USB_SERIAL_JTAG_TAG = "usb_serial_jtag";
 
 static void usb_serial_jtag_isr_handler_default(void *arg)
 {
     BaseType_t xTaskWoken = 0;
-    uint32_t usbjtag_intr_status = 0;
-    usbjtag_intr_status = usb_serial_jtag_ll_get_intsts_mask();
+    uint32_t usbjtag_intr_status = usb_serial_jtag_ll_get_intsts_mask();
+    bool trigger_tx = false;
 
-    if (usbjtag_intr_status & USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY) {
-        //Clear interrupt so we won't be called until the next transfer finishes.
-        usb_serial_jtag_ll_clr_intsts_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+    // Handle TOKEN_REC_IN_EP1 first so an arm set by SERIAL_IN_EMPTY is kept.
+    if (usbjtag_intr_status & USB_SERIAL_JTAG_INTR_TOKEN_REC_IN_EP1) {
+        portENTER_CRITICAL_ISR(&s_intr_lock);
+        usb_serial_jtag_ll_disable_intr_mask(USB_SERIAL_JTAG_INTR_TOKEN_REC_IN_EP1);
+        usb_serial_jtag_ll_clr_intsts_mask(USB_SERIAL_JTAG_INTR_TOKEN_REC_IN_EP1);
+        portEXIT_CRITICAL_ISR(&s_intr_lock);
+
+        if (!(usbjtag_intr_status & USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY)) {
+            if (usb_serial_jtag_ll_txfifo_stuck()) {
+                // Recover stuck EP1 once host starts polling.
+                usb_serial_jtag_ll_txfifo_flush();
+            } else if (usb_serial_jtag_ll_txfifo_writable()) {
+                // Resume TX if EP1 became writable after EMPTY was cleared.
+                trigger_tx = true;
+            }
+        }
+    }
+
+    if ((usbjtag_intr_status & USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY) || trigger_tx) {
+        if (usbjtag_intr_status & USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY) {
+            // Clear interrupt so we won't be called until the next transfer finishes.
+            usb_serial_jtag_ll_clr_intsts_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+        }
 
         // Interrupt tells us the host picked up the data we sent.
         // If we have more data, we can put it in the buffer and the host will pick that up next.
-        // We expect the TX FIFO to be writable for this. If it's not, somehow someone else
-        // (ROM print routines?) have snuck in a full buffer before we got here. In that case,
-        // we simply ignore the interrupt, a new one will come if the buffer is empty again.
+        // We expect the TX FIFO to be writable for this. If it's not, arm TOKEN_REC_IN_EP1
+        // to recover once the host polls.
         if (usb_serial_jtag_ll_txfifo_writable() == 1) {
+            portENTER_CRITICAL_ISR(&s_intr_lock);
+            usb_serial_jtag_ll_disable_intr_mask(USB_SERIAL_JTAG_INTR_TOKEN_REC_IN_EP1);
+            portEXIT_CRITICAL_ISR(&s_intr_lock);
             // Retrieve data from either the stash buffer or, if that's empty, from the ring buffer.
             size_t queued_size;
             uint8_t *queued_buf = NULL;
@@ -85,7 +110,9 @@ static void usb_serial_jtag_isr_handler_default(void *arg)
             if (queued_buf != NULL && queued_size > 0) {
                 // We have some data to send. Send it.
                 uint32_t sent_size = usb_serial_jtag_ll_write_txfifo(queued_buf, queued_size);
-                usb_serial_jtag_ll_txfifo_flush();
+                if (sent_size > 0) {
+                    usb_serial_jtag_ll_txfifo_flush();
+                }
 
                 // Check if we were able to send everything.
                 if (sent_size < queued_size) {
@@ -115,11 +142,15 @@ static void usb_serial_jtag_isr_handler_default(void *arg)
                 // this as a transaction that hasn't finished yet and keep the data in its internal
                 // buffers rather than releasing it to the program listening on the CDC serial port.
                 // We need to flush again in order to send a 0-byte packet that ends the transaction.
-                usb_serial_jtag_ll_txfifo_flush();
+                if (usb_serial_jtag_ll_txfifo_writable()) {
+                    usb_serial_jtag_ll_txfifo_flush();
+                }
 
                 // We will also disable the interrupt as for now there's no need to handle the
                 // TX interrupt again. We'll re-enable this externally if we need data sent.
+                portENTER_CRITICAL_ISR(&s_intr_lock);
                 usb_serial_jtag_ll_disable_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+                portEXIT_CRITICAL_ISR(&s_intr_lock);
 
                 // Technically something could have been pushed into the ringbuffer between us checking
                 // here and us disabling the interrupt. That would mean that data would not be
@@ -128,12 +159,20 @@ static void usb_serial_jtag_isr_handler_default(void *arg)
                 vRingbufferGetInfo(p_usb_serial_jtag_obj->tx_ring_buf, NULL, NULL, NULL, NULL, &bytes_waiting);
                 if (bytes_waiting) {
                     // Uh-oh, it happened. Re-enable interrupts so we can process the data the next run.
+                    portENTER_CRITICAL_ISR(&s_intr_lock);
                     usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+                    portEXIT_CRITICAL_ISR(&s_intr_lock);
                 } else {
                     //Nope, still nothing. Mark tx as idle.
                     xSemaphoreGiveFromISR(p_usb_serial_jtag_obj->tx_idle_sem, &xTaskWoken);
                 }
             }
+        } else {
+            // Arm one-shot TOKEN_REC_IN_EP1 to check/recover on next host IN poll.
+            portENTER_CRITICAL_ISR(&s_intr_lock);
+            usb_serial_jtag_ll_clr_intsts_mask(USB_SERIAL_JTAG_INTR_TOKEN_REC_IN_EP1);
+            usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_TOKEN_REC_IN_EP1);
+            portEXIT_CRITICAL_ISR(&s_intr_lock);
         }
     }
 
@@ -284,11 +323,14 @@ int usb_serial_jtag_write_bytes(const void* src, size_t size, uint32_t ticks_to_
     xSemaphoreTake(p_usb_serial_jtag_obj->tx_idle_sem, 0);
 
     result = xRingbufferSend(p_usb_serial_jtag_obj->tx_ring_buf, (void*)src, size, ticks_to_wait);
-    // Re-enable the TX interrupt. If this was disabled, this will immediately trigger the ISR
-    // and send the things we just put in the ringbuffer. Note that even though this is a
-    // read-modify-write operation on the interrupt enable register that could happen at the
-    // same point the ISR does a read-modify-write to disable the interrupt,
+    // Re-enable TX interrupt; also arm TOKEN_REC_IN_EP1 if EP1 is already stuck.
+    portENTER_CRITICAL(&s_intr_lock);
     usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+    if (usb_serial_jtag_ll_txfifo_stuck()) {
+        usb_serial_jtag_ll_clr_intsts_mask(USB_SERIAL_JTAG_INTR_TOKEN_REC_IN_EP1);
+        usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_TOKEN_REC_IN_EP1);
+    }
+    portEXIT_CRITICAL(&s_intr_lock);
     xSemaphoreGive(p_usb_serial_jtag_obj->tx_mux);
     return (result == pdFALSE) ? 0 : size;
 }
@@ -333,7 +375,9 @@ esp_err_t usb_serial_jtag_driver_uninstall(void)
 
     /* Don't disable the module clock and usb_pad_enable here since the USJ stdout might still depends on it. */
 
-    usb_serial_jtag_ll_disable_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY | USB_SERIAL_JTAG_INTR_SERIAL_OUT_RECV_PKT);
+    portENTER_CRITICAL(&s_intr_lock);
+    usb_serial_jtag_ll_disable_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY | USB_SERIAL_JTAG_INTR_SERIAL_OUT_RECV_PKT | USB_SERIAL_JTAG_INTR_TOKEN_REC_IN_EP1);
+    portEXIT_CRITICAL(&s_intr_lock);
     if (p_usb_serial_jtag_obj->intr_handle) {
         esp_intr_free(p_usb_serial_jtag_obj->intr_handle);
     }

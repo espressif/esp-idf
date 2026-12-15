@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2022-2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -137,6 +137,24 @@ static inline int usb_serial_jtag_ll_read_rxfifo(uint8_t *buf, uint32_t rd_len)
 }
 
 /**
+ * @brief  Returns 1 if the USB_SERIAL_JTAG txfifo has room and EP1 is idle.
+ *
+ * @return 0 if not writable, 1 if writable
+ */
+static inline int usb_serial_jtag_ll_txfifo_writable(void)
+{
+    return USB_SERIAL_JTAG.ep1_conf.serial_in_ep_data_free && (USB_SERIAL_JTAG.in_ep1_st.in_ep1_state == 1);
+}
+
+/**
+ * @brief  Returns true if TX FIFO is stuck (not free while EP1 is idle).
+ */
+static inline bool usb_serial_jtag_ll_txfifo_stuck(void)
+{
+    return !USB_SERIAL_JTAG.ep1_conf.serial_in_ep_data_free && (USB_SERIAL_JTAG.in_ep1_st.in_ep1_state == 1);
+}
+
+/**
  * @brief  Write byte to the USB_SERIAL_JTAG txfifo. Only writes bytes as long / if there
  *         is room in the buffer.
  *
@@ -149,7 +167,7 @@ static inline int usb_serial_jtag_ll_write_txfifo(const uint8_t *buf, uint32_t w
 {
     int i;
     for (i = 0; i < (int)wr_len; i++) {
-        if (!USB_SERIAL_JTAG.ep1_conf.serial_in_ep_data_free) {
+        if (!usb_serial_jtag_ll_txfifo_writable()) {
             break;
         }
         USB_SERIAL_JTAG.ep1.rdwr_byte = buf[i];
@@ -165,16 +183,6 @@ static inline int usb_serial_jtag_ll_write_txfifo(const uint8_t *buf, uint32_t w
 static inline int usb_serial_jtag_ll_rxfifo_data_available(void)
 {
     return USB_SERIAL_JTAG.ep1_conf.serial_out_ep_data_avail;
-}
-
-/**
- * @brief  Returns 1 if the USB_SERIAL_JTAG txfifo has room.
- *
- * @return 0 if no data available, 1 if data available
- */
-static inline int usb_serial_jtag_ll_txfifo_writable(void)
-{
-    return USB_SERIAL_JTAG.ep1_conf.serial_in_ep_data_free;
 }
 
 /**
