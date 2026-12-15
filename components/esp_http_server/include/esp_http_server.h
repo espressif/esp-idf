@@ -256,7 +256,9 @@ typedef struct httpd_config {
      * If a context needs to be maintained between these functions, store it in the session using
      * httpd_sess_set_transport_ctx() and retrieve it later with httpd_sess_get_transport_ctx()
      *
-     * Returning a value other than ESP_OK will immediately close the new socket.
+     * Returning a value other than ESP_OK ends the new session at once. The server then
+     * calls close_fn on the socket if one is set, and closes the socket itself otherwise.
+     * So if a custom session closing callback is used, it must close the socket in this case too.
      */
     httpd_open_func_t open_fn;
 
