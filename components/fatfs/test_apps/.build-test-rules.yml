@@ -13,11 +13,12 @@ components/fatfs/test_apps/dyn_buffers:
     - fatfs
 
 components/fatfs/test_apps/flash_ro:
-
   depends_components:
     - esp_partition
     - fatfs
     - vfs
+  depends_filepatterns:
+    - components/fatfs/test_apps/test_fatfs_common/**/*
 
 components/fatfs/test_apps/flash_wl:
   depends_components:
@@ -25,6 +26,8 @@ components/fatfs/test_apps/flash_wl:
     - fatfs
     - vfs
     - wear_levelling
+  depends_filepatterns:
+    - components/fatfs/test_apps/test_fatfs_common/**/*
 
 components/fatfs/test_apps/flash_wl_readonly:
   depends_components:
@@ -32,6 +35,8 @@ components/fatfs/test_apps/flash_wl_readonly:
     - fatfs
     - vfs
     - wear_levelling
+  depends_filepatterns:
+    - components/fatfs/test_apps/test_fatfs_common/**/*
 
 components/fatfs/test_apps/sdcard:
   disable:
@@ -44,3 +49,5 @@ components/fatfs/test_apps/sdcard:
     - sdmmc
     - fatfs
     - vfs
+  depends_filepatterns:
+    - components/fatfs/test_apps/test_fatfs_common/**/*
