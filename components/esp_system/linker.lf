@@ -61,7 +61,7 @@ entries:
         panic_handler (noflash)
         panic_arch (noflash)
         cache_err_int (noflash)
-        reset_reason:esp_reset_reason_get_hint (noflash)
+        esp_reset_reason:esp_reset_reason_get_hint (noflash)
         if ESP_SYSTEM_HW_STACK_GUARD = y:
             debug_assist:esp_hw_stack_guard_get_bounds (noflash)
             debug_assist:esp_hw_stack_guard_get_fired_cpu (noflash)
@@ -72,7 +72,7 @@ entries:
     system_internal:esp_system_reset_modules_on_exit (noflash)
 
     if ESP_PANIC_HANDLER_IRAM = y || ESP_BROWNOUT_USE_INTR = y:
-        reset_reason:esp_reset_reason_set_hint (noflash)
+        esp_reset_reason:esp_reset_reason_set_hint (noflash)
 
     # It may be called very frequently, so place it in IRAM to avoid performance degradation
     freertos_hooks:esp_vApplicationTickHook (noflash)
