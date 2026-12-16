@@ -683,6 +683,8 @@ ACK 帧格式 (8 bit)：
 
    这里的两个 ``*`` 是因为需要发出去的数据长度未知，所以需要函数自行分配 (malloc) 或者指向全局变量，并告知是否需要通过 NEED_FREE 释放内存。
 
+   如果自行实现 Negotiate_data_handler，请在共享密钥设置完成后，在该函数中调用 :cpp:func:`esp_blufi_rx_worker_release`。在没有 MPI 加速器的芯片上，该调用会释放 NimBLE BluFi 接收任务。在其他配置下，该调用不执行任何操作。
+
    .. code-block:: c
 
        typedef int (* esp_blufi_encrypt_func_t)(uint8_t iv8, uint8_t *crypt_data, int crypt_len)

@@ -29,7 +29,6 @@
 #endif
 
 #include "esp_blufi_api.h"
-#include "esp_blufi.h"
 #include "blufi_example.h"
 
 #include "psa/crypto.h"
@@ -872,10 +871,9 @@ void blufi_dh_negotiate_data_handler(uint8_t *data, int len, uint8_t **output_da
 
 #if !SOC_MPI_SUPPORTED
         blufi_dh_rr_free();
-#ifdef CONFIG_BT_NIMBLE_ENABLED
+#endif
+        /* The key is installed. Give back the BLUFI receive task, if there is one. */
         esp_blufi_rx_worker_release();
-#endif
-#endif
 
         /* alloc output data */
         *output_data = &blufi_sec->self_public_key[0];

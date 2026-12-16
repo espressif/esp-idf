@@ -440,6 +440,37 @@ esp_err_t esp_blufi_send_error_info(esp_blufi_error_state_t state);
  *
  */
 esp_err_t esp_blufi_send_custom_data(uint8_t *data, uint32_t data_len);
+
+/**
+ *
+ * @brief           Release the BLUFI receive task once key negotiation is complete
+ *
+ *                  On targets without an MPI (big number) accelerator, the NimBLE
+ *                  host runs the negotiate data handler on a dedicated receive
+ *                  task, so that a slow key calculation does not block the host.
+ *                  An application that registers its own negotiate_data_handler
+ *                  should call this function to get the stack of that task back.
+ *
+ *                  Call it from negotiate_data_handler, after the shared key is
+ *                  installed and no further key calculation is expected on this
+ *                  connection. The task exits after the frames already queued are
+ *                  processed. The next connection creates the task again when
+ *                  it is needed.
+ *
+ *                  Calling this function is optional. Without it, BLUFI works the
+ *                  same way but the task keeps its stack. On targets with an MPI
+ *                  accelerator and with the Bluedroid host, this function does
+ *                  nothing, so the caller does not need a target or host check.
+ *
+ * @note            After the release, later frames on the same connection are
+ *                  processed on the NimBLE host task. If the peer negotiates again
+ *                  on that connection, negotiate_data_handler also runs there.
+ *
+ * @note            Do not call this function from any other context.
+ *
+ */
+void esp_blufi_rx_worker_release(void);
+
 #ifdef __cplusplus
 }
 #endif
