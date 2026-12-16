@@ -24,6 +24,9 @@ extern "C" {
 /**
  * @brief Opaque Ethernet security session
  *
+ * @note This API is experimental and may change in future ESP-IDF releases.
+ * Enable CONFIG_IDF_EXPERIMENTAL_FEATURES to use it.
+ *
  * One session owns all 802.1X/MKA/MACsec control state for one physical
  * Ethernet interface. Session operations are internally serialized. Except for
  * the immutable ID accessor, APIs run in task context and may block.

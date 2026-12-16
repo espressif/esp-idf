@@ -198,8 +198,8 @@ menu "Ethernet"
             functionalities might try to access it at a time.
 
     config ETH_SUBLAYER_SUPPORT
-        bool "Support Ethernet netif sublayer (EXPERIMENTAL)" if IDF_EXPERIMENTAL_FEATURES
-        depends on ETH_ENABLED
+        bool "Support Ethernet netif sublayer (EXPERIMENTAL)"
+        depends on ETH_ENABLED && IDF_EXPERIMENTAL_FEATURES
         default n
         help
             Enable the experimental Ethernet sublayer API (esp_eth_sublayer.h).
@@ -207,9 +207,7 @@ menu "Ethernet"
             The sublayer is the coupling point between one physical Ethernet driver and one or more
             esp_netif instances, with optional 802.1Q VLAN demux/mux, integrated switch, and L2TAP integration.
 
-            The general-purpose sublayer API remains experimental and may change in future ESP-IDF releases.
-            Stable Ethernet security features may select the sublayer core internally even when
-            IDF_EXPERIMENTAL_FEATURES is disabled; that does not make the general sublayer API stable.
+            This API is experimental and may change in future ESP-IDF releases.
 
     if ETH_SUBLAYER_SUPPORT
 
@@ -307,8 +305,8 @@ menu "Ethernet"
     endif # ETH_SUBLAYER_SUPPORT
 
     config ETH_802_1X_ENABLE
-        bool "Enable IEEE 802.1X EAP authentication"
-        depends on ETH_ENABLED
+        bool "Enable IEEE 802.1X EAP authentication (EXPERIMENTAL)"
+        depends on ETH_ENABLED && IDF_EXPERIMENTAL_FEATURES
         select ETH_SUBLAYER_SUPPORT
         select ETH_SUBLAYER_IODRIVER_PROVIDER
         select ETH_SUBLAYER_TRANSMIT_MUTEX
@@ -325,6 +323,9 @@ menu "Ethernet"
             Enable IEEE 802.1X port-based network access control for Ethernet.
             Supports EAP-TLS, PEAP, and EAP-TTLS. When used with MKA, the
             CAK can be derived from the authenticated EAP MSK.
+
+            This feature is experimental because it builds on the experimental
+            Ethernet sublayer. Its API may change in future ESP-IDF releases.
 
     menu "MACsec (IEEE 802.1AE) Encryption"
         depends on ETH_ENABLED
@@ -344,7 +345,8 @@ menu "Ethernet"
                 MKA currently negotiates GCM-AES-128 only.
 
         config ETH_MACSEC_MKA_ENABLE
-            bool "Enable MACsec with MKA (MACsec Key Agreement)"
+            bool "Enable MACsec with MKA (MACsec Key Agreement) (EXPERIMENTAL)"
+            depends on IDF_EXPERIMENTAL_FEATURES
             select ETH_MACSEC_ENABLE
             select ETH_SUBLAYER_SUPPORT
             select ETH_SUBLAYER_IODRIVER_PROVIDER
@@ -358,6 +360,9 @@ menu "Ethernet"
                 Key source options:
                 - PSK: use a pre-configured CAK/CKN
                 - EAP: derive CAK from an authenticated 802.1X EAP MSK
+
+                This feature is experimental because it builds on the experimental
+                Ethernet sublayer. Its API may change in future ESP-IDF releases.
 
         config ETH_MACSEC_TEST_ENABLE
             bool "Enable internal MACsec regression helpers"

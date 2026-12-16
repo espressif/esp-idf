@@ -1159,3 +1159,5 @@ mainmenu "Espressif IoT Development Framework Configuration"
             - CONFIG_GDMA_ENABLE_WEIGHTED_ARBITRATION
             - CONFIG_COMPILER_KASAN
             - CONFIG_ETH_SUBLAYER_SUPPORT
+            - CONFIG_ETH_802_1X_ENABLE
+            - CONFIG_ETH_MACSEC_MKA_ENABLE
