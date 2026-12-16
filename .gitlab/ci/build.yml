@@ -53,61 +53,65 @@ build_template_app:
     - job: fast_template_app
       artifacts: false
 
-########################################
-# Clang Build Apps Without Tests Cases #
-########################################
-.build_cmake_clang_template:
-  extends:
-    - .build_template
-    - .rules:build
-  needs:
-    - job: fast_template_app
-      artifacts: false
-    - pipeline_variables
-  artifacts:
-    paths:
-      # The other artifacts patterns are defined under .idf_ci.toml
-      # Now we're uploading/downloading the binary files from our internal storage server
-      #
-      # keep the log file to help debug
-      - "**/build*/build_log.txt"
-      - "**/build*/size*.json"
-    expire_in: 1 week
-    when: always
-  variables:
-    IDF_TOOLCHAIN: clang
-    TEST_BUILD_OPTS_EXTRA: ""
-  script:
-    # CI specific options start from "--parallel-count xxx". could ignore when running locally
-    - run_cmd idf-build-apps build
-      -p tools/test_apps/system/clang_build_test
-      -t $IDF_TARGET
-      --modified-components \"${MR_MODIFIED_COMPONENTS}\"
-      --modified-files \"${MR_MODIFIED_FILES}\"
-      $TEST_BUILD_OPTS_EXTRA
-
-build_clang_test_apps_xtensa:
-  extends: .build_cmake_clang_template
-  parallel:
-    matrix:
-      - IDF_TARGET: [esp32, esp32s2, esp32s3]
-
-build_clang_test_apps_riscv:
-  extends: .build_cmake_clang_template
-  variables:
-    # https://reviews.llvm.org/D90108.
-    # GNU 'as' lets .weak override .globl since binutils-gdb
-    # https://github.com/bminor/binutils-gdb/commit/5ca547dc2399a0a5d9f20626d4bf5547c3ccfddd (1996)
-    # while MC lets the last directive win (PR38921).
-    # For RISCV chips we use integrated assembler by default, so suppress this warning to pass CI pipeline.
-    TEST_BUILD_OPTS_EXTRA: "--ignore-warning-str 'changed binding to STB_WEAK'"
-  parallel:
-    matrix:
-      - IDF_TARGET: [esp32c3, esp32c2, esp32c6, esp32c5, esp32h2, esp32p4]
-
 ####################
 # Dynamic Pipeline #
 ####################
-# !!!
-# configurations moved to ci/actions/common/idf/
-# !!!
+# Generate GCC and Clang separately so only the standard GCC pipeline includes
+# the additional jobs which compare the app sizes.
+generate_build_child_pipeline:
+  needs:
+    - pipeline_variables
+    - job: pre_check_complete
+      artifacts: false
+    - job: baseline_manifest_sha
+      optional: true
+  artifacts:
+    paths:
+      - build_child_pipeline.yml
+      - test_related_apps.txt
+      - non_test_related_apps.txt
+      - build_child_pipeline_clang.yml
+      - test_related_apps_clang.txt
+      - non_test_related_apps_clang.txt
+    expire_in: 1 week
+    when: always
+  after_script: []
+  script:
+    - idf-ci --debug --config "gitlab.build_enabled_toolchains=['gcc']"
+      --config "gitlab.test_enabled_toolchains=['gcc']"
+      --config "gitlab.build_pipeline.additional_include_yaml_files=['.gitlab/ci/common.yml','tools/ci/dynamic_pipelines/templates/.dynamic_jobs.yml','tools/ci/dynamic_pipelines/templates/additional_jobs.yml']"
+      gitlab build-child-pipeline
+      -p components
+      -p examples
+      -p tools/test_apps
+    - idf-ci --debug --config "gitlab.build_enabled_toolchains=['clang']"
+      --config "gitlab.test_enabled_toolchains=['clang']"
+      gitlab build-child-pipeline
+      -p tools/test_apps/system/clang_build_test
+    - shuf test_related_apps.txt -o test_related_apps.txt
+    - shuf non_test_related_apps.txt -o non_test_related_apps.txt
+    - shuf test_related_apps_clang.txt -o test_related_apps_clang.txt
+    - shuf non_test_related_apps_clang.txt -o non_test_related_apps_clang.txt
+
+build_child_pipeline_clang:
+  stage: build
+  extends: .rules:build
+  needs:
+    - job: fast_template_app
+      optional: true
+      artifacts: false
+    - pipeline_variables
+    - generate_build_child_pipeline
+    - job: pre_check_complete
+      artifacts: false
+  variables:
+    PARENT_PIPELINE_ID: $CI_PIPELINE_ID
+    IDF_TOOLCHAIN: clang
+    IDF_CI_ARTIFACT_NAMESPACE: clang
+  inherit:
+    variables: false
+  trigger:
+    include:
+      - artifact: build_child_pipeline_clang.yml
+        job: generate_build_child_pipeline
+    strategy: depend
