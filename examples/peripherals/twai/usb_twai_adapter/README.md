@@ -3,7 +3,12 @@
 
 # USB TWAI Adapter Example
 
-This example turns an ESP chip into a USB-CAN adapter compatible with the Linux `gs_usb` driver. After flashing, the board appears on the host as a CAN network interface and forwards frames between USB and the TWAI bus. CAN FD is enabled on chips that support TWAI FD.
+This example turns an ESP chip into a USB-CAN adapter that speaks the `gs_usb` wire protocol. After flashing, the board forwards frames between USB and the TWAI bus. CAN FD is enabled on chips that support TWAI FD.
+
+How you use it on the host depends on the VID/PID set in menuconfig:
+
+- A pair the Linux `gs_usb` driver claims (`1d50:606f`, `1209:2323`, `1cd2:606f`, `16d0:10b8`, `16d0:0f30`, `1209:ca01`) makes the kernel bind the device and create a SocketCAN interface such as `can0`. [can-utils](https://github.com/linux-can/can-utils) (`ip`, `candump`, `cansend`) is the usual way to bring that interface up and exchange frames. See [Use with SocketCAN](#use-with-socketcan).
+- Any other pair, including the default Espressif `303a:4020`, is left unbound, so no `can0` appears. Use the [WebGS-USB](https://espressif.github.io/esp-twai-components/latest/tools/web_gsusb/) tool. See [Use from a browser](#use-from-a-browser).
 
 ## Hardware Required
 
@@ -29,12 +34,17 @@ GND        -> GND
 
 ## Configure the Project
 
-The example uses the following defaults:
+`idf.py menuconfig` → **USB TWAI Adapter**:
+
+- USB vendor ID, default `0x303A` (Espressif)
+- USB product ID, default `0x4020` (TinyUSB vendor-class PID)
+
+Choose a pair from the Linux `gs_usb` table (`1d50:606f`, `1209:2323`, `1cd2:606f`, `16d0:10b8`, `16d0:0f30`, `1209:ca01`) when you want a SocketCAN node. Any other pair stays free for WebUSB; type the same two numbers into the WebGS-USB VID and PID fields.
+
+TWAI pins stay in [usb_twai_adapter.h](main/usb_twai_adapter.h):
 
 - TWAI TX GPIO: `GPIO4`
 - TWAI RX GPIO: `GPIO5`
-
-To change pins or defaults, edit [candlelight_internal.h](main/candlelight_internal.h).
 
 ## Build and Flash
 
@@ -42,9 +52,11 @@ To change pins or defaults, edit [candlelight_internal.h](main/candlelight_inter
 idf.py -p PORT flash monitor
 ```
 
-## Use on Linux
+## Use with SocketCAN
 
-After plugging the board into a Linux host via the chip's native USB device port, confirm the device enumerates (OpenMoko candleLight VID/PID so the in-tree `gs_usb` driver binds):
+This path applies when the configured VID/PID is one the in-tree `gs_usb` driver recognizes. Plug the board into a Linux host on the chip's native USB device port. The kernel binds the device and creates a SocketCAN node, so the usual can-utils commands apply.
+
+Confirm the device enumerates. `1d50:606f` is the OpenMoko candleLight ID and one of the pairs in the driver table:
 
 ```bash
 lsusb
@@ -71,13 +83,14 @@ For classic CAN only, omit the FD options:
 sudo ip link set can0 up type can bitrate 500000
 ```
 
-Monitor CAN frames transaction:
+Monitor CAN frame transactions:
 
 ```bash
 candump can0 -ex
 ```
 
-Which should print the frames you have send or received like (where TX/RX shows directions):
+Which prints the frames you have sent or received (TX/RX shows the direction):
+
 ```
 ~$ candump can0 -ex
     can0  TX B -  123  [04]  DE AD BE EF
@@ -85,7 +98,7 @@ Which should print the frames you have send or received like (where TX/RX shows 
     can0  RX - -  09D  [16]  8B A9 E4 1E 2E 07 13 58 8B A9 E4 1E 2E 07 13 58
 ```
 
-Or monitor transactions from `wireshark`, it will show both send and echo frames:
+Or monitor the same traffic in Wireshark. It shows both sent frames and their echoes:
 
 ![Wireshark CAN0 capture](wireshark_can0_snap.png)
 
@@ -94,3 +107,11 @@ Bring the interface down when finished:
 ```bash
 sudo ip link set can0 down
 ```
+
+## Use from a browser
+
+This path applies to every other VID/PID, including the default `303a:4020`. The kernel does not create a SocketCAN node. Use [WebGS-USB](https://espressif.github.io/esp-twai-components/latest/tools/web_gsusb/) instead.
+
+Plug the board into the chip's native USB device port. `lsusb` shows the VID/PID from menuconfig (the defaults are `303a:4020`).
+
+Only open [WebGS-USB](https://espressif.github.io/esp-twai-components/latest/tools/web_gsusb/) in Chromium-based browser browsers (e.g., Chrome, Edge), type that VID and PID next to `Connect` button, and connect the device.

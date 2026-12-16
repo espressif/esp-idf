@@ -69,6 +69,10 @@ enum gs_can_state {
 #define GS_CAN_MODE_PAD_PKTS_TO_MAX_PKT_SIZE    (1U << 7)
 #define GS_CAN_MODE_FD                          (1U << 8)
 #define GS_CAN_MODE_BERR_REPORTING              (1U << 12)
+/* Espressif extension, outside the Linux GS_CAN_FEATURE_MASK (bits 0..13).
+ * The kernel masks it off and never sets it. Transmit without requiring an
+ * ACK; does not loop the frame back. Pair with LOOP_BACK for a single node. */
+#define GS_CAN_MODE_PRESUME_ACK                 (1U << 30)
 
 /* gs_device_bt_const.feature: capabilities advertised to the host */
 #define GS_CAN_FEATURE_LISTEN_ONLY              (1U << 0)
@@ -84,12 +88,17 @@ enum gs_can_state {
 #define GS_CAN_FEATURE_TERMINATION              (1U << 11)
 #define GS_CAN_FEATURE_BERR_REPORTING           (1U << 12)
 #define GS_CAN_FEATURE_GET_STATE                (1U << 13)
+/* Same bit as GS_CAN_MODE_PRESUME_ACK. Advertised so the host can hide the
+ * control on adapters that do not implement it. */
+#define GS_CAN_FEATURE_PRESUME_ACK              (1U << 30)
 
 /* gs_host_frame.flags */
 #define GS_CAN_FLAG_OVERFLOW                    (1U << 0)   /* RX overflow since last frame */
 #define GS_CAN_FLAG_FD                          (1U << 1)   /* CAN FD frame */
 #define GS_CAN_FLAG_BRS                         (1U << 2)   /* Bit-rate switch */
 #define GS_CAN_FLAG_ESI                         (1U << 3)   /* Error state indicator */
+/* Espressif extension, device -> host only: TX was rejected or completed unsuccessfully. */
+#define GS_CAN_FLAG_TX_FAILED                   (1U << 7)
 
 /* SocketCAN can_id flag bits, stored in gs_host_frame.can_id */
 #define CAN_EFF_FLAG 0x80000000U    /* Extended 29-bit ID */
@@ -174,7 +183,7 @@ struct gs_device_state {
 } __attribute__((packed));
 
 struct gs_host_frame {
-    uint32_t echo_id;       /* Host TX cookie; echo the same value when TX finishes. UINT32_MAX = RX from bus */
+    uint32_t echo_id;       /* Host TX cookie, echoed on TX-done or rejection. UINT32_MAX = RX from bus */
     uint32_t can_id;        /* 11/29-bit ID plus CAN_EFF_FLAG / CAN_RTR_FLAG / CAN_ERR_FLAG */
     uint8_t can_dlc;        /* DLC field (0-8 classic, 0-15 FD), not the byte length */
     uint8_t channel;        /* CAN channel index on this USB device (gs_usb supports multi-port; this example has one channel, so always 0) */
@@ -194,10 +203,17 @@ struct gs_host_frame {
 _Static_assert(GS_HOST_FRAME_FD_TS_SIZE == sizeof(struct gs_host_frame), "FD+TS wire size must match struct");
 _Static_assert(GS_HOST_FRAME_CLASSIC_TS_SIZE == GS_HOST_FRAME_HEADER_SIZE + 12, "classic+TS wire size");
 
-/* Classic+TS stores timestamp at data[8]; FD+TS uses timestamp_us after data[64]. */
-static inline void gs_host_frame_set_timestamp(struct gs_host_frame *frame, bool is_fd, uint32_t timestamp_us)
+/* Bulk IN uses the frame's FD flag, not the channel's MODE_FD setting. */
+static inline uint32_t gs_host_frame_in_size(const struct gs_host_frame *frame, bool hw_timestamp)
 {
-    if (is_fd) {
+    uint32_t size = (frame->flags & GS_CAN_FLAG_FD) ? GS_HOST_FRAME_FD_SIZE : GS_HOST_FRAME_CLASSIC_SIZE;
+    return size + (hw_timestamp ? GS_HOST_FRAME_TIMESTAMP_SIZE : 0);
+}
+
+/* Classic+TS stores timestamp at data[8]; FD+TS uses timestamp_us after data[64]. */
+static inline void gs_host_frame_set_timestamp(struct gs_host_frame *frame, uint32_t timestamp_us)
+{
+    if (frame->flags & GS_CAN_FLAG_FD) {
         frame->timestamp_us = timestamp_us;
     } else {
         memcpy(&frame->data[8], &timestamp_us, sizeof(timestamp_us));

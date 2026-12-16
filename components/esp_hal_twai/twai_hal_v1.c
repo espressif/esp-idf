@@ -287,6 +287,13 @@ static inline uint32_t twai_hal_decode_interrupt(twai_hal_context_t *hal_ctx)
     return events;
 }
 
+bool twai_hal_get_timebase(twai_hal_context_t *hal_ctx, uint64_t *timestamp)
+{
+    (void)hal_ctx;
+    (void)timestamp;
+    return false;
+}
+
 uint32_t twai_hal_get_events(twai_hal_context_t *hal_ctx)
 {
     uint32_t events = twai_hal_decode_interrupt(hal_ctx);

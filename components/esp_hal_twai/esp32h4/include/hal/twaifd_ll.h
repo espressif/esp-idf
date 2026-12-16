@@ -976,6 +976,7 @@ static inline uint8_t twaifd_ll_timer_get_bitwidth(twaifd_dev_t *hw)
  * @param hw Pointer to the TWAI-FD device hardware.
  * @return Current timer count as a 64-bit value.
  */
+__attribute__((always_inline))
 static inline uint64_t twaifd_ll_timer_get_count(twaifd_dev_t *hw)
 {
     uint64_t count = ((uint64_t)hw->timestamp_high.val << 32) | hw->timestamp_low.val;
