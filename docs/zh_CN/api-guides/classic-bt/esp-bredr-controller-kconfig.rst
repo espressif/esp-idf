@@ -6,20 +6,20 @@ BR/EDR 控制器功能配置
 概述
 ----
 
-{IDF_TARGET_NAME} 的经典蓝牙使用 **Orca BR/EDR Controller**。其功能通过 :component_file:`bt/porting_btdm/controller/bredr/Kconfig.in` 中的 Kconfig 选项在编译期选择。选项分为两类：
+{IDF_TARGET_NAME} 的经典蓝牙使用 **Orca BR/EDR Controller**。其功能通过 :component_file:`bt/porting_btdm/controller/bredr/Kconfig.in` 中的 Kconfig 选项在编译时进行选择。选项分为两类：
 
-- **功能选项**：控制 Link Manager (LM/LMP) 特性以及对应 HCI 命令的注册。未使能的功能不会注册到控制器，相关 HCI 命令将返回 ``Unknown HCI Command`` (``0x01``)。
+- **功能选项**：控制 Link Manager (LM/LMP) 特性以及对应 HCI 命令的注册。未使能的功能不会在控制器中注册，相关 HCI 命令将返回 ``Unknown HCI Command`` (``0x01``)。
 - **资源与调优选项**：配置连接数上限、缓冲区数量、默认发射功率、CCA 等参数，本身不会注册或注销 HCI 命令。
 
 配置路径：
 
-**Component config** > **Bluetooth** > **Controller Options** > **BR/EDR Controller Options**
+``Component config`` > ``Bluetooth`` > ``Controller Options`` > ``BR/EDR Controller Options``
 
 .. note::
 
-    使用 ESP-Bluedroid 且使能 HFP 时，:ref:`CONFIG_BT_CTRL_BR_EDR_MAX_SYNC_CONN` 将使用 ``1`` 作为默认值，范围将限定为  ``1`` 到 ``3``，这是因为 HFP 需求至少一路 SCO/eSCO 连接。
+    使用 ESP-Bluedroid 且使能 HFP 时，:ref:`CONFIG_BT_CTRL_BR_EDR_MAX_SYNC_CONN` 的默认值为 ``1``，取值范围限制为 ``1`` 到 ``3``，因为 HFP 至少需要一路 SCO/eSCO 连接。
 
-在 BR/EDR 已使能（``BR/EDR Only`` 或 ``Dual Mode``）时，Inquiry、ACL 建链、配对、加密、Sniff、角色切换、Scan/Page、AFH、EIR 及信息查询等标准命令无需下方可选功能选项即可使用。
+启用 BR/EDR（``BR/EDR Only`` 或 ``Dual Mode``）后，Inquiry、ACL 建链、配对、加密、Sniff、角色切换、Scan/Page、AFH、EIR 及信息查询等标准命令无需启用下方的可选功能即可使用。
 
 HCI 名称与 Opcode 遵循 Bluetooth Core Specification。表中标准命令以 Opcode Group Field (OGF) 和 Opcode Command Field (OCF) 成对给出，例如 ``0x01/0x0028``。乐鑫厂商命令使用 OGF ``0x3F``。
 
@@ -31,7 +31,7 @@ HCI 名称与 Opcode 遵循 Bluetooth Core Specification。表中标准命令以
    :widths: 30 28 42
 
    * - Kconfig 选项
-     - LM / LMP 特性
+     - LM/LMP 特性
      - HCI 命令 (Opcode)
    * - :ref:`CONFIG_BT_CTRL_BR_EDR_MAX_SYNC_CONN` > 0
      - SCO link；eSCO (EV3)
@@ -66,7 +66,7 @@ HCI 名称与 Opcode 遵循 Bluetooth Core Specification。表中标准命令以
        | ``HCI_Write_Hold_Mode_Activity`` (``0x03/0x002C``)
    * - :ref:`CONFIG_BT_CTRL_BR_EDR_APB_EN`
      - Active Peripheral Broadcast (APB)；LM 层 truncated page 支持
-     - APB 本身无独立 HCI 命令。Truncated page / CSB 接收相关 HCI 由 :ref:`CONFIG_BT_CTRL_BR_EDR_CPB_RX_EN` 注册。
+     - APB 本身无独立 HCI 命令。Truncated page/CSB 接收相关 HCI 命令由 :ref:`CONFIG_BT_CTRL_BR_EDR_CPB_RX_EN` 注册。
    * - | :ref:`CONFIG_BT_CTRL_BR_EDR_APB_EXT_EN`
        | + ``CONFIG_BT_CTRL_BR_EDR_APB_EXT_BCST_ENC_EN``
      - Broadcast Encryption
@@ -108,7 +108,7 @@ HCI 名称与 Opcode 遵循 Bluetooth Core Specification。表中标准命令以
    * - | :ref:`CONFIG_BT_CTRL_BR_EDR_SAM_EN`
        | 需要 :ref:`CONFIG_IDF_EXPERIMENTAL_FEATURES`。
      - Slot Availability Mask (SAM)
-     - 无。SAM 通过 LMP feature bits 协商。部分实现，目前用于 ACL 空口时间调度。
+     - 无。SAM 通过 LMP 特性位协商。仅部分实现，目前用于 ACL 空口时间调度。
    * - | :ref:`CONFIG_BT_CTRL_BR_EDR_MWS_EN`
        | 依赖 :ref:`CONFIG_BT_CTRL_BR_EDR_SAM_EN`。
      - Mobile Wireless Standards (MWS) 共存
@@ -119,7 +119,7 @@ HCI 名称与 Opcode 遵循 Bluetooth Core Specification。表中标准命令以
 资源与调优选项
 --------------
 
-以下选项配置控制器容量与射频默认参数，本身不会使能或关闭 LM feature bits，也不会单独注册/注销 HCI 命令。
+以下选项配置控制器容量与射频默认参数，本身不会使能或关闭 LM 特性位，也不会单独注册或注销 HCI 命令。
 
 .. list-table::
    :header-rows: 1
@@ -132,22 +132,22 @@ HCI 名称与 Opcode 遵循 Bluetooth Core Specification。表中标准命令以
    * - | :ref:`CONFIG_BT_CTRL_BR_EDR_ACLU_TX_BUF_NB`
        | :ref:`CONFIG_BT_CTRL_BR_EDR_DYNAMIC_ACLU_TX_BUF_NB`
        | :ref:`CONFIG_BT_CTRL_BR_EDR_ACLU_RX_BUF_NB`
-     - | ACL-U TX/RX buffer 数目。
-       | ``ACLU_TX_BUF_NB`` 为 ACL-U TX buffer 总数，会体现在 ``HCI_Read_Buffer_Size`` 的返回结果中。
-       | ``DYNAMIC_ACLU_TX_BUF_NB`` 从该总数中划出。若配置为非 0，这部分 buffer 会在运行中需要时从 heap 中分配，而非在控制器初始化时预分配；在运行中未使用时可减少内存占用，但用到时可能会拖慢控制器执行速度。
-       | ``ACLU_RX_BUF_NB`` 为 ACL-U RX buffer 数目。
+     - | ACL-U TX/RX 缓冲区数量。
+       | ``ACLU_TX_BUF_NB`` 为 ACL-U TX 缓冲区总数，会体现在 ``HCI_Read_Buffer_Size`` 的返回结果中。
+       | ``DYNAMIC_ACLU_TX_BUF_NB`` 从该总数中划出。若配置为非零值，这部分缓冲区会在运行时按需从堆内存中分配，而非在控制器初始化时预分配；未使用时可减少内存占用，但用到时可能会拖慢控制器执行速度。
+       | ``ACLU_RX_BUF_NB`` 为 ACL-U RX 缓冲区数量。
    * - | :ref:`CONFIG_BT_CTRL_BR_EDR_STATIC_SYNC_TX_BUF_NB`
        | :ref:`CONFIG_BT_CTRL_BR_EDR_DYNAMIC_SYNC_TX_BUF_NB`
        | :ref:`CONFIG_BT_CTRL_BR_EDR_STATIC_SYNC_RX_BUF_NB`
        | :ref:`CONFIG_BT_CTRL_BR_EDR_SYNC_RX_BUF_NB_PER_LINK`
-     - | SCO/eSCO TX/RX buffer 数目。仅在 :ref:`CONFIG_BT_CTRL_BR_EDR_MAX_SYNC_CONN` > 0 时可见；静态 buffer 默认值随最大同步连接数变化。
-       | 静态 TX buffer 在控制器初始化时分配，由所有 sync 链路共享。动态 TX buffer 在第一条 sync 链路建立时分配，并在最后一条 sync 链路释放相关 buffer 后回收。
-       | ``SYNC_RX_BUF_NB_PER_LINK`` 为每条链路的平均 RX buffer 数目（静态 + 动态）。若静态 RX buffer 少于 ``SYNC_RX_BUF_NB_PER_LINK`` × 当前 sync 链路数，则会随链路增减动态扩缩 RX pool。设为 ``0`` 可禁用动态 sync RX buffer。
+     - | SCO/eSCO TX/RX 缓冲区数量。仅在 :ref:`CONFIG_BT_CTRL_BR_EDR_MAX_SYNC_CONN` > 0 时可见；静态缓冲区默认值随最大同步连接数变化。
+       | 静态 TX 缓冲区在控制器初始化时分配，由所有同步链路共享。动态 TX 缓冲区在第一条同步链路建立时分配，并在最后一条同步链路释放相关缓冲区后回收。
+       | ``SYNC_RX_BUF_NB_PER_LINK`` 为每条链路的平均 RX 缓冲区数量（静态 + 动态）。若静态 RX 缓冲区少于 ``SYNC_RX_BUF_NB_PER_LINK`` × 当前同步链路数，则会随链路增减动态扩缩 RX 缓冲池。设为 ``0`` 可禁用动态同步 RX 缓冲区。
    * - ``CONFIG_BT_CTRL_BR_EDR_SCO_DATA_PATH_HCI``
      - SCO/eSCO 默认数据通路。目前仅支持 HCI；PCM/I2S 路由尚不可用。
    * - :ref:`CONFIG_BT_CTRL_BR_EDR_RS_MAX_SLOT_RESTORE_EN`
      - | 在 role switch 之后，将 TX max slots 和 RX max slots 恢复为切换前的值。默认使能。
-       | Bluetooth Core Specification 要求 role switch 后重置 max slots，再由双方重新协商，因此控制器主动恢复属于非标行为。蓝牙认证时需关闭。使能 :ref:`CONFIG_BT_CLASSIC_BQB_ENABLED` 时，本选项默认关闭。
+       | Bluetooth Core Specification 要求在 role switch 后重置 max slots，再由双方重新协商，因此控制器主动恢复属于非标准行为。蓝牙认证时需关闭。使能 :ref:`CONFIG_BT_CLASSIC_BQB_ENABLED` 时，本选项默认关闭。
    * - | :ref:`CONFIG_BT_CTRL_BR_EDR_TX_CCA_ENABLED`
        | + :ref:`CONFIG_BT_CTRL_BR_EDR_CCA_RSSI_THRESH`
      - TX Clear Channel Assessment。使能后，若检测到的信号强度高于 CCA 阈值（单位：-1 dBm），控制器可取消本次发送。无独立 HCI 命令。
@@ -171,7 +171,7 @@ HCI 名称与 Opcode 遵循 Bluetooth Core Specification。表中标准命令以
        | :ref:`CONFIG_BT_CTRL_BR_EDR_TX_PWR_STRAIN`
      - CPB 与 Synchronization Train 的默认发射功率。需使能 :ref:`CONFIG_BT_CTRL_BR_EDR_CPB_TX_EN`。
 
-Vendor Events
+厂商事件
 -------------
 
 .. list-table::
@@ -179,6 +179,6 @@ Vendor Events
    :widths: 36 64
 
    * - Kconfig 选项
-     - 相关 HCI vendor event
+     - 相关 HCI 厂商事件
    * - :ref:`CONFIG_BT_CTRL_BR_EDR_LEGACY_AUTH_VENDOR_EVT`
      - 使能 Legacy Authentication Completed Vendor Event，以帮助缓解 Legacy 认证过程中的 BIAS 攻击。默认使能。

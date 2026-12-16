@@ -4,7 +4,7 @@ Overview
 :link_to_translation:`zh_CN:[中文]`
 
 
-Bluetooth\ :sup:`®` wireless technology is a short-range communication standard. It is categorized into two primary types:
+Bluetooth\ :sup:`®` wireless technology is a short-range communication standard with two primary types:
 
 - **Bluetooth Classic:** Optimized for continuous, high-throughput data streaming, such as audio transmission.
 - **Bluetooth Low Energy (Bluetooth LE):** Designed for low-power, intermittent data transmission, such as in sensors and wearables.
@@ -14,10 +14,10 @@ Bluetooth\ :sup:`®` wireless technology is a short-range communication standard
    {IDF_TARGET_NAME} supports dual-mode Bluetooth, that is, both Bluetooth Classic and Bluetooth LE.
 
 
-Bluetooth Capability by Chip
+Bluetooth Support by Chip
 ----------------------------
 
-The following table summarizes the ESP chips that support Bluetooth in ESP-IDF, and their support for Bluetooth types.
+The following table summarizes Bluetooth support across ESP chips in ESP-IDF.
 
 .. list-table::
     :header-rows: 1
@@ -90,7 +90,7 @@ The Host Stack includes the following protocols and profiles:
 
 - **SDP (Service Discovery Protocol):** Used by Bluetooth Classic for service discovery.
 
-The Host and the Controller usually run on the same chip. In that case, ESP-IDF connects them through VHCI (Virtual Host Controller Interface). The chip can also run only as a Controller, with the Host on another device.
+The Host and the Controller usually run on the same chip. In that case, ESP-IDF connects them through VHCI (Virtual Host Controller Interface). The chip can also operate as a Controller only, with the Host running on another device.
 
 
 ESP-IDF Host Implementations
@@ -114,7 +114,7 @@ ESP-IDF provides two Host implementations: ESP-Bluedroid and ESP-NimBLE. ESP-Blu
 Bluetooth Operating Environment
 -------------------------------
 
-When a Bluetooth Host is enabled, it runs in FreeRTOS tasks. ESP-Bluedroid distributes Host processing across multiple tasks, while ESP-NimBLE uses a single Host task.
+When enabled, a Bluetooth Host runs in one or more FreeRTOS tasks. ESP-Bluedroid distributes Host processing across multiple tasks, while ESP-NimBLE uses a single Host task.
 
 
 Related Documents
@@ -126,7 +126,7 @@ Related Documents
 
 .. only:: SOC_BT_CLASSIC_SUPPORTED
 
-   - For Bluetooth Classic profiles and applications, including audio, serial communication, and hands-free functions, see :doc:`Profiles and Protocols <../classic-bt/profiles-protocols>`.
+   - For Bluetooth Classic profiles, protocols, and application examples, see :doc:`Bluetooth Classic <../classic-bt/overview>`.
 
 .. only:: SOC_BLE_MESH_SUPPORTED
 
