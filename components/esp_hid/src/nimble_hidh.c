@@ -42,6 +42,7 @@ static const char *TAG = "NIMBLE_HIDH";
 static SemaphoreHandle_t s_ble_hidh_cb_semaphore = NULL;
 
 static SemaphoreHandle_t s_ble_hidh_op_mutex = NULL;
+static portMUX_TYPE s_ble_hidh_open_lock = portMUX_INITIALIZER_UNLOCKED;
 static void (*s_prev_reset_cb)(int reason) = NULL;
 static void (*s_prev_sync_cb)(void) = NULL;
 
@@ -183,6 +184,9 @@ static int read_char(uint16_t conn_handle, uint16_t handle, uint8_t **out, uint1
 {
     int rc;
 
+    *out = NULL;
+    *out_len = 0;
+
     LOCK_OPS();
     s_read_data_val = NULL;
     s_read_data_len = 0;
@@ -201,8 +205,9 @@ static int read_char(uint16_t conn_handle, uint16_t handle, uint8_t **out, uint1
         *out_len = s_read_data_len;
     } else {
         free(s_read_data_val);
-        s_read_data_val = NULL;
     }
+    s_read_data_val = NULL;
+    s_read_data_len = 0;
     rc = s_read_status;
     UNLOCK_OPS();
     return rc;
@@ -211,6 +216,9 @@ static int read_char(uint16_t conn_handle, uint16_t handle, uint8_t **out, uint1
 static int read_descr(uint16_t conn_handle, uint16_t handle, uint8_t **out, uint16_t *out_len)
 {
     int rc;
+
+    *out = NULL;
+    *out_len = 0;
 
     LOCK_OPS();
     s_read_data_val = NULL;
@@ -229,8 +237,9 @@ static int read_descr(uint16_t conn_handle, uint16_t handle, uint8_t **out, uint
         *out_len = s_read_data_len;
     } else {
         free(s_read_data_val);
-        s_read_data_val = NULL;
     }
+    s_read_data_val = NULL;
+    s_read_data_len = 0;
     rc = s_read_status;
     UNLOCK_OPS();
     return rc;
@@ -483,6 +492,8 @@ static void read_device_services(esp_hidh_dev_t *dev)
                                 dev->config.device_name = dn;
                             }
                         }
+                        free(rdata);
+                        rdata = NULL;
                     } else {
                         continue;
                     }
@@ -501,6 +512,8 @@ static void read_device_services(esp_hidh_dev_t *dev)
                                 dev->config.product_id = *((uint16_t *)&rdata[3]);
                                 dev->config.version = *((uint16_t *)&rdata[5]);
                             }
+                            free(rdata);
+                            rdata = NULL;
                         } else if (cuuid == BLE_SVC_DIS_CHR_UUID16_MANUFACTURER_NAME) {
                             if (read_char(dev->ble.conn_id, chandle, &rdata, &rlen) == 0 && rlen) {
                                 char *mn = nimble_hidh_dup_cstr(rdata, rlen);
@@ -509,6 +522,8 @@ static void read_device_services(esp_hidh_dev_t *dev)
                                     dev->config.manufacturer_name = mn;
                                 }
                             }
+                            free(rdata);
+                            rdata = NULL;
                         } else if (cuuid == BLE_SVC_DIS_CHR_UUID16_SERIAL_NUMBER) {
                             if (read_char(dev->ble.conn_id, chandle, &rdata, &rlen) == 0 && rlen) {
                                 char *sn = nimble_hidh_dup_cstr(rdata, rlen);
@@ -517,6 +532,8 @@ static void read_device_services(esp_hidh_dev_t *dev)
                                     dev->config.serial_number = sn;
                                 }
                             }
+                            free(rdata);
+                            rdata = NULL;
                         }
                     }
                     continue;
@@ -662,8 +679,9 @@ static void read_device_services(esp_hidh_dev_t *dev)
                                 if (read_descr(dev->ble.conn_id, dhandle, &rdata, &rlen) == 0 && rlen >= 2) {
                                     report->report_id = rdata[0];
                                     report->report_type = rdata[1];
-                                    free(rdata);
                                 }
+                                free(rdata);
+                                rdata = NULL;
                             }
                         }
                     }
@@ -835,6 +853,8 @@ esp_hidh_gattc_event_handler(struct ble_gap_event *event, void *arg)
     int rc;
     esp_hidh_dev_t *dev = NULL;
     esp_hidh_dev_report_t *report = NULL;
+    bool was_connected;
+    bool opening;
 
     switch (event->type) {
     case BLE_GAP_EVENT_CONNECT:
@@ -855,7 +875,7 @@ esp_hidh_gattc_event_handler(struct ble_gap_event *event, void *arg)
                 ESP_LOGE(TAG, "ble_gap_conn_find failed; rc=%d", rc);
                 dev->status = rc;
                 dev->ble.conn_id = -1;
-                SEND_CB();
+                esp_hidh_dev_send(dev);
                 return 0;
             }
 
@@ -880,7 +900,7 @@ esp_hidh_gattc_event_handler(struct ble_gap_event *event, void *arg)
             if (rc != 0) {
                 ESP_LOGW(TAG, "Failed to initiate security; rc = %d", rc);
             }
-            SEND_CB();
+            esp_hidh_dev_send(dev);
         } else {
             MODLOG_DFLT(ERROR, "Error: Connection failed; status=%d\n",
                         event->connect.status);
@@ -891,7 +911,7 @@ esp_hidh_gattc_event_handler(struct ble_gap_event *event, void *arg)
             }
             dev->status = event->connect.status;
             dev->ble.conn_id = -1;
-            SEND_CB();
+            esp_hidh_dev_send(dev);
         }
         return 0;
 
@@ -903,12 +923,18 @@ esp_hidh_gattc_event_handler(struct ble_gap_event *event, void *arg)
             ESP_LOGE(TAG, "CLOSE received for unknown device");
             break;
         }
-        if (!dev->connected) {
-            dev->status = event->disconnect.reason;
-            dev->ble.conn_id = -1;
-        } else {
-            dev->connected = false;
-            dev->status = event->disconnect.reason;
+        portENTER_CRITICAL(&s_ble_hidh_open_lock);
+        was_connected = dev->connected;
+        opening = dev->ble.opening;
+        dev->connected = false;
+        dev->status = event->disconnect.reason;
+        dev->ble.conn_id = -1;
+        if (opening) {
+            dev->ble.close_pending = true;
+        }
+        portEXIT_CRITICAL(&s_ble_hidh_open_lock);
+
+        if (was_connected && !opening) {
             // free the device in the wrapper event handler
             dev->in_use = false;
             if (event_loop_handle) {
@@ -1093,11 +1119,11 @@ static esp_err_t esp_ble_hidh_dev_report_write(esp_hidh_dev_t *dev, size_t map_i
     s_gatt_op_status = 0;
     rc = ble_gattc_write_flat(dev->ble.conn_id, report->handle, value, value_len, on_write, dev);
     if (rc != 0) {
+        ESP_LOGE(TAG, "%s report %d write failed rc=%d", esp_hid_report_type_str(report_type), report_id, rc);
+    } else {
         WAIT_CB();
         rc = s_gatt_op_status;
     }
-    WAIT_CB();
-    rc = s_gatt_op_status;
     UNLOCK_OPS();
     if (rc != 0) {
         return ESP_FAIL;
@@ -1107,6 +1133,9 @@ static esp_err_t esp_ble_hidh_dev_report_write(esp_hidh_dev_t *dev, size_t map_i
 
 static esp_err_t esp_ble_hidh_dev_report_read(esp_hidh_dev_t *dev, size_t map_index, size_t report_id, int report_type, size_t max_length, uint8_t *value, size_t *value_len)
 {
+    if (value == NULL || value_len == NULL) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
     esp_hidh_dev_report_t *report = esp_hidh_dev_get_report_by_id_and_type(dev, map_index, report_id, report_type);
     if (!report) {
         ESP_LOGE(TAG, "%s report %d not found", esp_hid_report_type_str(report_type), report_id);
@@ -1242,6 +1271,8 @@ esp_hidh_dev_t *esp_ble_hidh_dev_open(uint8_t *bda, uint8_t address_type)
     esp_err_t ret;
     ble_addr_t addr;
     uint8_t own_addr_type;
+    bool close_pending;
+    int close_status;
 
     own_addr_type = 0; // set to public for now
     esp_hidh_dev_t *dev = esp_hidh_dev_malloc();
@@ -1251,6 +1282,8 @@ esp_hidh_dev_t *esp_ble_hidh_dev_open(uint8_t *bda, uint8_t address_type)
     }
 
     dev->in_use = true;
+    dev->ble.opening = true;
+    dev->ble.conn_id = -1;
     dev->transport = ESP_HID_TRANSPORT_BLE;
     memcpy(dev->addr.bda, bda, sizeof(dev->addr.bda));
     dev->ble.address_type = address_type;
@@ -1267,7 +1300,7 @@ esp_hidh_dev_t *esp_ble_hidh_dev_open(uint8_t *bda, uint8_t address_type)
         UNLOCK_OPS();
         return NULL;
     }
-    WAIT_CB();
+    esp_hidh_dev_wait(dev);
     if (dev->ble.conn_id < 0) {
         ret = dev->status;
         ESP_LOGE(TAG, "dev open failed! status: 0x%x", dev->status);
@@ -1281,9 +1314,17 @@ esp_hidh_dev_t *esp_ble_hidh_dev_open(uint8_t *bda, uint8_t address_type)
     dev->report_read = esp_ble_hidh_dev_report_read;
     dev->dump = esp_ble_hidh_dev_dump;
 
+    if (s_ble_hidh_cb_semaphore) {
+        xSemaphoreTake(s_ble_hidh_cb_semaphore, 0);
+    }
+
     /* perform service discovery and fill the report maps */
     read_device_services(dev);
-    dev->connected = true;
+    portENTER_CRITICAL(&s_ble_hidh_open_lock);
+    if (!dev->ble.close_pending) {
+        dev->connected = true;
+    }
+    portEXIT_CRITICAL(&s_ble_hidh_open_lock);
 
     if (event_loop_handle) {
         esp_hidh_event_data_t p = {0};
@@ -1293,7 +1334,29 @@ esp_hidh_dev_t *esp_ble_hidh_dev_open(uint8_t *bda, uint8_t address_type)
     }
 
     attach_report_listeners(dev);
+
+    portENTER_CRITICAL(&s_ble_hidh_open_lock);
+    dev->ble.opening = false;
+    close_pending = dev->ble.close_pending;
+    close_status = dev->status;
+    portEXIT_CRITICAL(&s_ble_hidh_open_lock);
+
+    if (close_pending) {
+        dev->in_use = false;
+    }
     UNLOCK_OPS();
+    if (close_pending) {
+        if (event_loop_handle) {
+            esp_hidh_event_data_t p = {0};
+            p.close.dev = dev;
+            p.close.reason = close_status;
+            p.close.status = ESP_OK;
+            esp_event_post_to(event_loop_handle, ESP_HIDH_EVENTS, ESP_HIDH_CLOSE_EVENT, &p, sizeof(esp_hidh_event_data_t), portMAX_DELAY);
+        } else {
+            esp_hidh_dev_free_inner(dev);
+            dev = NULL;
+        }
+    }
     return dev;
 }
 #endif // CONFIG_BT_NIMBLE_HID_SERVICE
