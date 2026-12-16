@@ -1,0 +1,5 @@
+# Quad I/O at 64 MHz makes the ESP32-H4 bootloader misread the partition table
+# (magic 0x10aa instead of 0x50AA) and reset. Keep the chip default, DIO.
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_ESPTOOLPY_FLASHMODE="dio"
+# CONFIG_ESPTOOLPY_FLASHMODE_QIO is not set
