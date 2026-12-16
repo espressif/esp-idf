@@ -20,7 +20,6 @@ include:
     file: "templates/idf/common-scripts.yml"
     inputs:
       ci_python_constraint_file: "espidf.constraints.v5.5.txt"
-      ci_python_constraint_branch: "ci/backport-v55-dynamic-pipelines"
       macos_image: "registry.hub.docker.com/espressif/macos-idf:sequoia-v5.5"
       windows_image: "windows_11_idf_v5_5"
 
