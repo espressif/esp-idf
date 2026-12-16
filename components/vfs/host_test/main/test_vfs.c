@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
 #include <errno.h>
@@ -301,11 +302,11 @@ static const esp_vfs_fs_ops_t s_dummy_vfs = {
 static char s_tracked_paths[TEST_VFS_REGISTER_LIMIT][8];
 static int s_tracked_count;
 
-/* Register the dummy VFS at the given path and record it for cleanup. Returns
- * the esp_vfs_register_fs() result; only successful registrations are tracked. */
-static esp_err_t register_tracked(const char *path)
+/* Register a VFS at the given path and record it for cleanup. Returns the
+ * esp_vfs_register_fs() result; only successful registrations are tracked. */
+static esp_err_t register_tracked(const char *path, const esp_vfs_fs_ops_t *ops)
 {
-    esp_err_t err = esp_vfs_register_fs(path, &s_dummy_vfs, ESP_VFS_FLAG_CONTEXT_PTR, NULL);
+    esp_err_t err = esp_vfs_register_fs(path, ops, ESP_VFS_FLAG_CONTEXT_PTR, NULL);
     if (err == ESP_OK) {
         snprintf(s_tracked_paths[s_tracked_count], sizeof(s_tracked_paths[0]), "%s", path);
         s_tracked_count++;
@@ -337,7 +338,7 @@ static int fill_vfs_table(char paths[][8])
     int registered = 0;
     for (int i = 0; i < TEST_VFS_REGISTER_LIMIT; ++i) {
         make_test_path(paths[i], 8, i);
-        esp_err_t err = register_tracked(paths[i]);
+        esp_err_t err = register_tracked(paths[i], &s_dummy_vfs);
         if (err == ESP_ERR_NO_MEM) {
             break;  // table is full
         }
@@ -437,6 +438,76 @@ TEST(vfs_linux, test_register_unregister_cycles)
     }
 }
 
+/* Dummy VFS directory operations: readdir_r fails with EIO, or is missing. */
+static DIR *dummy_opendir(void *ctx, const char *name)
+{
+    (void) ctx; (void) name;
+    return calloc(1, sizeof(DIR));
+}
+
+static int dummy_closedir(void *ctx, DIR *pdir)
+{
+    (void) ctx;
+    free(pdir);
+    return 0;
+}
+
+static int dummy_readdir_r_eio(void *ctx, DIR *pdir, struct dirent *entry, struct dirent **out_dirent)
+{
+    (void) ctx; (void) pdir; (void) entry;
+    *out_dirent = NULL;
+    return EIO;
+}
+
+static const esp_vfs_dir_ops_t s_dir_eio = {
+    .opendir_p = &dummy_opendir,
+    .readdir_r_p = &dummy_readdir_r_eio,
+    .closedir_p = &dummy_closedir,
+};
+
+static const esp_vfs_dir_ops_t s_dir_no_readdir_r = {
+    .opendir_p = &dummy_opendir,
+    .closedir_p = &dummy_closedir,
+};
+
+static const esp_vfs_fs_ops_t s_dummy_dir_eio_vfs = {
+    .open_p = &dummy_open,
+    .close_p = &dummy_close,
+    .dir = &s_dir_eio,
+};
+
+static const esp_vfs_fs_ops_t s_dummy_dir_no_readdir_r_vfs = {
+    .open_p = &dummy_open,
+    .close_p = &dummy_close,
+    .dir = &s_dir_no_readdir_r,
+};
+
+TEST(vfs_linux, test_readdir_r_returns_error_number)
+{
+    /* readdir_r returns an error number (POSIX), also when the VFS layer fails. */
+    TEST_ASSERT_EQUAL(ESP_OK, register_tracked("/rdr", &s_dummy_dir_eio_vfs));
+    TEST_ASSERT_EQUAL(ESP_OK, register_tracked("/rdn", &s_dummy_dir_no_readdir_r_vfs));
+    struct dirent entry;
+    struct dirent *out = &entry;
+
+    DIR *dir = opendir("/rdr/x");
+    TEST_ASSERT_NOT_NULL(dir);
+    TEST_ASSERT_EQUAL(EINVAL, readdir_r(NULL, &entry, &out));
+    TEST_ASSERT_EQUAL(EINVAL, readdir_r(dir, NULL, &out));
+    TEST_ASSERT_EQUAL(EINVAL, readdir_r(dir, &entry, NULL));
+    TEST_ASSERT_EQUAL(EIO, readdir_r(dir, &entry, &out));
+    const uint16_t vfs_idx = dir->dd_vfs_idx;
+    dir->dd_vfs_idx = UINT16_MAX;  /* no VFS has this index */
+    TEST_ASSERT_EQUAL(EBADF, readdir_r(dir, &entry, &out));
+    dir->dd_vfs_idx = vfs_idx;
+    TEST_ASSERT_EQUAL(0, closedir(dir));
+
+    dir = opendir("/rdn/x");
+    TEST_ASSERT_NOT_NULL(dir);
+    TEST_ASSERT_EQUAL(ENOSYS, readdir_r(dir, &entry, &out));
+    TEST_ASSERT_EQUAL(0, closedir(dir));
+}
+
 TEST_GROUP_RUNNER(vfs_linux)
 {
     RUN_TEST_CASE(vfs_linux, test_linux_vfs_open);
@@ -449,6 +520,7 @@ TEST_GROUP_RUNNER(vfs_linux)
     RUN_TEST_CASE(vfs_linux, test_register_after_table_full);
     RUN_TEST_CASE(vfs_linux, test_register_into_middle_hole);
     RUN_TEST_CASE(vfs_linux, test_register_unregister_cycles);
+    RUN_TEST_CASE(vfs_linux, test_readdir_r_returns_error_number);
 }
 
 static void run_all_tests(void)
