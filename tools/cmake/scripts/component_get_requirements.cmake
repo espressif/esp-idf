@@ -1,5 +1,23 @@
-# if(IN_LIST) is used, which requires CMP0057 set to NEW
-cmake_policy(SET CMP0057 NEW)
+# Script mode has no project to set the policy version. Use the version that
+# tools/cmake/project.cmake gives component CMakeLists.txt files in the normal
+# configure, so that both evaluate them the same way. Policies added after 3.16
+# stay unset in both, except CMP0219 and CMP0135. CMP0135 is set only in the normal configure. It
+# affects only ExternalProject and FetchContent downloads, which cannot run in script mode.
+cmake_minimum_required(VERSION 3.16)
+# idf_component_register() is a function in the normal configure but a macro
+# here, so CMake re-evaluates backslashes in its arguments and values such as
+# Windows paths can fail to parse. CMP0219 (CMake 4.4) keeps the backslashes.
+# It is evaluated in the component's CMakeLists.txt, where
+# cmake_minimum_required() can reset it, so its default is set as well. Before
+# CMake 4.0, CMP0053 and CMP0010 OLD only warn about the escapes, as when this
+# script had no policy version. CMake 4.0 to 4.3 has no such option.
+if(POLICY CMP0219)
+    cmake_policy(SET CMP0219 NEW)
+    set(CMAKE_POLICY_DEFAULT_CMP0219 NEW)
+elseif(CMAKE_VERSION VERSION_LESS 4.0)
+    cmake_policy(SET CMP0053 OLD)
+    cmake_policy(SET CMP0010 OLD)
+endif()
 include("${BUILD_PROPERTIES_FILE}")
 include("${COMPONENT_PROPERTIES_FILE}")
 
