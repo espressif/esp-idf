@@ -101,6 +101,8 @@ struct esp_hidh_dev_s {
             uint16_t appearance;
             uint16_t battery_handle;
             uint16_t battery_ccc_handle;
+            bool opening;
+            bool close_pending;
         } ble;
 #endif
     };
