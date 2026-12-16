@@ -201,7 +201,7 @@ JSON 格式的 EAT 示例
       "sw_claims": {
         "tee": {
           "type": 1,
-          "ver": "v0.3.0",
+          "ver": "1.0.0~v5.5.0",
           "idf_ver": "v5.1.2-139-g07d83a7ced",
           "secure_ver": 0,
           "part_chip_rev": {
