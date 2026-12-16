@@ -139,16 +139,17 @@ static void reset_state(void)
     }
 #endif /* CONFIG_BLE_MESH_PB_GATT */
 
-    /* Clear everything except the retransmit and protocol timer
-     * delayed work objects.
-     */
-    (void)memset(&prov_link, 0, offsetof(struct bt_mesh_prov_link, tx.retransmit));
     prov_key_clear();
 #if CONFIG_BLE_MESH_RPR_SRV
     (void)memset(&nppi_rx_len, 0, sizeof(nppi_rx_len));
 #endif /* CONFIG_BLE_MESH_RPR_SRV */
 
 #if CONFIG_BLE_MESH_PB_ADV
+    /* Clear everything except the retransmit and protocol timer
+     * delayed work objects.
+     */
+    (void)memset(&prov_link, 0, offsetof(struct bt_mesh_prov_link, tx.retransmit));
+
     prov_link.pending_ack = PROV_XACT_NVAL;
 
     prov_link.rx.prev_id = PROV_XACT_NVAL;
