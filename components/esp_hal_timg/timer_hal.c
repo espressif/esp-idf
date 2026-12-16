@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2021-2023 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2021-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -47,6 +47,10 @@ void timer_hal_set_counter_value(timer_hal_context_t *hal, uint64_t load_val)
     uint64_t old_reload = timer_ll_get_reload_value(hal->dev, hal->timer_id);
     timer_ll_set_reload_value(hal->dev, hal->timer_id, load_val);
     timer_ll_trigger_soft_reload(hal->dev, hal->timer_id);
+    // `TIMG_TxLOAD_REG` has no completion status bit, so trigger a soft capture (`TIMG_TxUPDATE_REG`)
+    // and wait for it to self-clear to ensure the timer clock domain has latched `load_val` before
+    // restoring `old_reload`.
+    timer_ll_trigger_soft_capture(hal->dev, hal->timer_id);
     // restore the previous reload value
     timer_ll_set_reload_value(hal->dev, hal->timer_id, old_reload);
 }

@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2022-2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -67,6 +67,7 @@ esp_err_t gptimer_del_timer(gptimer_handle_t timer);
  * @brief Set GPTimer raw count value
  *
  * @note When updating the raw count of an active timer, the timer will immediately start counting from the new value.
+ * @note This function will trigger a software capture event internally, which overwrites the captured count value read by `gptimer_get_captured_count`.
  * @note This function is allowed to run within ISR context
  * @note If `CONFIG_GPTIMER_CTRL_FUNC_IN_IRAM` is enabled, this function will be placed in the IRAM by linker,
  *       makes it possible to execute even when the Flash Cache is disabled.
