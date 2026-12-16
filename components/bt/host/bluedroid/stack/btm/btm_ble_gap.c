@@ -735,20 +735,8 @@ void BTM_UpdateAddrInfor(uint8_t addr_type, BD_ADDR bda)
 *******************************************************************************/
 static void btm_ble_set_static_addr_locked(BD_ADDR rand_addr)
 {
-    BD_ADDR invalid_rand_addr_a, invalid_rand_addr_b;
-
-    /* rand_addr: BTA embedded member or local stack buffer from ext-adv path */
-    memset(invalid_rand_addr_a, 0xff, sizeof(BD_ADDR));
-    memset(invalid_rand_addr_b, 0x00, sizeof(BD_ADDR));
-    if ((rand_addr[0] & BT_STATIC_RAND_ADDR_MASK) == BT_STATIC_RAND_ADDR_MASK) {
-        invalid_rand_addr_b[0] = invalid_rand_addr_b[0] | BT_STATIC_RAND_ADDR_MASK;
-        if (memcmp(invalid_rand_addr_a, rand_addr, BD_ADDR_LEN) == 0
-                || memcmp(invalid_rand_addr_b, rand_addr, BD_ADDR_LEN) == 0) {
-            BTM_TRACE_ERROR("set_static_addr: reserved addr pattern");
-            return;
-        }
-    } else {
-        BTM_TRACE_ERROR("set_static_addr: not static random type");
+    if (!ble_addr_is_valid_static_random(rand_addr)) {
+        BTM_TRACE_ERROR("set_static_addr: invalid static random address");
         return;
     }
 

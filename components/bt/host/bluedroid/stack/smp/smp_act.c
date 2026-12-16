@@ -1335,13 +1335,32 @@ void smp_proc_id_addr(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 {
     UINT8   *p = (UINT8 *)p_data;
     tBTM_LE_PID_KEYS    pid_key;
+    UINT8   reason = SMP_INVALID_PARAMETERS;
 
     SMP_TRACE_DEBUG("%s", __func__);
-    smp_update_key_mask (p_cb, SMP_SEC_KEY_TYPE_ID, TRUE);
 
     STREAM_TO_UINT8(pid_key.addr_type, p);
     STREAM_TO_BDADDR(pid_key.static_addr, p);
+
+    /* Identity Address is a public or static-random address. Resolvable and
+     * non-resolvable random addresses, all-zero, and HCI identity types must
+     * not be stored or used to retarget the bond. */
+    if ((pid_key.addr_type != BLE_ADDR_PUBLIC && pid_key.addr_type != BLE_ADDR_RANDOM) ||
+            (pid_key.addr_type == BLE_ADDR_PUBLIC && bdcmp(pid_key.static_addr, bd_addr_null) == 0) ||
+            (pid_key.addr_type == BLE_ADDR_RANDOM && !ble_addr_is_valid_static_random(pid_key.static_addr))) {
+        SMP_TRACE_WARNING("%s invalid identity address type=0x%02x", __func__, pid_key.addr_type);
+#if (CLASSIC_BT_INCLUDED == TRUE)
+        if (p_cb->smp_over_br) {
+            smp_br_state_machine_event(p_cb, SMP_BR_AUTH_CMPL_EVT, &reason);
+            return;
+        }
+#endif
+        smp_sm_event(p_cb, SMP_AUTH_CMPL_EVT, &reason);
+        return;
+    }
+
     memcpy(pid_key.irk, p_cb->tk, BT_OCTET16_LEN);
+    smp_update_key_mask (p_cb, SMP_SEC_KEY_TYPE_ID, TRUE);
 
     /* to use as BD_ADDR for lk derived from ltk */
     p_cb->id_addr_rcvd = TRUE;

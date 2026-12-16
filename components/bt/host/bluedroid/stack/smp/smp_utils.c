@@ -675,11 +675,9 @@ static BT_HDR *smp_build_id_addr_cmd(UINT8 cmd_code, tSMP_CB *p_cb)
         }
 #endif /* (BLE_50_FEATURE_SUPPORT == TRUE) && (BLE_50_EXTEND_ADV_EN == TRUE) */
 
-        if (!policy_resolved) {
-            if (memcmp(btm_cb.ble_ctr_cb.addr_mgnt_cb.static_rand_addr,
-                       zero, BD_ADDR_LEN) != 0) {
-                policy_rand = btm_cb.ble_ctr_cb.addr_mgnt_cb.static_rand_addr;
-            }
+        /* esp_ble_gap_set_rand_addr() can also store an NRPA in static_rand_addr. */
+        if (!policy_resolved && ble_addr_is_valid_static_random(btm_cb.ble_ctr_cb.addr_mgnt_cb.static_rand_addr)) {
+            policy_rand = btm_cb.ble_ctr_cb.addr_mgnt_cb.static_rand_addr;
         }
 
         /* LSB(own_addr_type) selects Public (0) vs Static Random (1).

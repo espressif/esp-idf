@@ -19,6 +19,22 @@
 #include "esp_bt_device.h"
 #include "esp_gap_ble_api.h"
 #include "sdkconfig.h"
+#include "stack/bt_types.h"
+
+TEST_CASE("ble_smp_static_random_address_range", "[ble_smp]")
+{
+    const BD_ADDR no_random_ones = {0xc0};
+    const BD_ADDR no_random_zeroes = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+    const BD_ADDR one_random_one = {0xc1};
+    const BD_ADDR one_random_zero = {0xff, 0xff, 0xff, 0xff, 0xff, 0xfe};
+    const BD_ADDR not_static = {0x40, 1};
+
+    TEST_ASSERT_FALSE(ble_addr_is_valid_static_random(no_random_ones));
+    TEST_ASSERT_FALSE(ble_addr_is_valid_static_random(no_random_zeroes));
+    TEST_ASSERT_FALSE(ble_addr_is_valid_static_random(not_static));
+    TEST_ASSERT_TRUE(ble_addr_is_valid_static_random(one_random_one));
+    TEST_ASSERT_TRUE(ble_addr_is_valid_static_random(one_random_zero));
+}
 
 #if defined(CONFIG_BT_SMP_CRYPTO_STACK_NATIVE) && CONFIG_BT_SMP_CRYPTO_STACK_NATIVE
 /* Native Bluedroid crypto implementation tests */

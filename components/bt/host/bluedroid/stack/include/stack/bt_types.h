@@ -758,6 +758,13 @@ static inline int bdcmpany(const BD_ADDR a)
     return bdcmp(a, bd_addr_any);
 }
 
+/* A static random address must contain both a zero and a one in its 46 random bits. */
+static inline bool ble_addr_is_valid_static_random(const BD_ADDR addr)
+{
+    static const BD_ADDR no_random_bits = {BT_STATIC_RAND_ADDR_MASK};
+    return BLE_ADDR_IS_STATIC(addr) && bdcmp(addr, no_random_bits) != 0 && bdcmpany(addr) != 0;
+}
+
 /*******************************************************************************
 **
 ** Function         bdsetany
