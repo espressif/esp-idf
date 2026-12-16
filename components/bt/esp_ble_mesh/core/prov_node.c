@@ -28,7 +28,7 @@
 
 #if CONFIG_BLE_MESH_NODE
 
-#if CONFIG_BLE_MESH_PB_ADV && !CONFIG_BLE_MESH_PB_GATT
+#if CONFIG_BLE_MESH_PB_ADV
 NET_BUF_SIMPLE_DEFINE_STATIC(rx_buf, PROV_RX_BUF_SIZE);
 #endif
 
@@ -93,12 +93,8 @@ static void reset_state(void)
     prov_link.pending_ack = PROV_XACT_NVAL;
 
     prov_link.rx.prev_id = PROV_XACT_NVAL;
-#if CONFIG_BLE_MESH_PB_GATT
-    prov_link.rx.buf = bt_mesh_proxy_server_get_buf();
-#else
     net_buf_simple_reset(&rx_buf);
     prov_link.rx.buf = &rx_buf;
-#endif /* CONFIG_BLE_MESH_PB_GATT */
 
     prov_link.next_xact_id = node_next_xact_id;
     prov_link.reset_adv_link = reset_adv_link;
