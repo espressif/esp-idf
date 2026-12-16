@@ -68,10 +68,10 @@
  ************************************************************************
  */
 #define NIMBLE_PORT_LOG_TAG          "BLE_INIT"
-#define OSI_COEX_VERSION              0x00010006
+#define OSI_COEX_VERSION              0x00010007
 #define OSI_COEX_MAGIC_VALUE          0xFADEBEAD
 
-#define EXT_FUNC_VERSION             0x20250825
+#define EXT_FUNC_VERSION             0x20261023
 #define EXT_FUNC_MAGIC_VALUE         0xA5A5A5A5
 
 #define BT_ASSERT_PRINT              ets_printf
@@ -86,6 +86,8 @@ struct osi_coex_funcs_t {
     int (* _coex_core_ble_conn_dyn_prio_get)(bool *low, bool *high);
     void (* _coex_schm_status_bit_set)(uint32_t type, uint32_t status);
     void (* _coex_schm_status_bit_clear)(uint32_t type, uint32_t status);
+    int (* _coex_wifi_channel_get)(uint8_t *primary, uint8_t *secondary);
+    int (* _coex_register_wifi_channel_change_callback)(void *cb);
 };
 
 struct ext_funcs_t {
@@ -103,6 +105,7 @@ struct ext_funcs_t {
     int (* _ecc_gen_dh_key)(const uint8_t *remote_pub_key_x, const uint8_t *remote_pub_key_y,
                             const uint8_t *local_priv_key, uint8_t *dhkey);
     void (* _esp_reset_modem)(uint8_t mdl_opts, uint8_t start);
+    void (* _esp_bt_modem_clock_set)(bool enable);
     uint32_t magic;
 };
 
@@ -200,6 +203,8 @@ extern uint32_t _bt_controller_data_end;
  */
 static void coex_schm_status_bit_set_wrapper(uint32_t type, uint32_t status);
 static void coex_schm_status_bit_clear_wrapper(uint32_t type, uint32_t status);
+static int coex_wifi_channel_get_wrapper(uint8_t *primary, uint8_t *secondary);
+static int coex_register_wifi_channel_change_callback_wrapper(void *cb);
 static int task_create_wrapper(void *task_func, const char *name, uint32_t stack_depth,
                                void *param, uint32_t prio, void *task_handle, uint32_t core_id);
 static void task_delete_wrapper(void *task_handle);
@@ -229,6 +234,7 @@ static bool esp_bt_check_wakeup_by_bt(void);
 #include "tinycrypt/ecc.h"
 static int ecc_rand_func(uint8_t *dst, unsigned int len);
 #endif // (CONFIG_BT_CONTROLLER_ONLY) && (CONFIG_BT_LE_SM_SC) && (!CONFIG_BT_SMP_CRYPTO_STACK_MBEDTLS)
+static void esp_bt_modem_clock_set(bool enable);
 /* Local variable definition
  ***************************************************************************
  */
@@ -509,7 +515,11 @@ uint32_t get_ble_controller_free_heap_size(void)
     return heap_caps_get_free_size(BLE_CONTROLLER_MALLOC_CAPS);
 }
 
+#if CONFIG_IDF_TARGET_ESP32H2
 #define BLE_RTC_DELAY_US_LIGHT_SLEEP                    (5100)
+#elif CONFIG_IDF_TARGET_ESP32H21
+#define BLE_RTC_DELAY_US_LIGHT_SLEEP                    (1800)
+#endif // CONFIG_IDF_TARGET_ESP32H2
 #define BLE_RTC_DELAY_US_MODEM_SLEEP                    (1500)
 
 static const struct osi_coex_funcs_t s_osi_coex_funcs_ro = {
@@ -519,6 +529,8 @@ static const struct osi_coex_funcs_t s_osi_coex_funcs_ro = {
     ._coex_core_ble_conn_dyn_prio_get = NULL,
     ._coex_schm_status_bit_set = coex_schm_status_bit_set_wrapper,
     ._coex_schm_status_bit_clear = coex_schm_status_bit_clear_wrapper,
+    ._coex_wifi_channel_get = coex_wifi_channel_get_wrapper,
+    ._coex_register_wifi_channel_change_callback = coex_register_wifi_channel_change_callback_wrapper,
 };
 
 struct ext_funcs_t ext_funcs_ro = {
@@ -534,6 +546,7 @@ struct ext_funcs_t ext_funcs_ro = {
     ._ecc_gen_key_pair = esp_ecc_gen_key_pair,
     ._ecc_gen_dh_key = esp_ecc_gen_dh_key,
     ._esp_reset_modem = esp_reset_modem,
+    ._esp_bt_modem_clock_set = esp_bt_modem_clock_set,
     .magic = EXT_FUNC_MAGIC_VALUE,
 };
 
@@ -583,6 +596,24 @@ static void coex_schm_status_bit_clear_wrapper(uint32_t type, uint32_t status)
 #if CONFIG_SW_COEXIST_ENABLE
     coex_schm_status_bit_clear(type, status);
 #endif // CONFIG_SW_COEXIST_ENABLE
+}
+
+static int coex_wifi_channel_get_wrapper(uint8_t *primary, uint8_t *secondary)
+{
+#if CONFIG_SW_COEXIST_ENABLE
+    return coex_wifi_channel_get(primary, secondary);
+#else
+    return -1;
+#endif
+}
+
+static int coex_register_wifi_channel_change_callback_wrapper(void *cb)
+{
+#if CONFIG_SW_COEXIST_ENABLE
+    return coex_register_wifi_channel_change_callback(cb);
+#else
+    return -1;
+#endif
 }
 
 static int task_create_wrapper(void *task_func, const char *name, uint32_t stack_depth,
@@ -703,6 +734,11 @@ void esp_bt_set_lpclk_freq(uint32_t clk_freq)
     s_bt_lpclk_freq = clk_freq;
 }
 
+static void IRAM_ATTR esp_bt_modem_clock_set(bool enable)
+{
+    // Supported from v6.1
+}
+
 IRAM_ATTR void controller_sleep_cb(uint32_t enable_tick, void *arg)
 {
     if (!s_ble_active) {
@@ -779,7 +815,6 @@ static void sleep_modem_ble_mac_modem_state_deinit(void)
     esp_err_t err = sleep_retention_module_free(SLEEP_RETENTION_MODULE_BLE_MAC);
     if (err == ESP_OK) {
         err = sleep_retention_module_deinit(SLEEP_RETENTION_MODULE_BLE_MAC);
-        assert(err == ESP_OK);
     }
 }
 
@@ -806,7 +841,7 @@ esp_err_t controller_sleep_init(void)
 #endif // CONFIG_BT_LE_SLEEP_ENABLE
 
 #ifdef CONFIG_PM_ENABLE
-    rc = esp_pm_lock_create(ESP_PM_APB_FREQ_MAX, 0, "bt", &s_pm_lock);
+    rc = esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "bt", &s_pm_lock);
     if (rc != ESP_OK) {
         goto error;
     }
