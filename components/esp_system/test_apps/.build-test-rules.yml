@@ -1,5 +1,14 @@
 # Documentation: .gitlab/ci/README.md#manifest-file-to-control-the-buildtest-apps
 
+components/esp_system/test_apps/cache_arbiter_livelock:
+  enable:
+    - if: SOC_CACHE_HAS_ARBITER_LIVELOCK_BUG == 1
+  depends_components:
+    - esp_system
+    - esp_hal_cache
+    - esp_hal_debug_assist
+    - riscv
+
 components/esp_system/test_apps/cache_panic:
   disable:
     - if: (CONFIG_NAME == "panic_iram" and IDF_TARGET not in ["esp32p4", "esp32s31"])
