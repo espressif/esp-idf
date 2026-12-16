@@ -1363,6 +1363,20 @@ void bt_mesh_pb_adv_recv(struct net_buf_simple *buf)
 {
     struct prov_rx rx = {0};
 
+#if CONFIG_BLE_MESH_PB_GATT
+    if (prov_link.conn) {
+        BT_DBG("Ignoring PB-ADV PDU - PB-GATT link active");
+        return;
+    }
+#endif /* CONFIG_BLE_MESH_PB_GATT */
+
+#if CONFIG_BLE_MESH_RPR_SRV
+    if (bt_mesh_atomic_test_bit(prov_link.flags, PB_NPPI)) {
+        BT_DBG("Ignoring PB-ADV PDU - NPPI link active");
+        return;
+    }
+#endif /* CONFIG_BLE_MESH_RPR_SRV */
+
     if (!bt_mesh_atomic_test_bit(prov_link.flags, LINK_ACTIVE) &&
         bt_mesh_is_provisioned()) {
         BT_DBG("Ignoring provisioning PDU - already provisioned");
