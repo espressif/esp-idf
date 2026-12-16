@@ -35,7 +35,7 @@ def hello_world_c3() -> Any:
             pass
     build_dir = os.path.join(tmpdir, 'build')
     idf_py = os.path.join(idf_path, 'tools', 'idf.py')
-    # The emulator does not support esp32 (the example default), so build for esp32c3
+    # Build for esp32c3, one of the chips esp-emu supports
     env = os.environ.copy()
     env['IDF_TARGET'] = 'esp32c3'
 

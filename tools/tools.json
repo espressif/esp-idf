@@ -1101,6 +1101,7 @@
       ],
       "strip_container_dirs": 1,
       "supported_targets": [
+        "esp32",
         "esp32c3",
         "esp32c5",
         "esp32c6",
