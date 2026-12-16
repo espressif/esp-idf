@@ -696,9 +696,64 @@ static esp_err_t test_detach_hook(esp_eth_sublayer_handle_t sub, void *ctx)
     return ESP_OK;
 }
 
+static esp_err_t test_failing_attach_hook(esp_eth_sublayer_handle_t sub, void *ctx)
+{
+    return ESP_FAIL;
+}
+
+/* Count the frame, then return an error so that the sublayer frees it. */
+static esp_err_t test_count_rx_hook(esp_eth_handle_t eth, uint8_t **buf, uint32_t *len,
+                                    esp_eth_sublayer_rx_info_t *info, void *ctx)
+{
+    (*(int *)ctx)++;
+    return ESP_FAIL;
+}
+
+/* Deliver a frame the way the MAC driver does, so no link or loopback is needed.
+ * The mediator is the first member of the driver object behind the handle. */
+static void test_receive_frame(esp_eth_handle_t eth_handle)
+{
+    esp_eth_mediator_t *mediator = (esp_eth_mediator_t *)eth_handle;
+    uint8_t *frame = calloc(1, ETH_MIN_PACKET_SIZE);
+    TEST_ASSERT_NOT_NULL(frame);
+    mediator->stack_input_info(mediator, frame, ETH_MIN_PACKET_SIZE, NULL);
+}
+
 /* ------------------------------------------------------------------ */
 /*  Test cases                                                        */
 /* ------------------------------------------------------------------ */
+
+TEST_CASE("failed sublayer creation keeps the RX path of the existing sublayer", "[sublayer_hooks]")
+{
+    sublayer_test_ctx_t base = {0};
+    sublayer_test_create_event_loop(&base);
+    sublayer_test_init_ethernet(&base);
+    sublayer_test_register_ctx(&base);
+
+    int rx_calls = 0;
+    esp_eth_sublayer_config_t cfg = ESP_ETH_SUBLAYER_CONFIG_DEFAULT();
+    cfg.eth_handle = base.eth_handles[0];
+    cfg.rx_hook = test_count_rx_hook;
+    cfg.hook_ctx = &rx_calls;
+    TEST_ESP_OK(esp_eth_sublayer_new(&cfg, &base.sub));
+    test_receive_frame(cfg.eth_handle);
+    TEST_ASSERT_EQUAL(1, rx_calls);
+
+    cfg.attach_hook = test_failing_attach_hook;
+    esp_eth_sublayer_handle_t second = NULL;
+    TEST_ASSERT_EQUAL(ESP_FAIL, esp_eth_sublayer_new(&cfg, &second));
+    TEST_ASSERT_NULL(second);
+    test_receive_frame(cfg.eth_handle);
+    TEST_ASSERT_EQUAL(2, rx_calls);
+
+    TEST_ESP_OK(esp_eth_sublayer_del(base.sub));
+    base.sub = NULL;
+    test_receive_frame(cfg.eth_handle);
+    TEST_ASSERT_EQUAL(2, rx_calls);
+
+    sublayer_test_teardown(&base);
+    sublayer_test_unregister_ctx();
+}
 
 TEST_CASE("sublayer lifecycle hooks support failed creation and retryable deletion", "[sublayer_hooks]")
 {

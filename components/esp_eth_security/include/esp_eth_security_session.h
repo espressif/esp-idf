@@ -202,6 +202,9 @@ esp_err_t esp_eth_security_session_new(const esp_eth_security_session_config_t *
  * before starting Ethernet. The attach hook resolves the EAPOL IO endpoint.
  * The configuration borrows the session and must not be used after deletion.
  *
+ * The session authorizes the whole Ethernet link. Do not add an integrated
+ * switch to this sublayer: its ports would share a single authorization.
+ *
  * @return ESP_OK on success, ESP_ERR_INVALID_ARG for invalid arguments or a
  * different driver, ESP_ERR_INVALID_STATE for conflicting hooks or gate events,
  * an attached session or a session that has begun quiescing.

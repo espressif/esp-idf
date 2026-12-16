@@ -576,11 +576,9 @@ static esp_err_t eth_sublayer_get_io_fns(esp_eth_iodriver_provider_handle sublay
 }
 #endif
 
-static esp_err_t eth_sublayer_destroy(esp_eth_sublayer_handle_t sublayer)
+// The caller clears the driver RX path if this sublayer owns it.
+static void eth_sublayer_destroy(esp_eth_sublayer_handle_t sublayer)
 {
-    ESP_RETURN_ON_ERROR(esp_eth_update_input_path_info(sublayer->eth_driver, NULL, NULL),
-                        TAG, "failed to clear input path");
-
     while (!SLIST_EMPTY(&sublayer->vlan_child)) {
         esp_eth_sublayer_vlan_del(sublayer, SLIST_FIRST(&sublayer->vlan_child));
     }
@@ -603,7 +601,6 @@ static esp_err_t eth_sublayer_destroy(esp_eth_sublayer_handle_t sublayer)
     }
 #endif // CONFIG_ETH_SUBLAYER_TRANSMIT_MUTEX
     free(sublayer);
-    return ESP_OK;
 }
 
 esp_err_t esp_eth_sublayer_del(esp_eth_sublayer_handle_t sublayer)
@@ -613,7 +610,10 @@ esp_err_t esp_eth_sublayer_del(esp_eth_sublayer_handle_t sublayer)
         ESP_RETURN_ON_ERROR(sublayer->detach_hook(sublayer, sublayer->hook_ctx), TAG, "detach hook failed");
         sublayer->detach_hook = NULL; // A retry after failed RX cleanup must not detach twice.
     }
-    return eth_sublayer_destroy(sublayer);
+    ESP_RETURN_ON_ERROR(esp_eth_update_input_path_info(sublayer->eth_driver, NULL, NULL),
+                        TAG, "failed to clear input path");
+    eth_sublayer_destroy(sublayer);
+    return ESP_OK;
 }
 
 esp_err_t esp_eth_sublayer_new(const esp_eth_sublayer_config_t *config, esp_eth_sublayer_handle_t *sublayer)
@@ -660,15 +660,17 @@ esp_err_t esp_eth_sublayer_new(const esp_eth_sublayer_config_t *config, esp_eth_
 #endif // CONFIG_ETH_SUBLAYER_IODRIVER_PROVIDER
     ESP_GOTO_ON_ERROR(sub_set_handlers(sub), err, TAG, "failed to set handlers");
 
-    ESP_GOTO_ON_ERROR(esp_eth_update_input_path_info(sub->eth_driver, eth_sublayer_input, sub),
-                      err, TAG, "failed to set input path");
     if (config->attach_hook) {
         ESP_GOTO_ON_ERROR(config->attach_hook(sub, sub->hook_ctx), err, TAG, "attach hook failed");
     }
+    // Take over the RX path last. If creation fails, the driver keeps the path it had,
+    // which may belong to another sublayer. This only fails for a NULL driver handle.
+    ESP_GOTO_ON_ERROR(esp_eth_update_input_path_info(sub->eth_driver, eth_sublayer_input, sub),
+                      err, TAG, "failed to set input path");
     *sublayer = sub;
     return ESP_OK;
 err:
-    ESP_RETURN_ON_ERROR(eth_sublayer_destroy(sub), TAG, "failed to clean up sublayer");
+    eth_sublayer_destroy(sub);
     return ret;
 }
 

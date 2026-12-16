@@ -257,7 +257,7 @@ ESP_ERROR_CHECK(esp_eth_sublayer_new(&sub_cfg, &sub));
 
 Set hooks in the configuration before creating the sublayer. All hooks are optional and share the same `hook_ctx`, which must remain valid until deletion succeeds. Hooks stay fixed for the lifetime of the sublayer.
 
-* `attach_hook(sub, hook_ctx)` runs after the driver accepts the RX path and the IO provider is ready, while Ethernet is stopped. For example, an 802.1X session can resolve the IO functions it needs to transmit EAPOL and release received buffers. If the hook fails, it must undo its own work. Creation clears the RX path and returns the error without calling the detach hook.
+* `attach_hook(sub, hook_ctx)` runs when the IO provider is ready, just before the sublayer installs the driver RX path, while Ethernet is stopped. For example, an 802.1X session can resolve the IO functions it needs to transmit EAPOL and release received buffers. If the hook fails, it must undo its own work. Creation then returns the error without calling the detach hook and leaves the driver's current RX path unchanged, so a sublayer already using the driver keeps receiving.
 * `detach_hook(sub, hook_ctx)` runs before the sublayer clears the RX path and releases the IO provider. Stop Ethernet and drain outstanding IO before deletion. If deletion fails, keep Ethernet stopped and retry. A successful detach hook runs only once.
 * `rx_hook` and `tx_hook` process frames before VLAN demux on RX and after VLAN tag insertion on TX. Route all traffic through the sublayer so L2 TAP and lwIP share the same transformations. Hooks may query driver properties directly, including properties of the ingress port identified by the RX hook's Ethernet handle.
 

@@ -126,10 +126,10 @@ typedef esp_err_t (*esp_eth_sublayer_rx_hook_t)(esp_eth_handle_t eth, uint8_t **
 /**
  * @brief Acquire resources that require the constructed sublayer, such as its IO provider.
  *
- * Called synchronously by esp_eth_sublayer_new() after installing the RX path
- * while Ethernet is stopped. On error the hook must release any resources it
- * acquired. Creation clears the RX path and returns the hook error
- * without calling the detach hook.
+ * Called synchronously by esp_eth_sublayer_new() just before it installs the RX
+ * path, while Ethernet is stopped. On error the hook must release any resources
+ * it acquired. Creation then returns the hook error without calling the detach
+ * hook and leaves the driver's current RX path unchanged.
  *
  * @param sublayer The new sublayer
  * @param ctx User context from esp_eth_sublayer_config_t::hook_ctx
