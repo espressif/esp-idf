@@ -1117,21 +1117,21 @@
       "versions": [
         {
           "linux-amd64": {
-            "sha256": "560236344fd69dc8d74bc862c79aea01f7a69ac626ae3f54b1b0946bbce078c1",
-            "size": 8126249,
-            "url": "https://github.com/espressif/esp-emulator/releases/download/v1.2.0/esp-emu-1.2.0-x86_64-unknown-linux-gnu.tar.gz"
+            "sha256": "6913e0dca08023ed0e298499a05ef05518feecfca8c6812ca93ebd9fe5adb9c9",
+            "size": 8801700,
+            "url": "https://github.com/espressif/esp-emulator/releases/download/v1.5.0/esp-emu-1.5.0-x86_64-unknown-linux-gnu.tar.gz"
           },
           "linux-arm64": {
-            "sha256": "5481a2840c6b521d57709d1f7cad03fbcfe9dbedafda28d7d2635d2cbbedabd5",
-            "size": 7038155,
-            "url": "https://github.com/espressif/esp-emulator/releases/download/v1.2.0/esp-emu-1.2.0-aarch64-unknown-linux-gnu.tar.gz"
+            "sha256": "db3547cd824963a517a372cd646b63e4182110102934b5a02072af57de9cf48f",
+            "size": 7696822,
+            "url": "https://github.com/espressif/esp-emulator/releases/download/v1.5.0/esp-emu-1.5.0-aarch64-unknown-linux-gnu.tar.gz"
           },
           "macos-arm64": {
-            "sha256": "2406dbec04bcb8ee207e512cbb98a8c5478c9dad94ee18f1b3b14c384ab5eb6f",
-            "size": 6667747,
-            "url": "https://github.com/espressif/esp-emulator/releases/download/v1.2.0/esp-emu-1.2.0-aarch64-apple-darwin.tar.gz"
+            "sha256": "92be71a6952934ce0c44dd96754fe94b30156b3e7212edd185ad48de076f3336",
+            "size": 7321748,
+            "url": "https://github.com/espressif/esp-emulator/releases/download/v1.5.0/esp-emu-1.5.0-aarch64-apple-darwin.tar.gz"
           },
-          "name": "1.2.0",
+          "name": "1.5.0",
           "status": "recommended"
         }
       ]
