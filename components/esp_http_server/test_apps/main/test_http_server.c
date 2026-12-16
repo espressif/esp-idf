@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <stdbool.h>
 #include <string.h>
+#include <unistd.h>
 #include <esp_system.h>
 #include <esp_http_server.h>
 #include <esp_heap_caps.h>
@@ -398,6 +399,72 @@ TEST_CASE("Max Allowed Sockets Test", "[HTTP SERVER]")
      * should fail */
     config.max_open_sockets += 1;
     TEST_ASSERT(httpd_start(&hd, &config) != ESP_OK);
+}
+
+static SemaphoreHandle_t s_session_closed;
+static esp_err_t s_session_close_result;
+
+static esp_err_t close_session_on_open(httpd_handle_t hd, int sockfd)
+{
+    s_session_close_result = httpd_sess_trigger_close(hd, sockfd);
+    return ESP_OK;
+}
+
+static void notify_session_closed(httpd_handle_t hd, int sockfd)
+{
+    (void)hd;
+    close(sockfd);
+    xSemaphoreGive(s_session_closed);
+}
+
+TEST_CASE("Session can be closed before its first HTTP request", "[HTTP SERVER]")
+{
+    test_case_uses_tcpip();
+
+    s_session_closed = xSemaphoreCreateBinary();
+    TEST_ASSERT_NOT_NULL(s_session_closed);
+
+    httpd_handle_t hd = NULL;
+    httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+    config.open_fn = close_session_on_open;
+    config.close_fn = notify_session_closed;
+    config.max_open_sockets = 1;
+    esp_err_t started = httpd_start(&hd, &config);
+    if (started != ESP_OK) {
+        vSemaphoreDelete(s_session_closed);
+        s_session_closed = NULL;
+    }
+    TEST_ASSERT_EQUAL(ESP_OK, started);
+
+    bool all_closed = true;
+    /* Repeat after the last session closes and resets the server's LRU counter. */
+    for (int i = 0; i < 2; i++) {
+        int fd = socket(AF_INET, SOCK_STREAM, 0);
+        if (fd < 0) {
+            all_closed = false;
+            break;
+        }
+        s_session_close_result = ESP_FAIL;
+        struct sockaddr_in addr = {
+            .sin_family = AF_INET,
+            .sin_port = htons(config.server_port),
+            .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
+        };
+        int connected = connect(fd, (struct sockaddr *)&addr, sizeof(addr));
+        if (connected != 0 || xSemaphoreTake(s_session_closed, pdMS_TO_TICKS(1000)) != pdTRUE ||
+                s_session_close_result != ESP_OK) {
+            all_closed = false;
+        }
+        close(fd);
+        if (!all_closed) {
+            break;
+        }
+    }
+
+    TEST_ASSERT_EQUAL(ESP_OK, httpd_stop(hd));
+    vSemaphoreDelete(s_session_closed);
+    s_session_closed = NULL;
+    TEST_ASSERT_TRUE_MESSAGE(all_closed, "Session close was skipped before the first HTTP request");
 }
 
 TEST_CASE("Interface Binding Test", "[HTTP SERVER]")

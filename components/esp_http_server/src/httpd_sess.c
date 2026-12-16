@@ -140,11 +140,11 @@ static void httpd_sess_close(void *arg)
         return;
     }
 
-    if (!sock_db->lru_counter && !sock_db->lru_socket) {
+    if (!sock_db->lru_counter && !sock_db->close_requested) {
         ESP_LOGD(TAG, "Skipping session close for %d as it seems to be a race condition", sock_db->fd);
         return;
     }
-    sock_db->lru_socket = false;
+    sock_db->close_requested = false;
     struct httpd_data *hd = (struct httpd_data *) sock_db->handle;
     hd->http_server_state = HTTP_SERVER_EVENT_DISCONNECTED;
     httpd_sess_delete(hd, sock_db);
@@ -471,7 +471,6 @@ esp_err_t httpd_sess_close_lru(struct httpd_data *hd)
         return ESP_OK;
     }
     ESP_LOGD(TAG, LOG_FMT("Closing session with fd %d"), context.session->fd);
-    context.session->lru_socket = true;
     return httpd_sess_trigger_close_(hd, context.session);
 }
 
@@ -480,6 +479,7 @@ esp_err_t httpd_sess_trigger_close_(httpd_handle_t handle, struct sock_db *sessi
     if (!session) {
         return ESP_ERR_NOT_FOUND;
     }
+    session->close_requested = true;
     return httpd_queue_work(handle, httpd_sess_close, session);
 }
 
