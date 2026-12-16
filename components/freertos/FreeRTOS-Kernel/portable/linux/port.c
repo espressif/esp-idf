@@ -481,13 +481,18 @@ void vPortYield(void)
     /* Hand the CPU to the next ready task right now (mimics PendSV on real
      * hardware). */
     linux_port_switch_context(scheduled_task_hdl);
+
+    /* Check the next task while holding the port mutex, so its handle and
+     * thread mapping cannot be deleted between the lookup and comparison. */
+    TaskHandle_t next_task_hdl = xTaskGetCurrentTaskHandleForCore(0);
+    thread_t *next_thread = linux_port_get_thread_from_handle(next_task_hdl);
+    bool should_block = calling_thread != next_thread;
+
     pthread_mutex_unlock(&s_port_mutex);
 
     /* If the newly scheduled task is different from the calling thread,
      * block until the scheduler resumes this task. */
-    TaskHandle_t next_task_hdl = xTaskGetCurrentTaskHandleForCore(0);
-    thread_t *next_thread = linux_port_get_thread_from_handle(next_task_hdl);
-    if (calling_thread != next_thread) {
+    if (should_block) {
         linux_port_block_thread(calling_thread);
     }
 }

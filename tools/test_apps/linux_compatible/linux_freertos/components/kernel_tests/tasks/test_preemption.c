@@ -78,8 +78,16 @@ TEST_CASE("Yield from lower priority task, same CPU", "[freertos]")
     }
 }
 
+typedef enum {
+    SCHEDULER_STATE_CHECK_MUTEX,
+    SCHEDULER_STATE_CHECK_DELAY,
+    SCHEDULER_STATE_CHECK_DELAY_UNTIL,
+} scheduler_state_check_t;
+
 typedef struct {
     SemaphoreHandle_t mutex;
+    scheduler_state_check_t check;
+    TickType_t last_wake_time;
     atomic_bool ready;
     atomic_bool proceed;
     atomic_bool entering;
@@ -94,30 +102,45 @@ static uint64_t monotonic_us(void)
     return (uint64_t)now.tv_sec * 1000000 + now.tv_nsec / 1000;
 }
 
-static void take_mutex_after_switch(void *arg)
+static void run_check_after_switch(void *arg)
 {
     scheduler_state_test_t *test = arg;
+    test->last_wake_time = xTaskGetTickCount();
     atomic_store(&test->ready, true);
     while (!atomic_load(&test->proceed)) {
     }
 
     atomic_store(&test->entering, true);
-    test->taken = xSemaphoreTake(test->mutex, 1);
-    if (test->taken == pdTRUE) {
-        xSemaphoreGive(test->mutex);
+    switch (test->check) {
+    case SCHEDULER_STATE_CHECK_MUTEX:
+        test->taken = xSemaphoreTake(test->mutex, 1);
+        if (test->taken == pdTRUE) {
+            xSemaphoreGive(test->mutex);
+        }
+        break;
+    case SCHEDULER_STATE_CHECK_DELAY:
+        vTaskDelay(1);
+        break;
+    case SCHEDULER_STATE_CHECK_DELAY_UNTIL:
+        xTaskDelayUntil(&test->last_wake_time, 10);
+        break;
     }
     atomic_store(&test->finished, true);
     vTaskSuspend(NULL);
 }
 
-TEST_CASE("Switched-out task waits before checking scheduler state", "[freertos]")
+static void check_scheduler_state_while_suspended(scheduler_state_check_t check)
 {
     scheduler_state_test_t test = {
-        .mutex = xSemaphoreCreateMutex(),
+        .check = check,
     };
-    TEST_ASSERT_NOT_NULL(test.mutex);
+    if (check == SCHEDULER_STATE_CHECK_MUTEX) {
+        test.mutex = xSemaphoreCreateMutex();
+        TEST_ASSERT_NOT_NULL(test.mutex);
+    }
+
     TaskHandle_t task;
-    TEST_ASSERT_EQUAL(pdPASS, xTaskCreate(take_mutex_after_switch, "state_check", 4096, &test,
+    TEST_ASSERT_EQUAL(pdPASS, xTaskCreate(run_check_after_switch, "state_check", 4096, &test,
                                         CONFIG_UNITY_FREERTOS_PRIORITY - 1, &task));
 
     uint64_t deadline = monotonic_us() + 1000000;
@@ -146,11 +169,22 @@ TEST_CASE("Switched-out task waits before checking scheduler state", "[freertos]
     }
     bool finished = atomic_load(&test.finished);
     vTaskDelete(task);
-    vSemaphoreDelete(test.mutex);
+    if (test.mutex != NULL) {
+        vSemaphoreDelete(test.mutex);
+    }
 
     TEST_ASSERT_TRUE(ready);
     TEST_ASSERT_TRUE(entering);
     TEST_ASSERT_FALSE(finished_while_suspended);
     TEST_ASSERT_TRUE(finished);
-    TEST_ASSERT_EQUAL(pdTRUE, test.taken);
+    if (check == SCHEDULER_STATE_CHECK_MUTEX) {
+        TEST_ASSERT_EQUAL(pdTRUE, test.taken);
+    }
+}
+
+TEST_CASE("Switched-out task waits before checking scheduler state", "[freertos]")
+{
+    check_scheduler_state_while_suspended(SCHEDULER_STATE_CHECK_MUTEX);
+    check_scheduler_state_while_suspended(SCHEDULER_STATE_CHECK_DELAY);
+    check_scheduler_state_while_suspended(SCHEDULER_STATE_CHECK_DELAY_UNTIL);
 }
