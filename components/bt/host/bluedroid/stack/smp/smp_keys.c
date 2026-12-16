@@ -82,9 +82,8 @@ static const tSMP_ACT smp_encrypt_action[] = {
     smp_generate_rand_cont         /* SMP_GEN_SRAND_MRAND_CONT */
 };
 
-/* If there is data saved here, then use its info instead
- * This needs to be cleared on a successful pairing using the oob data
- */
+/* Saved local SC OOB key pair. A pairing that loads it drops the record
+ * at that point, successful or failed. See smp_process_private_key(). */
 static tSMP_LOC_OOB_DATA saved_local_oob_data = {};
 
 void smp_save_local_oob_data(tSMP_CB *p_cb)
@@ -95,12 +94,6 @@ void smp_save_local_oob_data(tSMP_CB *p_cb)
 void smp_clear_local_oob_data(void)
 {
     memset(&saved_local_oob_data, 0, sizeof(tSMP_LOC_OOB_DATA));
-}
-
-static BOOLEAN oob_data_is_empty(tSMP_LOC_OOB_DATA *data)
-{
-    tSMP_LOC_OOB_DATA empty_data = {0};
-    return (memcmp(data, &empty_data, sizeof(tSMP_LOC_OOB_DATA)) == 0);
 }
 
 tSMP_LOC_OOB_DATA *smp_get_local_oob_data(void)
@@ -1081,16 +1074,18 @@ void smp_create_private_key(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 {
     SMP_TRACE_DEBUG("%s", __func__);
 
-    if (p_cb->selected_association_model == SMP_MODEL_SEC_CONN_OOB) {
-        SMP_TRACE_EVENT("OOB Association Model");
-        if (!oob_data_is_empty(&saved_local_oob_data)) {
-            SMP_TRACE_EVENT("Found OOB data, loading keys");
-            memcpy(&p_cb->sc_oob_data.loc_oob_data, &saved_local_oob_data, sizeof(tSMP_LOC_OOB_DATA));
-            smp_process_private_key(p_cb);
-            return;
-        }
-        SMP_TRACE_EVENT("OOB Association Model with no saved data");
+    /* Only use the saved key pair if the peer received its OOB commitment. */
+    if (p_cb->state == SMP_STATE_PUBLIC_KEY_EXCH &&
+            p_cb->selected_association_model == SMP_MODEL_SEC_CONN_OOB &&
+            p_cb->peer_oob_flag == SMP_OOB_PRESENT && saved_local_oob_data.present) {
+        p_cb->sc_oob_data.loc_oob_data = saved_local_oob_data;
+        smp_process_private_key(p_cb);
+        return;
     }
+
+    /* A fresh key pair is generated below. Drop any local OOB copy left in the
+     * control block so smp_process_private_key() does not restore it. */
+    memset(&p_cb->sc_oob_data.loc_oob_data, 0, sizeof(tSMP_LOC_OOB_DATA));
 
     p_cb->rand_enc_proc_state = SMP_GENERATE_PRIVATE_KEY_0_7;
     if (!btsnd_hcic_ble_rand((void *)smp_rand_back)) {
@@ -1214,6 +1209,10 @@ void smp_process_private_key(tSMP_CB *p_cb)
         memcpy(p_cb->loc_publ_key.x, p_loc_oob->publ_key_used.x, BT_OCTET32_LEN);
         memcpy(p_cb->loc_publ_key.y, p_loc_oob->publ_key_used.y, BT_OCTET32_LEN);
         memcpy(p_cb->local_random, p_loc_oob->randomizer, BT_OCTET16_LEN);
+        /* This pairing now owns the saved key pair. Core Vol 3 Part H 2.3.6
+         * requires a new key pair after every pairing, so the saved record is
+         * single-use from here on, whatever way the pairing ends. */
+        smp_clear_local_oob_data();
     } else {
 #if (SMP_CRYPTO_MBEDTLS == TRUE)
         psa_status_t status;

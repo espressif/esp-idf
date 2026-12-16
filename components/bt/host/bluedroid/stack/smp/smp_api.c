@@ -506,15 +506,13 @@ void SMP_SecureConnectionOobDataReply(UINT8 *p_data)
         return;
     }
 
-    /* Use the stack copy of local OOB when it is still present. A peer-only
-     * request must not inherit a stale local present flag. The reply buffer
-     * carries only the peer c/r. */
-    {
-        tSMP_LOC_OOB_DATA *p_saved = smp_get_local_oob_data();
-        if (p_saved != NULL && p_saved->present) {
-            memcpy(&p_oob->loc_oob_data, p_saved, sizeof(tSMP_LOC_OOB_DATA));
-        } else if (p_cb->req_oob_type == SMP_OOB_PEER) {
-            memset(&p_oob->loc_oob_data, 0, sizeof(p_oob->loc_oob_data));
+    if (p_cb->req_oob_type == SMP_OOB_PEER) {
+        /* This pairing uses the peer record and a fresh local key pair. */
+        memset(&p_oob->loc_oob_data, 0, sizeof(p_oob->loc_oob_data));
+    } else {
+        const tSMP_LOC_OOB_DATA *p_saved = smp_get_local_oob_data();
+        if (p_saved->present) {
+            p_oob->loc_oob_data = *p_saved;
         }
     }
 

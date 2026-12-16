@@ -1086,7 +1086,6 @@ void smp_proc_pairing_cmpl(tSMP_CB *p_cb)
     tSMP_EVT_DATA   evt_data = {0};
     tSMP_CALLBACK   *p_callback = p_cb->p_callback;
     BD_ADDR         pairing_bda;
-    BOOLEAN         clear_local_oob = FALSE;
 
     /* Sampled by the state machine before each action. A nested completion
      * advances it, so the outer row does not run on a reused control block. */
@@ -1150,20 +1149,11 @@ void smp_proc_pairing_cmpl(tSMP_CB *p_cb)
 #endif
 #endif  ///BLE_INCLUDED == TRUE
 
-#if (BLE_INCLUDED == TRUE)
-    /* Local SC OOB is single-use only after the pairing that consumed it.
-     * Clearing it on every completion drops ra and makes the next one-way
-     * OOB attempt (peer has our data, we do not have theirs) fail. */
-    if (p_cb->status == SMP_SUCCESS &&
-            p_cb->selected_association_model == SMP_MODEL_SEC_CONN_OOB) {
-        clear_local_oob = TRUE;
-    }
-#endif
-
+    /* The saved SC OOB record is dropped when a pairing loads it, see
+     * smp_process_private_key(). Completion state cannot decide that: a
+     * deferred completion may run on a control block another procedure
+     * already rewrote. */
     smp_reset_control_value(p_cb);
-    if (clear_local_oob) {
-        smp_clear_local_oob_data();
-    }
 
     if (p_callback) {
         (*p_callback) (SMP_COMPLT_EVT, pairing_bda, &evt_data);
