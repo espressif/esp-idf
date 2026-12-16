@@ -56,11 +56,16 @@ static int gatts_alloc_svc_ccc_cfg(struct bt_gatt_service *svc)
 
 static void gatts_free_svc_ccc_cfg(struct bt_gatt_service *svc)
 {
+    if (svc == NULL || svc->attrs == NULL) {
+        return;
+    }
+
     for (size_t i = 0; i < svc->attr_count; i++) {
         const struct bt_gatt_attr *attr = &svc->attrs[i];
         struct bt_gatt_ccc_managed_user_data *ccc;
 
-        if (attr->uuid->type != BT_UUID_TYPE_16 ||
+        if (attr->uuid == NULL || attr->user_data == NULL ||
+                attr->uuid->type != BT_UUID_TYPE_16 ||
                 BT_UUID_16(attr->uuid)->val != BT_UUID_GATT_CCC_VAL) {
             continue;
         }
@@ -76,6 +81,7 @@ static void gatts_free_svc_ccc_cfg(struct bt_gatt_service *svc)
     }
 }
 
+_LIB_IDF
 int bt_gatt_service_register(struct bt_gatt_service *svc)
 {
     const struct bt_uuid_16 *uuid;
@@ -109,7 +115,7 @@ int bt_gatt_service_register(struct bt_gatt_service *svc)
     return 0;
 }
 
-_LIB_ONLY
+_LIB_IDF
 int bt_gatt_service_unregister(struct bt_gatt_service *svc)
 {
     LOG_DBG("GattServiceUnreg");
@@ -248,7 +254,11 @@ struct bt_gatt_attr *bt_gatt_attr_next(const struct bt_gatt_attr *attr)
     LOG_DBG("GattAttrNext");
 
     BT_LE_ASSERT(attr);
+
     handle = bt_gatt_attr_get_handle(attr);
+    if (handle == 0U || handle == UINT16_MAX) {
+        return NULL;
+    }
 
     bt_gatt_foreach_attr(handle + 1, handle + 1, find_next, &next);
 
@@ -315,26 +325,9 @@ static void foreach_attr_type_dyndb(uint16_t start_handle,
     struct bt_gatt_service *svc;
 
     SYS_SLIST_FOR_EACH_CONTAINER(&gatt_db, svc, node) {
-#if 0
-        /* Upstream Zephyr's "skip current service if next->attrs[0].handle
-         * <= start_handle" optimization assumes gatt_db is sorted by
-         * handle ascending. bt_gatt_service_register() here uses
-         * sys_slist_append() (registration order, not handle order), and
-         * NimBLE assigns handles internally, so that invariant doesn't
-         * hold -- this optimization would skip services that should be
-         * searched. Re-enable only after switching service registration
-         * to insert by handle.
-         */
-        struct bt_gatt_service *next;
-
-        next = SYS_SLIST_PEEK_NEXT_CONTAINER(svc, node);
-        if (next) {
-            /* Skip ahead if start is not within service handles */
-            if (next->attrs[0].handle <= start_handle) {
-                continue;
-            }
-        }
-#endif
+        /* gatt_db is stored in registration order (not sorted by handle), so
+         * upstream Zephyr's next->attrs[0].handle <= start_handle skip is not
+         * safe here and is intentionally omitted. */
 
         for (size_t i = 0; i < svc->attr_count; i++) {
             struct bt_gatt_attr *attr = &svc->attrs[i];
@@ -403,7 +396,41 @@ bool bt_gatts_find_attr_by_uuid(struct notify_data *found, const struct bt_uuid 
     return (found->attr ? true : false);
 }
 
-_LIB_ONLY
+static struct bt_gatt_attr *gatt_find_in_owning_svc(const struct bt_gatt_attr *attr,
+                                                    uint16_t attr_count,
+                                                    const struct bt_uuid *uuid)
+{
+    struct bt_gatt_service *svc;
+
+    SYS_SLIST_FOR_EACH_CONTAINER(&gatt_db, svc, node) {
+        if (svc->attrs == NULL) {
+            continue;
+        }
+
+        for (size_t idx = 0; idx < svc->attr_count; idx++) {
+            if (&svc->attrs[idx] != attr) {
+                continue;
+            }
+
+            size_t limit = (attr_count > 0U)
+                           ? MIN(svc->attr_count, idx + (size_t)attr_count)
+                           : svc->attr_count;
+
+            for (size_t i = idx; i < limit; i++) {
+                if (svc->attrs[i].uuid != NULL &&
+                        bt_uuid_cmp(svc->attrs[i].uuid, uuid) == 0) {
+                    return &svc->attrs[i];
+                }
+            }
+
+            return NULL;
+        }
+    }
+
+    return NULL;
+}
+
+_LIB_IDF
 struct bt_gatt_attr *bt_gatt_find_by_uuid(const struct bt_gatt_attr *attr,
                                           uint16_t attr_count,
                                           const struct bt_uuid *uuid)
@@ -412,8 +439,18 @@ struct bt_gatt_attr *bt_gatt_find_by_uuid(const struct bt_gatt_attr *attr,
     uint16_t start_handle;
     uint16_t end_handle;
 
-    start_handle = bt_gatt_attr_get_handle(attr);
-    end_handle = (start_handle && attr_count) ? (start_handle + attr_count) : 0xffff;
+    if (uuid == NULL) {
+        return NULL;
+    }
+
+    /* Search the owning registered service only when bounded by attr_count,
+     * or before NimBLE assigns handles (attr->handle == 0). */
+    if (attr != NULL && (attr_count > 0U || attr->handle == 0U)) {
+        return gatt_find_in_owning_svc(attr, attr_count, uuid);
+    }
+
+    start_handle = attr ? attr->handle : 0x0001U;
+    end_handle = 0xffffU;
 
     LOG_DBG("GattFindByUuid[%u][%u]", start_handle, end_handle);
 
@@ -446,6 +483,73 @@ ssize_t bt_gatt_attr_read(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 #endif
 }
 
+/* Adapter security hook for the read-security gate when the ACL slot has not
+ * reached the required level yet (closes the encryption vs queued
+ * security-change race without mutating conn->encrypt/sec_level, which would
+ * suppress pairing_complete).
+ *
+ * Asymmetric by host:
+ *   - Bluedroid reads the monotone BTU BTM snapshot cached on gatt_conn
+ *     (BTM_GetSecurityFlagsByTransport is BTU-thread-only).
+ *   - NimBLE queries ble_gap_conn_find() live (lock order: host_lock ->
+ *     ble_hs_lock; NimBLE callbacks never hold ble_hs_lock). */
+static bt_security_t gatts_conn_live_sec_level(const struct bt_conn *conn)
+{
+#if CONFIG_BT_BLUEDROID_ENABLED
+    return bt_le_bluedroid_gatt_get_sec_level(conn);
+#else
+    return bt_le_nimble_gap_get_sec_level(conn->handle);
+#endif
+}
+
+/* Whether conn meets the security that perm asks for. Masked by the caller to its read
+ * or write bits, as Zephyr's bt_gatt_check_perm(). LE Secure Connections is not tracked
+ * per link here, so LESC takes L4, the only level that implies it. */
+static bool gatts_sec_is_sufficient(const struct bt_conn *conn, uint16_t perm)
+{
+    bt_security_t sec = BT_SECURITY_L1;
+
+    if (perm & (BT_GATT_PERM_READ_LESC | BT_GATT_PERM_WRITE_LESC)) {
+        sec = BT_SECURITY_L4;
+    } else if (perm & (BT_GATT_PERM_READ_AUTHEN | BT_GATT_PERM_WRITE_AUTHEN)) {
+        sec = BT_SECURITY_L3;
+    } else if (perm & (BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT)) {
+        sec = BT_SECURITY_L2;
+    }
+
+    /* Fast path: check ACL slot first so normal encrypted links avoid taking
+     * NimBLE's ble_hs_lock or reading the bond store on every notification. */
+    if (sec == BT_SECURITY_L1 || (conn->encrypt && conn->sec_level >= sec)) {
+        return true;
+    }
+
+    return gatts_conn_live_sec_level(conn) >= sec;
+}
+
+/* Neither stack checks this before sending; Zephyr's gatt_notify()/gatt_indicate() do.
+ * A value that needs security to be read is not sent over a link that could not read it,
+ * whatever BT_LE_GATT_NOTIFY_IGNORE_CCC says. */
+static bool gatts_value_is_readable(const struct bt_conn *conn,
+                                    const struct bt_gatt_attr *attr)
+{
+    /* Unresolved: the adapter rejects it. */
+    if (attr == NULL || attr->uuid == NULL) {
+        return true;
+    }
+
+    /* A characteristic declaration stands for its value. */
+    if (bt_uuid_cmp(attr->uuid, BT_UUID_GATT_CHRC) == 0) {
+        attr = bt_gatt_attr_next(attr);
+        if (attr == NULL) {
+            return true;
+        }
+    }
+
+    return gatts_sec_is_sufficient(conn, attr->perm & (BT_GATT_PERM_READ_ENCRYPT |
+                                                       BT_GATT_PERM_READ_AUTHEN |
+                                                       BT_GATT_PERM_READ_LESC));
+}
+
 static int gatts_notify_conn(struct bt_conn *conn, struct bt_gatt_notify_params *params)
 {
     int err;
@@ -469,21 +573,15 @@ static int gatts_notify_conn(struct bt_conn *conn, struct bt_gatt_notify_params 
  * only subscribed clients get the value. Otherwise every connected client does.
  */
 static bool gatts_notify_subscribed(struct bt_conn *conn,
-                                    const struct bt_gatt_notify_params *params)
+                                    const struct bt_gatt_attr *attr)
 {
 #if BT_LE_GATT_NOTIFY_IGNORE_CCC
     /* The CCC may not survive a restart, see common/gatt.h */
     ARG_UNUSED(conn);
-    ARG_UNUSED(params);
+    ARG_UNUSED(attr);
 
     return true;
 #else /* BT_LE_GATT_NOTIFY_IGNORE_CCC */
-    const struct bt_gatt_attr *attr = params->attr;
-
-    if (params->uuid != NULL) {
-        attr = bt_gatt_find_by_uuid(params->attr, 0, params->uuid);
-    }
-
     /* Let the adapter report an attribute it cannot resolve either */
     if (attr == NULL || attr->uuid == NULL) {
         return true;
@@ -493,9 +591,11 @@ static bool gatts_notify_subscribed(struct bt_conn *conn,
 #endif /* BT_LE_GATT_NOTIFY_IGNORE_CCC */
 }
 
+/* Caller must hold bt_le_host_lock(). */
 _LIB_ONLY
 int bt_gatt_notify_cb(struct bt_conn *conn, struct bt_gatt_notify_params *params)
 {
+    const struct bt_gatt_attr *attr;
     struct bt_conn *conns;
     uint8_t conns_count;
     int ret;
@@ -505,13 +605,23 @@ int bt_gatt_notify_cb(struct bt_conn *conn, struct bt_gatt_notify_params *params
 
     LOG_DBG("GattNtfCb[%u]", params->len);
 
+    attr = params->attr;
+    if (params->uuid != NULL) {
+        attr = bt_gatt_find_by_uuid(params->attr, 0, params->uuid);
+    }
+
     if (conn != NULL) {
         if (conn->state != BT_CONN_CONNECTED) {
             LOG_ERR("GattNtfNotConn[%u][%u]", conn->handle, conn->state);
             return -ENOTCONN;
         }
 
-        if (!gatts_notify_subscribed(conn, params)) {
+        if (!gatts_value_is_readable(conn, attr)) {
+            LOG_DBG("GattNtfSecLow[%u][%u]", conn->handle, conn->sec_level);
+            return -EPERM;
+        }
+
+        if (!gatts_notify_subscribed(conn, attr)) {
             LOG_DBG("GattNtfNotSub[%u]", conn->handle);
             return -EINVAL;
         }
@@ -526,7 +636,8 @@ int bt_gatt_notify_cb(struct bt_conn *conn, struct bt_gatt_notify_params *params
 
     for (size_t i = 0; i < conns_count; i++) {
         if (conns[i].state != BT_CONN_CONNECTED ||
-                !gatts_notify_subscribed(&conns[i], params)) {
+                !gatts_value_is_readable(&conns[i], attr) ||
+                !gatts_notify_subscribed(&conns[i], attr)) {
             continue;
         }
 
@@ -547,34 +658,116 @@ int bt_gatt_notify_cb(struct bt_conn *conn, struct bt_gatt_notify_params *params
     return ret;
 }
 
-_LIB_IDF
-int bt_gatt_indicate(struct bt_conn *conn, struct bt_gatt_indicate_params *params)
+static int gatts_indicate_conn(struct bt_conn *conn, struct bt_gatt_indicate_params *params)
 {
-    BT_LE_ASSERT(params);
-    BT_LE_ASSERT(params->attr && params->attr->uuid);
-
-    LOG_DBG("GattInd[%s]", bt_uuid_str(params->attr->uuid));
-
-    if (conn && conn->state != BT_CONN_CONNECTED) {
-        LOG_ERR("GattIndNotConn[%u][%u]", conn->handle, conn->state);
-        return -ENOTCONN;
-    }
-
-    if ((!params->data ^ !params->len)) {
-        LOG_ERR("GattIndInvData[%p][%u]", params->data, params->len);
-        return -EINVAL;
-    }
-
-    if (params->attr->uuid->type != BT_UUID_TYPE_16) {
-        LOG_ERR("GattIndInvUuidType[%u]", params->attr->uuid->type);
-        return -ENOTSUP;
-    }
-
 #if CONFIG_BT_BLUEDROID_ENABLED
     return bt_le_bluedroid_gatts_indicate(conn, params);
 #else
     return bt_le_nimble_gatts_indicate(conn, params);
 #endif
+}
+
+/* Indications always honor the CCC; BT_LE_GATT_NOTIFY_IGNORE_CCC is for notifications. */
+static bool gatts_indicate_subscribed(struct bt_conn *conn,
+                                      const struct bt_gatt_attr *attr)
+{
+    if (attr == NULL || attr->uuid == NULL) {
+        return false;
+    }
+
+    return bt_gatt_is_subscribed(conn, attr, BT_GATT_CCC_INDICATE);
+}
+
+/* Caller must hold bt_le_host_lock(). */
+_LIB_IDF
+int bt_gatt_indicate(struct bt_conn *conn, struct bt_gatt_indicate_params *params)
+{
+    const struct bt_gatt_attr *attr;
+    struct bt_conn *conns;
+    uint8_t conns_count;
+    int ret;
+    int err;
+
+    BT_LE_ASSERT(params);
+
+    if (!params->data ^ !params->len) {
+        LOG_ERR("GattIndInvData[%p][%u]", params->data, params->len);
+        return -EINVAL;
+    }
+
+    attr = params->attr;
+
+    if (params->uuid != NULL) {
+        if (params->uuid->type != BT_UUID_TYPE_16) {
+            LOG_ERR("GattIndInvUuidType[%u]", params->uuid->type);
+            return -ENOTSUP;
+        }
+
+        attr = bt_gatt_find_by_uuid(params->attr, 0, params->uuid);
+        if (attr == NULL || attr->uuid == NULL) {
+            LOG_ERR("GattIndAttrNotFound");
+            return -ENOENT;
+        }
+
+        /* As in Zephyr, return the resolved attribute in params->attr. */
+        params->attr = attr;
+    }
+
+    if (attr == NULL || attr->uuid == NULL) {
+        LOG_ERR("GattIndInvAttr");
+        return -EINVAL;
+    }
+
+    if (attr->uuid->type != BT_UUID_TYPE_16) {
+        LOG_ERR("GattIndInvUuidType[%u]", attr->uuid->type);
+        return -ENOTSUP;
+    }
+
+    LOG_DBG("GattInd[%s]", bt_uuid_str(attr->uuid));
+
+    if (conn != NULL) {
+        if (conn->state != BT_CONN_CONNECTED) {
+            LOG_ERR("GattIndNotConn[%u][%u]", conn->handle, conn->state);
+            return -ENOTCONN;
+        }
+
+        if (!gatts_value_is_readable(conn, attr)) {
+            LOG_DBG("GattIndSecLow[%u][%u]", conn->handle, conn->sec_level);
+            return -EPERM;
+        }
+
+        if (!gatts_indicate_subscribed(conn, attr)) {
+            LOG_DBG("GattIndNotSub[%u]", conn->handle);
+            return -EINVAL;
+        }
+
+        return gatts_indicate_conn(conn, params);
+    }
+
+    /* Same result as Zephyr: -ENOTCONN when no connected client is subscribed. */
+    ret = -ENOTCONN;
+
+    bt_conn_get_acl_conns(&conns, &conns_count);
+
+    for (size_t i = 0; i < conns_count; i++) {
+        if (conns[i].state != BT_CONN_CONNECTED ||
+                !gatts_value_is_readable(&conns[i], attr) ||
+                !gatts_indicate_subscribed(&conns[i], attr)) {
+            continue;
+        }
+
+        err = gatts_indicate_conn(&conns[i], params);
+        if (err == -ENOTCONN) {
+            continue;
+        }
+
+        ret = err;
+        if (err != 0) {
+            break;
+        }
+    }
+
+    return ret;
 }
 
 _LIB_IDF
@@ -601,30 +794,13 @@ ssize_t bt_gatt_attr_read_service(struct bt_conn *conn,
     return bt_gatt_attr_read(conn, attr, buf, len, offset, BT_UUID_128(uuid)->val, 16);
 }
 
-static uint8_t gatts_get_svc_handles(const struct bt_gatt_attr *attr, uint16_t handle, void *user_data)
-{
-    struct gatt_incl *include = user_data;
-
-    LOG_DBG("GattsGetSvcHdl[%s][%u]", bt_uuid_str(attr->uuid), handle);
-
-    /* Stop if attribute is a service */
-    if (bt_uuid_cmp(attr->uuid, BT_UUID_GATT_PRIMARY) == 0 ||
-            bt_uuid_cmp(attr->uuid, BT_UUID_GATT_SECONDARY) == 0) {
-        LOG_DBG("GattsSvcAttr");
-        return BT_GATT_ITER_STOP;
-    }
-
-    include->end_handle = sys_cpu_to_le16(handle);
-
-    return BT_GATT_ITER_CONTINUE;
-}
-
 _LIB_ONLY
 ssize_t bt_gatt_attr_read_included(struct bt_conn *conn,
                                    const struct bt_gatt_attr *attr,
                                    void *buf, uint16_t len,
                                    uint16_t offset)
 {
+    struct bt_gatt_service *svc = NULL;
     struct bt_gatt_attr *incl = NULL;
     struct bt_uuid *uuid = NULL;
     struct gatt_incl pdu = {0};
@@ -643,6 +819,7 @@ ssize_t bt_gatt_attr_read_included(struct bt_conn *conn,
 
     /* first attr points to the start handle */
     pdu.start_handle = sys_cpu_to_le16(handle);
+    pdu.end_handle = sys_cpu_to_le16(handle);
     value_len = sizeof(pdu.start_handle) + sizeof(pdu.end_handle);
 
     /* The Service UUID shall only be present when the UUID is a
@@ -653,8 +830,14 @@ ssize_t bt_gatt_attr_read_included(struct bt_conn *conn,
         value_len += sizeof(pdu.uuid16);
     }
 
-    /* Lookup for service end handle */
-    bt_gatt_foreach_attr(handle + 1, 0xffff, gatts_get_svc_handles, &pdu);
+    /* gatt_db is unsorted: take end_handle from the included service itself. */
+    SYS_SLIST_FOR_EACH_CONTAINER(&gatt_db, svc, node) {
+        if (svc->attrs != NULL && svc->attr_count > 0U &&
+                (&svc->attrs[0] == incl || (handle != 0U && svc->attrs[0].handle == handle))) {
+            pdu.end_handle = sys_cpu_to_le16(svc->attrs[svc->attr_count - 1U].handle);
+            break;
+        }
+    }
 
     return bt_gatt_attr_read(conn, attr, buf, len, offset, &pdu, value_len);
 }
@@ -739,13 +922,45 @@ static struct bt_gatt_ccc_cfg *gatts_find_ccc_cfg_by_addr(const bt_addr_le_t *pe
     return NULL;
 }
 
+/* Counted only while the peer is connected over a link meeting this CCC
+ * descriptor's own write security (WRITE_ENCRYPT/AUTHEN/LESC), as Zephyr's
+ * update_ccc(); a plain READ|WRITE CCC counts on an unencrypted link. See
+ * bt_le_acl_conn_security_changed_gatt_listener(). */
+static bool gatts_ccc_cfg_is_active(const struct bt_gatt_attr *attr,
+                                    const struct bt_gatt_ccc_cfg *cfg)
+{
+    struct bt_conn *conns;
+    uint8_t conns_count;
+
+    if (bt_addr_le_eq(&cfg->peer, BT_ADDR_LE_ANY)) {
+        return false;
+    }
+
+    bt_conn_get_acl_conns(&conns, &conns_count);
+
+    for (size_t i = 0; i < conns_count; i++) {
+        if (conns[i].type == BT_CONN_TYPE_LE &&
+                conns[i].state == BT_CONN_CONNECTED &&
+                bt_conn_is_peer_addr_le(&conns[i], cfg->id, &cfg->peer)) {
+            return gatts_sec_is_sufficient(&conns[i],
+                                           attr->perm & (BT_GATT_PERM_WRITE_ENCRYPT |
+                                                         BT_GATT_PERM_WRITE_AUTHEN |
+                                                         BT_GATT_PERM_WRITE_LESC));
+        }
+    }
+
+    return false;
+}
+
 static void gatts_ccc_changed(const struct bt_gatt_attr *attr,
                               struct bt_gatt_ccc_managed_user_data *ccc)
 {
     uint16_t value = 0x0000;
 
+    /* Only aggregate subscriptions of currently connected peers. */
     for (size_t i = 0; i < ccc->cfg_count; i++) {
-        if (ccc->cfg[i].value > value) {
+        if (ccc->cfg[i].value > value &&
+                gatts_ccc_cfg_is_active(attr, &ccc->cfg[i])) {
             value = ccc->cfg[i].value;
         }
     }
@@ -756,6 +971,28 @@ static void gatts_ccc_changed(const struct bt_gatt_attr *attr,
         ccc->value = value;
         if (ccc->cfg_changed) {
             ccc->cfg_changed(attr, value);
+        }
+    }
+}
+
+static void gatts_update_ccc_cfg_by_conn(struct bt_conn *conn)
+{
+    struct bt_gatt_service *svc;
+
+    SYS_SLIST_FOR_EACH_CONTAINER(&gatt_db, svc, node) {
+        for (size_t i = 0; i < svc->attr_count; i++) {
+            const struct bt_gatt_attr *attr = &svc->attrs[i];
+            struct bt_gatt_ccc_managed_user_data *ccc;
+
+            if (attr->uuid->type != BT_UUID_TYPE_16 ||
+                    BT_UUID_16(attr->uuid)->val != BT_UUID_GATT_CCC_VAL) {
+                continue;
+            }
+
+            ccc = attr->user_data;
+            if (gatts_find_ccc_cfg_by_conn(conn, ccc) != NULL) {
+                gatts_ccc_changed(attr, ccc);
+            }
         }
     }
 }
@@ -954,7 +1191,7 @@ ssize_t bt_gatt_attr_write_ccc(struct bt_conn *conn,
     return len;
 }
 
-_LIB_ONLY
+_LIB_IDF
 bool bt_gatt_is_subscribed(struct bt_conn *conn,
                            const struct bt_gatt_attr *attr,
                            uint16_t ccc_type)
@@ -1001,7 +1238,9 @@ bool bt_gatt_is_subscribed(struct bt_conn *conn,
         }
 
         attr = bt_gatt_attr_next(attr);
-        BT_LE_ASSERT(attr && attr->uuid);
+        if (attr == NULL || attr->uuid == NULL) {
+            return false;
+        }
 
         LOG_DBG("GattIsSubAttr[%s][%d]", bt_uuid_str(attr->uuid), __LINE__);
     }
@@ -1174,7 +1413,7 @@ int bt_gattc_disc_start(uint16_t conn_handle)
 #endif
 }
 
-_LIB_ONLY
+_LIB_IDF
 int bt_gatt_discover(struct bt_conn *conn, struct bt_gatt_discover_params *params)
 {
     BT_LE_ASSERT(conn);
@@ -1361,8 +1600,6 @@ int bt_gatt_subscribe(struct bt_conn *conn, struct bt_gatt_subscribe_params *par
     BT_LE_ASSERT(params);
     BT_LE_ASSERT(params->notify);
     BT_LE_ASSERT(params->value);
-    BT_LE_ASSERT(params->ccc_handle == BT_GATT_AUTO_DISCOVER_CCC_HANDLE ||
-           (params->end_handle && params->disc_params));
 
     LOG_DBG("GattcSub[%u][%u][%u][%04x]",
             params->value_handle, params->ccc_handle, params->end_handle, params->value);
@@ -1416,32 +1653,32 @@ int bt_gatt_subscribe(struct bt_conn *conn, struct bt_gatt_subscribe_params *par
 
     /* Skip write if already subscribed */
     if (has_subscription == false) {
-        if (params->ccc_handle == BT_GATT_AUTO_DISCOVER_CCC_HANDLE) {
-            int err = gattc_ccc_discover(conn, params);
-            if (err) {
-                LOG_ERR("GattcSubDiscCccFail[%d]", err);
-                params->value_handle = 0; /* unlinked: clear retry guard */
-                return err;
-            }
+        /* Only auto-discovery of CCC handle is supported by both host adapters. */
+        if (params->ccc_handle != BT_GATT_AUTO_DISCOVER_CCC_HANDLE) {
+            LOG_ERR("GattcSubCccHdlNotSupp[%u]", params->ccc_handle);
+            params->value_handle = 0;
+            return -ENOTSUP;
+        }
 
-            /* Adapter may have returned 0 while leaving ccc unresolved
-             * (cb got attr==NULL). Do not append a dead subscription. */
-            if (params->ccc_handle == BT_GATT_AUTO_DISCOVER_CCC_HANDLE) {
-                LOG_ERR("GattcSubCccUnresolved[%u]", params->value_handle);
-                params->value_handle = 0;
-                return -ENOENT;
-            }
-        } else {
-            /* Note:
-             * If the CCC handle is auto-discovered, and during the auto-discovery
-             * procedure, the indication/notification has already been enabled, no
-             * need to write CCC again.
-             *
-             * Neither adapter writes a resolved ccc_handle here, and Bluedroid
-             * does not register for its notifications either, so a resubscribe
-             * after an unsubscribe would not turn the CCC back on. The lib always
-             * subscribes with BT_GATT_AUTO_DISCOVER_CCC_HANDLE.
-             */
+        if (params->end_handle == 0U || params->disc_params == NULL) {
+            LOG_ERR("GattcSubInvDiscParam[%u][%p]", params->end_handle, params->disc_params);
+            params->value_handle = 0;
+            return -EINVAL;
+        }
+
+        int err = gattc_ccc_discover(conn, params);
+        if (err) {
+            LOG_ERR("GattcSubDiscCccFail[%d]", err);
+            params->value_handle = 0; /* unlinked: clear retry guard */
+            return err;
+        }
+
+        /* Adapter may have returned 0 while leaving ccc unresolved
+         * (cb got attr==NULL). Do not append a dead subscription. */
+        if (params->ccc_handle == BT_GATT_AUTO_DISCOVER_CCC_HANDLE) {
+            LOG_ERR("GattcSubCccUnresolved[%u]", params->value_handle);
+            params->value_handle = 0;
+            return -ENOENT;
         }
     }
 
@@ -1614,10 +1851,14 @@ int bt_gatt_write_without_response_cb(struct bt_conn *conn, uint16_t handle,
     BT_LE_ASSERT(handle);
     BT_LE_ASSERT((!data ^ !length) == 0);
 
-    ARG_UNUSED(func);
     ARG_UNUSED(user_data);
 
     LOG_DBG("GattWrCmd[%u][%u][%u]", handle, length, sign);
+
+    if (func != NULL) {
+        LOG_ERR("GattWrCmdCbNotSupp");
+        return -ENOTSUP;
+    }
 
     if (conn->state != BT_CONN_CONNECTED) {
         LOG_ERR("GattWrCmdNotConn[%u][%u]", conn->handle, conn->state);
@@ -1636,15 +1877,51 @@ int bt_gatt_write_without_response_cb(struct bt_conn *conn, uint16_t handle,
 #endif
 }
 
-_LIB_ONLY
-void bt_le_acl_conn_disconnected_gatt_listener(uint16_t conn_handle)
+_IDF_ONLY
+void bt_le_acl_conn_connected_gatt_listener(struct bt_conn *conn)
 {
-    struct bt_conn *conn;
+    if (conn == NULL) {
+        return;
+    }
 
-    LOG_DBG("AclConnDisconnectedGattListener[%u]", conn_handle);
+    LOG_DBG("AclConnConnectedGattListener[%u]", conn->handle);
 
-#if !CONFIG_BT_BLUEDROID_ENABLED
-    bt_le_nimble_gatt_nrp_clear(conn_handle);
+    /* Bond deletion is not forwarded: drop a cfg left by a deleted bond rather than
+     * restore it for an unbonded peer reusing the address. */
+    if (!bt_le_bond_exists(conn->id, &conn->le.dst)) {
+        gatts_clear_ccc_cfg_by_conn(conn);
+        return;
+    }
+
+    /* Restore the retained cfg of a bonded peer; counted once the link is secure
+     * enough, see gatts_ccc_cfg_is_active(). */
+    gatts_update_ccc_cfg_by_conn(conn);
+}
+
+_IDF_ONLY
+void bt_le_acl_conn_security_changed_gatt_listener(struct bt_conn *conn)
+{
+    if (conn == NULL) {
+        return;
+    }
+
+    LOG_DBG("AclConnSecChgGattListener[%u][%u]", conn->handle, conn->sec_level);
+
+    /* A cfg kept back by a link that was not secure enough counts now. */
+    gatts_update_ccc_cfg_by_conn(conn);
+}
+
+_IDF_ONLY
+void bt_le_acl_conn_disconnected_gatt_listener(struct bt_conn *conn)
+{
+    if (conn == NULL) {
+        return;
+    }
+
+    LOG_DBG("AclConnDisconnectedGattListener[%u]", conn->handle);
+
+#if CONFIG_BT_NIMBLE_ENABLED
+    bt_le_nimble_gatt_nrp_clear(conn->handle);
 
     /* Drop the cached GATT client database so the next connection runs a
      * fresh discovery. This keeps the client resilient when the peer's
@@ -1656,8 +1933,8 @@ void bt_le_acl_conn_disconnected_gatt_listener(uint16_t conn_handle)
      * saves the rediscovery round-trip but requires honoring CCCD caching
      * and Service Changed handling end-to-end.
      */
-    bt_le_nimble_gattc_db_remove(conn_handle);
-#endif
+    bt_le_nimble_gattc_db_remove(conn->handle);
+#endif /* CONFIG_BT_NIMBLE_ENABLED */
 
     /* On NimBLE the cached DB was dropped above; on Bluedroid no client-side
      * DB cache cleanup is performed here. Either way the app will rediscover
@@ -1667,19 +1944,17 @@ void bt_le_acl_conn_disconnected_gatt_listener(uint16_t conn_handle)
      * bt_gatt_subscribe() doesn't short-circuit with -EALREADY, which
      * would otherwise skip the CCCD write and starve notifications.
      */
-    conn = bt_le_acl_conn_find(conn_handle);
-    if (conn) {
-        gattc_sub_clear(conn);
+    gattc_sub_clear(conn);
 
-        /* Bonded peers keep their cfg (reconnect notifications resume without a
-         * re-subscribe); free non-bonded peers' cfg so the pool isn't leaked. */
-        if (!bt_le_bond_exists(conn->id, &conn->le.dst)) {
-            gatts_clear_ccc_cfg_by_conn(conn);
-        }
+    /* Bonded peers keep their cfg (ccc->value recomputed without them); free the others. */
+    if (!bt_le_bond_exists(conn->id, &conn->le.dst)) {
+        gatts_clear_ccc_cfg_by_conn(conn);
+    } else {
+        gatts_update_ccc_cfg_by_conn(conn);
     }
 }
 
-_LIB_ONLY
+_IDF_ONLY
 void bt_le_acl_conn_bond_deleted_gatt_listener(uint8_t id, const bt_addr_le_t *peer)
 {
     ARG_UNUSED(id);
@@ -1732,4 +2007,33 @@ void bt_le_gatt_event_free(void *data)
     }
 
     free(qev);
+}
+
+void bt_le_gatt_init(void)
+{
+    LOG_DBG("GattInit");
+
+    /* gatt_db is not reset: bt_le_gatt_deinit() empties it and frees each service's
+     * CCC pool, and resetting it here would drop and leak a service registered
+     * before init. */
+
+    for (size_t i = 0; i < ARRAY_SIZE(subscriptions); i++) {
+        /* The lib may have freed the subscribe params already: reset the head only. */
+        sys_slist_init(&subscriptions[i].list);
+        bt_addr_le_copy(&subscriptions[i].peer, BT_ADDR_LE_ANY);
+        subscriptions[i].id = 0U;
+    }
+}
+
+void bt_le_gatt_deinit(void)
+{
+    struct bt_gatt_service *svc;
+    sys_snode_t *node;
+
+    LOG_DBG("GattDeinit");
+
+    while ((node = sys_slist_get(&gatt_db)) != NULL) {
+        svc = CONTAINER_OF(node, struct bt_gatt_service, node);
+        gatts_free_svc_ccc_cfg(svc);
+    }
 }

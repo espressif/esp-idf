@@ -77,8 +77,11 @@ enum iso_queue_item_type {
      * from the controller; an overflow drops the newest. */
     ISO_QUEUE_ITEM_TYPE_ISO_RX_DATA,
     ISO_QUEUE_ITEM_TYPE_ISO_TX_COMP,
+    /* No payload: drain the ISO TX queue (common/iso.c). */
+    ISO_QUEUE_ITEM_TYPE_ISO_TX_DRAIN,
 
-    /* normal: reliable events (blocking send, never dropped). */
+    /* normal: lifecycle events; external producers wait up to K_QUEUE_SHORT
+     * (dropped with IsoQPostFail only if iso_task stalls and the queue fills). */
     ISO_QUEUE_ITEM_TYPE_TIMER_EVENT,
     ISO_QUEUE_ITEM_TYPE_GAP_EVENT,
     ISO_QUEUE_ITEM_TYPE_GATT_EVENT,
@@ -109,7 +112,7 @@ struct iso_queue_item {
 
 /* Per-priority queue depths. The single FIFO is split into three queues so a
  * flood of GAP reports cannot delay the latency-critical ISO data path:
- *   critical  - ISO_RX_DATA / ISO_TX_COMP (drained first, non-blocking send)
+ *   critical  - ISO_RX_DATA / ISO_TX_COMP / ISO_TX_DRAIN (drained first, non-blocking send)
  *   normal    - timer / gatt / hci / GAP lifecycle (reliable, blocking send)
  *   floodable - GAP scan / PA data reports (droppable, non-blocking send)
  */
@@ -134,6 +137,10 @@ struct iso_queue_item {
 void bt_le_iso_dispatch_stats_dump(void);
 #endif /* CONFIG_BT_ISO_DISPATCH_MONITOR */
 
+bool bt_le_iso_task_enter(void);
+
+void bt_le_iso_task_exit(void);
+
 int bt_le_iso_task_post(enum iso_queue_item_type type,
                         void *data, size_t data_len);
 
@@ -148,6 +155,10 @@ int bt_le_iso_task_post(enum iso_queue_item_type type,
             LOG_ERR(__VA_ARGS__); \
         } \
     } while (0)
+
+bool bt_le_iso_task_is_current(void);
+
+bool bt_le_iso_task_teardown_pending(void);
 
 int bt_le_iso_task_init(void);
 

@@ -24,10 +24,10 @@
 
 LOG_MODULE_REGISTER(ISO_BISO, CONFIG_BT_ISO_LOG_LEVEL);
 
-/* All adapter entrypoints (hci_cmd_* helpers, bt_le_bluedroid_iso_*) are
- * invoked from the iso task — single caller. Neither the DIRECT_HCI
- * path (bt_le_bluedroid_hci_send_sync) nor the fire-and-forget BTM_*
- * calls need bt_le_host_lock; single-task affinity is the serialization.
+/* All adapter entry points (hci_cmd_* helpers, bt_le_bluedroid_iso_*) are
+ * invoked from the iso task — single caller. Neither the DIRECT_HCI path
+ * (bt_le_bluedroid_hci_send_sync) nor the fire-and-forget BTM_* calls need
+ * bt_le_host_lock; single-task affinity is the serialization.
  *
  * The bt_le_bluedroid_hci_drain_downstream() call after each fire-and-forget
  * BTM_* command below compiles away by default: what actually keeps a
@@ -39,7 +39,7 @@ LOG_MODULE_REGISTER(ISO_BISO, CONFIG_BT_ISO_LOG_LEVEL);
  * window rejects the post one of them makes, it strands in command_queue until
  * the next successful post from anyone — unbounded when the link happens to go
  * quiet. send_sync survives this via its kick loop, which works only because
- * the sem wait deschedules us so BTU can clear POSTING; fire-and-forget has no
+ * the sem wait de-schedules us so BTU can clear POSTING; fire-and-forget has no
  * response to wait on, so it has no equivalent. Raising ISO_TASK_PRIO above BTU
  * makes us win that race more often, so the odds went up.
  *
@@ -51,23 +51,25 @@ LOG_MODULE_REGISTER(ISO_BISO, CONFIG_BT_ISO_LOG_LEVEL);
  *
  * iso_sem is the legacy sync-response mechanism for the USE_DIRECT_HCI=0
  * fallback only (set_cig_params / read_tx_sync): iso_evt_rx fills the
- * file-scope tx_sync / set_cig_params buffers on BTU, then gives the
- * sem; the caller takes the sem and reads the buffers. Under
- * USE_DIRECT_HCI=1 (default) BTU emits no synthesized
- * SET_CIG_PARAMS_EVT / READ_TX_SYNC_EVT for our cmds (they bypass
- * BTM), so iso_sem is created but never given/taken.
+ * file-scope tx_sync / set_cig_params buffers on BTU, then gives the sem; the
+ * caller takes the sem and reads the buffers. Under USE_DIRECT_HCI=1 (default)
+ * iso_sem is compiled out. Under USE_DIRECT_HCI=0 it is created once and reset
+ * on re-init (never deleted on deinit, since BTM_BleIsoRegisterCallback rejects
+ * NULL and iso_evt_rx stays installed for the Bluedroid lifetime).
  *
  * Lock order on the BTM fallback path:
  *   bt_le_host_lock → k_sem_take(iso_sem)
- * iso_evt_rx runs on BTU and MUST NOT acquire bt_le_host_lock — the
- * blocked taker still holds it.
+ * iso_evt_rx runs on BTU and MUST NOT acquire bt_le_host_lock — the blocked
+ * taker still holds it.
  *
  * iso_sem timeout (K_SEM_SHORT) is fatal: the caller sets
- * status = BTM_ERR_PROCESSING and does NOT read the response (memset-
- * zero would yield bogus packet_seq_num / cis_handle to the lib).
- * K_SEM_SHORT must exceed the worst-case BTU dispatch chain. */
+ * status = BTM_ERR_PROCESSING and does NOT read the response (memset-zero would
+ * yield bogus packet_seq_num / cis_handle to the lib). K_SEM_SHORT must exceed
+ * the worst-case BTU dispatch chain. */
 
+#if !USE_DIRECT_HCI
 static BT_ISO_CTRL_BSS_ATTR struct k_sem iso_sem;
+#endif /* !USE_DIRECT_HCI */
 
 static BT_ISO_EXT_RAM_BSS_ATTR struct {
     uint8_t  status;
@@ -1197,7 +1199,9 @@ static void iso_evt_rx(tBTM_BLE_ISO_EVENT event, tBTM_BLE_ISO_CB_PARAMS *params)
             set_cig_params.cis_handle[i] = params->btm_set_cig_params.conn_hdl[i];
         }
 
+#if !USE_DIRECT_HCI
         k_sem_give(&iso_sem);
+#endif /* !USE_DIRECT_HCI */
         break;
     }
 
@@ -1255,7 +1259,9 @@ static void iso_evt_rx(tBTM_BLE_ISO_EVENT event, tBTM_BLE_ISO_CB_PARAMS *params)
         tx_sync.tx_time_stamp = params->btm_read_tx_sync.tx_time_stamp;
         tx_sync.time_offset = params->btm_read_tx_sync.time_offset;
 
+#if !USE_DIRECT_HCI
         k_sem_give(&iso_sem);
+#endif /* !USE_DIRECT_HCI */
         break;
 
     case BTM_BLE_ISO_READ_LINK_QUALITY_EVT:
@@ -1357,10 +1363,16 @@ int bt_le_bluedroid_iso_init(void)
     int err;
 #endif /* CONFIG_BT_ISO_UNICAST */
 
-    k_sem_create(&iso_sem);
-
 #if USE_DIRECT_HCI
     bt_le_bluedroid_hci_init();
+#else /* USE_DIRECT_HCI */
+    /* Created once and reset on re-init: iso_evt_rx cannot be unregistered
+     * from BTM, so deinit keeps the semaphore alive for late BTM callbacks. */
+    if (iso_sem.handle == NULL) {
+        k_sem_create(&iso_sem);
+    } else {
+        k_sem_reset(&iso_sem);
+    }
 #endif /* USE_DIRECT_HCI */
 
     BTM_BleIsoRegisterCallback(iso_evt_rx);
@@ -1374,9 +1386,6 @@ int bt_le_bluedroid_iso_init(void)
     /* Set Connected Isochronous Streams - Host support */
     err = iso_enable_cis();
     if (err) {
-        /* Roll back local init so a retry doesn't trip k_sem_create's
-         * BT_LE_ASSERT(handle == NULL). Reverse order of init, skipping the
-         * disable_cis step since enable never took effect. */
 #if CONFIG_BT_ISO_RX
         ble_host_register_rx_iso_data_cb(NULL);
 #endif /* CONFIG_BT_ISO_RX */
@@ -1385,7 +1394,6 @@ int bt_le_bluedroid_iso_init(void)
 #if USE_DIRECT_HCI
         bt_le_bluedroid_hci_deinit();
 #endif /* USE_DIRECT_HCI */
-        k_sem_delete(&iso_sem);
         return err;
     }
 #endif /* CONFIG_BT_ISO_UNICAST */
@@ -1417,6 +1425,4 @@ void bt_le_bluedroid_iso_deinit(void)
 #if USE_DIRECT_HCI
     bt_le_bluedroid_hci_deinit();
 #endif /* USE_DIRECT_HCI */
-
-    k_sem_delete(&iso_sem);
 }

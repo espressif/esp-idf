@@ -358,6 +358,7 @@ static void handle_acl_disconnect_event_safe(struct bt_le_gap_app_param *param)
     struct bt_le_gap_app_event event = {
         .type = BT_LE_GAP_APP_EVENT_ACL_DISCONNECT,
     };
+    struct bt_conn *conn;
     int err;
 
     event.acl_disconnect.conn_handle = param->acl_disconnect.conn_handle;
@@ -365,13 +366,21 @@ static void handle_acl_disconnect_event_safe(struct bt_le_gap_app_param *param)
 
     bt_le_host_lock();
 
+    conn = bt_le_acl_conn_find(event.acl_disconnect.conn_handle);
+    if (conn == NULL) {
+        /* A duplicate disconnect, or one whose ACL_CONNECT made no slot. */
+        LOG_WRN("AclDisconnNoConn[%u][%02x]", event.acl_disconnect.conn_handle,
+                event.acl_disconnect.reason);
+        goto end;
+    }
+
     err = bt_le_acl_conn_disconnected_listener(event.acl_disconnect.conn_handle,
                                                event.acl_disconnect.reason);
     if (err) {
         goto end;
     }
 
-    err = bt_le_acl_conn_delete(event.acl_disconnect.conn_handle);
+    err = bt_le_acl_conn_delete_with_conn(conn);
     BT_LE_ASSERT(err == 0);
 
 end:
@@ -380,13 +389,34 @@ end:
     bt_le_gap_app_cb_evt(&event);
 }
 
+#if CONFIG_BT_BLUEDROID_ENABLED
+/* The Bluedroid adapter handles the ACL events it synthesizes in place, right
+ * after the GATT event that produced them, instead of posting them. */
+void bt_le_gap_handle_acl_event(struct bt_le_gap_app_param *param)
+{
+    switch (param->type) {
+    case BT_LE_GAP_APP_PARAM_ACL_CONNECT:
+        handle_acl_connect_event_safe(param);
+        break;
+    case BT_LE_GAP_APP_PARAM_ACL_DISCONNECT:
+        handle_acl_disconnect_event_safe(param);
+        break;
+    default:
+        BT_LE_ASSERT(0);
+        break;
+    }
+}
+#endif /* CONFIG_BT_BLUEDROID_ENABLED */
+
 static void handle_security_change_event_safe(struct bt_le_gap_app_param *param)
 {
     struct bt_le_gap_app_event event = {
         .type = BT_LE_GAP_APP_EVENT_SECURITY_CHANGE,
     };
+#if CONFIG_BT_BLUEDROID_ENABLED
+    struct gatt_conn *gatt_conn;
+#endif /* CONFIG_BT_BLUEDROID_ENABLED */
     struct bt_conn *conn;
-    bt_addr_le_t dst;
     bool encrypted;
     int err;
 
@@ -406,26 +436,26 @@ static void handle_security_change_event_safe(struct bt_le_gap_app_param *param)
     /* Bluedroid's AUTH_CMPL arrives on BTC, which carries no conn_handle and may
      * not read gatt_conns[] (iso_task mutates it under this lock). So the producer
      * sends dst only and the identity is resolved here instead. NimBLE gets both
-     * from its own event and fills them at post time. */
-    {
-        struct gatt_conn *gatt_conn;
-
-        gatt_conn = bt_le_bluedroid_find_gatt_conn_with_addr(event.security_change.dst.type,
-                                                             param->security_change.dst.val,
-                                                             false);
-        if (gatt_conn == NULL) {
-            /* ACL disconnected between the BTC post and this handler — the same
-             * race as GapPastUnknownSrc, and routine on a link that drops while
-             * pairing. The producer leaves conn_handle at 0, which an app would
-             * read as its own connection, so invalidate it before dispatch. */
-            LOG_WRN("GapSecChgUnknownDev");
-            event.security_change.conn_handle = BT_CONN_HANDLE_INVALID;
-            goto end;
-        }
-
-        event.security_change.conn_handle = gatt_conn->conn_handle;
-        event.security_change.role = gatt_conn->role;
+     * from its own event and fills them at post time.
+     * One window stays open without a host change: if BTC posts AUTH_CMPL only
+     * after this peer's link went down and a new one came up, the change lands on
+     * the new link. BTC and BTU are ordered apart and AUTH_CMPL carries nothing
+     * that tells the links apart. */
+    gatt_conn = bt_le_bluedroid_find_gatt_conn_with_addr(event.security_change.dst.type,
+                                                         param->security_change.dst.val,
+                                                         false);
+    if (gatt_conn == NULL) {
+        /* ACL disconnected between the BTC post and this handler — the same
+         * race as GapPastUnknownSrc, and routine on a link that drops while
+         * pairing. The producer leaves conn_handle at 0, which an app would
+         * read as its own connection, so invalidate it before dispatch. */
+        LOG_WRN("GapSecChgUnknownDev");
+        event.security_change.conn_handle = BT_CONN_HANDLE_INVALID;
+        goto end;
     }
+
+    event.security_change.conn_handle = gatt_conn->conn_handle;
+    event.security_change.role = gatt_conn->role;
 #endif /* CONFIG_BT_BLUEDROID_ENABLED */
 
     if (event.security_change.status) {
@@ -434,6 +464,12 @@ static void handle_security_change_event_safe(struct bt_le_gap_app_param *param)
 
     conn = bt_le_acl_conn_find(event.security_change.conn_handle);
     if (conn == NULL) {
+#if CONFIG_BT_BLUEDROID_ENABLED
+        /* No slot, yet gatt_conn proves the link: its ACL_CONNECT could not make
+         * one (ACL table full), or found a previous link's slot on the handle,
+         * which that link's later disconnect then removed. */
+        bt_addr_le_t dst;
+
         dst.type = event.security_change.dst.type;
         memcpy(dst.a.val, event.security_change.dst.val, BT_ADDR_SIZE);
 
@@ -444,10 +480,22 @@ static void handle_security_change_event_safe(struct bt_le_gap_app_param *param)
             goto end;
         }
 
+        /* A later ACL_CONNECT on this handle is skipped (AclConnExist): report
+         * connected here, once, before security_changed as in Zephyr. */
+        err = bt_le_acl_conn_connected_listener(event.security_change.conn_handle);
+        BT_LE_ASSERT(err == 0);
+
         /* Created already encrypted — mirror update()'s *encrypted out-param. */
         if (event.security_change.sec_level > BT_SECURITY_L1) {
             encrypted = true;
         }
+#else /* CONFIG_BT_BLUEDROID_ENABLED */
+        /* CONNECT is posted before ENC_CHANGE: no ACL means it disconnected.
+         * NimBLE holds ENC_CHANGE behind CONNECT only with
+         * BT_NIMBLE_DEFER_CONN_EVENTS_UNTIL_CONNECT, which BT_ISO selects. */
+        LOG_WRN("GapSecChgNoAcl[%u]", event.security_change.conn_handle);
+        goto end;
+#endif /* CONFIG_BT_BLUEDROID_ENABLED */
     } else {
         err = bt_le_acl_conn_update(event.security_change.conn_handle,
                                     event.security_change.sec_level,
@@ -471,8 +519,8 @@ static void handle_security_change_event_safe(struct bt_le_gap_app_param *param)
     BT_LE_ASSERT(err == 0);
 
     if (encrypted) {
-        /* TODO: check if bonded or not */
-        (void)bt_le_acl_conn_pairing_completed_listener(event.security_change.conn_handle, true);
+        (void)bt_le_acl_conn_pairing_completed_listener(event.security_change.conn_handle,
+                                                        event.security_change.bonded != 0);
     }
 
 end:
@@ -602,6 +650,14 @@ void bt_le_gap_handle_event(uint8_t *data, size_t data_len)
         BT_LE_ASSERT(0);
         break;
     }
+
+#if CONFIG_BT_NIMBLE_ENABLED
+    /* After the ACL table is updated, see gatts_sub_apply(). */
+    if (param->type == BT_LE_GAP_APP_PARAM_ACL_CONNECT ||
+            param->type == BT_LE_GAP_APP_PARAM_ACL_DISCONNECT) {
+        bt_le_nimble_gap_acl_evt_handled();
+    }
+#endif /* CONFIG_BT_NIMBLE_ENABLED */
 
     free(data);
 }

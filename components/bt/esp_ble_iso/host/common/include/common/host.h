@@ -57,9 +57,15 @@ int bt_le_host_lock_timeout(void);
         }                                           \
     } while (0)
 
-int bt_le_host_init(void);
+bool bt_le_host_is_stopping(void);
+
+int bt_le_host_stop_begin(void);
+
+void bt_le_host_stop_abort(void);
 
 int bt_le_host_check_idle(void);
+
+int bt_le_host_init(void);
 
 int bt_le_host_deinit(void);
 

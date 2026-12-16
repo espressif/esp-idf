@@ -661,8 +661,10 @@ struct bt_gatt_attr *bt_gatt_attr_next(const struct bt_gatt_attr *attr);
  *                     for the search of a match for the UUID.
  *                     Passing NULL will search the entire range.
  *  @param attr_count  The number of attributes from the starting point to
- *                     search for a match for the UUID.
- *                     Set to 0 to search until the end.
+ *                     search for a match for the UUID, never past the end of
+ *                     the registered service containing @p attr.
+ *                     Set to 0 to search until the end (until the end of that
+ *                     service while its handles are not assigned yet).
  *  @param uuid        UUID to match.
  */
 #ifndef BLE_AUDIO_LIB_BUILD
@@ -1258,6 +1260,18 @@ struct bt_gatt_notify_params {
  *  @param params Notification parameters.
  *
  *  @return 0 in case of success or negative value in case of error.
+ *
+ *  @retval -EINVAL if @p conn has not enabled notifications via CCC
+ *  (only when BT_LE_GATT_NOTIFY_IGNORE_CCC is 0).
+ *
+ *  @retval -ENOTCONN if @p conn is not connected, or @p conn is NULL and no
+ *  connected peer has enabled notifications (the CCC condition applies only
+ *  when BT_LE_GATT_NOTIFY_IGNORE_CCC is 0).
+ *
+ *  @retval -EPERM if the link to @p conn does not meet the read security of
+ *  the value.
+ *
+ *  @note Caller must hold bt_le_host_lock().
  */
 #ifndef BLE_AUDIO_LIB_BUILD
 int bt_gatt_notify_cb(struct bt_conn *conn,
@@ -1406,6 +1420,21 @@ struct bt_gatt_indicate_params {
  *  @param params Indicate parameters.
  *
  *  @return 0 in case of success or negative value in case of error.
+ *
+ *  @retval -EINVAL if @p params is invalid, or @p conn has not enabled
+ *  indications via CCC.
+ *
+ *  @retval -ENOTCONN if @p conn is not connected, or @p conn is NULL and no
+ *  connected peer has enabled indications.
+ *
+ *  @retval -ENOENT if @p params.uuid is set and no attribute matches it.
+ *
+ *  @retval -ENOTSUP if the UUID is not a 16-bit UUID.
+ *
+ *  @retval -EPERM if the link to @p conn does not meet the read security of
+ *  the value.
+ *
+ *  @note Caller must hold bt_le_host_lock().
  */
 #ifndef BLE_AUDIO_LIB_BUILD
 int bt_gatt_indicate(struct bt_conn *conn,
@@ -1900,6 +1929,9 @@ int bt_gatt_write(struct bt_conn *conn, struct bt_gatt_write_params *params);
  *  Allow a pending request to resolve before retrying, or call this function
  *  from a separate thread to get blocking behavior. Queue size is controlled
  *  by @kconfig{CONFIG_BT_ATT_TX_COUNT}.
+ *
+ *  @retval -ENOTSUP if @p func is not NULL: the completion callback is not
+ *  supported, use @ref bt_gatt_write_without_response.
  */
 #ifndef BLE_AUDIO_LIB_BUILD
 int bt_gatt_write_without_response_cb(struct bt_conn *conn, uint16_t handle,
@@ -2030,11 +2062,13 @@ struct bt_gatt_subscribe_params {
 
     /** Subscribe value handle */
     uint16_t value_handle;
-    /** Subscribe CCC handle */
+    /** Subscribe CCC handle, only @ref BT_GATT_AUTO_DISCOVER_CCC_HANDLE is supported */
     uint16_t ccc_handle;
-    /** Subscribe End handle (for automatic discovery) */
+    /** Subscribe End handle (for automatic discovery), must be non-zero */
     uint16_t end_handle;
-    /** Discover parameters used when ccc_handle = @ref BT_GATT_AUTO_DISCOVER_CCC_HANDLE */
+    /** Discover parameters used when ccc_handle = @ref BT_GATT_AUTO_DISCOVER_CCC_HANDLE,
+     *  must not be NULL
+     */
     struct bt_gatt_discover_params *disc_params;
     /** Subscribe value */
     uint16_t value;
@@ -2079,6 +2113,12 @@ struct bt_gatt_subscribe_params {
  *
  *  @retval -EBUSY if @p params.ccc_handle is 0 and @kconfig{CONFIG_BT_GATT_AUTO_DISCOVER_CCC} is
  *  enabled and discovery for the @p params is already in progress.
+ *
+ *  @retval -ENOTSUP if @p params.ccc_handle is not @ref BT_GATT_AUTO_DISCOVER_CCC_HANDLE.
+ *
+ *  @retval -EINVAL if @p params.end_handle is 0 or @p params.disc_params is NULL.
+ *
+ *  @retval -ENOENT if CCC discovery completed without finding the CCC descriptor.
  */
 #ifndef BLE_AUDIO_LIB_BUILD
 int bt_gatt_subscribe(struct bt_conn *conn,

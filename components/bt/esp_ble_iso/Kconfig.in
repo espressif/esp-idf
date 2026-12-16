@@ -6,7 +6,12 @@
 config BT_ISO
     bool
     select BT_NIMBLE_ISO if BT_NIMBLE_ENABLED
+    select BT_NIMBLE_DEFER_CONN_EVENTS_UNTIL_CONNECT if BT_NIMBLE_ENABLED
     select BT_BLE_FEAT_ISO_EN if BT_BLUEDROID_ENABLED
+    help
+        With NimBLE, BT_NIMBLE_DEFER_CONN_EVENTS_UNTIL_CONNECT is selected: NimBLE
+        delays CONNECT until a remote read completes, and the option holds ENC_CHANGE
+        and ATT requests behind it, which the ACL and GATT handling relies on.
 
 config BT_ISO_TX
     bool
@@ -19,6 +24,7 @@ config BT_ISO_UNICAST
     select BT_ISO
     select BT_ISO_TX
     select BT_ISO_RX
+    select BT_NIMBLE_UTIL_API if BT_NIMBLE_ENABLED
     help
         This option enables support for Bluetooth Unicast
         Isochronous channels.
@@ -44,6 +50,8 @@ config BT_ISO_CENTRAL
 config BT_ISO_BROADCAST
     bool
     select BT_ISO
+    select BT_NIMBLE_EXT_ADV if BT_NIMBLE_ENABLED
+    select BT_NIMBLE_ENABLE_PERIODIC_ADV if BT_NIMBLE_ENABLED
 
 config BT_ISO_BROADCASTER
     bool "Bluetooth Isochronous Broadcaster Support"

@@ -21,8 +21,11 @@
 #include "bta/bta_gatt_common.h"
 #include "bta_gattc_int.h"
 #include "btc_gatt_util.h"
+#include "btm_int.h"
 #include "osi/allocator.h"
+#include "stack/btm_api.h"
 #include "stack/btm_ble_api.h"
+#include "stack/gatt_api.h"
 
 #include "common/host.h"
 #include "common/addr.h"
@@ -45,9 +48,22 @@ static BT_ISO_EXT_RAM_BSS_ATTR tBTA_GATTS_IF gatts_if;
 static BT_ISO_EXT_RAM_BSS_ATTR tBT_UUID gattc_app_uuid;
 static BT_ISO_EXT_RAM_BSS_ATTR tBTA_GATTC_IF gattc_if;
 
+/* Lightweight GATT stack app for BTU encryption-complete notifications only
+ * (p_enc_cmpl_cb); separate UUID from GATTS/GATTC so deregistration is clean. */
+#define GATT_ENC_APP_UUID_BYTE  0x9a
+
+static BT_ISO_EXT_RAM_BSS_ATTR tBT_UUID enc_app_uuid;
+static BT_ISO_EXT_RAM_BSS_ATTR tGATT_IF enc_gatt_if;
+
 static BT_ISO_EXT_RAM_BSS_ATTR struct gatts_svc_cb *gatts_svc_cb;
 
 static BT_ISO_EXT_RAM_BSS_ATTR struct gatt_conn gatt_conns[CONFIG_BT_MAX_CONN];
+
+/* ACL events the GATT handlers produced during one dispatch, handled once
+ * bt_le_bluedroid_gatt_handle_event() drops host_lock: at most a stale slot's
+ * disconnect and the new link's connect. Only on the ISO task. */
+static struct bt_le_gap_app_param acl_events[2];
+static size_t acl_event_count;
 
 /* Sems block bt_le_bluedroid_gatt_init() until the BTA app registrations
  * report back. gatts_sem is also reused by the audio adapter — only one
@@ -65,7 +81,9 @@ enum {
     GATTC_OP_WRITE,
 };
 
-/* One in-flight GATTC op (read or write). FIFO matches BTA p_cmd_list. */
+/* One in-flight GATTC op expecting a completion (read or write request).
+ * WRITE_NO_RSP enters BTA's command queue without a node here; completions are
+ * matched by op type and handle. */
 struct gattc_list_node {
     sys_snode_t node;
     uint8_t type;
@@ -92,7 +110,7 @@ static struct gattc_list_node *gattc_list_node_alloc(uint8_t type, void *params)
     if (type == GATTC_OP_READ) {
         op->read.params_copy = *(struct bt_gatt_read_params *)params;
         op->read.params = params;
-    } else {
+    } else if (type == GATTC_OP_WRITE) {
         op->write_params = params;
     }
 
@@ -768,6 +786,54 @@ static void gatts_mtu_event_handler(tBTA_GATTS_REQ *req)
     }
 }
 
+/* Snapshot current LE link security on BTU for the common GATT read-security
+ * gate (closes the BTU-write vs BTC-AUTH_CMPL race without mutating the ACL
+ * slot's encrypt/sec_level, which must stay untouched for pairing_complete).
+ *
+ * Uses BTM_SEC_FLAG_AUTHENTICATED (current-link MITM bit, matching BTM's own
+ * check in btm_ble.c:1698-1703) rather than persistent BTM_SEC_FLAG_LKEY_AUTHED
+ * (used by Bluedroid's GATT server). Trade-offs accepted:
+ *   - First MITM pairing in passkey-display role stays at L2 until AUTH_CMPL
+ *     (BTM_BlePasskeyReply is not called); all lib characteristics are L2.
+ *   - Re-pairing failure that keeps the link up (SMP_CONN_TOUT only) retains
+ *     AUTHENTICATED until disconnect, matching BTM's own judgment.
+ * L4 (LE SC) is derived from the device record's auth_mode and 16-byte key
+ * size once SMP has recorded them on BTU:
+ *   - Bonded re-encryption already has auth_mode restored from storage and
+ *     enc_key_size populated on encryption, so L4 is reported immediately.
+ *   - First SC pairing writes auth_mode in smp_proc_pairing_cmpl() after
+ *     encryption completes, so it stays at L3 until AUTH_CMPL (same as before).
+ *   - Re-pairing downgrading SC to legacy MITM could briefly observe the stale
+ *     SC auth_mode between encryption and pairing completion (mitigated when
+ *     BT_BLE_SMP_HARDENED_REPAIRING is enabled (default)). */
+static uint8_t bluedroid_btm_sec_level(const uint8_t *bda)
+{
+    uint8_t sec_flags = 0;
+
+    if (!BTM_GetSecurityFlagsByTransport((uint8_t *)bda, &sec_flags, BT_TRANSPORT_LE)) {
+        return BT_SECURITY_L1;
+    }
+
+    if (!(sec_flags & BTM_SEC_FLAG_ENCRYPTED)) {
+        return BT_SECURITY_L1;
+    }
+
+    if (sec_flags & BTM_SEC_FLAG_AUTHENTICATED) {
+#if (SMP_INCLUDED == TRUE)
+        tBTM_SEC_DEV_REC *p_dev_rec = btm_find_dev((uint8_t *)bda);
+
+        if (p_dev_rec != NULL &&
+                (p_dev_rec->ble.auth_mode & BTM_LE_AUTH_REQ_SC_ONLY) &&
+                p_dev_rec->enc_key_size >= 16) {
+            return BT_SECURITY_L4;
+        }
+#endif
+        return BT_SECURITY_L3;
+    }
+
+    return BT_SECURITY_L2;
+}
+
 static void gatts_read_req_handler(tBTA_GATTS_REQ *req)
 {
     struct bt_le_gatt_event_param *qev;
@@ -785,10 +851,14 @@ static void gatts_read_req_handler(tBTA_GATTS_REQ *req)
     qev->gatts_read.offset = req->p_data->read_req.offset;
     qev->gatts_read.is_long = req->p_data->read_req.is_long;
     qev->gatts_read.need_rsp = req->p_data->read_req.need_rsp;
+    qev->gatts_read.sec_level = bluedroid_btm_sec_level(req->remote_bda);
 
     err = bt_le_iso_task_post(ISO_QUEUE_ITEM_TYPE_GATT_EVENT, qev, sizeof(*qev));
     if (err) {
         ISO_POST_FAIL_LOG(err, "[B]GattsReadPostFail[%d]", err);
+        if (req->p_data->read_req.need_rsp) {
+            GATTS_SendRsp(req->conn_id, req->trans_id, GATT_ERR_UNLIKELY, NULL);
+        }
         free(qev);
     }
 }
@@ -811,6 +881,7 @@ static void gatts_write_req_handler(tBTA_GATTS_REQ *req)
     qev->gatts_write.offset = req->p_data->write_req.offset;
     qev->gatts_write.is_prep = req->p_data->write_req.is_prep;
     qev->gatts_write.need_rsp = req->p_data->write_req.need_rsp;
+    qev->gatts_write.sec_level = bluedroid_btm_sec_level(req->remote_bda);
 
     if (req->p_data->write_req.len) {
         qev->gatts_write.len = req->p_data->write_req.len;
@@ -824,6 +895,9 @@ static void gatts_write_req_handler(tBTA_GATTS_REQ *req)
     err = bt_le_iso_task_post(ISO_QUEUE_ITEM_TYPE_GATT_EVENT, qev, sizeof(*qev));
     if (err) {
         ISO_POST_FAIL_LOG(err, "[B]GattsWritePostFail[%d]", err);
+        if (req->p_data->write_req.need_rsp) {
+            GATTS_SendRsp(req->conn_id, req->trans_id, GATT_ERR_UNLIKELY, NULL);
+        }
         bt_le_gatt_event_free(qev);
     }
 }
@@ -841,16 +915,83 @@ static void gatts_exec_write_req_handler(tBTA_GATTS_REQ *req)
     qev->gatts_exec_write.trans_id = req->trans_id;
     qev->gatts_exec_write.exec = req->p_data &&
                                  req->p_data->exec_write == GATT_PREP_WRITE_EXEC;
+    qev->gatts_exec_write.sec_level = bluedroid_btm_sec_level(req->remote_bda);
 
     err = bt_le_iso_task_post(ISO_QUEUE_ITEM_TYPE_GATT_EVENT, qev, sizeof(*qev));
     if (err) {
         ISO_POST_FAIL_LOG(err, "[B]GattsExecPostFail[%d]", err);
+        GATTS_SendRsp(req->conn_id, req->trans_id, GATT_ERR_UNLIKELY, NULL);
         free(qev);
     }
 }
 
+/* Absorb GATT server request fan-out (e.g. MTU exchange in gatt_sr.c:1357)
+ * so gatt_sr_send_req_callback() does not log warnings for the enc listener. */
+static void gatt_enc_req_noop_cb(UINT16 conn_id, UINT32 trans_id,
+                                 tGATTS_REQ_TYPE type, tGATTS_DATA *p_data)
+{
+    ARG_UNUSED(conn_id);
+    ARG_UNUSED(trans_id);
+    ARG_UNUSED(type);
+    ARG_UNUSED(p_data);
+}
+
+/* Runs on BTU via btm_ble_link_encrypted() -> gatt_notify_enc_cmpl() for every
+ * LE link encryption change (including failures, where bluedroid_btm_sec_level
+ * returns L1 and we skip posting). Enqueues ahead of BTC's AUTH_CMPL to narrow
+ * the read-security gate window when the peer sends no GATT request after
+ * encryption (e.g. local VCS Volume State notifications). */
+static void gatt_enc_cmpl_cb(tGATT_IF gatt_if, BD_ADDR bd_addr)
+{
+    struct bt_le_gatt_event_param *qev;
+    uint8_t sec_level;
+    int err;
+
+    ARG_UNUSED(gatt_if);
+
+    if (gatt_shutting_down) {
+        return;
+    }
+
+    sec_level = bluedroid_btm_sec_level(bd_addr);
+    if (sec_level <= BT_SECURITY_L1) {
+        return;
+    }
+
+    qev = bt_le_ext_calloc(1, sizeof(*qev));
+    BT_LE_ASSERT(qev);
+
+    qev->type = BT_LE_GATTS_ENC_CMPL_EVENT;
+    memcpy(qev->gatts_enc_cmpl.peer, bd_addr, BT_ADDR_SIZE);
+    qev->gatts_enc_cmpl.sec_level = sec_level;
+
+    err = bt_le_iso_task_post(ISO_QUEUE_ITEM_TYPE_GATT_EVENT, qev, sizeof(*qev));
+    if (err) {
+        ISO_POST_FAIL_LOG(err, "[B]GattEncCmplPostFail[%d]", err);
+        free(qev);
+    }
+}
+
+static const tGATT_CBACK gatt_enc_cback = {
+    .p_req_cb = gatt_enc_req_noop_cb,
+    .p_enc_cmpl_cb = gatt_enc_cmpl_cb,
+};
+
 static void gatts_app_cb(tBTA_GATTS_EVT event, tBTA_GATTS *p_data)
 {
+    /* Handle DEREG_EVT before gatt_shutting_down: BTA_GATTS_AppDeregister is
+     * async and already cleared gatts_if before this runs on BTU. Deregister
+     * the companion encryption-listener app ONLY here (never from a runtime
+     * rollback path, because GATT_Deregister() disconnects unheld links). */
+    if (event == BTA_GATTS_DEREG_EVT) {
+        LOG_DBG("[B]GattsDeregEvt[%u]", p_data->reg_oper.server_if);
+        if (enc_gatt_if != 0) {
+            GATT_Deregister(enc_gatt_if);
+            enc_gatt_if = 0;
+        }
+        return;
+    }
+
     /* BTA_GATTS_AppDeregister is async, so its events land after deinit returns.
      * Drop on the flag, not gatts_if - a re-register can hand back the same if. */
     if (gatt_shutting_down) {
@@ -870,14 +1011,24 @@ static void gatts_app_cb(tBTA_GATTS_EVT event, tBTA_GATTS *p_data)
         if (p_data->reg_oper.status == BTA_GATT_OK &&
                 memcmp(&p_data->reg_oper.uuid, &gatts_app_uuid, sizeof(tBT_UUID)) == 0) {
             gatts_if = p_data->reg_oper.server_if;
+
+            if (enc_gatt_if != 0) {
+                /* Previous deinit missed DEREG_EVT; keep existing registration. */
+                LOG_WRN("[B]GattEncIfAlreadyReg[%u]", enc_gatt_if);
+            } else {
+                enc_app_uuid.len = LEN_UUID_128;
+                memset(enc_app_uuid.uu.uuid128, GATT_ENC_APP_UUID_BYTE, LEN_UUID_128);
+                enc_gatt_if = GATT_Register(&enc_app_uuid, &gatt_enc_cback);
+                if (enc_gatt_if == 0) {
+                    /* GATT_MAX_APPS (8) full or UUID collision with another
+                     * component; degrade gracefully to per-request snapshots. */
+                    LOG_WRN("[B]GattEncIfRegFail");
+                }
+            }
         }
 
         gatts_sem.result = p_data->reg_oper.status;
         k_sem_give(&gatts_sem);
-        break;
-
-    case BTA_GATTS_DEREG_EVT:
-        LOG_DBG("[B]GattsDeregEvt[%u]", p_data->reg_oper.server_if);
         break;
 
     case BTA_GATTS_CONNECT_EVT:
@@ -1391,10 +1542,11 @@ static void gattc_app_cb(tBTA_GATTC_EVT event, tBTA_GATTC *p_data)
         break;
 
     case BTA_GATTC_QUEUE_FULL_EVT:
-        /* BTA p_cmd_list hit GATTC_COMMAND_QUEUE_SIZE_MAX (30); the rejected op
-         * gets no cmpl_evt, so its gattc_list node would orphan until disconnect.
-         * lib profiles are sequential and should never reach this; flag loudly
-         * if it ever fires. */
+        /* BTA p_cmd_list hit GATTC_COMMAND_QUEUE_SIZE_MAX (30) (read, write,
+         * write-without-rsp markers, CCC writes and MTU exchange share it).
+         * BTA emits this event without the rejected op's identity and sends no
+         * completion for it; gattc_list_match_and_pop() cleans up orphaned
+         * nodes ahead of the next matching completion. Flag loudly here. */
         LOG_ERR("[B]GattcQueueFullEvt[%u][0x%04x][%u]",
                 p_data->queue_full.status, p_data->queue_full.conn_id,
                 p_data->queue_full.is_full);
@@ -1417,78 +1569,71 @@ static void gattc_app_cb(tBTA_GATTC_EVT event, tBTA_GATTC *p_data)
 }
 
 /* Bluedroid has no GAP-level ACL event; we synthesize one from BTA's GATTS/
- * GATTC connect/disconnect callbacks and post it through the iso GAP queue
- * — same path bt_le_nimble_gap_post_event() uses for BLE_GAP_EVENT_CONNECT/
- * DISCONNECT. The iso task then runs handle_acl_connect_event_safe() / the
- * disconnect equivalent inside common/app/gap.c. */
-static void post_acl_connect_app_event(struct gatt_conn *gatt_conn)
+ * GATTC connect/disconnect callbacks. It is handled in place, right after the
+ * GATT event that produced it (see acl_events_handle()), not posted to the back
+ * of the queue: the ACL table then follows the BTU order of the GATT events, and
+ * a security change BTC posts after a link came up finds that link. */
+static void acl_event_add(const struct bt_le_gap_app_param *param)
 {
-    struct bt_le_gap_app_param *qev;
-    int err;
+    BT_LE_ASSERT(acl_event_count < ARRAY_SIZE(acl_events));
+    acl_events[acl_event_count++] = *param;
+}
 
-    qev = bt_le_ext_calloc(1, sizeof(*qev));
-    BT_LE_ASSERT(qev);
+/* Run the ACL events of this dispatch, in order, through the common GAP handlers.
+ * Called without host_lock: the handlers take it and call the app outside it. */
+static void acl_events_handle(void)
+{
+    for (size_t i = 0; i < acl_event_count; i++) {
+        bt_le_gap_handle_acl_event(&acl_events[i]);
+    }
 
-    qev->type = BT_LE_GAP_APP_PARAM_ACL_CONNECT;
+    acl_event_count = 0;
+}
 
-    qev->acl_connect.status = gatt_conn->status;
+static void acl_connect_event_add(struct gatt_conn *gatt_conn)
+{
+    struct bt_le_gap_app_param param = {
+        .type = BT_LE_GAP_APP_PARAM_ACL_CONNECT,
+    };
+
+    param.acl_connect.status = gatt_conn->status;
 
     /* Populate identity unconditionally: connect_event_handler fills these
      * fields before OPEN_EVT arrives, so a failure that got that far still
      * carries valid conn_handle / role / dst to the application. One that
-     * did not is reported by post_acl_connect_fail_app_event() instead. */
-    qev->acl_connect.conn_handle = gatt_conn->conn_handle;
-    qev->acl_connect.role = gatt_conn->role;
-    qev->acl_connect.dst.type = gatt_conn->peer.type;
-    memcpy(qev->acl_connect.dst.val, gatt_conn->peer.val, BT_ADDR_SIZE);
+     * did not is reported by acl_connect_fail_event_add() instead. */
+    param.acl_connect.conn_handle = gatt_conn->conn_handle;
+    param.acl_connect.role = gatt_conn->role;
+    param.acl_connect.dst.type = gatt_conn->peer.type;
+    memcpy(param.acl_connect.dst.val, gatt_conn->peer.val, BT_ADDR_SIZE);
 
-    err = bt_le_iso_task_post(ISO_QUEUE_ITEM_TYPE_GAP_EVENT, qev, sizeof(*qev));
-    if (err) {
-        ISO_POST_FAIL_LOG(err, "[B]AclConnPostFail[%d]", err);
-        free(qev);
-    }
+    acl_event_add(&param);
 }
 
 /* A connect that never reached the link layer gets no CONNECT_EVT, so nothing
  * would tell the application its request died. Identity stays zero, matching
  * NimBLE, which fills the descriptor only on status 0. */
-static void post_acl_connect_fail_app_event(uint8_t status)
+static void acl_connect_fail_event_add(uint8_t status)
 {
-    struct bt_le_gap_app_param *qev;
-    int err;
+    struct bt_le_gap_app_param param = {
+        .type = BT_LE_GAP_APP_PARAM_ACL_CONNECT,
+    };
 
-    qev = bt_le_ext_calloc(1, sizeof(*qev));
-    BT_LE_ASSERT(qev);
+    param.acl_connect.status = status;
 
-    qev->type = BT_LE_GAP_APP_PARAM_ACL_CONNECT;
-
-    qev->acl_connect.status = status;
-
-    err = bt_le_iso_task_post(ISO_QUEUE_ITEM_TYPE_GAP_EVENT, qev, sizeof(*qev));
-    if (err) {
-        ISO_POST_FAIL_LOG(err, "[B]AclConnFailPostFail[%d]", err);
-        free(qev);
-    }
+    acl_event_add(&param);
 }
 
-static void post_acl_disconnect_app_event(uint16_t conn_handle, uint8_t reason)
+static void acl_disconnect_event_add(uint16_t conn_handle, uint8_t reason)
 {
-    struct bt_le_gap_app_param *qev;
-    int err;
+    struct bt_le_gap_app_param param = {
+        .type = BT_LE_GAP_APP_PARAM_ACL_DISCONNECT,
+    };
 
-    qev = bt_le_ext_calloc(1, sizeof(*qev));
-    BT_LE_ASSERT(qev);
+    param.acl_disconnect.conn_handle = conn_handle;
+    param.acl_disconnect.reason = reason;
 
-    qev->type = BT_LE_GAP_APP_PARAM_ACL_DISCONNECT;
-
-    qev->acl_disconnect.conn_handle = conn_handle;
-    qev->acl_disconnect.reason = reason;
-
-    err = bt_le_iso_task_post(ISO_QUEUE_ITEM_TYPE_GAP_EVENT, qev, sizeof(*qev));
-    if (err) {
-        ISO_POST_FAIL_LOG(err, "[B]AclDiscPostFail[%d]", err);
-        free(qev);
-    }
+    acl_event_add(&param);
 }
 
 /* Fire func(err) for every pending GATTS indication and free the nodes, so lib
@@ -1530,7 +1675,7 @@ static void handle_gattc_connect_event(struct bt_le_gattc_connect_event *event)
          * Drop the stale slot so reconnect can proceed. */
         LOG_WRN("[B]StaleGattcConn[%u][%u]", gatt_conn->conn_handle, event->conn_handle);
 
-        post_acl_disconnect_app_event(gatt_conn->conn_handle, HCI_ERR_UNSPECIFIED);
+        acl_disconnect_event_add(gatt_conn->conn_handle, HCI_ERR_UNSPECIFIED);
 
         /* Stale slot never gets a disconnect event: fire pending indication
          * funcs so lib state machines unblock before the drain in reset. */
@@ -1541,7 +1686,7 @@ static void handle_gattc_connect_event(struct bt_le_gattc_connect_event *event)
 
     /* App initiated via esp_ble_gattc_aux_open(engine_gattc_if, ...). BTA
      * dispatches CONNECT here first, OPEN follows. We allocate the slot now
-     * so the OPEN handler finds it and posts ACL_CONNECT. */
+     * so the OPEN handler finds it and reports ACL_CONNECT. */
     gatt_conn = bt_le_bluedroid_find_free_gatt_conn();
     if (gatt_conn == NULL) {
         LOG_ERR("[B]NoFreeConnInfo");
@@ -1580,7 +1725,7 @@ static void handle_gattc_disconnect_event(struct bt_le_gattc_disconnect_event *e
          * stall. conn may be gone — func(NULL, ...) still unblocks waiters. */
         gatts_list_fire_and_drain(gatt_conn, conn, BT_ATT_ERR_UNLIKELY);
 
-        post_acl_disconnect_app_event(gatt_conn->conn_handle, event->reason);
+        acl_disconnect_event_add(gatt_conn->conn_handle, event->reason);
 
         reset_gatt_conn(gatt_conn);
     }
@@ -1598,7 +1743,7 @@ static void handle_gattc_open_event(struct bt_le_gattc_open_event *event)
          * inconsistency and stays an error. */
         if (event->status) {
             LOG_WRN("[B]GattcOpenFailed[%u][0x%04x]", event->status, event->conn_id);
-            post_acl_connect_fail_app_event(event->status);
+            acl_connect_fail_event_add(event->status);
         } else {
             LOG_ERR("[B]GattcOpenUnknownDev[0x%04x]", event->conn_id);
         }
@@ -1611,7 +1756,7 @@ static void handle_gattc_open_event(struct bt_le_gattc_open_event *event)
     gatt_conn->status = event->status;
 
     if (gatt_conn->role == BTM_ROLE_MASTER) {
-        post_acl_connect_app_event(gatt_conn);
+        acl_connect_event_add(gatt_conn);
 
         if (gatt_conn->status) {
             reset_gatt_conn(gatt_conn);
@@ -1721,6 +1866,111 @@ static uint8_t bluedroid_gattc_att_err(uint8_t status)
     return BT_ATT_ERR_UNLIKELY;
 }
 
+static bool gattc_list_node_matches(const struct gattc_list_node *cand,
+                                    uint8_t want_type,
+                                    uint16_t attr_handle,
+                                    uint8_t status)
+{
+    if (want_type == GATTC_OP_READ) {
+        if (cand->type != GATTC_OP_READ) {
+            return false;
+        }
+
+        if (cand->read.params_copy.handle_count == 1) {
+            return cand->read.params_copy.single.handle == attr_handle;
+        }
+
+        /* Read-by-UUID: on error BTA reports attr_handle == 0
+         * (bta_gattc_act.c:1420), which matches the oldest queued by-UUID read;
+         * on success require the returned handle to lie in [start, end]. */
+        if (status != 0) {
+            return attr_handle == 0;
+        }
+
+        return attr_handle >= cand->read.params_copy.by_uuid.start_handle &&
+               attr_handle <= cand->read.params_copy.by_uuid.end_handle;
+    }
+
+    if (cand->type == GATTC_OP_WRITE) {
+        return cand->write_params->handle == attr_handle;
+    }
+
+    return false;
+}
+
+/* Locate the queued GATTC op matching a BTA read or write completion.
+ *
+ * BTA rejects commands without a completion event on queue-full (30 items,
+ * BTA_GATTC_QUEUE_FULL_EVT carries no op identity) or osi_malloc failure,
+ * leaving orphaned nodes ahead of later live ops. Only when a matching node
+ * exists in the list do we pop and fail older unmatched nodes ahead of it with
+ * BT_ATT_ERR_UNLIKELY. If nothing matches, the list is left untouched so a
+ * spurious event cannot wipe live ops.
+ *
+ * Residual: an orphan and a live op of the same kind on the same handle cannot
+ * be distinguished without a per-op token carried through BTA; the live
+ * completion is delivered to the older (orphaned) caller. An orphaned by-handle
+ * read whose handle matches a by-UUID read's returned handle can also claim
+ * that result. */
+static struct gattc_list_node *gattc_list_match_and_pop(struct bt_conn *conn,
+                                                        struct gatt_conn *gatt_conn,
+                                                        uint8_t want_type,
+                                                        uint16_t attr_handle,
+                                                        uint8_t status)
+{
+    struct gattc_list_node *target = NULL;
+    sys_snode_t *scan = sys_slist_peek_head(&gatt_conn->gattc_list);
+
+    while (scan != NULL) {
+        struct gattc_list_node *cand =
+            CONTAINER_OF(scan, struct gattc_list_node, node);
+
+        if (gattc_list_node_matches(cand, want_type, attr_handle, status)) {
+            target = cand;
+            break;
+        }
+
+        scan = sys_slist_peek_next(scan);
+    }
+
+    if (target == NULL) {
+        return NULL;
+    }
+
+    while (1) {
+        sys_snode_t *snode = sys_slist_get(&gatt_conn->gattc_list);
+        struct gattc_list_node *op;
+
+        if (snode == NULL) {
+            return NULL;
+        }
+
+        op = CONTAINER_OF(snode, struct gattc_list_node, node);
+        if (op == target) {
+            return op;
+        }
+
+        LOG_WRN("[B]GattcOpOrphanDrop[%u][%u]", conn->handle, op->type);
+        if (op->type == GATTC_OP_READ) {
+            struct bt_gatt_read_params *rp = op->read.params;
+            bt_gatt_read_func_t rfunc = op->read.params_copy.func;
+
+            free(op);
+            if (rfunc != NULL) {
+                rfunc(conn, BT_ATT_ERR_UNLIKELY, rp, NULL, 0);
+            }
+        } else {
+            /* GATTC_OP_WRITE */
+            struct bt_gatt_write_params *wp = op->write_params;
+
+            free(op);
+            if (wp != NULL && wp->func != NULL) {
+                wp->func(conn, BT_ATT_ERR_UNLIKELY, wp);
+            }
+        }
+    }
+}
+
 static void handle_gattc_read_chrc_event(struct bt_le_gattc_read_chrc_event *event)
 {
     struct bt_gatt_read_params read_copy;
@@ -1729,7 +1979,6 @@ static void handle_gattc_read_chrc_event(struct bt_le_gattc_read_chrc_event *eve
     struct gattc_list_node *op;
     struct bt_conn *conn;
     const uint8_t *val;
-    sys_snode_t *snode;
     uint16_t vlen;
     uint8_t ret;
 
@@ -1747,20 +1996,33 @@ static void handle_gattc_read_chrc_event(struct bt_le_gattc_read_chrc_event *eve
         goto end;
     }
 
-    snode = sys_slist_get(&gatt_conn->gattc_list);
-    if (snode == NULL) {
-        LOG_ERR("[B]GattcRdCharNoOp[%u]", event->conn_handle);
-        goto end;
-    }
+    op = gattc_list_match_and_pop(conn, gatt_conn, GATTC_OP_READ,
+                                  event->attr_handle, event->status);
+    if (op == NULL) {
+        sys_snode_t *head = sys_slist_peek_head(&gatt_conn->gattc_list);
 
-    op = CONTAINER_OF(snode, struct gattc_list_node, node);
-    if (op->type != GATTC_OP_READ) {
-        LOG_ERR("[B]GattcOpHeadMismatch[%u]exp_rd_got[%u]",
-                event->conn_handle, op->type);
-        /* BTA delivers cmpl_evt in p_cmd_list FIFO order; type mismatch
-         * means this EVT is spurious — put the head back (still a legitimate
-         * in-flight op) and drop the spurious EVT. */
-        sys_slist_prepend(&gatt_conn->gattc_list, &op->node);
+        LOG_WRN("[B]GattcRdCharNoMatch[%u][%u][%02x]",
+                event->conn_handle, event->attr_handle, event->status);
+
+        /* A by-UUID read answered with a handle outside its range (the peer
+         * breaks ATT Read By Type): BTA has completed the head command, so fail
+         * a head by-UUID read instead of leaving its caller waiting.
+         * Residual: if an orphan op sits at the head ahead of a by-UUID read,
+         * that by-UUID read still waits (accepted conservative behaviour). */
+        op = head ? CONTAINER_OF(head, struct gattc_list_node, node) : NULL;
+        if (op == NULL || op->type != GATTC_OP_READ ||
+                op->read.params_copy.handle_count != 0 || event->status != 0) {
+            goto end;
+        }
+
+        (void)sys_slist_get(&gatt_conn->gattc_list);
+        params = op->read.params;
+        read_copy = op->read.params_copy;
+        free(op);
+
+        if (read_copy.func) {
+            read_copy.func(conn, BT_ATT_ERR_UNLIKELY, params, NULL, 0);
+        }
         goto end;
     }
 
@@ -1770,22 +2032,6 @@ static void handle_gattc_read_chrc_event(struct bt_le_gattc_read_chrc_event *eve
 
     if (read_copy.func == NULL) {
         LOG_ERR("[B]GattcRdCharNoFunc");
-        goto end;
-    }
-
-    /* On error BTA often returns attr_handle 0; only validate the handle when
-     * the read succeeded, otherwise pass the real ATT status to the caller. */
-    if (event->status == 0 &&
-            ((read_copy.handle_count == 0 &&
-              (event->attr_handle < read_copy.by_uuid.start_handle ||
-               event->attr_handle > read_copy.by_uuid.end_handle)) ||
-             (read_copy.handle_count == 1 &&
-              event->attr_handle != read_copy.single.handle))) {
-        LOG_ERR("[B]GattcRdCharInvRsp[%u][%u][%u][%u][%u]",
-                read_copy.handle_count, event->attr_handle,
-                read_copy.by_uuid.start_handle,
-                read_copy.by_uuid.end_handle, read_copy.single.handle);
-        read_copy.func(conn, BT_ATT_ERR_UNLIKELY, params, NULL, 0);
         goto end;
     }
 
@@ -1816,7 +2062,6 @@ static void handle_gattc_write_chrc_event(struct bt_le_gattc_write_chrc_event *e
     struct gatt_conn *gatt_conn;
     struct gattc_list_node *op;
     struct bt_conn *conn;
-    sys_snode_t *snode;
 
     gatt_conn = find_gatt_conn_by_conn_id_or_index(event->conn_id);
     if (gatt_conn == NULL) {
@@ -1832,22 +2077,11 @@ static void handle_gattc_write_chrc_event(struct bt_le_gattc_write_chrc_event *e
         return;
     }
 
-    snode = sys_slist_get(&gatt_conn->gattc_list);
-    if (snode == NULL) {
-        /* write_without_rsp does not enqueue (no cmpl_evt expected); if BTA
-         * still fires one (e.g. internal write-cmd path uses cmpl_evt), there
-         * is no head to consume. */
-        LOG_DBG("[B]GattcWrCharNoOp[%u]", event->conn_handle);
-        return;
-    }
-
-    op = CONTAINER_OF(snode, struct gattc_list_node, node);
-    if (op->type != GATTC_OP_WRITE) {
-        LOG_ERR("[B]GattcOpHeadMismatch[%u]exp_wr_got[%u]",
-                event->conn_handle, op->type);
-        /* Put it back at head — this EVT doesn't belong to us, leave the
-         * read op for handle_gattc_read_chrc_event to consume. */
-        sys_slist_prepend(&gatt_conn->gattc_list, &op->node);
+    op = gattc_list_match_and_pop(conn, gatt_conn, GATTC_OP_WRITE,
+                                  event->attr_handle, event->status);
+    if (op == NULL) {
+        LOG_WRN("[B]GattcWrCharNoMatch[%u][%u][%02x]",
+                event->conn_handle, event->attr_handle, event->status);
         return;
     }
 
@@ -1855,15 +2089,6 @@ static void handle_gattc_write_chrc_event(struct bt_le_gattc_write_chrc_event *e
     free(op);
 
     BT_LE_ASSERT(params && params->func);
-
-    if (event->attr_handle != params->handle) {
-        LOG_ERR("[B]GattcWrCharInvRsp[%u][%u]", event->attr_handle, params->handle);
-        /* Op was already popped and freed; fire func with err so caller's
-         * state machine doesn't stall waiting for a completion that won't
-         * come. Mirrors handle_gattc_read_chrc_event's mismatch path. */
-        params->func(conn, BT_ATT_ERR_UNLIKELY, params);
-        return;
-    }
 
     params->func(conn, bluedroid_gattc_att_err(event->status), params);
 }
@@ -1945,7 +2170,7 @@ static void handle_gatts_connect_event(struct bt_le_gatts_connect_event *event)
          * Drop the stale slot so reconnect can proceed. */
         LOG_WRN("[B]StaleGattsConn[%u][%u]", gatt_conn->conn_handle, event->conn_handle);
 
-        post_acl_disconnect_app_event(gatt_conn->conn_handle, HCI_ERR_UNSPECIFIED);
+        acl_disconnect_event_add(gatt_conn->conn_handle, HCI_ERR_UNSPECIFIED);
 
         /* Stale slot never gets a disconnect event: fire pending indication
          * funcs so lib state machines unblock before the drain in reset. */
@@ -1979,7 +2204,7 @@ static void handle_gatts_connect_event(struct bt_le_gatts_connect_event *event)
                 event->peer.val[3], event->peer.val[4], event->peer.val[5]);
     }
 
-    post_acl_connect_app_event(gatt_conn);
+    acl_connect_event_add(gatt_conn);
 }
 
 static void handle_gatts_disconnect_event(struct bt_le_gatts_disconnect_event *event)
@@ -2008,7 +2233,7 @@ static void handle_gatts_disconnect_event(struct bt_le_gatts_disconnect_event *e
      * link drops. */
     gatts_list_fire_and_drain(gatt_conn, conn, BT_ATT_ERR_UNLIKELY);
 
-    post_acl_disconnect_app_event(gatt_conn->conn_handle, event->reason);
+    acl_disconnect_event_add(gatt_conn->conn_handle, event->reason);
 
     reset_gatt_conn(gatt_conn);
 }
@@ -2070,6 +2295,7 @@ static void handle_gatts_read_event(struct bt_le_gatts_read_event *event)
     gatt_conn = find_gatt_conn_by_conn_id_or_index(event->conn_id);
     if (gatt_conn == NULL) {
         LOG_WRN("[B]GattsRdUnknownConn[0x%04x]", event->conn_id);
+        BTA_GATTS_SendRsp(event->conn_id, event->trans_id, GATT_ERR_UNLIKELY, NULL);
         return;
     }
 
@@ -2078,7 +2304,12 @@ static void handle_gatts_read_event(struct bt_le_gatts_read_event *event)
     conn = bt_le_acl_conn_find(event->conn_handle);
     if (conn == NULL || conn->state != BT_CONN_CONNECTED) {
         LOG_WRN("[B]GattsRdEvtNotConn");
+        BTA_GATTS_SendRsp(event->conn_id, event->trans_id, GATT_ERR_UNLIKELY, NULL);
         return;
+    }
+
+    if (event->sec_level > gatt_conn->sec_level) {
+        gatt_conn->sec_level = event->sec_level;
     }
 
     attr = bt_gatts_find_attr_by_handle(event->attr_handle);
@@ -2135,6 +2366,7 @@ static void handle_gatts_prepare_write(struct bt_le_gatts_write_event *event)
     gatt_conn = find_gatt_conn_by_conn_id_or_index(event->conn_id);
     if (gatt_conn == NULL) {
         LOG_ERR("[B]GattsPrepNoConn[0x%04x]", event->conn_id);
+        BTA_GATTS_SendRsp(event->conn_id, event->trans_id, GATT_ERR_UNLIKELY, NULL);
         return;
     }
 
@@ -2142,15 +2374,17 @@ static void handle_gatts_prepare_write(struct bt_le_gatts_write_event *event)
         /* A new long write always restarts at offset 0; this also discards any
          * sequence abandoned by a prior disconnect. */
         gatt_conn->prep_active = true;
-        gatt_conn->prep_error = false;
+        gatt_conn->prep_status = 0;
         gatt_conn->prep_attr_handle = event->attr_handle;
         gatt_conn->prep_len = 0;
     } else if (!gatt_conn->prep_active ||
                gatt_conn->prep_attr_handle != event->attr_handle ||
                gatt_conn->prep_len != event->offset) {
         LOG_WRN("[B]GattsPrepBadOft[%u][%u]", event->offset, gatt_conn->prep_len);
-        gatt_conn->prep_error = true;
         status = GATT_INVALID_OFFSET;
+        if (gatt_conn->prep_status == 0) {
+            gatt_conn->prep_status = status;
+        }
     }
 
     if (status == BTA_GATT_OK) {
@@ -2158,8 +2392,10 @@ static void handle_gatts_prepare_write(struct bt_le_gatts_write_event *event)
 
         if (total > GATTS_PREP_MAX_LEN) {
             LOG_WRN("[B]GattsPrepQFull[%u]", (unsigned)total);
-            gatt_conn->prep_error = true;
             status = GATT_PREPARE_Q_FULL;
+            if (gatt_conn->prep_status == 0) {
+                gatt_conn->prep_status = status;
+            }
         } else if (total == 0) {
             /* realloc(_,0) frees prep_buf and returns NULL → dangling ptr that
                execute/disconnect would double-free. Release it explicitly. */
@@ -2173,11 +2409,15 @@ static void handle_gatts_prepare_write(struct bt_le_gatts_write_event *event)
 
             if (nb == NULL) {
                 LOG_ERR("[B]GattsPrepNoMem[%u]", (unsigned)total);
-                gatt_conn->prep_error = true;
                 status = GATT_INSUF_RESOURCE;
+                if (gatt_conn->prep_status == 0) {
+                    gatt_conn->prep_status = status;
+                }
             } else {
                 gatt_conn->prep_buf = nb;
-                memcpy(gatt_conn->prep_buf + event->offset, event->value, event->len);
+                if (event->len) {
+                    memcpy(gatt_conn->prep_buf + event->offset, event->value, event->len);
+                }
                 gatt_conn->prep_len = (uint16_t)total;
             }
         }
@@ -2219,6 +2459,9 @@ static void handle_gatts_write_event(struct bt_le_gatts_write_event *event)
     gatt_conn = find_gatt_conn_by_conn_id_or_index(event->conn_id);
     if (gatt_conn == NULL) {
         LOG_WRN("[B]GattsWrUnknownConn[0x%04x]", event->conn_id);
+        if (event->need_rsp) {
+            BTA_GATTS_SendRsp(event->conn_id, event->trans_id, GATT_ERR_UNLIKELY, NULL);
+        }
         if (event->value) {
             free(event->value);
         }
@@ -2230,10 +2473,17 @@ static void handle_gatts_write_event(struct bt_le_gatts_write_event *event)
     conn = bt_le_acl_conn_find(event->conn_handle);
     if (conn == NULL || conn->state != BT_CONN_CONNECTED) {
         LOG_WRN("[B]GattsWrEvtNotConn");
+        if (event->need_rsp) {
+            BTA_GATTS_SendRsp(event->conn_id, event->trans_id, GATT_ERR_UNLIKELY, NULL);
+        }
         if (event->value) {
             free(event->value);
         }
         return;
+    }
+
+    if (event->sec_level > gatt_conn->sec_level) {
+        gatt_conn->sec_level = event->sec_level;
     }
 
     /* Long write: queue the chunk and defer the attr->write to the execute event. */
@@ -2329,6 +2579,7 @@ static void handle_gatts_exec_write_event(struct bt_le_gatts_exec_write_event *e
     gatt_conn = find_gatt_conn_by_conn_id_or_index(event->conn_id);
     if (gatt_conn == NULL) {
         LOG_WRN("[B]GattsExecUnknownConn[0x%04x]", event->conn_id);
+        BTA_GATTS_SendRsp(event->conn_id, event->trans_id, GATT_ERR_UNLIKELY, NULL);
         return;
     }
 
@@ -2337,7 +2588,12 @@ static void handle_gatts_exec_write_event(struct bt_le_gatts_exec_write_event *e
     conn = bt_le_acl_conn_find(event->conn_handle);
     if (conn == NULL || conn->state != BT_CONN_CONNECTED) {
         LOG_WRN("[B]GattsExecNotConn");
+        BTA_GATTS_SendRsp(event->conn_id, event->trans_id, GATT_ERR_UNLIKELY, NULL);
         return;
+    }
+
+    if (event->sec_level > gatt_conn->sec_level) {
+        gatt_conn->sec_level = event->sec_level;
     }
 
     if (!gatt_conn->prep_active) {
@@ -2345,9 +2601,9 @@ static void handle_gatts_exec_write_event(struct bt_le_gatts_exec_write_event *e
     } else {
         if (!event->exec) {
             LOG_DBG("[B]GattsExecCancel");
-        } else if (gatt_conn->prep_error) {
-            LOG_WRN("[B]GattsExecPrepErr");
-            status = GATT_INSUF_RESOURCE;
+        } else if (gatt_conn->prep_status != 0) {
+            LOG_WRN("[B]GattsExecPrepErr[0x%02x]", gatt_conn->prep_status);
+            status = gatt_conn->prep_status;
         } else {
             attr = bt_gatts_find_attr_by_handle(gatt_conn->prep_attr_handle);
             if (attr == NULL) {
@@ -2366,6 +2622,7 @@ static void handle_gatts_exec_write_event(struct bt_le_gatts_exec_write_event *e
         free(gatt_conn->prep_buf);
         gatt_conn->prep_buf = NULL;
         gatt_conn->prep_active = false;
+        gatt_conn->prep_status = 0;
     }
 
     conn_id = event->conn_id;
@@ -2375,8 +2632,8 @@ static void handle_gatts_exec_write_event(struct bt_le_gatts_exec_write_event *e
 static void handle_gatts_notify_tx_event(struct bt_le_gatts_notify_tx_event *event)
 {
     struct gatts_notify_node *notify;
+    struct gatts_list_node *node;
     struct gatt_conn *gatt_conn;
-    struct gatts_list_node *n;
     struct bt_conn *conn;
     sys_snode_t *snode;
     bool ind_match;
@@ -2407,10 +2664,11 @@ static void handle_gatts_notify_tx_event(struct bt_le_gatts_notify_tx_event *eve
      * notify CONF arrives shortly and claims the leftover marker. */
     snode = sys_slist_peek_head(&gatt_conn->gatts_list);
     ind_match = false;
-    n = NULL;
+    node = NULL;
+
     if (snode != NULL) {
-        n = CONTAINER_OF(snode, struct gatts_list_node, node);
-        ind_match = (n->value_handle == event->attr_handle);
+        node = CONTAINER_OF(snode, struct gatts_list_node, node);
+        ind_match = (node->value_handle == event->attr_handle);
     }
 
     if (!ind_match) {
@@ -2420,28 +2678,21 @@ static void handle_gatts_notify_tx_event(struct bt_le_gatts_notify_tx_event *eve
             return;
         }
 
-        if (n == NULL) {
+        if (node == NULL) {
             LOG_WRN("[B]NotifyTxNoPending[%u][%u]",
                     event->conn_handle, event->attr_handle);
             return;
         }
 
         /* Indication head exists but handle disagrees, and no notify marker
-         * matched either — list is out of sync. Drop the head to keep
-         * advancing (alternative is freezing the queue). */
-        LOG_ERR("[B]NotifyTxHdlMismatch[%u][%u]", event->attr_handle, n->value_handle);
-
-        (void)sys_slist_get(&gatt_conn->gatts_list);
-
-        if (n->params_copy.func) {
-            n->params_copy.func(conn, &n->params_copy, BT_ATT_ERR_UNLIKELY);
-        }
-
-        gatts_list_node_free(n);
-        return;
+         * matched either — list is out of sync. Drop the head with UNLIKELY
+         * and fall through to dispatch the next queued indication (if the
+         * lower layer is still busy, subsequent entries drain with BUSY
+         * rather than stalling permanently). */
+        LOG_ERR("[B]NotifyTxHdlMismatch[%u][%u]", event->attr_handle, node->value_handle);
     }
 
-    /* Indication ack for the current head. */
+    /* Pop current head (matched ack or out-of-sync mismatch). */
     (void)sys_slist_get(&gatt_conn->gatts_list);
 
     /* Submit next pending BEFORE firing the completion cb. host_mutex is
@@ -2456,17 +2707,43 @@ static void handle_gatts_notify_tx_event(struct bt_le_gatts_notify_tx_event *eve
     {
         sys_snode_t *next_snode = sys_slist_peek_head(&gatt_conn->gatts_list);
         if (next_snode != NULL) {
-            struct gatts_list_node *next_n =
+            struct gatts_list_node *next_node =
                 CONTAINER_OF(next_snode, struct gatts_list_node, node);
-            gatts_indicate_dispatch(conn, gatt_conn->conn_id, next_n);
+            gatts_indicate_dispatch(conn, gatt_conn->conn_id, next_node);
         }
     }
 
-    if (n->params_copy.func) {
-        n->params_copy.func(conn, &n->params_copy, event->status);
+    if (node->params_copy.func) {
+        node->params_copy.func(conn, &node->params_copy,
+                               ind_match ? event->status : BT_ATT_ERR_UNLIKELY);
     }
 
-    gatts_list_node_free(n);
+    gatts_list_node_free(node);
+}
+
+static void handle_gatts_enc_cmpl_event(struct bt_le_gatts_enc_cmpl_event *event)
+{
+    /* Update only slots whose ACL link is CONNECTED so a stale same-address
+     * slot (X-10 / X-12) is not touched; never write conn->encrypt/sec_level
+     * so AUTH_CMPL still drives pairing_complete. */
+    for (size_t i = 0; i < ARRAY_SIZE(gatt_conns); i++) {
+        struct gatt_conn *gatt_conn = &gatt_conns[i];
+        struct bt_conn *conn;
+
+        if (gatt_conn->conn_handle == UINT16_MAX ||
+                memcmp(gatt_conn->peer.val, event->peer, BT_ADDR_SIZE) != 0) {
+            continue;
+        }
+
+        conn = bt_le_acl_conn_find(gatt_conn->conn_handle);
+        if (conn == NULL || conn->state != BT_CONN_CONNECTED) {
+            continue;
+        }
+
+        if (event->sec_level > gatt_conn->sec_level) {
+            gatt_conn->sec_level = event->sec_level;
+        }
+    }
 }
 
 static void handle_gattc_discover_event(struct bt_le_gattc_discover_event *event);
@@ -2544,12 +2821,18 @@ void bt_le_bluedroid_gatt_handle_event(uint8_t *data, size_t data_len)
         handle_gatts_notify_tx_event(&param->gatts_notify_tx);
         break;
 
+    case BT_LE_GATTS_ENC_CMPL_EVENT:
+        handle_gatts_enc_cmpl_event(&param->gatts_enc_cmpl);
+        break;
+
     default:
         BT_LE_ASSERT(0);
         break;
     }
 
     bt_le_host_unlock();
+
+    acl_events_handle();
 
     free(data);
 }
@@ -2615,12 +2898,30 @@ uint16_t bt_le_bluedroid_gatt_get_mtu(struct bt_conn *conn)
     struct gatt_conn *gatt_conn;
 
     gatt_conn = bt_le_bluedroid_find_gatt_conn_with_handle(conn->handle);
-    if (gatt_conn && gatt_conn->mtu) {
-        return gatt_conn->mtu;
+    if (gatt_conn == NULL) {
+        return 0;
     }
 
-    /* Not yet negotiated — return local advertised MTU as best-effort. */
-    return BTA_GATT_GetLocalMTU();
+    /* Before MTU exchange completes, ATT MTU is the spec default (23). */
+    return gatt_conn->mtu ? gatt_conn->mtu : GATT_DEF_BLE_MTU_SIZE;
+}
+
+uint8_t bt_le_bluedroid_gatt_get_sec_level(const struct bt_conn *conn)
+{
+    uint8_t sec_level = BT_SECURITY_L1;
+
+    /* A dual-role link has both a GATTC and a GATTS slot for the same ACL
+     * handle; per-request snapshots only update the GATTS slot, so scan all
+     * slots for this handle rather than stopping at the first match. */
+    for (size_t i = 0; i < ARRAY_SIZE(gatt_conns); i++) {
+        if (gatt_conns[i].used &&
+                gatt_conns[i].conn_handle == conn->handle &&
+                gatt_conns[i].sec_level > sec_level) {
+            sec_level = gatt_conns[i].sec_level;
+        }
+    }
+
+    return sec_level;
 }
 
 ssize_t bt_le_bluedroid_gatts_attr_read(struct bt_conn *conn, const struct bt_gatt_attr *attr,
@@ -3169,11 +3470,20 @@ static int gattc_disc_chrc(struct bt_conn *conn, uint16_t conn_id,
                 i, db[i].type, db[i].start_handle, db[i].end_handle,
                 db[i].attribute_handle, db[i].properties);
 
+        /* BTA filters by characteristic value handle (attribute_handle), while
+         * we report the declaration handle (attribute_handle - 1). Skip entries
+         * whose declaration handle falls before start_handle. */
+        if (db[i].attribute_handle == 0 ||
+                db[i].attribute_handle - 1 < params->start_handle) {
+            continue;
+        }
+
+        if (!bluedroid_db_uuid_as_16(&db[i].uuid, &chrc_uuid.val)) {
+            LOG_WRN("[B]ChrcSkipUuid[%u]", db[i].attribute_handle);
+            continue;
+        }
+
         chrc_uuid.uuid.type = BT_UUID_TYPE_16;
-        /* The LSB 12-octets is Bluetooth_Base_UUID, and the remaining
-         * 2-octets or 4-octets is used by 16-bit or 32-bit UUID.
-         */
-        chrc_uuid.val = sys_get_le16(db[i].uuid.uu + 12);
 
         chrc.uuid = &chrc_uuid.uuid;
         chrc.value_handle = db[i].attribute_handle; /* Char val handle */
@@ -3433,6 +3743,11 @@ int bt_le_bluedroid_gattc_read(struct bt_conn *conn, struct bt_gatt_read_params 
         return -ENOTCONN;
     }
 
+    if (params->handle_count > 1U) {
+        LOG_ERR("[B]GattcRdMultiNotSup[%u]", params->handle_count);
+        return -ENOTSUP;
+    }
+
     /* BTA cannot emit ATT Read Blob: bta_gattc_read hardcodes GATT_READ_BY_HANDLE
      * and tBTA_GATTC_API_READ has no offset. Rejecting beats a Read Request from
      * byte 0, which makes a continuation read stall silently. Do not hoist this
@@ -3522,6 +3837,7 @@ int bt_le_bluedroid_gattc_write_without_rsp(struct bt_conn *conn, uint16_t handl
                                             const void *data, uint16_t length)
 {
     struct gatt_conn *gatt_conn;
+    tBTA_GATT_UNFMT write = {0};
     uint16_t conn_id;
 
     LOG_DBG("[B]GattcWrCmd[%u][%u][%u]", conn->handle, handle, length);
@@ -3543,13 +3859,24 @@ int bt_le_bluedroid_gattc_write_without_rsp(struct bt_conn *conn, uint16_t handl
 
     conn_id = to_gattc_conn_id(gatt_conn->conn_id);
 
-    /* TODO: BTA_GATTC_WriteCharValue is void and silently drops the cmd on
+    write.len = length;
+    write.p_value = (uint8_t *)data;
+
+    /* Route WRITE_NO_RSP through BTA_GATTC_WriteCharDescr so its completion
+     * arrives as BTA_GATTC_WRITE_DESCR_EVT (ignored) instead of
+     * BTA_GATTC_WRITE_CHAR_EVT: both BTA entry points send the identical ATT
+     * Write Command and differ only in p_buf->cmpl_evt. This avoids queuing a
+     * marker in gattc_list that a silent BTA drop (queue full / OOM) would
+     * orphan and later let consume a bt_gatt_write() completion on the same
+     * handle.
+     *
+     * TODO: BTA_GATTC_WriteCharDescr is void and silently drops the cmd on
      * osi_malloc failure. NimBLE returns the host status here, so the API
      * contract documents -ENOMEM as reachable, but this path can never
      * report it. Acceptable today because write_without_rsp is wire-level
      * best-effort anyway; revisit if BTA gains a status-returning variant. */
-    BTA_GATTC_WriteCharValue(conn_id, handle, BTA_GATTC_TYPE_WRITE_NO_RSP,
-                             length, (void *)data, BTA_GATT_AUTH_REQ_NONE);
+    BTA_GATTC_WriteCharDescr(conn_id, handle, BTA_GATTC_TYPE_WRITE_NO_RSP,
+                             &write, BTA_GATT_AUTH_REQ_NONE);
 
     return 0;
 }

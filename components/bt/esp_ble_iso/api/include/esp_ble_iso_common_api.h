@@ -622,6 +622,11 @@ typedef struct {
 /**
  * @brief   Initialize ISO common functionality.
  *
+ * @note    On Bluedroid, initialization registers three GATT stack apps out of
+ *          GATT_MAX_APPS (GATTS, GATTC, and a lightweight encryption-complete
+ *          listener; if the table is already full, the listener degrades
+ *          gracefully without failing init).
+ *
  * @param   info    Initialization information.
  *
  * @return  ESP_OK on success, or an error code on failure.
@@ -631,9 +636,11 @@ esp_err_t esp_ble_iso_common_init(esp_ble_iso_init_info_t *info);
 /**
  * @brief   Deinitialize ISO common functionality.
  *
- * The application must first disconnect all CIS/BIS and terminate every CIG/BIG.
- * If any is still up this returns ESP_ERR_INVALID_STATE and releases nothing,
- * logging each offending item at ERROR level.
+ * The application must first disconnect all CIS/BIS and terminate every CIG/BIG,
+ * and wait for any in-flight NimBLE GATT client discovery or GATT procedure
+ * (read/write/subscribe/indicate) to complete. If any is still active this
+ * returns ESP_ERR_INVALID_STATE and releases nothing, logging each offending
+ * item at ERROR level.
  *
  * ACL links, advertising sets and periodic advertising syncs belong to the
  * application: they neither block deinit nor get torn down, only ISO's record of
@@ -650,9 +657,12 @@ esp_err_t esp_ble_iso_common_init(esp_ble_iso_init_info_t *info);
  *          which this stops).
  *
  * @return  ESP_OK on success,
- *          ESP_ERR_INVALID_STATE if something ISO owns is still active,
- *          ESP_ERR_TIMEOUT if the ISO task could not be stopped.
- *          Nothing is released unless ESP_OK is returned.
+ *          ESP_ERR_INVALID_STATE if something ISO owns is still active; nothing
+ *          is released,
+ *          ESP_ERR_TIMEOUT if the ISO task, or a producer still posting to it,
+ *          did not stop in time; the ISO task may already be stopped and its
+ *          pending events dropped, nothing else is released. Call this again
+ *          until ESP_OK is returned, init is refused until then.
  */
 esp_err_t esp_ble_iso_common_deinit(const esp_ble_iso_deinit_info_t *info);
 

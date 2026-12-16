@@ -40,6 +40,21 @@ static uint32_t timer_gen_next(void)
     return gen;
 }
 
+/* gen is the token iso_timer_cb() posts and bt_le_timer_handle_event() checks before
+ * it reads timeout_us: publish it last, invalidate it first.
+ * timeout_us: absolute deadline of a one-shot arming, 0 for a periodic one. */
+static void timer_work_arm(struct k_work *work, int64_t timeout_us)
+{
+    work->timeout_us = timeout_us;
+    __atomic_store_n(&work->gen, timer_gen_next(), __ATOMIC_RELAXED);
+}
+
+static void timer_work_disarm(struct k_work *work)
+{
+    __atomic_store_n(&work->gen, 0U, __ATOMIC_RELAXED);
+    work->timeout_us = 0;
+}
+
 static void iso_timer_cb(void *arg)
 {
     struct k_work *work = arg;
@@ -47,9 +62,9 @@ static void iso_timer_cb(void *arg)
 
     BT_LE_ASSERT(work);
 
-    /* No timer/handler asserts: a deinit on the other core may clear the work while this
-     * callback runs; the generation check on iso_task drops the stale event. */
-    err = bt_le_iso_task_post(ISO_QUEUE_ITEM_TYPE_TIMER_EVENT, work, work->gen);
+    /* No asserts: a cancel/deinit may clear the work meanwhile; gen drops the event. */
+    err = bt_le_iso_task_post(ISO_QUEUE_ITEM_TYPE_TIMER_EVENT, work,
+                              __atomic_load_n(&work->gen, __ATOMIC_RELAXED));
     if (err) {
         ISO_POST_FAIL_LOG(err, "TimerCbPostFail[%d]", err);
     }
@@ -142,10 +157,16 @@ void k_work_deinit_delayable(struct k_work_delayable *dwork)
         return;
     }
 
-    dwork->work.gen = timer_gen_next();
+    timer_work_disarm(&dwork->work);
 
-    /* esp_timer_delete rejects a running timer */
-    esp_timer_stop(dwork->work.timer);
+    if (bt_le_iso_task_is_current()) {
+        /* Pooled dwork stays valid: gen/deadline checks drop a running callback's event.
+         * Waiting could stall the iso task; esp_timer_delete() defers the free. */
+        esp_timer_stop(dwork->work.timer);
+    } else {
+        /* The caller may free dwork next: wait for a running callback. */
+        esp_timer_stop_blocking(dwork->work.timer, portMAX_DELAY);
+    }
 
     err = esp_timer_delete(dwork->work.timer);
     if (err) {
@@ -165,8 +186,10 @@ int k_work_cancel_delayable(struct k_work_delayable *dwork)
         return -EINVAL;
     }
 
+    /* Zero gen first: an in-flight callback's event is then dropped. */
+    timer_work_disarm(&dwork->work);
+
     esp_timer_stop(dwork->work.timer);
-    dwork->work.gen = timer_gen_next();
 
     return 0;
 }
@@ -183,9 +206,9 @@ bool k_work_cancel_delayable_sync(struct k_work_delayable *dwork,
         return false;
     }
 
-    esp_timer_stop(dwork->work.timer);
+    timer_work_disarm(&dwork->work);
 
-    dwork->work.gen = timer_gen_next();
+    esp_timer_stop(dwork->work.timer);
 
     /* TODO: check the return result */
     return false;
@@ -204,18 +227,20 @@ int k_work_schedule(struct k_work_delayable *dwork, k_timeout_t ms)
 
     esp_timer_stop(dwork->work.timer);
 
-    dwork->work.gen = timer_gen_next();
-
-    dwork->work.timeout_us = esp_timer_get_time() + (int64_t)ms * 1000;
-
     if (ms == K_NO_WAIT) {
+        timer_work_disarm(&dwork->work);
         k_work_submit(&dwork->work);
         return 0;
     }
 
-    err = esp_timer_start_once(dwork->work.timer, ms * 1000);
+    /* Sample the deadline before arming so it never exceeds the real alarm time. */
+    timer_work_arm(&dwork->work, esp_timer_get_time() + (int64_t)ms * 1000LL);
+
+    err = esp_timer_start_once(dwork->work.timer, (uint64_t)ms * 1000ULL);
     if (err) {
         LOG_ERR("TimerSchStartFail[%d]", err);
+        /* See k_work_schedule_periodic_us(). */
+        timer_work_disarm(&dwork->work);
         return -EIO;
     }
 
@@ -235,18 +260,20 @@ int k_work_reschedule(struct k_work_delayable *dwork, k_timeout_t ms)
 
     esp_timer_stop(dwork->work.timer);
 
-    dwork->work.gen = timer_gen_next();
-
-    dwork->work.timeout_us = esp_timer_get_time() + (int64_t)ms * 1000;
-
     if (ms == K_NO_WAIT) {
+        timer_work_disarm(&dwork->work);
         k_work_submit(&dwork->work);
         return 0;
     }
 
-    err = esp_timer_start_once(dwork->work.timer, ms * 1000);
+    /* Sample the deadline before arming so it never exceeds the real alarm time. */
+    timer_work_arm(&dwork->work, esp_timer_get_time() + (int64_t)ms * 1000LL);
+
+    err = esp_timer_start_once(dwork->work.timer, (uint64_t)ms * 1000ULL);
     if (err) {
         LOG_ERR("TimerReschStartFail[%d]", err);
+        /* See k_work_schedule_periodic_us(). */
+        timer_work_disarm(&dwork->work);
         return -EIO;
     }
 
@@ -267,11 +294,14 @@ int k_work_schedule_periodic_us(struct k_work_delayable *dwork, uint64_t period_
 
     esp_timer_stop(dwork->work.timer);
 
-    dwork->work.gen = timer_gen_next();
+    timer_work_arm(&dwork->work, 0);
 
     err = esp_timer_start_periodic(dwork->work.timer, period_us);
     if (err) {
         LOG_ERR("TimerPeriodicStartFail[%d]", err);
+        /* Not paired with the arm: nothing runs, so invalidate gen. A running callback
+         * of the previous arming (esp_timer_stop() does not wait) may post it. */
+        timer_work_disarm(&dwork->work);
         return -EIO;
     }
 
@@ -298,7 +328,8 @@ k_timeout_t k_work_delayable_remaining_get(struct k_work_delayable *dwork)
         return 0;
     }
 
-    if (dwork->work.timeout_us == 0) {
+    if (dwork->work.timeout_us == 0 ||
+            !esp_timer_is_active(dwork->work.timer)) {
         LOG_DBG("TimerRemainingTimeoutZero");
         return 0;
     }
@@ -317,10 +348,28 @@ void bt_le_timer_handle_event(void *arg, size_t gen)
     struct k_work *work = arg;
 
     bt_le_host_lock();
+
     /* Drop the event if the work was re-armed or cancelled after it fired, or if the
      * callback read gen after a reset (0, which no arming uses) */
-    if ((uint32_t)gen != 0U && (uint32_t)gen == work->gen) {
-        k_work_submit(work);
+    if ((uint32_t)gen != 0U &&
+            (uint32_t)gen == __atomic_load_n(&work->gen, __ATOMIC_RELAXED)) {
+        if (work->timeout_us == 0) {
+            /* Periodic arming: every tick carries the same gen. */
+            k_work_submit(work);
+        } else if (esp_timer_get_time() >= work->timeout_us) {
+            /* One-shot. esp_timer_stop() does not wait for a running callback:
+             *   1. callback of the previous arming starts
+             *   2. k_work_reschedule() writes a new gen
+             *   3. that callback reads and posts the new gen (early)
+             *   4. the new arming expires and posts it again
+             * 3 is dropped below as early; consume the arming so 4 runs once. */
+            timer_work_disarm(work);
+            k_work_submit(work);
+        } else {
+            /* Step 3 above: the real expiry is still to come. */
+            LOG_DBG("TimerEvtEarly[%u]", (uint32_t)gen);
+        }
     }
+
     bt_le_host_unlock();
 }

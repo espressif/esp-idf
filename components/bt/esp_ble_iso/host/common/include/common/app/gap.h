@@ -306,6 +306,11 @@ void bt_le_gap_app_biginfo_event(uint8_t *param);
 
 void bt_le_gap_handle_event(uint8_t *data, size_t data_len);
 
+#if CONFIG_BT_BLUEDROID_ENABLED
+/* Only on the ISO task, without host_lock held. */
+void bt_le_gap_handle_acl_event(struct bt_le_gap_app_param *param);
+#endif /* CONFIG_BT_BLUEDROID_ENABLED */
+
 void bt_le_gap_event_free(void *data);
 
 void bt_le_gap_app_post_event(uint16_t type, void *param);
