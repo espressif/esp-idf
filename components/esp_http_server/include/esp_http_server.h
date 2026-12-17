@@ -431,6 +431,13 @@ typedef struct httpd_req {
     bool ignore_sess_ctx_changes;
 } httpd_req_t;
 
+#if CONFIG_HTTPD_WS_SUPPORT
+/* Forward declaration of the WebSocket frame type. The full definition appears
+ * later in this header; only a pointer to it is needed here so that httpd_uri_t
+ * can carry an optional WebSocket control-frame handler. */
+typedef struct httpd_ws_frame httpd_ws_frame_t;
+#endif
+
 /**
  * @brief Structure for URI handler
  */
@@ -481,6 +488,34 @@ typedef struct httpd_uri {
      */
     esp_err_t (*ws_post_handshake_cb)(httpd_req_t *req);
 #endif /* CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT */
+
+    /**
+     * Optional dedicated handler for WebSocket control frames (PING, PONG, CLOSE).
+     *
+     * Only takes effect when handle_ws_control_frames is true. When set, control
+     * frames are delivered to this handler instead of the data handler, so the data
+     * handler only ever sees data frames (CONTINUE, TEXT, BINARY).
+     *
+     * The server has already received the frame body for you - no allocation or
+     * httpd_ws_recv_frame() call is needed - but it does *not* reply. Consistent with
+     * handle_ws_control_frames being true, this handler owns the protocol reply:
+     * answer a PING with a PONG echoing the payload and a CLOSE with a CLOSE
+     * (RFC 6455 section 5.5); a PONG needs no reply. The frame may be reused for the
+     * reply by overwriting frame->type and passing it to httpd_ws_send_frame().
+     *
+     * The frame and its payload are owned by the server and are only valid for the
+     * duration of the call: the handler must not free or retain them, and must not
+     * grow frame->len beyond the received length, as the payload buffer is sized for
+     * a control frame only. Returning an error closes the connection.
+     *
+     * If left NULL, control frames continue to be delivered to the data handler,
+     * which remains responsible for receiving and replying to them (unchanged
+     * behavior).
+     *
+     * Placed at the end of the struct to keep positional initialization of existing
+     * fields backward compatible.
+     */
+    esp_err_t (*ws_control_handler)(httpd_req_t *req, httpd_ws_frame_t *frame);
 #endif /* CONFIG_HTTPD_WS_SUPPORT */
 } httpd_uri_t;
 
@@ -1836,6 +1871,13 @@ typedef void (*transfer_complete_cb)(esp_err_t err, int socket, void *arg);
  *
  * @note    Calling httpd_ws_recv_frame() with max_len as 0 will give actual frame size in pkt->len.
  *          The user can dynamically allocate space for pkt->payload as per this length and call httpd_ws_recv_frame() again to get the actual data.
+ *
+ * @note    Fragmented messages (RFC 6455 §5.4) are not supported. Each frame is
+ *          returned on its own; the library never joins the fragments of one
+ *          message, and it does not validate the fragment sequence. Read pkt->final
+ *          and pkt->type to detect a fragment, and join the payloads in the
+ *          application. UTF-8 validation of a TEXT message that arrives in
+ *          fragments is the caller's responsibility; see httpd_ws_validate_utf8().
  *          Please refer to the corresponding example for usage.
  *
  * @param[in]   req         Current request
@@ -1857,6 +1899,13 @@ esp_err_t httpd_ws_recv_frame(httpd_req_t *req, httpd_ws_frame_t *pkt, size_t ma
  *          The user can dynamically allocate space for pkt->payload or user defined chunk size and call httpd_ws_recv_frame_part() again to get the actual data.
  *          In contrast to httpd_ws_recv_frame, this method is able to read frame payload partially. The amount of data that is yet to be received is stored in pkt->left_len
  *
+ * @note    UTF-8 validation required by RFC 6455 §8.1 for TEXT frames is only
+ *          performed by the library when a whole frame is consumed in a single
+ *          call (which includes a httpd_ws_recv_frame_part() call whose max_len
+ *          covers the entire payload). Callers that assemble a TEXT payload
+ *          across multiple calls are responsible for validating the assembled
+ *          buffer themselves; see httpd_ws_validate_utf8().
+ *
  * @param[in]   req         Current request
  * @param[out]  pkt         WebSocket packet
  * @param[in]   max_len     Maximum length for receive
@@ -1867,6 +1916,22 @@ esp_err_t httpd_ws_recv_frame(httpd_req_t *req, httpd_ws_frame_t *pkt, size_t ma
  *  - ESP_ERR_INVALID_ARG       : Argument is invalid (null or non-WebSocket)
  */
 esp_err_t httpd_ws_recv_frame_part(httpd_req_t *req, httpd_ws_frame_t *pkt, size_t max_len);
+
+/**
+ * @brief Validate that a byte buffer is well-formed UTF-8 per RFC 3629.
+ *
+ * Intended for application code that assembles a WebSocket TEXT message
+ * across multiple httpd_ws_recv_frame_part() calls and needs to enforce
+ * RFC 6455 §8.1 on the assembled payload before processing it.
+ *
+ * @param[in] data Pointer to the buffer to validate. May be NULL only if len is 0.
+ * @param[in] len  Length of the buffer in bytes.
+ * @return
+ *  - ESP_OK                : Buffer is valid UTF-8 (an empty buffer is always valid).
+ *  - ESP_ERR_INVALID_ARG   : data is NULL with non-zero len, or the buffer is not
+ *                            well-formed UTF-8 (overlong, surrogate, or beyond U+10FFFF).
+ */
+esp_err_t httpd_ws_validate_utf8(const uint8_t *data, size_t len);
 
 /**
  * @brief Construct and send a WebSocket frame
@@ -1938,6 +2003,33 @@ esp_err_t httpd_ws_send_data(httpd_handle_t handle, int socket, httpd_ws_frame_t
  */
 esp_err_t httpd_ws_send_data_async(httpd_handle_t handle, int socket, httpd_ws_frame_t *frame,
                                    transfer_complete_cb callback, void *arg);
+
+/**
+ * @brief Initiate a graceful WebSocket close handshake on a session.
+ *
+ * Sends a CLOSE frame with the given status code and optional UTF-8 reason,
+ * marks the session as closing (which blocks any further outbound data
+ * frames per RFC 6455 §1.4), and lets the underlying TCP socket be torn
+ * down at the next dispatch boundary. The call is idempotent: if the
+ * session was already closing it returns ESP_OK without emitting a second
+ * CLOSE frame, and the code and reason arguments are not validated.
+ *
+ * @param[in] hd     Server handle.
+ * @param[in] fd     Socket descriptor of the session to close.
+ * @param[in] code   Status code per RFC 6455 §7.4 (e.g., 1000 for normal
+ *                   closure). Reserved codes (1005, 1006) and out-of-range
+ *                   values are rejected.
+ * @param[in] reason Optional NUL-terminated UTF-8 reason, or NULL. Must be
+ *                   at most 123 bytes so the total control frame payload
+ *                   (2-byte code + reason) fits in 125 bytes.
+ * @return
+ *  - ESP_OK                : CLOSE sent (or session was already closing).
+ *  - ESP_ERR_INVALID_ARG   : Invalid fd, invalid code, reason exceeds 123 bytes,
+ *                            or reason is not valid UTF-8.
+ *  - ESP_ERR_INVALID_STATE : Socket is not an established WebSocket session.
+ *  - ESP_FAIL              : Underlying transport send failed.
+ */
+esp_err_t httpd_ws_close_session(httpd_handle_t hd, int fd, uint16_t code, const char *reason);
 
 #endif /* CONFIG_HTTPD_WS_SUPPORT || __DOXYGEN__ */
 /** End of WebSocket related stuff
