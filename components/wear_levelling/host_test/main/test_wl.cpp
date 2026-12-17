@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <algorithm>
 #include <vector>
 
 #include "esp_partition.h"
@@ -13,6 +14,7 @@
 
 #include "wear_levelling.h"
 #include "WL_Flash.h"
+#include "WL_Ext_Safe.h"
 #include "Partition.h"
 #include "crc32.h"
 
@@ -482,19 +484,22 @@ void calculate_wl_state_address_info(const esp_partition_t *partition, size_t *o
     REQUIRE(result == ESP_OK);
 
     // rest of parameters
+    // WL keeps its state and config in flash sectors (wl_mount() sets flash_sector_size to the
+    // partition's erase size), also when CONFIG_WL_SECTOR_SIZE is 512
+    size_t flash_sector_size = partition->erase_size;
     size_t full_mem_size = partition->size;
     size_t start_addr = 0; // WL_DEFAULT_START_ADDR   0
     size_t wr_size = 16; // WL_DEFAULT_WRITE_SIZE   16
     size_t cfg_size = 0;
 
 
-    *state_size = sector_size;
-    if (*state_size < (sizeof(wl_state_t) + (full_mem_size / sector_size) * wr_size)) {
-        *state_size = ((sizeof(wl_state_t) + (full_mem_size / sector_size) * wr_size) + sector_size - 1) / sector_size;
-        *state_size = *state_size * sector_size;
+    *state_size = flash_sector_size;
+    if (*state_size < (sizeof(wl_state_t) + (full_mem_size / flash_sector_size) * wr_size)) {
+        *state_size = ((sizeof(wl_state_t) + (full_mem_size / flash_sector_size) * wr_size) + flash_sector_size - 1) / flash_sector_size;
+        *state_size = *state_size * flash_sector_size;
     }
-    cfg_size = (sizeof(wl_config_t) + sector_size - 1) / sector_size;
-    cfg_size = cfg_size * sector_size;
+    cfg_size = (sizeof(wl_config_t) + flash_sector_size - 1) / flash_sector_size;
+    cfg_size = cfg_size * flash_sector_size;
 
     *offset_state_1 = start_addr + full_mem_size - *state_size * 2 - cfg_size;
     *offset_state_2 = start_addr + full_mem_size - *state_size * 1 - cfg_size;
@@ -978,4 +983,197 @@ TEST_CASE("recoverPos finds dummy sector position", "[wear_levelling]")
 
     // All records valid: the position stays on the last sector
     CHECK(recover_pos_after_records(partition, max, false) == max - 1);
+}
+
+// Same configuration as wl_mount() in 512-byte sector mode, for the first 'size' bytes of the partition
+static wl_ext_cfg_t ext_cfg_512(const esp_partition_t *partition, uint32_t size)
+{
+    wl_ext_cfg_t cfg = {};
+    cfg.wl_partition_start_addr   = 0;
+    cfg.wl_partition_size         = size;
+    cfg.wl_page_size              = partition->erase_size;
+    cfg.flash_sector_size         = partition->erase_size;
+    cfg.wl_update_rate            = 16;
+    cfg.wl_pos_update_record_size = 16;
+    cfg.version                   = 2;
+    cfg.wl_temp_buff_size         = 32;
+    cfg.fat_sector_size           = 512;
+    return cfg;
+}
+
+TEST_CASE("WL_Ext_Safe rejects partitions too small for its reserved sectors", "[wear_levelling][safe]")
+{
+    const esp_partition_t *partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "storage");
+    REQUIRE(partition != NULL);
+    REQUIRE(partition->erase_size == 4096);
+    REQUIRE(esp_partition_erase_range(partition, 0, partition->size) == ESP_OK);
+    Partition part(partition);
+
+    // 20 KB: 4 KB left after WL overhead, less than the 8 KB safety sectors (used to underflow)
+    // 24 KB: 8 KB left, nothing remains for user data
+    for (uint32_t size : {20u * 1024, 24u * 1024}) {
+        CAPTURE(size);
+        WL_Ext_Safe wl;
+        wl_ext_cfg_t cfg = ext_cfg_512(partition, size);
+        CHECK(wl.config(&cfg, &part) == ESP_ERR_INVALID_ARG);
+        CHECK(wl.init() == ESP_ERR_INVALID_STATE);
+    }
+
+    // 28 KB is the documented minimum: one 4 KB page remains for user data
+    WL_Ext_Safe wl;
+    wl_ext_cfg_t cfg = ext_cfg_512(partition, 28 * 1024);
+    REQUIRE(wl.config(&cfg, &part) == ESP_OK);
+    REQUIRE(wl.init() == ESP_OK);
+    CHECK(wl.get_flash_size() == 4096);
+}
+
+// WL_Ext_Safe whose next erase of one chosen sector fails, simulating a flash error or a power loss
+class WL_Ext_Safe_Fault : public WL_Ext_Safe
+{
+public:
+    static const size_t NO_FAULT = SIZE_MAX;
+    size_t fail_erase_sector = NO_FAULT;
+
+    esp_err_t erase_sector(size_t sector) override
+    {
+        if (sector == fail_erase_sector) {
+            fail_erase_sector = NO_FAULT;
+            return ESP_FAIL;
+        }
+        return WL_Ext_Safe::erase_sector(sector);
+    }
+
+    size_t state_sector()
+    {
+        return buff_trans_state_addr / flash_sector_size;
+    }
+
+    size_t dump_sector()
+    {
+        return dump_addr / flash_sector_size;
+    }
+};
+
+static void fill_pattern(uint8_t *buf, size_t size, uint8_t base)
+{
+    // A different value in every 512-byte virtual sector
+    for (size_t i = 0; i < size; i++) {
+        buf[i] = base + i / 512;
+    }
+}
+
+TEST_CASE("WL_Ext_Safe finishes a failed transaction before reusing the dump sector", "[wear_levelling][safe]")
+{
+    const esp_partition_t *partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "storage");
+    REQUIRE(partition != NULL);
+    REQUIRE(partition->erase_size == 4096);
+    REQUIRE(esp_partition_erase_range(partition, 0, partition->size) == ESP_OK);
+    Partition part(partition);
+    wl_ext_cfg_t cfg = ext_cfg_512(partition, 64 * 1024);
+
+    const size_t sector_size = 4096;
+    const size_t addr_s = 0;            // first target sector
+    const size_t addr_t = sector_size;  // second target sector
+    std::vector<uint8_t> data_s(sector_size), data_t(sector_size), buf(sector_size);
+    fill_pattern(data_s.data(), sector_size, 0x10);
+    fill_pattern(data_t.data(), sector_size, 0x80);
+
+    {
+        WL_Ext_Safe_Fault wl;
+        REQUIRE(wl.config(&cfg, &part) == ESP_OK);
+        REQUIRE(wl.init() == ESP_OK);
+        REQUIRE(wl.erase_range(addr_s, 2 * sector_size) == ESP_OK);
+        REQUIRE(wl.write(addr_s, data_s.data(), sector_size) == ESP_OK);
+        REQUIRE(wl.write(addr_t, data_t.data(), sector_size) == ESP_OK);
+
+        // Erasing virtual sector 1 of S fails after the transaction state was written,
+        // so the state stays set and the dump holds the data of S
+        wl.fail_erase_sector = addr_s / sector_size;
+        CHECK(wl.erase_range(addr_s + 512, 512) != ESP_OK);
+
+        // The next partial erase, in T, is interrupted by a power loss right before the
+        // transaction state is rewritten, i.e. after the dump was overwritten with data of T
+        wl.fail_erase_sector = wl.state_sector();
+        CHECK(wl.erase_range(addr_t + 512, 512) != ESP_OK);
+    }
+
+    // Next mount: recovery must not restore data of T into S
+    WL_Ext_Safe wl;
+    REQUIRE(wl.config(&cfg, &part) == ESP_OK);
+    REQUIRE(wl.init() == ESP_OK);
+
+    REQUIRE(wl.read(addr_s, buf.data(), sector_size) == ESP_OK);
+    for (size_t slot = 0; slot < sector_size / 512; slot++) {
+        CAPTURE(slot);
+        if (slot == 1) {
+            // The first erase was completed
+            CHECK(std::all_of(&buf[slot * 512], &buf[(slot + 1) * 512], [](uint8_t b) {
+                return b == 0xFF;
+            }));
+        } else {
+            CHECK(memcmp(&buf[slot * 512], &data_s[slot * 512], 512) == 0);
+        }
+    }
+
+    // The second erase never reached T
+    REQUIRE(wl.read(addr_t, buf.data(), sector_size) == ESP_OK);
+    CHECK(memcmp(buf.data(), data_t.data(), sector_size) == 0);
+}
+
+TEST_CASE("WL_Ext_Safe discards a torn transaction state without touching user data", "[wear_levelling][safe]")
+{
+    const esp_partition_t *partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "storage");
+    REQUIRE(partition != NULL);
+    REQUIRE(partition->erase_size == 4096);
+    Partition part(partition);
+    wl_ext_cfg_t cfg = ext_cfg_512(partition, 64 * 1024);
+    const size_t sector_size = 4096;
+    std::vector<uint8_t> data(sector_size), buf(sector_size);
+
+    // Number of 32-bit words of the state record that reached flash before the write was
+    // interrupted: only the sign, or the sign and sector_base_addr. The rest stays erased.
+    for (size_t written_words : {1u, 2u}) {
+        CAPTURE(written_words);
+        REQUIRE(esp_partition_erase_range(partition, 0, partition->size) == ESP_OK);
+        size_t user_sectors;
+        {
+            WL_Ext_Safe_Fault wl;
+            REQUIRE(wl.config(&cfg, &part) == ESP_OK);
+            REQUIRE(wl.init() == ESP_OK);
+            user_sectors = wl.get_flash_size() / sector_size;
+            REQUIRE(user_sectors >= 4);
+
+            for (size_t s = 0; s < user_sectors; s++) {
+                fill_pattern(data.data(), sector_size, s * 8);
+                REQUIRE(wl.erase_range(s * sector_size, sector_size) == ESP_OK);
+                REQUIRE(wl.write(s * sector_size, data.data(), sector_size) == ESP_OK);
+            }
+
+            // Dump sector left over from an earlier transaction
+            memset(data.data(), 0xA5, sector_size);
+            REQUIRE(wl.erase_range(wl.dump_sector() * sector_size, sector_size) == ESP_OK);
+            REQUIRE(wl.write(wl.dump_sector() * sector_size, data.data(), sector_size) == ESP_OK);
+
+            // Torn state record: sign = WL_EXT_SAFE_OK, sector_base_addr = 1, offset, count
+            const uint32_t record[4] = {0x12345678, 1, 0, 1};
+            REQUIRE(wl.erase_range(wl.state_sector() * sector_size, sector_size) == ESP_OK);
+            REQUIRE(wl.write(wl.state_sector() * sector_size, record, written_words * sizeof(uint32_t)) == ESP_OK);
+        }
+
+        // Next mount: the record must be discarded, not replayed
+        WL_Ext_Safe_Fault wl;
+        REQUIRE(wl.config(&cfg, &part) == ESP_OK);
+        REQUIRE(wl.init() == ESP_OK);
+
+        for (size_t s = 0; s < user_sectors; s++) {
+            CAPTURE(s);
+            fill_pattern(data.data(), sector_size, s * 8);
+            REQUIRE(wl.read(s * sector_size, buf.data(), sector_size) == ESP_OK);
+            CHECK(memcmp(buf.data(), data.data(), sector_size) == 0);
+        }
+
+        uint32_t sign = 0;
+        REQUIRE(wl.read(wl.state_sector() * sector_size, &sign, sizeof(sign)) == ESP_OK);
+        CHECK(sign == 0xFFFFFFFF);
+    }
 }

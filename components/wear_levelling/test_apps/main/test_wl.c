@@ -55,6 +55,12 @@ TEST(wear_levelling, wl_unmount_doesnt_leak_memory)
 
 TEST(wear_levelling, wl_mount_checks_partition_params)
 {
+#if CONFIG_WL_SECTOR_MODE_SAFE
+    // Safety mode reserves 2 more sectors for its dump and transaction state
+    const int min_sectors = 7;
+#else
+    const int min_sectors = 5;
+#endif
     const esp_partition_t *test_partition = get_test_data_partition();
     esp_partition_t fake_partition;
     memcpy(&fake_partition, test_partition, sizeof(fake_partition));
@@ -64,7 +70,7 @@ TEST(wear_levelling, wl_mount_checks_partition_params)
 
     esp_partition_erase_range(test_partition, 0, test_partition->size);
     // test small partition: result should be error
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < min_sectors; i++) {
         fake_partition.size = test_partition->erase_size * (i);
         size_before = esp_get_free_heap_size();
         TEST_ESP_ERR(ESP_ERR_INVALID_ARG, wl_mount(&fake_partition, &handle));
@@ -74,7 +80,7 @@ TEST(wear_levelling, wl_mount_checks_partition_params)
     }
 
     // test minimum size partition: result should be OK
-    fake_partition.size = test_partition->erase_size * 5;
+    fake_partition.size = test_partition->erase_size * min_sectors;
     size_before = esp_get_free_heap_size();
     TEST_ESP_OK(wl_mount(&fake_partition, &handle));
     wl_unmount(handle);
