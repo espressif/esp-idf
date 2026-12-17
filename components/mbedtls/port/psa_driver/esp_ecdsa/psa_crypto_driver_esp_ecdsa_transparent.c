@@ -265,7 +265,10 @@ static psa_status_t check_ecdsa_signature_range(const uint8_t *signature, size_t
     if (verdict != RANGE_OK) {
         goto cleanup;
     }
-    ESP_FAULT_ASSERT(verdict == RANGE_OK);
+    ESP_FAULT_ASSERT(mbedtls_mpi_cmp_int(&r, 0) > 0 &&
+                     mbedtls_mpi_cmp_mpi(&r, &grp.N) < 0 &&
+                     mbedtls_mpi_cmp_int(&s, 0) > 0 &&
+                     mbedtls_mpi_cmp_mpi(&s, &grp.N) < 0);
     #undef RANGE_OK
     #undef RANGE_FAIL
 

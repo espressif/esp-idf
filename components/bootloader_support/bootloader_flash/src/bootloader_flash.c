@@ -583,7 +583,7 @@ esp_err_t bootloader_flash_write(size_t dest_addr, void *src, size_t size, bool 
         ESP_EARLY_LOGE(TAG, "bootloader_flash_write invalid dest_addr");
         return ESP_FAIL;
     }
-    ESP_FAULT_ASSERT(!addr_chk);
+    ESP_FAULT_ASSERT(!esp_tee_flash_check_prange_in_active_tee_part(dest_addr, size));
 #endif
     size_t alignment = write_encrypted ? 32 : 4;
     if ((dest_addr % alignment) != 0) {
@@ -641,7 +641,7 @@ esp_err_t bootloader_flash_erase_range(uint32_t start_addr, uint32_t size)
     if (addr_chk) {
         return ESP_ERR_INVALID_ARG;
     }
-    ESP_FAULT_ASSERT(!addr_chk);
+    ESP_FAULT_ASSERT(!esp_tee_flash_check_prange_in_active_tee_part(start_addr, size));
 #endif
     if (start_addr % FLASH_SECTOR_SIZE != 0) {
         return ESP_ERR_INVALID_ARG;

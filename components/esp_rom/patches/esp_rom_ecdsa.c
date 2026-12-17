@@ -66,7 +66,9 @@ static bool ecdsa_scalars_in_range(const uint32_t *r, const uint32_t *s, const u
     if (verdict != VALID_MAGIC_OK) {
         return false;
     }
-    ESP_FAULT_ASSERT(verdict == VALID_MAGIC_OK);
+    /* Evaluate the comparisons again, not the stored verdict */
+    ESP_FAULT_ASSERT(ecdsa_mpi_isZero(r, num_words) == 0 && ecdsa_mpi_cmp_unsafe(n, r, num_words) == 1
+                     && ecdsa_mpi_isZero(s, num_words) == 0 && ecdsa_mpi_cmp_unsafe(n, s, num_words) == 1);
 
     *result = VALID_MAGIC_OK;
     return true;
@@ -135,6 +137,13 @@ int ets_ecdsa_verify(const uint8_t *key, const uint8_t *sig,
     volatile int ret = _rom_ets_ecdsa_verify(key, sig, curve_id, image_digest, verified_digest);
 
     if (ret == 1) {
+        /* Check the range of r and s once more, after the verification */
+        volatile uint32_t ret_status_post = VALID_MAGIC_FAIL;
+        volatile bool ok_post = ecdsa_scalars_in_range(r, s, n, words, &ret_status_post);
+        if (!ok_post || ret_status_post != VALID_MAGIC_OK) {
+            return 0;
+        }
+
         ESP_FAULT_ASSERT(ret_status == VALID_MAGIC_OK);
         int sig_diff = (memcmp(r, &sig[0], bytes) | memcmp(s, &sig[bytes], bytes));
         ESP_FAULT_ASSERT(sig_diff == 0);
@@ -193,6 +202,17 @@ static bool esp_rom_ecdsa_sig_block_in_range(const ets_secure_boot_sig_block_t *
                                           &block->ecdsa.signature[component_len],
                                           component_len);
 }
+
+/* True if r and s of every signature block are in range */
+static bool esp_rom_ecdsa_sig_blocks_in_range(const ets_secure_boot_signature_t *sig)
+{
+    for (unsigned i = 0; i < SECURE_BOOT_NUM_BLOCKS; i++) {
+        if (!esp_rom_ecdsa_sig_block_in_range(&sig->block[i])) {
+            return false;
+        }
+    }
+    return true;
+}
 #endif /* CONFIG_SECURE_SIGNED_APPS_ECDSA_V2_SCHEME */
 
 extern ets_secure_boot_status_t _rom_ets_secure_boot_verify_signature(const ets_secure_boot_signature_t *sig,
@@ -206,21 +226,11 @@ ets_secure_boot_status_t ets_secure_boot_verify_signature(const ets_secure_boot_
                                                           uint8_t *verified_digest)
 {
 #if CONFIG_SECURE_SIGNED_APPS_ECDSA_V2_SCHEME
-    volatile ets_secure_boot_status_t range_status = SB_FAILED;
-    unsigned blocks_in_range = 0;
-    for (unsigned i = 0; i < SECURE_BOOT_NUM_BLOCKS; i++) {
-        if (esp_rom_ecdsa_sig_block_in_range(&sig->block[i])) {
-            blocks_in_range++;
-        }
-    }
-    if (blocks_in_range == SECURE_BOOT_NUM_BLOCKS) {
-        range_status = SB_SUCCESS;
-    }
-    if (range_status != SB_SUCCESS) {
+    if (!esp_rom_ecdsa_sig_blocks_in_range(sig)) {
         return SB_FAILED;
     }
-    ESP_FAULT_ASSERT(range_status == SB_SUCCESS);
-    ESP_FAULT_ASSERT(blocks_in_range == SECURE_BOOT_NUM_BLOCKS);
+    /* Evaluate the range check of all blocks again */
+    ESP_FAULT_ASSERT(esp_rom_ecdsa_sig_blocks_in_range(sig));
 
     ecc_ll_power_up();
     ESP_FAULT_ASSERT(ecc_ll_mem_force_pd_is_clear());

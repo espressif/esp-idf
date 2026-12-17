@@ -267,7 +267,7 @@ esp_err_t _ss_spi_flash_hal_common_command(spi_flash_host_inst_t *host, spi_flas
         ESP_LOGD(TAG, "[%s] Illegal flash access at 0x%08x", __func__, trans_snap.address);
         return ESP_ERR_INVALID_ARG;
     }
-    ESP_FAULT_ASSERT(trans_valid);
+    ESP_FAULT_ASSERT(is_common_trans_ok(&trans_snap));
 
     return spi_flash_hal_common_command(tee_host, &trans_snap);
 }
@@ -296,7 +296,7 @@ void _ss_spi_flash_hal_erase_block(spi_flash_host_inst_t *host, uint32_t start_a
         ESP_LOGD(TAG, "[%s] Illegal flash access at 0x%08x", __func__, start_address);
         return;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(is_flash_erase_ok(start_address, FLASH_BLOCK_SIZE, FLASH_ADDR_24BIT_LIMIT));
 
     spi_flash_hal_erase_block(tee_host, start_address);
 }
@@ -314,7 +314,7 @@ void _ss_spi_flash_hal_erase_sector(spi_flash_host_inst_t *host, uint32_t start_
         ESP_LOGD(TAG, "[%s] Illegal flash access at 0x%08x", __func__, start_address);
         return;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(is_flash_erase_ok(start_address, FLASH_SECTOR_SIZE, FLASH_ADDR_24BIT_LIMIT));
 
     spi_flash_hal_erase_sector(tee_host, start_address);
 }
@@ -334,7 +334,9 @@ void _ss_spi_flash_hal_program_page(spi_flash_host_inst_t *host, const void *buf
         ESP_LOGD(TAG, "[%s] Illegal flash access at 0x%08x", __func__, address);
         return;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(length <= SPI_FLASH_HAL_MAX_WRITE_BYTES &&
+                     is_flash_addr_writable(address, length, FLASH_ADDR_24BIT_LIMIT) &&
+                     esp_tee_buf_in_ree(buffer, length));
 
     spi_flash_hal_program_page(tee_host, buffer, address, length);
 }
@@ -355,7 +357,9 @@ esp_err_t _ss_spi_flash_hal_read(spi_flash_host_inst_t *host, void *buffer, uint
         ESP_LOGD(TAG, "[%s] Illegal flash access at 0x%08x", __func__, address);
         return ESP_ERR_INVALID_ARG;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(addr_limit != 0 && read_len <= SPI_FLASH_HAL_MAX_READ_BYTES &&
+                     is_flash_addr_readable(address, read_len, addr_limit) &&
+                     esp_tee_buf_in_ree(buffer, read_len));
 
     return spi_flash_hal_read(tee_host, buffer, address, read_len);
 }
@@ -401,7 +405,7 @@ esp_err_t _ss_spi_flash_hal_setup_read_suspend(spi_flash_host_inst_t *host, cons
         ESP_LOGD(TAG, "[%s] Illegal flash suspend configuration from REE", __func__);
         return ESP_ERR_INVALID_ARG;
     }
-    ESP_FAULT_ASSERT(valid_conf);
+    ESP_FAULT_ASSERT(is_sus_conf_ok(&sus_snap));
 
     return spi_flash_hal_setup_read_suspend(tee_host, &sus_snap);
 }
@@ -571,7 +575,7 @@ void _ss_spi_timing_get_flash_timing_param(spi_flash_hal_timing_config_t *out_ti
     if (!valid_addr) {
         return;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(out_timing_config, sizeof(spi_flash_hal_timing_config_t)));
 
     spi_timing_get_flash_timing_param(out_timing_config);
 }

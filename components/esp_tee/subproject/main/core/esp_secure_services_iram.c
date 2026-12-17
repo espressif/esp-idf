@@ -154,7 +154,7 @@ void _ss_wdt_hal_init(wdt_hal_context_t *hal, wdt_inst_t wdt_inst, uint32_t pres
     if (!valid_addr) {
         return;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(hal, sizeof(wdt_hal_context_t)));
 
     wdt_hal_context_t hal_local;
     wdt_hal_init(&hal_local, wdt_inst, prescaler, enable_intr);
@@ -174,7 +174,7 @@ void _ss_wdt_hal_deinit(wdt_hal_context_t *hal)
     if (!valid_addr) {
         return;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(is_wdt_dev_valid(hal_snap.mwdt_dev));
 
     wdt_hal_deinit(&hal_snap);
 }
@@ -193,13 +193,18 @@ esp_err_t _ss_esp_tee_sec_storage_ecdsa_sign(const esp_tee_sec_storage_key_cfg_t
         return ESP_ERR_INVALID_ARG;
     }
 
+    /* esp_tee_sec_storage_is_key_tee_owned() reads secure storage, so evaluate it once; volatile keeps
+     * its real result in memory for the assert below */
+    volatile bool key_tee_owned = esp_tee_sec_storage_is_key_tee_owned(cfg_local.id);
     bool valid_arg = (esp_tee_buf_in_ree(hash, hlen) &&
                       esp_tee_buf_in_ree(out_sign, sizeof(esp_tee_sec_storage_ecdsa_sign_t)) &&
-                      !esp_tee_sec_storage_is_key_tee_owned(cfg_local.id));
+                      !key_tee_owned);
     if (!valid_arg) {
         return ESP_ERR_INVALID_ARG;
     }
-    ESP_FAULT_ASSERT(valid_arg);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(hash, hlen) &&
+                     esp_tee_buf_in_ree(out_sign, sizeof(esp_tee_sec_storage_ecdsa_sign_t)) &&
+                     !key_tee_owned);
 
     return esp_tee_sec_storage_ecdsa_sign(&cfg_local, hash, hlen, out_sign);
 }
@@ -216,12 +221,16 @@ esp_err_t _ss_esp_tee_sec_storage_ecdsa_get_pubkey(const esp_tee_sec_storage_key
         return ESP_ERR_INVALID_ARG;
     }
 
+    /* esp_tee_sec_storage_is_key_tee_owned() reads secure storage, so evaluate it once; volatile keeps
+     * its real result in memory for the assert below */
+    volatile bool key_tee_owned = esp_tee_sec_storage_is_key_tee_owned(cfg_local.id);
     bool valid_arg = (esp_tee_buf_in_ree(out_pubkey, sizeof(esp_tee_sec_storage_ecdsa_pubkey_t)) &&
-                      !esp_tee_sec_storage_is_key_tee_owned(cfg_local.id));
+                      !key_tee_owned);
     if (!valid_arg) {
         return ESP_ERR_INVALID_ARG;
     }
-    ESP_FAULT_ASSERT(valid_arg);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(out_pubkey, sizeof(esp_tee_sec_storage_ecdsa_pubkey_t)) &&
+                     !key_tee_owned);
 
     return esp_tee_sec_storage_ecdsa_get_pubkey(&cfg_local, out_pubkey);
 }
@@ -238,20 +247,24 @@ esp_err_t _ss_esp_tee_sec_storage_aead_encrypt(const esp_tee_sec_storage_aead_ct
         return ESP_ERR_INVALID_ARG;
     }
 
+    /* esp_tee_sec_storage_is_key_tee_owned() reads secure storage, so evaluate it once; volatile keeps
+     * its real result in memory for the assert below */
+    volatile bool key_tee_owned = esp_tee_sec_storage_is_key_tee_owned(ctx_local.key_id);
     bool valid_arg = (esp_tee_buf_in_ree(ctx_local.input, ctx_local.input_len) &&
                       esp_tee_buf_in_ree(iv, iv_len) &&
                       esp_tee_buf_in_ree(tag, tag_len) &&
                       esp_tee_buf_in_ree(output, ctx_local.input_len) &&
-                      !esp_tee_sec_storage_is_key_tee_owned(ctx_local.key_id));
-
-    if (ctx_local.aad_len != 0) {
-        valid_arg &= esp_tee_buf_in_ree(ctx_local.aad, ctx_local.aad_len);
-    }
-
+                      (ctx_local.aad_len == 0 || esp_tee_buf_in_ree(ctx_local.aad, ctx_local.aad_len)) &&
+                      !key_tee_owned);
     if (!valid_arg) {
         return ESP_ERR_INVALID_ARG;
     }
-    ESP_FAULT_ASSERT(valid_arg);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(ctx_local.input, ctx_local.input_len) &&
+                     esp_tee_buf_in_ree(iv, iv_len) &&
+                     esp_tee_buf_in_ree(tag, tag_len) &&
+                     esp_tee_buf_in_ree(output, ctx_local.input_len) &&
+                     (ctx_local.aad_len == 0 || esp_tee_buf_in_ree(ctx_local.aad, ctx_local.aad_len)) &&
+                     !key_tee_owned);
 
     return esp_tee_sec_storage_aead_encrypt(&ctx_local, iv, iv_len, tag, tag_len, output);
 }
@@ -268,20 +281,24 @@ esp_err_t _ss_esp_tee_sec_storage_aead_decrypt(const esp_tee_sec_storage_aead_ct
         return ESP_ERR_INVALID_ARG;
     }
 
+    /* esp_tee_sec_storage_is_key_tee_owned() reads secure storage, so evaluate it once; volatile keeps
+     * its real result in memory for the assert below */
+    volatile bool key_tee_owned = esp_tee_sec_storage_is_key_tee_owned(ctx_local.key_id);
     bool valid_arg = (esp_tee_buf_in_ree(ctx_local.input, ctx_local.input_len) &&
                       esp_tee_buf_in_ree(iv, iv_len) &&
                       esp_tee_buf_in_ree(tag, tag_len) &&
                       esp_tee_buf_in_ree(output, ctx_local.input_len) &&
-                      !esp_tee_sec_storage_is_key_tee_owned(ctx_local.key_id));
-
-    if (ctx_local.aad_len != 0) {
-        valid_arg &= esp_tee_buf_in_ree(ctx_local.aad, ctx_local.aad_len);
-    }
-
+                      (ctx_local.aad_len == 0 || esp_tee_buf_in_ree(ctx_local.aad, ctx_local.aad_len)) &&
+                      !key_tee_owned);
     if (!valid_arg) {
         return ESP_ERR_INVALID_ARG;
     }
-    ESP_FAULT_ASSERT(valid_arg);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(ctx_local.input, ctx_local.input_len) &&
+                     esp_tee_buf_in_ree(iv, iv_len) &&
+                     esp_tee_buf_in_ree(tag, tag_len) &&
+                     esp_tee_buf_in_ree(output, ctx_local.input_len) &&
+                     (ctx_local.aad_len == 0 || esp_tee_buf_in_ree(ctx_local.aad, ctx_local.aad_len)) &&
+                     !key_tee_owned);
 
     return esp_tee_sec_storage_aead_decrypt(&ctx_local, iv, iv_len, tag, tag_len, output);
 }
@@ -302,7 +319,10 @@ esp_err_t _ss_esp_tee_sec_storage_ecdsa_sign_pbkdf2(const esp_tee_sec_storage_pb
     if (!valid_addr) {
         return ESP_ERR_INVALID_ARG;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(hash, hlen) &&
+                     esp_tee_buf_in_ree(out_sign, sizeof(esp_tee_sec_storage_ecdsa_sign_t)) &&
+                     esp_tee_buf_in_ree(out_pubkey, sizeof(esp_tee_sec_storage_ecdsa_pubkey_t)) &&
+                     esp_tee_buf_in_ree(ctx_local.salt, ctx_local.salt_len));
 
     return esp_tee_sec_storage_ecdsa_sign_pbkdf2(&ctx_local, hash, hlen, out_sign, out_pubkey);
 }
@@ -342,7 +362,9 @@ void _ss_mmu_hal_map_region(uint32_t mmu_id, mmu_target_t mem_type, uint32_t vad
         ESP_LOGD(TAG, "[%s] Illegal flash access at 0x%08x | 0x%08x", __func__, vaddr, paddr);
         return;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(tee_ree_ext_vaddr_ok(mmu_id, vaddr, len) &&
+                     tee_ree_ext_paddr_ok(mmu_id, paddr, len) &&
+                     esp_tee_buf_in_ree(out_len, sizeof(uint32_t)));
 
     mmu_hal_map_region(mmu_id, mem_type, vaddr, paddr, len, out_len);
 }
@@ -369,7 +391,9 @@ bool _ss_mmu_hal_vaddr_to_paddr(uint32_t mmu_id, uint32_t vaddr, uint32_t *out_p
     if (!valid_addr) {
         return false;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(tee_ree_ext_vaddr_ok(mmu_id, ESP_ALIGN_DOWN(vaddr, page), 1) &&
+                     esp_tee_buf_in_ree(out_paddr, sizeof(uint32_t)) &&
+                     esp_tee_buf_in_ree(out_target, sizeof(mmu_target_t)));
 
     return mmu_hal_vaddr_to_paddr(mmu_id, vaddr, out_paddr, out_target);
 }
@@ -383,7 +407,9 @@ bool _ss_mmu_hal_paddr_to_vaddr(uint32_t mmu_id, uint32_t paddr, mmu_target_t ta
     if (!valid_addr) {
         return false;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(mmu_hal_check_valid_paddr_region(mmu_id, paddr, 1) &&
+                     !esp_tee_flash_check_paddr_in_tee_region(paddr) &&
+                     esp_tee_buf_in_ree(out_vaddr, sizeof(uint32_t)));
 
     return mmu_hal_paddr_to_vaddr(mmu_id, paddr, target, type, out_vaddr);
 }
