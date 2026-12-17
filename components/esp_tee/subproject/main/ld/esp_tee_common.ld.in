@@ -91,6 +91,11 @@ SECTIONS
     /* Code marked as running out of IRAM */
     _tee_iram_start = ABSOLUTE(.);
     *(.iram1 .iram1.*)
+    /* ESP_FAULT_ASSERT() evaluates its condition in a nested function (esp_fault.h), which does not
+     * inherit IRAM_ATTR from the function containing the assert. Objects placed in IRAM as a whole
+     * below keep it with them; this object has IRAM_ATTR functions with asserts but is otherwise
+     * placed in flash. */
+    *libmain.a:esp_tee_reset.c*(.text.esp_fault_assert_eval .text.esp_fault_assert_eval.*)
     /* TEE initialization */
     *libmain.a:esp_tee_init.c*(.literal .text .literal.* .text.*)
     *libmain.a:esp_tee_secure_sys_cfg.c*(.literal .text .literal.* .text.*)
