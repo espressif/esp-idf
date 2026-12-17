@@ -90,13 +90,13 @@
 
 - **SDP（服务发现协议）：** 用于经典蓝牙中的服务发现。
 
-主机和控制器通常运行在同一颗芯片上。此时 ESP-IDF 通过 VHCI（虚拟主机控制器接口）连接两者。芯片也可以只作为控制器，由另一台设备上的主机控制。
+主机和控制器通常运行在同一颗芯片上。此时 ESP-IDF 通过 VHCI（虚拟主机控制器接口）连接两者。芯片也可以仅作为控制器运行，主机则运行在另一台设备上。
 
 
 ESP-IDF 主机实现
 ----------------
 
-ESP-IDF 提供 ESP-Bluedroid 和 ESP-NimBLE 两种主机实现。默认主机是 ESP-Bluedroid。与 ESP-Bluedroid 相比，ESP-NimBLE 占用的堆和 flash 存储空间更少。
+ESP-IDF 提供 ESP-Bluedroid 和 ESP-NimBLE 两种主机实现。默认主机是 ESP-Bluedroid。与 ESP-Bluedroid 相比，ESP-NimBLE 占用的堆内存和 flash 存储空间更少。
 
 .. only:: SOC_BT_CLASSIC_SUPPORTED
 
@@ -114,7 +114,7 @@ ESP-IDF 提供 ESP-Bluedroid 和 ESP-NimBLE 两种主机实现。默认主机是
 蓝牙运行环境
 --------------
 
-蓝牙主机启用后，主机运行在 FreeRTOS 任务中。ESP-Bluedroid 将主机处理分配到多个任务，ESP-NimBLE 使用一个主机任务。
+启用后，蓝牙主机运行在一个或多个 FreeRTOS 任务中。ESP-Bluedroid 将主机处理分配到多个任务，ESP-NimBLE 使用一个主机任务。
 
 
 相关文档
@@ -126,7 +126,7 @@ ESP-IDF 提供 ESP-Bluedroid 和 ESP-NimBLE 两种主机实现。默认主机是
 
 .. only:: SOC_BT_CLASSIC_SUPPORTED
 
-   - 经典蓝牙的应用和协议（包括音频、串口通信和免提功能）见 :doc:`规范和协议 <../classic-bt/profiles-protocols>`。
+   - 经典蓝牙的规范、协议和应用示例见 :doc:`经典蓝牙 <../classic-bt/overview>`。
 
 .. only:: SOC_BLE_MESH_SUPPORTED
 
