@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2018-2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2018-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -137,6 +137,39 @@ static void pthread_delete(esp_pthread_t *pthread)
 {
     SLIST_REMOVE(&s_threads_list, pthread, esp_pthread_entry, list_node);
     free(pthread);
+}
+
+/* Delete the FreeRTOS task of a joinable pthread that has exited.
+ *
+ * After releasing s_threads_lock, pthread_exit() still has to reach vTaskSuspend(NULL), so the
+ * task may still be running on another core. Deleting it at that point would let its own
+ * vTaskSuspend(NULL) move it from the termination list to the suspended list, and the task would
+ * never be freed. Suspend it from here first, then wait until it is no longer the current task on
+ * any core before deleting it. eTaskGetState() cannot reliably detect this condition on SMP. */
+static void pthread_delete_exited_task(TaskHandle_t handle)
+{
+    vTaskSuspend(handle);
+
+    for (;;) {
+        BaseType_t task_still_on_core = pdFALSE;
+
+        for (BaseType_t core_id = 0; core_id < configNUMBER_OF_CORES; core_id++) {
+            if (xTaskGetCurrentTaskHandleForCore(core_id) == handle) {
+                task_still_on_core = pdTRUE;
+                break;
+            }
+        }
+
+        if (task_still_on_core == pdFALSE) {
+            break;
+        }
+
+        taskYIELD();
+    }
+
+    /* clean up thread local storage before task deletion */
+    pthread_internal_local_storage_destructor_callback(handle);
+    vTaskDelete(handle);
 }
 
 /* Call this function to configure pthread stacks in Pthreads */
@@ -476,9 +509,7 @@ int pthread_join(pthread_t thread, void **retval)
             pthread_delete(pthread);
             _lock_release(&s_threads_lock);
         }
-        /* clean up thread local storage before task deletion */
-        pthread_internal_local_storage_destructor_callback(handle);
-        vTaskDelete(handle);
+        pthread_delete_exited_task(handle);
     }
 
     if (retval) {
@@ -493,6 +524,7 @@ int pthread_detach(pthread_t thread)
 {
     esp_pthread_t *pthread = (esp_pthread_t *)thread;
     int ret = 0;
+    bool delete_task = false;
 
     _lock_acquire(&s_threads_lock);
 
@@ -511,11 +543,12 @@ int pthread_detach(pthread_t thread)
     } else {
         // pthread already stopped
         pthread_delete(pthread);
-        /* clean up thread local storage before task deletion */
-        pthread_internal_local_storage_destructor_callback(handle);
-        vTaskDelete(handle);
+        delete_task = true;
     }
     _lock_release(&s_threads_lock);
+    if (delete_task) {
+        pthread_delete_exited_task(handle);
+    }
     ESP_LOGV(TAG, "%s %p EXIT %d", __FUNCTION__, pthread, ret);
     return ret;
 }
@@ -553,9 +586,10 @@ void pthread_exit(void *value_ptr)
     ESP_LOGD(TAG, "Task stk_wm = %d", (int)uxTaskGetStackHighWaterMark(NULL));
 
     _lock_release(&s_threads_lock);
-    // note: if this thread is joinable then after giving back s_threads_mux
-    // this task could be deleted at any time, so don't take another lock or
-    // do anything that might lock (such as printing to stdout)
+    // note: if this thread is joinable then after giving back s_threads_lock
+    // this task could be suspended and deleted at any time (see
+    // pthread_delete_exited_task()), so don't take another lock or do anything
+    // that might lock (such as printing to stdout)
 
     if (detached) {
         vTaskDelete(NULL);
