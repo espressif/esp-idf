@@ -1039,17 +1039,6 @@ static void proxy_disconnected(struct bt_mesh_conn *conn, uint8_t reason)
 #endif /* CONFIG_BLE_MESH_GATT_PROXY_SERVER && CONFIG_BLE_MESH_DF_SRV */
 }
 
-struct net_buf_simple *bt_mesh_proxy_server_get_buf(void)
-{
-    struct net_buf_simple *buf = &clients[0].buf;
-
-    BT_DBG("ProxyServerGetBuf");
-
-    net_buf_simple_reset(buf);
-
-    return buf;
-}
-
 #if CONFIG_BLE_MESH_PB_GATT
 static ssize_t prov_ccc_write(struct bt_mesh_conn *conn,
                               const struct bt_mesh_gatt_attr *attr,
