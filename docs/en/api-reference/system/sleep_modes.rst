@@ -673,6 +673,10 @@ You can override the default by calling :cpp:func:`esp_sleep_set_console_uart_ha
 
     The sleep flow runs in a critical section. When using a mode that flushes the console UART (e.g. :cpp:enumerator:`ESP_SLEEP_ALWAYS_FLUSH_UART`, or the default behavior for Light-sleep/Deep-sleep when the HP peripheral domain is powered down), set :menuitem:`CONFIG_ESP_INT_WDT_TIMEOUT_MS` to be **greater than** ``SOC_UART_FIFO_LEN`` × (time to send one character at the current baud rate). Otherwise, if too much data is queued in the TX FIFO, the flush may take longer than the interrupt watchdog timeout and trigger a watchdog reset during sleep entry.
 
+.. note::
+
+    The console UART flush happens after the wakeup deadline has been computed. If the flush takes longer than the requested Light-sleep duration, the deadline has already passed when the comparator would be armed, and :cpp:func:`esp_light_sleep_start` returns :c:macro:`ESP_ERR_SLEEP_REJECT` without entering sleep.
+
 Example: ensure all debug output is sent before every sleep:
 
 .. code-block:: c

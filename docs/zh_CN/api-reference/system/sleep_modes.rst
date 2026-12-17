@@ -673,6 +673,10 @@ UART 输出处理
 
     睡眠流程在临界区中执行，当使用会冲刷控制台 UART 的模式（如 :cpp:enumerator:`ESP_SLEEP_ALWAYS_FLUSH_UART`，或 HP 外设域掉电时的 Light-sleep/Deep-sleep 默认行为）时，请将 :menuitem:`CONFIG_ESP_INT_WDT_TIMEOUT_MS` 配置为**大于** ``SOC_UART_FIFO_LEN`` ×（当前波特率下发送一个字符所需时间）。否则若 TX FIFO 中积压数据过多，冲刷时间可能超过中断看门狗超时，会在进入睡眠过程中触发看门狗复位。
 
+.. note::
+
+    控制台 UART 冲刷发生在唤醒截止时间计算之后。若冲刷耗时超过请求的 Light-sleep 时长，则配置比较器时截止时间已经过去，此时 :cpp:func:`esp_light_sleep_start` 直接返回 :c:macro:`ESP_ERR_SLEEP_REJECT`，不进入睡眠。
+
 示例：在每次睡眠前确保所有调试输出已发出：
 
 .. code-block:: c

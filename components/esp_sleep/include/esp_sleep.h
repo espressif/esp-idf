@@ -731,7 +731,10 @@ void esp_deep_sleep_start(void) __attribute__((__noreturn__));
  *  - ESP_OK on success (returned after wakeup)
  *  - ESP_ERR_NOT_ALLOWED  Since the sleep process disables the cache, the task requesting to enter sleep must have its
  *                         stack located in internal RAM. Tasks with their stacks in PSRAM are not allowed to request sleep.
- *  - ESP_ERR_SLEEP_REJECT sleep request is rejected(wakeup source set before the sleep request)
+ *  - ESP_ERR_SLEEP_REJECT sleep request is rejected, and the chip does not enter sleep:
+ *                         - a wakeup source was already set before the sleep request,
+ *                         - the requested duration is no longer reachable, e.g. the sleep entry preparation such as
+ *                           flushing the console UART overran it.
  *  - ESP_ERR_SLEEP_TOO_SHORT_SLEEP_DURATION after deducting the sleep flow overhead, the final sleep duration
  *                                           is too short to cover the minimum sleep duration of the chip, when
  *                                           rtc timer wakeup source enabled
