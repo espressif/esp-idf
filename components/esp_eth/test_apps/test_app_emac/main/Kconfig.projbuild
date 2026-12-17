@@ -60,6 +60,7 @@ menu "EMAC Test Configuration"
         int "RMII CLK output GPIO"
         default 0 if IDF_TARGET_ESP32
         default 23 if IDF_TARGET_ESP32P4
+        default 35 if IDF_TARGET_ESP32S31
         default 0
         help
             GPIO used to output the internally generated RMII clock.
@@ -75,6 +76,7 @@ menu "EMAC Test Configuration"
         depends on EMAC_TEST_RMII_CLK_EXT_LOOPBACK_EN
         int "RMII CLK loopback input GPIO"
         default 32 if IDF_TARGET_ESP32P4
+        default 43 if IDF_TARGET_ESP32S31
         default 0
         help
             GPIO used as RMII REF CLK input when looping back the internally

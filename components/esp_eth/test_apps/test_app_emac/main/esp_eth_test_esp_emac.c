@@ -17,6 +17,7 @@
 #include "esp_log.h"
 #include "esp_eth_test_emac_utils.h"
 #include "hal/emac_hal.h" // for MAC_HAL_TDES0_* control bits
+#include "esp_clk_tree.h"
 #include "esp_private/esp_clk_tree_common.h"
 
 #define ETHERTYPE_TX_STD        0x2222  // frame transmitted via _transmit_frame
@@ -622,6 +623,7 @@ TEST_CASE("internal emac address filter", "[esp_emac]")
     TEST_ASSERT((bits & ETH_STOP_BIT) == ETH_STOP_BIT);
 }
 
+#if CONFIG_EMAC_TEST_RMII_CLK_OUTPUT
 TEST_CASE("internal emac ref rmii clk out", "[esp_emac_clk_out]")
 {
     // Ethernet driver is initialized and installed in the setUp() function
@@ -630,7 +632,7 @@ TEST_CASE("internal emac ref rmii clk out", "[esp_emac_clk_out]")
     // test boards which are configured to input REF RMII CLK by default with only minor HW modification.
 }
 
-#if SOC_EMAC_REF_CLK_FROM_MPLL
+#if SOC_EMAC_REF_CLK_FROM_MPLL || CONFIG_ETH_EMAC_PHY_REF_CLK_SRC_MPLL || CONFIG_ETH_EMAC_INTERNAL_OUT_CLK_SRC_MPLL
 // Verifies that EMAC can derive 50 MHz RMII clock when MPLL is already in use by another
 // peripheral (e.g. PSRAM). The MPLL frequency is pre-set to typical PSRAM values and EMAC
 // must find an integer divider that produces 50 MHz within the 50 ppm tolerance.
@@ -685,7 +687,7 @@ TEST_CASE("internal emac MPLL shared with PSRAM", "[esp_emac_clk_out][skip_setup
     TEST_ASSERT_NULL(mac);
     TEST_ESP_OK(esp_clk_tree_release_src(SOC_MOD_CLK_MPLL));
 }
-#endif // SOC_EMAC_REF_CLK_FROM_MPLL
+#endif // SOC_EMAC_REF_CLK_FROM_MPLL || CONFIG_ETH_EMAC_PHY_REF_CLK_SRC_MPLL || CONFIG_ETH_EMAC_INTERNAL_OUT_CLK_SRC_MPLL
 
 #if SOC_EMAC_REF_CLK_FROM_APLL
 // Verifies that EMAC can use the APLL when it is already occupied by another peripheral
@@ -727,6 +729,8 @@ TEST_CASE("internal emac APLL shared with I2S", "[esp_emac_clk_out][skip_setup_t
     TEST_ESP_OK(esp_clk_tree_release_src(SOC_MOD_CLK_APLL));
 }
 #endif // SOC_EMAC_REF_CLK_FROM_APLL
+
+#endif // CONFIG_EMAC_TEST_RMII_CLK_OUTPUT
 
 // This test skips Ethernet initialization in the setUp and tearDown since different EMAC configurations are tested.
 // As such, allocated resources may not be freed in the tearDown when the test fails. Therefore the tets is run as

@@ -420,8 +420,15 @@ static esp_err_t emac_config_pll_clock(emac_esp32_t *emac, const emac_clk_info_t
         const emac_clk_info_t *info = clk_table[i];
         if (info->clk_id == *clock_src || *clock_src == EMAC_UNDEFINED_PLL_CLK) {
             if (info->step_hz > 0) {
-                for (uint32_t step = 1; step <= info->max_steps; step++) {
-                    uint32_t clk_hz = info->step_hz * step;
+                uint32_t start_step = 1;
+                if (info->search_from_hz > 0) {
+                    start_step = (info->search_from_hz + (uint32_t)info->step_hz - 1) / (uint32_t)info->step_hz;
+                    if (start_step < 1) {
+                        start_step = 1;
+                    }
+                }
+                for (uint32_t step = start_step; step <= (uint32_t)info->max_steps; step++) {
+                    uint32_t clk_hz = (uint32_t)info->step_hz * step;
                     if (clk_hz % *freq_hz == 0) {
                         pll_expt_freq = clk_hz;
                         break;
