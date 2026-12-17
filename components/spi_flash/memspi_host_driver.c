@@ -136,7 +136,9 @@ esp_err_t memspi_host_read_status_hs(spi_flash_host_inst_t *host, uint8_t *out_s
     *out_sr = stat_buf;
     return ESP_OK;
 }
+#endif
 
+#if !CONFIG_SPI_FLASH_ROM_IMPL || CONFIG_SPIRAM
 esp_err_t memspi_host_flush_cache(spi_flash_host_inst_t *host, uint32_t addr, uint32_t size)
 {
     if ((void*)((memspi_host_inst_t*)host)->spi == (void*) spi_flash_ll_get_hw(SPI1_HOST)) {
@@ -144,6 +146,9 @@ esp_err_t memspi_host_flush_cache(spi_flash_host_inst_t *host, uint32_t addr, ui
     }
     return ESP_OK;
 }
+#endif
+
+#ifndef CONFIG_SPI_FLASH_ROM_IMPL
 
 void memspi_host_erase_chip(spi_flash_host_inst_t *host)
 {

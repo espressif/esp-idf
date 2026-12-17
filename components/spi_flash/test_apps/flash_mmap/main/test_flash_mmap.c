@@ -18,6 +18,8 @@
 #include <esp_partition.h>
 #include "esp_efuse.h"
 #include "esp_flash.h"
+#include "esp_heap_caps.h"
+#include "esp_mmu_map.h"
 
 #include "test_utils.h"
 #include "test_mmap_utils.h"
@@ -452,3 +454,33 @@ TEST_CASE("spi_flash_cache2phys points to correct address", "[spi_flash]")
     ESP_LOGI("running bin", "0x%p", (void*)addr);
     TEST_ASSERT_HEX32_WITHIN(CONFIG_MMU_PAGE_SIZE/2, factory->address + CONFIG_MMU_PAGE_SIZE/2, addr);
 }
+
+#if CONFIG_SPIRAM
+TEST_CASE("flash erase keeps cached PSRAM writes and the PSRAM heap intact", "[spi_flash][mmap]")
+{
+    setup_mmap_tests();
+
+    volatile uint32_t *buf = heap_caps_malloc(CONFIG_MMU_PAGE_SIZE, MALLOC_CAP_SPIRAM);
+    TEST_ASSERT_NOT_NULL(buf);
+
+    esp_paddr_t paddr = 0;
+    mmu_target_t target = 0;
+    esp_err_t ret = esp_mmu_vaddr_to_paddr((void *)buf, &paddr, &target);
+    uint32_t flash_addr = paddr & ~(CONFIG_MMU_PAGE_SIZE - 1);
+    if (ret != ESP_OK || target != MMU_TARGET_PSRAM0 || flash_addr < test_start || flash_addr + SPI_FLASH_SEC_SIZE > test_end) {
+        free((void *)buf);
+        TEST_IGNORE_MESSAGE("no flash page in the test partition has the number of the buffer's PSRAM page");
+    }
+
+    for (int i = 0; i < 16; i++) {
+        buf[i] = 0x5a5a0000 + i;
+    }
+    TEST_ESP_OK(esp_flash_erase_region(NULL, flash_addr, SPI_FLASH_SEC_SIZE));
+
+    for (int i = 0; i < 16; i++) {
+        TEST_ASSERT_EQUAL_HEX32(0x5a5a0000 + i, buf[i]);
+    }
+    TEST_ASSERT_TRUE(heap_caps_check_integrity(MALLOC_CAP_SPIRAM, true));
+    free((void *)buf);
+}
+#endif

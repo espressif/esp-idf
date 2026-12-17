@@ -555,6 +555,10 @@ static inline void cache_ll_l2_invalidate_cache_addr(uint32_t cache_id, uint32_t
 __attribute__((always_inline))
 static inline void cache_ll_invalidate_addr(uint32_t cache_level, cache_type_t type, uint32_t cache_id, uint32_t vaddr, uint32_t size)
 {
+    if (cache_level == 2 || cache_level == CACHE_LL_LEVEL_ALL) {
+        cache_ll_l2_invalidate_cache_addr(cache_id, vaddr, size);
+    }
+
     if (cache_level == 1 || cache_level == 2 || cache_level == CACHE_LL_LEVEL_ALL) {
         switch (type) {
         case CACHE_TYPE_INSTRUCTION:
@@ -569,10 +573,6 @@ static inline void cache_ll_invalidate_addr(uint32_t cache_level, cache_type_t t
             cache_ll_l1_invalidate_dcache_addr(cache_id, vaddr, size);
             break;
         }
-    }
-
-    if (cache_level == 2 || cache_level == CACHE_LL_LEVEL_ALL) {
-        cache_ll_l2_invalidate_cache_addr(cache_id, vaddr, size);
     }
 }
 
@@ -629,6 +629,10 @@ static inline void cache_ll_l2_invalidate_cache_all(uint32_t cache_id)
 __attribute__((always_inline))
 static inline void cache_ll_invalidate_all(uint32_t cache_level, cache_type_t type, uint32_t cache_id)
 {
+    if (cache_level == 2 || cache_level == CACHE_LL_LEVEL_ALL) {
+        cache_ll_l2_invalidate_cache_all(cache_id);
+    }
+
     if (cache_level == 1 || cache_level == 2 || cache_level == CACHE_LL_LEVEL_ALL) {
         switch (type) {
         case CACHE_TYPE_INSTRUCTION:
@@ -643,10 +647,6 @@ static inline void cache_ll_invalidate_all(uint32_t cache_level, cache_type_t ty
             cache_ll_l1_invalidate_dcache_all(cache_id);
             break;
         }
-    }
-
-    if (cache_level == 2 || cache_level == CACHE_LL_LEVEL_ALL) {
-        cache_ll_l2_invalidate_cache_all(cache_id);
     }
 }
 
