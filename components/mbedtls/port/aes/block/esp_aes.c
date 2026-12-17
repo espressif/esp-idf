@@ -521,6 +521,9 @@ int esp_aes_crypt_ctr(esp_aes_context *ctx,
     ctx->key_in_hardware = aes_hal_setkey(ctx->key, ctx->key_bytes, ESP_AES_ENCRYPT);
 
 
+    /* GCM counts in the low 32 bits only (INC32), so stop the carry at byte 12;
+     * plain CTR increments the whole block (INC128). Selected via ctx->ctr_inc32. */
+    int inc_end = ctx->ctr_inc32 ? AES_BLOCK_BYTES - 4 : 0;
     while ( length-- ) {
         if ( n == 0 ) {
             ret = esp_aes_block(ctx, nonce_counter, stream_block);
@@ -528,7 +531,7 @@ int esp_aes_crypt_ctr(esp_aes_context *ctx,
                 goto cleanup;
             }
 
-            for ( i = 16; i > 0; i-- ) {
+            for ( i = AES_BLOCK_BYTES; i > inc_end; i-- ) {
                 if ( ++nonce_counter[i - 1] != 0 ) {
                     break;
                 }

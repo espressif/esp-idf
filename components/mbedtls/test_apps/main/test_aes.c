@@ -161,6 +161,66 @@ TEST_CASE("mbedtls CTR AES-256 test", "[aes]")
     free(decryptedtext);
 }
 
+static void aes_ctr_crypt_in_parts(mbedtls_aes_context *ctx, const uint8_t *nonce, const uint8_t *input,
+                                   uint8_t *output, size_t len, size_t part_size)
+{
+    uint8_t nonce_counter[16];
+    uint8_t stream_block[16];
+    size_t nc_off = 0;
+
+    memcpy(nonce_counter, nonce, sizeof(nonce_counter));
+    for (size_t offset = 0; offset < len; offset += part_size) {
+        size_t this_part = len - offset < part_size ? len - offset : part_size;
+        TEST_ASSERT_EQUAL(0, mbedtls_aes_crypt_ctr(ctx, this_part, &nc_off, nonce_counter, stream_block,
+                                                   input + offset, output + offset));
+    }
+}
+
+/* Plain CTR carries the counter into byte 11 (INC128); fails if the low 32 bits wrap alone (INC32). */
+TEST_CASE("mbedtls CTR AES-128 counter carries past the low 32 bits", "[aes]")
+{
+    const size_t SZ = 1024;
+    const size_t small_part = 64;
+
+    static const uint8_t key_128[16] = {
+        0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6,
+        0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c,
+    };
+    static const uint8_t nonce[16] = {
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+        0x08, 0x09, 0x0a, 0x0b, 0xff, 0xff, 0xff, 0xff,
+    };
+    static const uint8_t expected_first_blocks[48] = {
+        0xbd, 0xb7, 0xc0, 0xef, 0x49, 0x71, 0x79, 0x42, 0xfc, 0x68, 0xee, 0xb1, 0x76, 0x92, 0xfc, 0xf4,
+        0xee, 0xf8, 0x9e, 0x94, 0x94, 0xc1, 0x08, 0x2a, 0xb2, 0x7d, 0x4d, 0x90, 0x95, 0xfe, 0xff, 0x60,
+        0xe4, 0xc5, 0x5e, 0x02, 0x4d, 0xf3, 0xf2, 0x65, 0xe4, 0x36, 0xab, 0x97, 0x20, 0x92, 0x1b, 0xb4,
+    };
+
+    uint8_t *plaintext = heap_caps_calloc(1, SZ, MALLOC_CAP_DMA | MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    uint8_t *ciphertext_one_part = heap_caps_calloc(1, SZ, MALLOC_CAP_DMA | MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    uint8_t *ciphertext_small_parts = heap_caps_calloc(1, SZ, MALLOC_CAP_DMA | MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+
+    TEST_ASSERT_NOT_NULL(plaintext);
+    TEST_ASSERT_NOT_NULL(ciphertext_one_part);
+    TEST_ASSERT_NOT_NULL(ciphertext_small_parts);
+
+    mbedtls_aes_context ctx;
+    mbedtls_aes_init(&ctx);
+    TEST_ASSERT_EQUAL(0, mbedtls_aes_setkey_enc(&ctx, key_128, 128));
+
+    aes_ctr_crypt_in_parts(&ctx, nonce, plaintext, ciphertext_one_part, SZ, SZ);
+    aes_ctr_crypt_in_parts(&ctx, nonce, plaintext, ciphertext_small_parts, SZ, small_part);
+
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected_first_blocks, ciphertext_small_parts, sizeof(expected_first_blocks));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(expected_first_blocks, ciphertext_one_part, sizeof(expected_first_blocks));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(ciphertext_small_parts, ciphertext_one_part, SZ);
+
+    mbedtls_aes_free(&ctx);
+    free(plaintext);
+    free(ciphertext_one_part);
+    free(ciphertext_small_parts);
+}
+
 TEST_CASE("mbedtls OFB AES-256 test", "[aes]")
 {
     const unsigned SZ = 1000;
