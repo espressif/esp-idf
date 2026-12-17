@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2025-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -9,6 +9,13 @@
 #include "esp_err.h"
 #include "esp_log.h"
 #include "sdkconfig.h"
+
+/* The PSA ITS backend (esp_psa_its.c) is built only when nvs_flash is in the
+ * build (ESP_PSA_ITS_AVAILABLE, see CMakeLists.txt). Kconfig cannot express
+ * that dependency, so report it here instead of as undefined references. */
+#if CONFIG_MBEDTLS_PSA_ITS_CUSTOM_STORAGE_BACKEND && !defined(ESP_PSA_ITS_AVAILABLE)
+#error "CONFIG_MBEDTLS_PSA_ITS_CUSTOM_STORAGE_BACKEND needs the nvs_flash component: add it to the REQUIRES or PRIV_REQUIRES of a component (e.g. main), or disable this option"
+#endif
 
 void mbedtls_psa_crypto_init_include_impl(void);
 
