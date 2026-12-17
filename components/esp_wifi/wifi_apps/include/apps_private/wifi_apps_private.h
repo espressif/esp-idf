@@ -264,6 +264,22 @@ esp_err_t esp_nan_app_end_peer_datapaths(uint8_t publish_id);
 
 #endif /* CONFIG_ESP_WIFI_NAN_PAIRING */
 
+#ifdef CONFIG_ESP_WIFI_NAN_SECURITY
+/**
+  * @brief      Install the NM-TK for @p peer_nmi.
+  *
+  * The firmware holds one NM-TK. A key held for another NMI is deleted first,
+  * unless that NMI still has an active NDP.
+  *
+  * @param      peer_nmi  Peer NMI the key is bound to.
+  * @param      tk        Temporal key.
+  * @param      tk_len    Length of @p tk in bytes.
+  *
+  * @return     0 on success, non-zero on failure.
+  */
+int esp_nan_app_nm_tk_install(const uint8_t *peer_nmi, const uint8_t *tk, size_t tk_len);
+#endif /* CONFIG_ESP_WIFI_NAN_SECURITY */
+
 #ifdef __cplusplus
 }
 #endif

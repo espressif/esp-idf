@@ -260,9 +260,12 @@ static void nan_app_clear_one_peer_tks(const uint8_t *peer_nmi)
 
     /* NM-TK is bound to peer NMI (see nan_pasn_install_nan_pairwise_tk). */
     esp_wifi_set_nan_key_internal(NAN_WIFI_WPA_ALG_CCMP,
-                                  (uint8_t *)peer_nmi, 1, 1,
+                                  (uint8_t *)peer_nmi, NAN_NM_TK_KEY_IDX, 1,
                                   key_rsc, sizeof(key_rsc),
                                   NULL, 0, NAN_KEY_NM_TK);
+    if (MACADDR_EQUAL(s_nan_ctx.nm_tk_holder, peer_nmi)) {
+        memset(s_nan_ctx.nm_tk_holder, 0, MACADDR_LEN);
+    }
 
 #ifdef CONFIG_ESP_WIFI_NAN_SECURITY
     /* Clean up every NDL of this peer: delete firmware keys (ND-TK/GTK/
@@ -392,6 +395,61 @@ void esp_nan_app_clear_peer_tks(const uint8_t *peer_nmi, uint8_t service_id)
 }
 
 #endif /* CONFIG_ESP_WIFI_NAN_PAIRING */
+
+#ifdef CONFIG_ESP_WIFI_NAN_SECURITY
+/* A peer that changes its NMI (iOS does after a service restart or a PASN)
+ * leaves the NM-TK under its old NMI, where it is never used again, and the
+ * firmware then refuses the NM-TK of the new PASN. The release, install and
+ * holder update run under one lock so PASN and NDP confirm cannot interleave. */
+int esp_nan_app_nm_tk_install(const uint8_t *peer_nmi, const uint8_t *tk, size_t tk_len)
+{
+    static const uint8_t zero_mac[MACADDR_LEN] = {0};
+    uint8_t old_nmi[MACADDR_LEN] = {0};
+    uint8_t key_rsc[8] = {0};
+    bool released = false;
+    bool busy = false;
+    int ret;
+
+    if (!peer_nmi || !tk || !tk_len) {
+        return -1;
+    }
+
+    NAN_DATA_LOCK();
+    if (!MACADDR_EQUAL(s_nan_ctx.nm_tk_holder, zero_mac) &&
+            !MACADDR_EQUAL(s_nan_ctx.nm_tk_holder, peer_nmi)) {
+        MACADDR_COPY(old_nmi, s_nan_ctx.nm_tk_holder);
+        for (int j = 0; j < ESP_WIFI_NAN_DATAPATH_MAX_PEERS; j++) {
+            if (s_nan_ctx.ndl[j].ndp_id != 0 && MACADDR_EQUAL(s_nan_ctx.ndl[j].peer_nmi, old_nmi)) {
+                busy = true;
+                break;
+            }
+        }
+        if (!busy) {
+            esp_wifi_set_nan_key_internal(NAN_WIFI_WPA_ALG_CCMP, old_nmi, NAN_NM_TK_KEY_IDX, 1,
+                                          key_rsc, sizeof(key_rsc),
+                                          NULL, 0, NAN_KEY_NM_TK);
+            memset(s_nan_ctx.nm_tk_holder, 0, MACADDR_LEN);
+            released = true;
+        }
+    }
+    ret = esp_wifi_set_nan_key_internal(NAN_WIFI_WPA_ALG_CCMP, (uint8_t *)peer_nmi,
+                                        NAN_NM_TK_KEY_IDX, 1,
+                                        key_rsc, sizeof(key_rsc),
+                                        (uint8_t *)tk, tk_len, NAN_KEY_NM_TK);
+    if (ret == 0) {
+        MACADDR_COPY(s_nan_ctx.nm_tk_holder, peer_nmi);
+    }
+    NAN_DATA_UNLOCK();
+
+    if (busy) {
+        ESP_LOGW(TAG, "NM-TK held by "MACSTR" with an active NDP, not released for "MACSTR,
+                 MAC2STR(old_nmi), MAC2STR(peer_nmi));
+    } else if (released) {
+        ESP_LOGI(TAG, "NM-TK of "MACSTR" released for "MACSTR, MAC2STR(old_nmi), MAC2STR(peer_nmi));
+    }
+    return ret;
+}
+#endif /* CONFIG_ESP_WIFI_NAN_SECURITY */
 
 void esp_wifi_nan_get_ipv6_linklocal_from_mac(ip6_addr_t *ip6, uint8_t *mac_addr)
 {
@@ -1537,15 +1595,7 @@ static void nan_app_ndp_confirm_cb(uint8_t status, struct ndp_cb_peer_info *peer
             }
             /* Only pairing yields an NM-TKSA (v4.0 §7.6.4.2, §7.6.6); NCS-SK NDPs have none. */
             if (pairing_akmp) {
-                ret = esp_wifi_set_nan_key_internal(NAN_WIFI_WPA_ALG_CCMP,
-                                                    peer_nmi,
-                                                    0,
-                                                    1,
-                                                    key_rsc,
-                                                    sizeof(key_rsc),
-                                                    ndl->nd_tk,
-                                                    NAN_NCS_SK_128_TK_LEN,
-                                                    NAN_KEY_NM_TK);
+                ret = esp_nan_app_nm_tk_install(peer_nmi, ndl->nd_tk, NAN_NCS_SK_128_TK_LEN);
                 if (ret != 0) {
                     ESP_LOGE(TAG, "NDP confirm: failed to install NM-TK (ndp_id=%d, ret=%d)", ndp_id, ret);
                     os_free(evt);
