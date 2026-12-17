@@ -31,7 +31,9 @@ typedef enum {
 void esp_crypto_dpa_protection_enable(esp_crypto_dpa_sec_level_t level);
 
 /**
- * @brief Disable DPA (Differential Power Analysis) related protection
+ * @brief Restore the eFuse-configured DPA protection level
+ *
+ * @note DPA protection is disabled only if the eFuse level (EFUSE_SEC_DPA_LEVEL) is 0.
  */
 void esp_crypto_dpa_protection_disable(void);
 

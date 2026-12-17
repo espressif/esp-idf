@@ -98,6 +98,11 @@ __attribute__((always_inline)) static inline uint32_t efuse_ll_get_ecdsa_key_hi_
     return EFUSE.status.cur_ecdsa_h_blk;
 }
 
+__attribute__((always_inline)) static inline uint32_t efuse_ll_get_sec_dpa_level(void)
+{
+    return EFUSE.rd_repeat_data2.sec_dpa_level;
+}
+
 __attribute__((always_inline)) static inline uint32_t efuse_ll_get_coding_error(unsigned index)
 {
     switch (index) {
