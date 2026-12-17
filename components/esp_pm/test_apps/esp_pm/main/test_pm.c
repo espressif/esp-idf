@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2022-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  */
@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <inttypes.h>
+#include <string.h>
 #include <unistd.h>
 #include <time.h>
 #include <sys/time.h>
@@ -22,7 +24,9 @@
 #include "driver/gptimer.h"
 #include "driver/rtc_io.h"
 #include "soc/rtc.h"
+#include "hal/uart_ll.h"
 #include "esp_private/gptimer.h"
+#include "esp_private/esp_sleep_internal.h"
 #include "esp_rom_sys.h"
 #include "esp_private/esp_clk.h"
 #if !CONFIG_FREERTOS_UNICORE
@@ -464,6 +468,100 @@ TEST_CASE("vTaskDelay duration is correct with light sleep enabled", "[pm]")
     vSemaphoreDelete(done_sem);
 
     light_sleep_disable();
+}
+
+#if CONFIG_ESP_CONSOLE_UART && CONFIG_FREERTOS_HZ == 1000
+/* Fill the console TX FIFO through the LL layer, bypassing the UART driver so the bytes
+ * stay queued instead of being written out asynchronously. Returns how many bytes were
+ * written, which is non-zero only when the FIFO really had room. */
+static uint32_t fill_console_fifo(void)
+{
+    uart_dev_t *hw = UART_LL_GET_HW(CONFIG_ESP_CONSOLE_UART_NUM);
+    uint32_t free_len = uart_ll_get_txfifo_len(hw);
+    if (free_len > 0) {
+        uint8_t filler[UART_LL_FIFO_DEF_LEN];
+        memset(filler, '.', free_len);
+        uart_ll_write_txfifo(hw, filler, free_len);
+    }
+    return free_len;
+}
+#endif // CONFIG_ESP_CONSOLE_UART && CONFIG_FREERTOS_HZ == 1000
+
+/* A console flush that overruns the wakeup deadline must not break tick compensation.
+ *
+ * The deadline anchor is sampled before the flush, so a full TX FIFO (~11 ms at 115200)
+ * leaves the comparator target in the past. The software deadline check rejects such a
+ * request; without it the sleep would still carry the flush time and step past
+ * xNextTaskUnblockTime.
+ *
+ * A panic-free run proves nothing on its own, since a rejected sleep and a held PM lock both
+ * skip pm_step_tick(). So also assert the FIFO was refilled and esp_sleep_context_t recorded
+ * a sleep attempt.
+ *
+ * The delay window sweeps across the expiry range; one fixed value does not reliably hit it.
+ * Built at 1000 Hz only, i.e. the `limits` and `tickless_waiti` configurations.
+ */
+TEST_CASE("UART flushing during automatic light sleep keeps ticks correct", "[pm]")
+{
+#if !CONFIG_ESP_CONSOLE_UART || CONFIG_FREERTOS_HZ != 1000
+    TEST_IGNORE_MESSAGE("requires a console UART and CONFIG_FREERTOS_HZ == 1000");
+#elif !CONFIG_ESP_SLEEP_DEBUG
+    TEST_IGNORE_MESSAGE("requires CONFIG_ESP_SLEEP_DEBUG for esp_sleep_context_t");
+#else
+    uart_dev_t *hw = UART_LL_GET_HW(CONFIG_ESP_CONSOLE_UART_NUM);
+
+    /* Automatic light sleep only exercises the flush path when the console is configured
+     * to be flushed instead of suspended. */
+    TEST_ESP_OK(esp_sleep_set_console_uart_handling_mode(ESP_SLEEP_ALWAYS_FLUSH_UART));
+    light_sleep_enable();
+
+    SemaphoreHandle_t done_sem = xSemaphoreCreateBinary();
+    TEST_ASSERT_NOT_NULL(done_sem);
+
+    /* lightsleep_cnt counts attempts: it is incremented before the duration checks and the
+     * deadline rejection, not only on a completed sleep. */
+    esp_sleep_context_t sleep_ctx = { 0 };
+    esp_sleep_set_sleep_context(&sleep_ctx);
+
+    /* TEST_PROTECT() keeps the cleanup reachable when an assertion fails, which longjmps
+     * past it. Otherwise s_sleep_ctx would keep pointing at this task's dead stack frame
+     * while later cases keep sleeping, and the console would stay in flush mode. */
+    if (TEST_PROTECT()) {
+        for (int i = 0; i < 60; ++i) {
+            const int delay_ticks = CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP + (i % 8);
+
+            /* Drain anything left over, then refill so the FIFO is full when the idle task
+             * decides to enter light sleep. */
+            fflush(stdout);
+            while (!uart_ll_is_tx_idle(hw)) {
+            }
+            TEST_ASSERT_GREATER_THAN_UINT32_MESSAGE(0, fill_console_fifo(),
+                                                    "console TX FIFO had no room after the drain, "
+                                                    "so the flush path was not exercised");
+
+            delay_test_arg_t args = {
+                .delay_us = delay_ticks * portTICK_PERIOD_MS * 1000,
+                .done = done_sem,
+            };
+            xTaskCreatePinnedToCore(test_delay_task, "", 2048, (void *) &args, 3, NULL, 0);
+            TEST_ASSERT(xSemaphoreTake(done_sem, pdMS_TO_TICKS(500)));
+        }
+
+        /* Either the last attempt slept or the deadline check rejected it; both prove the
+         * flush/timer path was reached. */
+        TEST_ASSERT_GREATER_THAN_UINT32_MESSAGE(0, sleep_ctx.lightsleep_cnt,
+                                                "light sleep was never entered, "
+                                                "so the flush/timer path was not exercised");
+        TEST_ASSERT_TRUE_MESSAGE(sleep_ctx.sleep_request_result == ESP_OK ||
+                                 sleep_ctx.sleep_request_result == ESP_ERR_SLEEP_REJECT,
+                                 "unexpected light sleep result");
+    }
+
+    TEST_ESP_OK(esp_sleep_set_console_uart_handling_mode(ESP_SLEEP_AUTO_FLUSH_SUSPEND_UART));
+    esp_sleep_set_sleep_context(NULL);
+    light_sleep_disable();
+    vSemaphoreDelete(done_sem);
+#endif
 }
 
 /* This test is similar to the one in test_esp_timer.c, but since we can't use

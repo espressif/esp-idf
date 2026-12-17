@@ -7,3 +7,6 @@ CONFIG_ESP_TASK_WDT_INIT=n
 # SMP FreeRTOS currently does not support power management IDF-4997
 CONFIG_FREERTOS_SMP=n
 CONFIG_PM_PROFILING=y
+
+# Provides esp_sleep_context_t.
+CONFIG_ESP_SLEEP_DEBUG=y
