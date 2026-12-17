@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2017-2023 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2017-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -131,6 +131,20 @@ typedef struct {
 
 /**
  * @brief Initialize the HID Host component
+ *
+ * @note With NimBLE, the application sets the pairing policy (ble_hs_cfg.sm_*)
+ *       before it starts the NimBLE host; this component does not change it.
+ *       The HID host starts security on connection but does not answer pairing
+ *       prompts, so pairing that needs a new passkey entered or shown each time,
+ *       Numeric Comparison or OOB data does not complete. For a fixed passkey,
+ *       enable CONFIG_BT_NIMBLE_STATIC_PASSKEY, set ble_hs_cfg.sm_io_cap so that
+ *       Passkey Entry is selected with the peer (the default
+ *       BLE_HS_IO_NO_INPUT_OUTPUT makes the peer choose Just Works, and pairing
+ *       fails), and call ble_sm_configure_static_passkey(passkey, true) after
+ *       nimble_port_init() and before pairing, with the passkey the peer uses
+ *       (1 to 999999). Set ble_hs_cfg.sm_sc = 1, and ble_hs_cfg.sm_sc_only = 1
+ *       to refuse LE Legacy pairing, when the key must be authenticated.
+ *
  * @param config           : pointer to esp_hidh_config_t structure
  *
  * @return: ESP_OK on success
@@ -304,7 +318,7 @@ const uint8_t *esp_hidh_dev_bda_get(esp_hidh_dev_t *dev);
 esp_hid_transport_t esp_hidh_dev_transport_get(esp_hidh_dev_t *dev);
 
 /**
- * @brief Get the HID Device Cofiguration
+ * @brief Get the HID Device Configuration
  * @param dev : pointer to the HID Device
  *
  * @return: pointer to the config structure or NULL
