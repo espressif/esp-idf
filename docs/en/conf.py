@@ -27,3 +27,8 @@ copyright = f'2016 - {current_year}, Espressif Systems (Shanghai) Co., Ltd'  # n
 language = 'en'
 
 html_zip = f'esp-idf-{language}-{release}'  # noqa: F405
+
+# The chatbot is able to answer only about the latest documentation.
+# Enable Documentation Chatbot widget only for the master branch.
+if release == 'latest':  # noqa: F405
+    html_js_files = ['js/chatbot_widget_en.js']
