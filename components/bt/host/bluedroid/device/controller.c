@@ -442,10 +442,14 @@ static void start_up(void)
         }
 #endif // #if (BLE_50_EXTEND_ADV_EN == TRUE)
 #if (BLE_50_EXTEND_SYNC_EN == TRUE)
-        response = AWAIT_COMMAND(controller_param.packet_factory->read_periodic_adv_list_size());
-        controller_param.packet_parser->parse_ble_read_periodic_adv_list_size_response(
-            response,
-            &controller_param.get_ble_periodic_advertiser_list_size);
+        controller_param.get_ble_periodic_advertiser_list_size = 0;
+        // LE Supported Features bit 13: Periodic Advertising
+        if (controller_param.features_ble.as_array[1] & 0x20) {
+            response = AWAIT_COMMAND(controller_param.packet_factory->read_periodic_adv_list_size());
+            controller_param.packet_parser->parse_ble_read_periodic_adv_list_size_response(
+                response,
+                &controller_param.get_ble_periodic_advertiser_list_size);
+        }
 #endif // #if (BLE_50_EXTEND_SYNC_EN == TRUE)
 #endif // (BLE_50_FEATURE_SUPPORT == TRUE && BLE_42_FEATURE_SUPPORT == FALSE)
 
