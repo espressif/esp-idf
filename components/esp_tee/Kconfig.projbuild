@@ -220,7 +220,10 @@ menu "ESP-TEE (Trusted Execution Environment)"
         default y
         depends on SECURE_ENABLE_TEE
         help
-            This configuration enables the logging from the TEE module.
+            This configuration enables the console output from the TEE module, i.e. the TEE logs
+            (see SECURE_TEE_LOG_LEVEL) and the TEE panic output.
+
+            If disabled, the TEE prints nothing, not even on a panic.
 
     choice SECURE_TEE_LOG_LEVEL
         bool "Log verbosity"
@@ -231,6 +234,14 @@ menu "ESP-TEE (Trusted Execution Environment)"
 
         config SECURE_TEE_LOG_LEVEL_NONE
             bool "No output"
+            help
+                Disables the TEE logs. The TEE panic output is reduced to the fault reason and
+                a minimal register dump (MEPC, RA, SP, MSTATUS, MCAUSE, MTVAL), without the
+                general-purpose registers and the stack memory dump. TEE assertions stay enabled,
+                but are built as silent (no file, line or expression strings).
+
+                Recommended for production builds that want TEE panic diagnostics without
+                exposing the TEE register and stack contents.
         config SECURE_TEE_LOG_LEVEL_ERROR
             bool "Error"
         config SECURE_TEE_LOG_LEVEL_WARN

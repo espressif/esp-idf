@@ -19,3 +19,9 @@ idf_component_register(SRCS ${srcs}
                        INCLUDE_DIRS ${include_dirs}
                        PRIV_INCLUDE_DIRS ${priv_include_dirs}
                        PRIV_REQUIRES ${priv_requires})
+
+if(esp_tee_build)
+    # NOTE: Format int64 without snprintf() - keeps printf out of the TEE image
+    idf_component_get_property(json_lib espressif__json_generator COMPONENT_LIB)
+    target_compile_definitions(${json_lib} PRIVATE JSON_GEN_PRINTF_HAS_INT64=0)
+endif()

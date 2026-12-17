@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2024-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2024-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -19,6 +19,7 @@
 
 void panic_print_backtrace(const void *f, int depth)
 {
+#if !CONFIG_SECURE_TEE_LOG_LEVEL_NONE
     // Basic backtrace
     tee_panic_print("\r\nStack memory\r\n");
     uint32_t sp = (uint32_t)((RvExcFrame *)f)->sp;
@@ -30,10 +31,18 @@ void panic_print_backtrace(const void *f, int depth)
             tee_panic_print("0x%08x%s", spp[y], y == per_line - 1 ? "\r\n" : " ");
         }
     }
+#endif
 }
 
 void panic_print_registers(const void *f, int core)
 {
+#if CONFIG_SECURE_TEE_LOG_LEVEL_NONE
+    /* NOTE: Logs disabled - skip the GPRs and CSRs that may hold TEE data */
+    __attribute__((unused)) const RvExcFrame *frame = (const RvExcFrame *)f;
+    tee_panic_print("\nCore %d register dump:\r\n", frame->mhartid);
+    tee_panic_print("MEPC    : 0x%08x  RA      : 0x%08x  SP      : 0x%08x\r\n", frame->mepc, frame->ra, frame->sp);
+    tee_panic_print("MSTATUS : 0x%08x  MCAUSE  : 0x%08x  MTVAL   : 0x%08x\r\n", frame->mstatus, frame->mcause, frame->mtval);
+#else
     __attribute__((unused)) uint32_t *regs = (uint32_t *)f;
 
     // only print ABI name
@@ -92,6 +101,7 @@ void panic_print_registers(const void *f, int core)
         }
     }
 #endif
+#endif /* CONFIG_SECURE_TEE_LOG_LEVEL_NONE */
 }
 
 void panic_print_rsn(const void *f, int core, const char *rsn)

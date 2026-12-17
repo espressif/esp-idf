@@ -9,9 +9,11 @@ CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=y
 # Secure download mode
 CONFIG_SECURE_ENABLE_SECURE_ROM_DL_MODE=y
 
-# Bootloader and TEE log verbosity: Warning
+# Bootloader log verbosity: Warning
 CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
-CONFIG_SECURE_TEE_LOG_LEVEL_WARN=y
+
+# TEE log verbosity: None (panic output is still printed)
+CONFIG_SECURE_TEE_LOG_LEVEL_NONE=y
 
 # App anti-rollback
 CONFIG_BOOTLOADER_APP_ROLLBACK_CONFIRM_BY_APP=y

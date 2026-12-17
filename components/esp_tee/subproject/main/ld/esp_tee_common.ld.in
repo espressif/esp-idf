@@ -126,7 +126,7 @@ SECTIONS
     *libesp_hal_mspi.a:*(.literal .text .literal.* .text.*)
     *libesp_hal_wdt.a:*(.literal .text .literal.* .text.*)
     /* IDF components */
-    *libbootloader_support.a:*(.literal .text .literal.* .text.*)
+    EXCLUDE_FILE(*libbootloader_support.a:bootloader_common_loader.*) *libbootloader_support.a:*(.literal .text .literal.* .text.*)
     *libesp_hw_support.a:*(.literal .text .literal.* .text.*)
     *liblog.a:*(.literal .text .literal.* .text.*)
     *libriscv.a:*(.literal .text .literal.* .text.*)
@@ -138,7 +138,7 @@ SECTIONS
     *libtee_sec_storage.a:*(.literal .text .literal.* .text.*)
     *libtee_ota_ops.a:*(.literal .text .literal.* .text.*)
     *libtee_attestation.a:*(.literal .text .literal.* .text.*)
-    *libesp_mspi.a:*(.literal .text .literal.* .text.*)
+    EXCLUDE_FILE(*libesp_mspi.a:esp_mspi_align.*) *libesp_mspi.a:*(.literal .text .literal.* .text.*)
 
     /* Align the end of code region as per PMP region granularity */
     ALIGNED_SYMBOL(_esp_pmp_align_size, _tee_iram_end)
