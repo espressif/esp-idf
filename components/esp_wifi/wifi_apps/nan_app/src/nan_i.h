@@ -29,6 +29,8 @@ extern "C" {
 #ifndef MACADDR_LEN
 #define MACADDR_LEN             6
 #endif
+/* Key index for every NM-TK install and delete. */
+#define NAN_NM_TK_KEY_IDX       1
 #define MACADDR_EQUAL(a1, a2)   (memcmp(a1, a2, MACADDR_LEN) == 0)
 #define MACADDR_COPY(dst, src)  (memcpy(dst, src, MACADDR_LEN))
 
@@ -427,6 +429,8 @@ typedef struct {
     uint32_t nik_lifetime;
     /* §7.4 NDI pairwise SA (single secured datapath for now). */
     struct nan_ndi_sec_sa ndi_sec_sa;
+    /* Peer NMI the firmware NM-TK is installed for; all zero if none. */
+    uint8_t nm_tk_holder[MACADDR_LEN];
 #endif
 #ifdef CONFIG_ESP_WIFI_PASN_SUPPORT
     struct nan_pasn_data *nan_pasn_data;
