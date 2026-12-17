@@ -38,6 +38,7 @@
 
 static const tBTA_SYS_REG bta_sdp_reg = {
     bta_sdp_sm_execute,
+    NULL,
     NULL
 };
 
