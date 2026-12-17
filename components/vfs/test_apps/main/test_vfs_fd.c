@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2015-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2015-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -15,6 +15,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "esp_vfs.h"
+#include "esp_vfs_private.h"
 #include "esp_private/socket.h"
 #include "unity.h"
 #include "esp_log.h"
@@ -286,11 +287,16 @@ TEST_CASE("esp_vfs_register_fd_range checks for overlap", "[vfs]")
     int fd = open("/test/1", 0, 0);
     TEST_ASSERT_NOT_EQUAL(-1, fd);
     esp_vfs_fs_ops_t vfs2 = { };
-    esp_err_t err = esp_vfs_register_fd_range(&vfs2, ESP_VFS_FLAG_DEFAULT, NULL, fd, fd + 1);
+    size_t upper_bound = get_vfs_upper_bound();
+    esp_err_t err1 = esp_vfs_register_fd_range(&vfs2, ESP_VFS_FLAG_DEFAULT, NULL, fd, fd + 1);
+    esp_err_t err2 = esp_vfs_register_fd_range(&vfs2, ESP_VFS_FLAG_DEFAULT, NULL, fd, fd + 1);
+    size_t upper_bound_after_overlap = get_vfs_upper_bound();
     close(fd);
 
     TEST_ESP_OK(esp_vfs_unregister("/test"));
-    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, err);
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, err1);
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, err2);
+    TEST_ASSERT_EQUAL(upper_bound, upper_bound_after_overlap);
 }
 
 static void socket_init(int *socket_fd)
