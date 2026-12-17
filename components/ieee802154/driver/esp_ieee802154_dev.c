@@ -1126,8 +1126,9 @@ IEEE802154_STATIC void rx_init(void)
 
 esp_err_t ieee802154_receive(void)
 {
-    if ((s_ieee802154_state == IEEE802154_STATE_RX || s_ieee802154_state == IEEE802154_STATE_TX_ACK ||
-         (s_ieee802154_state == IEEE802154_STATE_TX_ENH_ACK && ieee802154_pib_get_rx_when_idle())) &&
+    if ((s_ieee802154_state == IEEE802154_STATE_RX ||
+         ((s_ieee802154_state == IEEE802154_STATE_TX_ACK || s_ieee802154_state == IEEE802154_STATE_TX_ENH_ACK) &&
+          ieee802154_pib_get_rx_when_idle())) &&
         !ieee802154_pib_is_pending()) {
         // RX is already active or will resume after the ACK.
         return ESP_OK;
