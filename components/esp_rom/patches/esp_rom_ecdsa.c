@@ -56,7 +56,7 @@ static int ecdsa_mpi_cmp_unsafe(const uint32_t *left, const uint32_t *right, int
     return 0;
 }
 
-static bool ecdsa_scalars_in_range(const uint32_t *r, const uint32_t *s, const uint32_t *n, int num_words, uint32_t *result)
+static bool ecdsa_scalars_in_range(const uint32_t *r, const uint32_t *s, const uint32_t *n, int num_words, volatile uint32_t *result)
 {
     volatile uint32_t verdict = VALID_MAGIC_FAIL;
     if (ecdsa_mpi_isZero(r, num_words) == 0 && ecdsa_mpi_cmp_unsafe(n, r, num_words) == 1 && ecdsa_mpi_isZero(s, num_words) == 0
@@ -121,8 +121,8 @@ int ets_ecdsa_verify(const uint8_t *key, const uint8_t *sig,
     memcpy(r, &sig[0], bytes);
     memcpy(s, &sig[bytes], bytes);
 
-    uint32_t ret_status = VALID_MAGIC_FAIL;
-    bool ok = ecdsa_scalars_in_range(r, s, n, words, &ret_status);
+    volatile uint32_t ret_status = VALID_MAGIC_FAIL;
+    volatile bool ok = ecdsa_scalars_in_range(r, s, n, words, &ret_status);
     if (!ok || ret_status != VALID_MAGIC_OK) {
         return 0;
     }
@@ -132,7 +132,7 @@ int ets_ecdsa_verify(const uint8_t *key, const uint8_t *sig,
     ecc_ll_power_up();
     ESP_FAULT_ASSERT(ecc_ll_mem_force_pd_is_clear());
 
-    int ret = _rom_ets_ecdsa_verify(key, sig, curve_id, image_digest, verified_digest);
+    volatile int ret = _rom_ets_ecdsa_verify(key, sig, curve_id, image_digest, verified_digest);
 
     if (ret == 1) {
         ESP_FAULT_ASSERT(ret_status == VALID_MAGIC_OK);
@@ -167,8 +167,8 @@ static bool esp_rom_ecdsa_scalars_in_range(const uint8_t *r_le, const uint8_t *s
     memcpy(r, r_le, component_len);
     memcpy(s, s_le, component_len);
 
-    uint32_t result = VALID_MAGIC_FAIL;
-    bool ok = ecdsa_scalars_in_range(r, s, n, words, &result);
+    volatile uint32_t result = VALID_MAGIC_FAIL;
+    volatile bool ok = ecdsa_scalars_in_range(r, s, n, words, &result);
     if (!ok || result != VALID_MAGIC_OK) {
         return false;
     }
