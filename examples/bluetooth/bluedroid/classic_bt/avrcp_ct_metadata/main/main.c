@@ -5,6 +5,7 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
 #include <inttypes.h>
@@ -314,8 +315,9 @@ static void bt_app_avrc_ct_evt_hdl(uint16_t event, void *param)
     case ESP_AVRC_CT_GET_APP_ATTR_TEXT_RSP_EVT: {
         ESP_LOGI(BT_RC_CT_TAG, "GetAppAttrText: tl %d, status 0x%x, count %d",
                  rc->app_attr_text_rsp.tl, rc->app_attr_text_rsp.status, rc->app_attr_text_rsp.num);
-        for (int i = 0; i < rc->app_attr_text_rsp.num; i++) {
-            const esp_avrc_app_setting_text_rsp_t *text = &rc->app_attr_text_rsp.texts[i];
+        const esp_avrc_app_setting_text_rsp_t *texts = rc->app_attr_text_rsp.texts;
+        for (int i = 0; i < rc->app_attr_text_rsp.num && texts != NULL; i++) {
+            const esp_avrc_app_setting_text_rsp_t *text = &texts[i];
             ESP_LOGI(BT_RC_CT_TAG, "  id %d, charset 0x%x, truncated %d, text %.*s",
                      text->id, text->charset, text->truncated, text->text_len, text->text);
         }
@@ -324,8 +326,9 @@ static void bt_app_avrc_ct_evt_hdl(uint16_t event, void *param)
     case ESP_AVRC_CT_GET_APP_VALUE_TEXT_RSP_EVT: {
         ESP_LOGI(BT_RC_CT_TAG, "GetAppValueText: tl %d, status 0x%x, count %d",
                  rc->app_value_text_rsp.tl, rc->app_value_text_rsp.status, rc->app_value_text_rsp.num);
-        for (int i = 0; i < rc->app_value_text_rsp.num; i++) {
-            const esp_avrc_app_setting_text_rsp_t *text = &rc->app_value_text_rsp.texts[i];
+        const esp_avrc_app_setting_text_rsp_t *texts = rc->app_value_text_rsp.texts;
+        for (int i = 0; i < rc->app_value_text_rsp.num && texts != NULL; i++) {
+            const esp_avrc_app_setting_text_rsp_t *text = &texts[i];
             ESP_LOGI(BT_RC_CT_TAG, "  id %d, charset 0x%x, truncated %d, text %.*s",
                      text->id, text->charset, text->truncated, text->text_len, text->text);
         }
@@ -345,12 +348,54 @@ static void bt_app_avrc_ct_evt_hdl(uint16_t event, void *param)
     }
 }
 
+/* Both text responses share one union member, so either field names the same buffer. */
+static struct avrc_ct_app_text_rsp_param *bt_app_rc_ct_text_rsp(esp_avrc_ct_cb_param_t *rc)
+{
+    return &rc->app_attr_text_rsp;
+}
+
+static void bt_app_rc_ct_copy_app_text(void *p_dest, void *p_src, int len)
+{
+    struct avrc_ct_app_text_rsp_param *dst = bt_app_rc_ct_text_rsp(p_dest);
+    struct avrc_ct_app_text_rsp_param *src = bt_app_rc_ct_text_rsp(p_src);
+    size_t bytes;
+
+    (void)len;
+    dst->texts = NULL;
+    if (src->num == 0 || src->texts == NULL) {
+        return;
+    }
+    bytes = (size_t)src->num * sizeof(esp_avrc_app_setting_text_rsp_t);
+    dst->texts = malloc(bytes);
+    if (dst->texts == NULL) {
+        dst->num = 0;
+        return;
+    }
+    memcpy(dst->texts, src->texts, bytes);
+}
+
+static void bt_app_rc_ct_free_app_text(void *p_param)
+{
+    struct avrc_ct_app_text_rsp_param *text_rsp = bt_app_rc_ct_text_rsp(p_param);
+
+    free(text_rsp->texts);
+    text_rsp->texts = NULL;
+}
+
 static void bt_app_rc_ct_cb(esp_avrc_ct_cb_event_t event, esp_avrc_ct_cb_param_t *param)
 {
     switch (event) {
     case ESP_AVRC_CT_METADATA_RSP_EVT: {
         if (!bt_app_work_dispatch(bt_app_avrc_ct_evt_hdl, event, param, sizeof(esp_avrc_ct_cb_param_t),
                                   bt_avrc_common_copy_metadata, bt_avrc_common_free_metadata)) {
+            ESP_LOGE(BT_RC_CT_TAG, "CT event %d dispatch failed", event);
+        }
+        break;
+    }
+    case ESP_AVRC_CT_GET_APP_ATTR_TEXT_RSP_EVT:
+    case ESP_AVRC_CT_GET_APP_VALUE_TEXT_RSP_EVT: {
+        if (!bt_app_work_dispatch(bt_app_avrc_ct_evt_hdl, event, param, sizeof(esp_avrc_ct_cb_param_t),
+                                  bt_app_rc_ct_copy_app_text, bt_app_rc_ct_free_app_text)) {
             ESP_LOGE(BT_RC_CT_TAG, "CT event %d dispatch failed", event);
         }
         break;
@@ -365,8 +410,6 @@ static void bt_app_rc_ct_cb(esp_avrc_ct_cb_event_t event, esp_avrc_ct_cb_param_t
     case ESP_AVRC_CT_LIST_APP_ATTR_RSP_EVT:
     case ESP_AVRC_CT_LIST_APP_VALUES_RSP_EVT:
     case ESP_AVRC_CT_GET_CUR_APP_VALUE_RSP_EVT:
-    case ESP_AVRC_CT_GET_APP_ATTR_TEXT_RSP_EVT:
-    case ESP_AVRC_CT_GET_APP_VALUE_TEXT_RSP_EVT:
     case ESP_AVRC_CT_INFORM_CHARSET_RSP_EVT:
     case ESP_AVRC_CT_SET_PLAYER_APP_VALUE_RSP_EVT:
         if (!bt_app_work_dispatch(bt_app_avrc_ct_evt_hdl, event, param, sizeof(esp_avrc_ct_cb_param_t), NULL, NULL)) {

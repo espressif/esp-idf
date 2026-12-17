@@ -1899,18 +1899,25 @@ static void handle_rc_pas_rsp(uint8_t pdu, uint8_t rsp_code, uint8_t tl,
             }
             offset = (uint16_t)(offset + 4 + text_len);
         }
+        esp_avrc_app_setting_text_rsp_t *texts = osi_calloc(num * sizeof(*texts));
+        if (texts == NULL) {
+            btc_avrc_ct_pas_query_fail(pdu, 0xFF, tl, peer_addr);
+            return;
+        }
         text_rsp->tl = tl;
         text_rsp->num = num;
+        text_rsp->texts = texts;
         offset = 1;
         for (uint8_t i = 0; i < num; i++) {
             uint16_t charset = ((uint16_t)param[offset + 1] << 8) | param[offset + 2];
             uint8_t text_len = param[offset + 3];
-            text_rsp->texts[i].id = param[offset];
-            btc_avrc_ct_copy_text(&text_rsp->texts[i], charset, param + offset + 4, text_len);
+            texts[i].id = param[offset];
+            btc_avrc_ct_copy_text(&texts[i], charset, param + offset + 4, text_len);
             offset = (uint16_t)(offset + 4 + text_len);
         }
         btc_rc_fill_peer(&text_rsp->conn_hdl, peer_addr);
         btc_avrc_ct_cb_to_app(event, &cb_param);
+        osi_free(texts);
     }
 }
 

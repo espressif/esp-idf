@@ -579,7 +579,7 @@ typedef union {
                                                       ESP_AVRC_META_STS_BAD_CMD (0x00). No event is reported if the target
                                                       does not respond */
         uint8_t num;                             /*!< number of valid entries in texts */
-        esp_avrc_app_setting_text_rsp_t texts[ESP_AVRC_PS_MAX_NUM]; /*!< attribute or value texts */
+        esp_avrc_app_setting_text_rsp_t *texts;  /*!< attribute or value texts, valid until this callback returns; NULL when num is 0 */
         esp_avrc_conn_hdl_t conn_hdl;            /*!< AVRCP connection handle of this peer */
     } app_attr_text_rsp;                         /*!< get player application attribute text response */
 
