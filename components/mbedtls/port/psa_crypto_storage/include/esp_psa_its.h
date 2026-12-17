@@ -15,6 +15,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include "sdkconfig.h"
 #include "psa/internal_trusted_storage.h"
 
 #ifdef __cplusplus
@@ -89,6 +90,9 @@ typedef struct {
     void *ctx;
 } esp_psa_its_custom_ops_t;
 
+/* Declared only when CONFIG_MBEDTLS_PSA_ITS_CUSTOM_STORAGE_BACKEND is enabled,
+ * so a call without it fails at compile time. */
+#if CONFIG_MBEDTLS_PSA_ITS_CUSTOM_STORAGE_BACKEND
 /**
  * @brief Register a custom storage backend for the configured UID range.
  *
@@ -116,6 +120,7 @@ psa_status_t esp_psa_its_register_custom_backend(const esp_psa_its_custom_ops_t 
  * @return PSA_ERROR_DOES_NOT_EXIST if no backend is registered
  */
 psa_status_t esp_psa_its_unregister_custom_backend(void);
+#endif /* CONFIG_MBEDTLS_PSA_ITS_CUSTOM_STORAGE_BACKEND */
 
 #ifdef __cplusplus
 }

@@ -189,6 +189,8 @@ ESP-IDF 的 PSA 内部可信存储 (Internal Trusted Storage, ITS) 实现默认�
 
 配置范围内的 PSA 密钥 ID 会被路由到已注册的后端。其他所有密钥 ID（以及随机种子等 PSA 内部数据）继续使用默认的 NVS 后端。
 
+自定义后端要求构建中包含 ``nvs_flash`` 组件：请将其添加到某个组件（如 ``main``）的 ``REQUIRES`` 或 ``PRIV_REQUIRES`` 中。如果缺少 ``nvs_flash``，构建将报错失败。该选项在 Linux 目标上不可用。
+
 实现自定义后端
 ^^^^^^^^^^^^^^^
 

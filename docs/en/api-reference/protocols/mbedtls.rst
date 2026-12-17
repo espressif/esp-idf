@@ -189,6 +189,8 @@ Enable the feature via ``menuconfig`` under ``Component Config`` > ``mbedTLS``:
 
 PSA key IDs within the configured range are routed to the registered backend. All other key IDs (and internal PSA data such as the random seed) continue using the default NVS backend.
 
+The custom backend requires the ``nvs_flash`` component to be part of the build: add it to the ``REQUIRES`` or ``PRIV_REQUIRES`` of a component (e.g., ``main``). If ``nvs_flash`` is missing, the build fails with an error. The option is not available on the Linux target.
+
 Implementing a Custom Backend
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
