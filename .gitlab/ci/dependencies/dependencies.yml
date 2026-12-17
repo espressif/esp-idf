@@ -10,7 +10,6 @@
     - downloadable-tools
   included_in:
     - build:check
-    - labels:build_check_win
 
 # -------------------
 # Specific Build Jobs
@@ -58,8 +57,13 @@
 # (the Linux category this mirrors) is not "test:"-prefixed either, so it
 # never had that guard, and there's nothing lost by omitting it here too.
 "labels:build_check_win":
+  # Avoid inheriting build_components from "build": component-only MRs overload the Windows runners.
   labels:
+    - build
     - windows
+  patterns:
+    - build_system
+    - downloadable-tools
   specific_rules:
     - if-schedule-test-build-system-windows
 

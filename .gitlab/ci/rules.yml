@@ -359,8 +359,6 @@
     - <<: *if-dev-push
       changes: *patterns-build_check
     - <<: *if-dev-push
-      changes: *patterns-build_components
-    - <<: *if-dev-push
       changes: *patterns-build_system
     - <<: *if-dev-push
       changes: *patterns-downloadable-tools
