@@ -43,7 +43,7 @@ static const struct ble_gatt_svc_def gatt_svr_svcs[] = {
         /* Service: Heart-rate */
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
         .uuid = BLE_UUID16_DECLARE(GATT_HRS_UUID),
-        .characteristics = (struct ble_gatt_chr_def[])
+        .characteristics = (const struct ble_gatt_chr_def[])
         { {
                 /* Characteristic: Heart-rate measurement */
                 .uuid = BLE_UUID16_DECLARE(GATT_HRS_MEASUREMENT_UUID),
@@ -65,7 +65,7 @@ static const struct ble_gatt_svc_def gatt_svr_svcs[] = {
         /* Service: Device Information */
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
         .uuid = BLE_UUID16_DECLARE(GATT_DEVICE_INFO_UUID),
-        .characteristics = (struct ble_gatt_chr_def[])
+        .characteristics = (const struct ble_gatt_chr_def[])
         { {
                 /* Characteristic: * Manufacturer name */
                 .uuid = BLE_UUID16_DECLARE(GATT_MANUFACTURER_NAME_UUID),
