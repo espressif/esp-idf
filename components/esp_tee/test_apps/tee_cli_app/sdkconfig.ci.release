@@ -1,6 +1,10 @@
 # NOTE: This sdkconfig is intended solely for CI build purposes - to verify ESP-TEE
 # builds across various configurations - and is not intended for production use.
 
+# TEE DRAM size
+# 22KB
+CONFIG_SECURE_TEE_DRAM_SIZE=0x5800
+
 # TEE Secure Storage: Release mode
 CONFIG_SECURE_TEE_SEC_STG_MODE_RELEASE=y
 CONFIG_SECURE_TEE_SEC_STG_EFUSE_HMAC_KEY_ID=5
