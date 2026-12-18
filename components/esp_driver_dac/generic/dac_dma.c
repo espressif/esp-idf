@@ -28,6 +28,7 @@
 
 typedef struct {
     gdma_channel_handle_t tx_chan;      /* GDMA TX channel */
+    dac_ls_clk_constraint_t clk_constraint; /* Acquired LS clock constraint */
     dac_dma_event_callbacks_t cbs;      /* Event callbacks */
     void *user_data;                    /* User data for callbacks */
 } dac_dma_periph_t;
@@ -58,15 +59,16 @@ bool dac_priv_dma_gdma_teof_callback(gdma_channel_handle_t dma_chan, gdma_event_
     return false;
 }
 
-static esp_err_t s_dac_priv_dma_set_clock(soc_periph_dac_digi_clk_src_t clk_src, uint32_t freq_hz, bool is_alternate)
+static esp_err_t s_dac_priv_dma_set_clock(const dac_continuous_config_t *cfg, dac_ls_clk_constraint_t clk_constraint)
 {
     esp_err_t ret = ESP_OK;
-    ESP_RETURN_ON_ERROR(dac_priv_clk_acquire((soc_module_clk_t)clk_src, DAC_LS_CLK_CONSTRAINT_DEFAULT), TAG, "acquire DAC clock failed");
+    ESP_RETURN_ON_ERROR(dac_priv_clk_acquire((soc_module_clk_t)cfg->clk_src, clk_constraint), TAG, "acquire DAC clock failed");
     uint32_t hs_clk_freq_hz = 0;
     ESP_GOTO_ON_ERROR(dac_priv_clk_get_hs_freq_hz(&hs_clk_freq_hz), err_clock, TAG, "get DAC HS clock frequency failed");
 
     /* Output rate = HS_CLK / max(timer_target, 1). Reject rates outside the timer range. */
-    const uint64_t trans_freq_hz = (uint64_t)freq_hz * (is_alternate ? 2 : 1);
+    const bool is_alternate = cfg->chan_mode == DAC_CHANNEL_MODE_ALTER;
+    const uint64_t trans_freq_hz = (uint64_t)cfg->freq_hz * (is_alternate ? 2 : 1);
     ESP_GOTO_ON_FALSE(trans_freq_hz <= hs_clk_freq_hz && trans_freq_hz * DAC_PDMA_TIMER_TARGET_V >= hs_clk_freq_hz,
                       ESP_ERR_NOT_SUPPORTED, err_clock, TAG, "requested frequency out of supported range");
 
@@ -87,14 +89,14 @@ static esp_err_t s_dac_priv_dma_set_clock(soc_periph_dac_digi_clk_src_t clk_src,
     return ESP_OK;
 
 err_clock:
-    dac_priv_clk_release(DAC_LS_CLK_CONSTRAINT_DEFAULT);
+    dac_priv_clk_release(clk_constraint);
     return ret;
 }
 
-esp_err_t dac_priv_dma_init(soc_periph_dac_digi_clk_src_t clk_src, uint32_t freq_hz, bool is_alternate,
-                            const dac_dma_event_callbacks_t *cbs, void *user_data)
+esp_err_t dac_priv_dma_init(const dac_continuous_config_t *cfg, const dac_dma_event_callbacks_t *cbs, void *user_data)
 {
-    ESP_RETURN_ON_FALSE(IS_VALID_DAC_CLK_SRC(clk_src, SOC_DAC_DIGI_CLKS), ESP_ERR_INVALID_ARG, TAG, "invalid DAC digital clock source");
+    DAC_NULL_POINTER_CHECK(cfg);
+    ESP_RETURN_ON_FALSE(IS_VALID_DAC_CLK_SRC(cfg->clk_src, SOC_DAC_DIGI_CLKS), ESP_ERR_INVALID_ARG, TAG, "invalid DAC digital clock source");
     DAC_NULL_POINTER_CHECK(cbs);
 
     esp_err_t ret = ESP_OK;
@@ -102,7 +104,9 @@ esp_err_t dac_priv_dma_init(soc_periph_dac_digi_clk_src_t clk_src, uint32_t freq
     s_ddp = heap_caps_calloc(1, sizeof(dac_dma_periph_t), DAC_MEM_ALLOC_CAPS);
     ESP_RETURN_ON_FALSE(s_ddp, ESP_ERR_NO_MEM, TAG, "no memory for DAC DMA object");
 
-    ESP_GOTO_ON_ERROR(s_dac_priv_dma_set_clock(clk_src, freq_hz, is_alternate), err_free, TAG, "failed to set DAC DMA clock");
+    const dac_ls_clk_constraint_t clk_constraint = dac_priv_get_clk_constraint(&cfg->chan_cfg);
+    ESP_GOTO_ON_ERROR(s_dac_priv_dma_set_clock(cfg, clk_constraint), err_free, TAG, "failed to set DAC DMA clock");
+    s_ddp->clk_constraint = clk_constraint;
 
     gdma_channel_alloc_config_t dma_chan_config = {
 #if CONFIG_DAC_ISR_IRAM_SAFE
@@ -144,7 +148,7 @@ err_connect:
 err_chan:
     gdma_del_channel(s_ddp->tx_chan);
 err_clock:
-    dac_priv_clk_release(DAC_LS_CLK_CONSTRAINT_DEFAULT);
+    dac_priv_clk_release(clk_constraint);
 err_free:
     free(s_ddp);
     s_ddp = NULL;
@@ -160,7 +164,7 @@ esp_err_t dac_priv_dma_deinit(void)
     ESP_RETURN_ON_ERROR(gdma_disconnect(s_ddp->tx_chan), TAG, "disconnect GDMA from DAC failed");
     ESP_RETURN_ON_ERROR(gdma_del_channel(s_ddp->tx_chan), TAG, "delete GDMA TX channel failed");
 
-    ESP_RETURN_ON_ERROR(dac_priv_clk_release(DAC_LS_CLK_CONSTRAINT_DEFAULT), TAG, "release DAC clock failed");
+    ESP_RETURN_ON_ERROR(dac_priv_clk_release(s_ddp->clk_constraint), TAG, "release DAC clock failed");
 
     free(s_ddp);
     s_ddp = NULL;

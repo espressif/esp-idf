@@ -47,15 +47,32 @@ typedef enum {
 #endif
 } dac_channel_buffer_mode_t;
 
+#if SOC_DAC_SUPPORT_SAMPLE_HOLD
+/**
+ * @brief DAC sample-hold configuration for voltage output
+ * @note Sample-hold is disabled when all three durations are zero and enabled otherwise.
+ * @note Connect an external hold capacitor between the DAC output pin and ground when using sample-hold.
+ */
+typedef struct {
+    uint32_t sample_time_us;  /*!< Sample phase duration in microseconds */
+    uint32_t hold_time_us;    /*!< Hold phase duration in microseconds */
+    uint32_t refresh_time_us; /*!< Refresh phase duration in microseconds */
+} dac_sample_hold_config_t;
+#endif
+
 /**
  * @brief DAC channel (analog pad) configuration
  *
  * @note  ESP32 and ESP32-S2 only support the default configuration (voltage-output/low-speed DAC, full-swing buffer), i.e. zero-initialized values.
  *        ESP32-S31 supports configurable output and buffer modes.
+ * @note  Sample-hold is supported for ESP32-S31 voltage output.
  */
 typedef struct {
     dac_channel_output_mode_t   output_mode;   /*!< Output mode: voltage-output or current-output */
     dac_channel_buffer_mode_t   buffer_mode;   /*!< Analog buffer mode */
+#if SOC_DAC_SUPPORT_SAMPLE_HOLD
+    dac_sample_hold_config_t    sample_hold;   /*!< Sample-hold configuration */
+#endif
 } dac_channel_config_t;
 
 /**

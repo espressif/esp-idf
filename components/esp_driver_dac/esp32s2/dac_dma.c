@@ -147,9 +147,10 @@ static esp_err_t s_dac_priv_dma_set_clock(soc_periph_dac_digi_clk_src_t clk_src,
     return ESP_OK;
 }
 
-esp_err_t dac_priv_dma_init(soc_periph_dac_digi_clk_src_t clk_src, uint32_t freq_hz, bool is_alternate,
-                            const dac_dma_event_callbacks_t *cbs, void *ctx)
+esp_err_t dac_priv_dma_init(const dac_continuous_config_t *cfg, const dac_dma_event_callbacks_t *cbs, void *ctx)
 {
+    DAC_NULL_POINTER_CHECK(cfg);
+    const dac_continuous_digi_clk_src_t clk_src = cfg->clk_src;
     ESP_RETURN_ON_FALSE(clk_src == DAC_DIGI_CLK_SRC_APB || clk_src == DAC_DIGI_CLK_SRC_APLL, ESP_ERR_INVALID_ARG, TAG, "invalid DAC digital clock source");
     DAC_NULL_POINTER_CHECK(cbs);
 
@@ -168,7 +169,8 @@ esp_err_t dac_priv_dma_init(soc_periph_dac_digi_clk_src_t clk_src, uint32_t freq
     ESP_GOTO_ON_ERROR(esp_clk_tree_acquire_src((soc_module_clk_t)clk_src, NULL), err, TAG, "enable DAC digital clock source failed");
     s_ddp->clk_src = clk_src;
     /* When transmit alternately, twice frequency is needed to guarantee the convert frequency in one channel */
-    uint32_t trans_freq_hz = freq_hz * (is_alternate ? 2 : 1);
+    const bool is_alternate = cfg->chan_mode == DAC_CHANNEL_MODE_ALTER;
+    uint32_t trans_freq_hz = cfg->freq_hz * (is_alternate ? 2 : 1);
     ESP_GOTO_ON_ERROR(s_dac_priv_dma_set_clock(clk_src, trans_freq_hz), err, TAG, "Failed to set clock of DMA peripheral");
 
     ESP_GOTO_ON_ERROR(spicommon_dma_chan_alloc(DAC_DMA_PERIPH_SPI_HOST, SPI_DMA_CH_AUTO, 0),

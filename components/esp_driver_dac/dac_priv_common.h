@@ -81,6 +81,13 @@ extern portMUX_TYPE dac_priv_spinlock;
     _dac_valid;                                                                 \
 })
 
+#if SOC_DAC_SUPPORT_SAMPLE_HOLD
+FORCE_INLINE_ATTR bool dac_priv_is_sample_hold_enabled(const dac_sample_hold_config_t *cfg)
+{
+    return cfg->sample_time_us | cfg->hold_time_us | cfg->refresh_time_us;
+}
+#endif
+
 static inline bool dac_priv_is_valid_channel_config(const dac_channel_config_t *cfg)
 {
     bool valid_output = cfg->output_mode == DAC_CHANNEL_OUTPUT_VOLTAGE;
@@ -90,6 +97,9 @@ static inline bool dac_priv_is_valid_channel_config(const dac_channel_config_t *
 #endif
 #if SOC_DAC_SUPPORT_BUFFER_CFG
     valid_buffer |= cfg->buffer_mode == DAC_CHANNEL_BUFFER_REDUCED_SWING || cfg->buffer_mode == DAC_CHANNEL_BUFFER_BYPASS;
+#endif
+#if SOC_DAC_SUPPORT_SAMPLE_HOLD
+    valid_output &= !dac_priv_is_sample_hold_enabled(&cfg->sample_hold) || cfg->output_mode == DAC_CHANNEL_OUTPUT_VOLTAGE;
 #endif
     return valid_output && valid_buffer;
 }
@@ -170,6 +180,18 @@ typedef enum {
     DAC_LS_CLK_CONSTRAINT_SAMPLE_HOLD,   /*!< LS clock constraints in sample-hold mode */
     DAC_LS_CLK_CONSTRAINT_COUNT,
 } dac_ls_clk_constraint_t;
+
+FORCE_INLINE_ATTR dac_ls_clk_constraint_t dac_priv_get_clk_constraint(const dac_channel_config_t *cfg)
+{
+#if SOC_DAC_SUPPORT_SAMPLE_HOLD
+    if (dac_priv_is_sample_hold_enabled(&cfg->sample_hold)) {
+        return DAC_LS_CLK_CONSTRAINT_SAMPLE_HOLD;
+    }
+#else
+    (void)cfg;
+#endif
+    return DAC_LS_CLK_CONSTRAINT_DEFAULT;
+}
 
 /**
  * @brief Acquire a DAC clock reference with the requested LS constraint

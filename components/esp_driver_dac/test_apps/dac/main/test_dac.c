@@ -125,6 +125,52 @@ TEST_CASE("DAC_channel_configuration_test", "[dac]")
 }
 #endif // SOC_DAC_HS_RESOLUTION && SOC_DAC_SUPPORT_BUFFER_CFG
 
+#if SOC_DAC_SUPPORT_SAMPLE_HOLD
+static esp_err_t test_dac_sh_cfg(dac_channel_config_t ch_cfg)
+{
+    dac_oneshot_handle_t handle;
+    esp_err_t ret = dac_oneshot_new_channel(&(dac_oneshot_config_t) {
+        .chan_id = DAC_CHAN_0,
+        .chan_cfg = ch_cfg,
+    }, &handle);
+    if (ret == ESP_OK) {
+        TEST_ESP_OK(dac_oneshot_del_channel(handle));
+    }
+    return ret;
+}
+
+TEST_CASE("DAC_sample_hold_configuration_test", "[dac]")
+{
+    const dac_channel_config_t basic_cfg = {
+        .output_mode = DAC_CHANNEL_OUTPUT_VOLTAGE,
+        .sample_hold = {
+            .sample_time_us = 2200, // 2.2ms
+            .hold_time_us = 4000,   // 4ms
+            .refresh_time_us = 600, // 0.6ms
+        }
+    };
+    TEST_ASSERT_EQUAL(ESP_OK, test_dac_sh_cfg(basic_cfg));
+
+    dac_channel_config_t current_cfg = basic_cfg;
+    current_cfg.output_mode = DAC_CHANNEL_OUTPUT_CURRENT;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, test_dac_sh_cfg(current_cfg));
+    current_cfg.sample_hold = (dac_sample_hold_config_t) {
+        0
+    };
+    TEST_ASSERT_EQUAL(ESP_OK, test_dac_sh_cfg(current_cfg));
+
+    dac_channel_config_t time_cfg = basic_cfg;
+    /**
+     * LS clock frequency is approximately 50kHz
+     * Expected limit: (2^16 - 1) * (1 / 50KHz) = 1.3107s
+     */
+    time_cfg.sample_hold.sample_time_us = 1'310'000;
+    TEST_ASSERT_EQUAL(ESP_OK, test_dac_sh_cfg(time_cfg));
+    time_cfg.sample_hold.sample_time_us = 1'312'000;
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, test_dac_sh_cfg(time_cfg));
+}
+#endif
+
 #if DAC_LL_DC_VIA_SINTX
 TEST_CASE("DAC_SINTX_mode_conflict_test", "[dac]")
 {

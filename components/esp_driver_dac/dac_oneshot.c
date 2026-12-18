@@ -32,9 +32,10 @@ esp_err_t dac_oneshot_new_channel(const dac_oneshot_config_t *oneshot_cfg, dac_o
     ESP_RETURN_ON_FALSE(handle, ESP_ERR_NO_MEM, TAG, "no memory for the dac oneshot handle");
     handle->cfg = *oneshot_cfg;
     handle->cfg.clk_src = clk_src;
+    const dac_ls_clk_constraint_t clk_constraint = dac_priv_get_clk_constraint(&handle->cfg.chan_cfg);
 
     /* Acquire DAC clocks */
-    ESP_GOTO_ON_ERROR(dac_priv_clk_acquire_unified((soc_module_clk_t)clk_src, DAC_LS_CLK_CONSTRAINT_DEFAULT, NULL),
+    ESP_GOTO_ON_ERROR(dac_priv_clk_acquire_unified((soc_module_clk_t)clk_src, clk_constraint, NULL),
                       err_handle, TAG, "acquire DAC clock failed");
 
     /* Register the dac channel */
@@ -75,7 +76,7 @@ err_chan:
 #endif
     dac_priv_channel_deregister(oneshot_cfg->chan_id);
 err_clk:
-    dac_priv_clk_release_unified((soc_module_clk_t)clk_src, DAC_LS_CLK_CONSTRAINT_DEFAULT);
+    dac_priv_clk_release_unified((soc_module_clk_t)clk_src, clk_constraint);
 err_handle:
     free(handle);
     return ret;
@@ -91,7 +92,8 @@ esp_err_t dac_oneshot_del_channel(dac_oneshot_handle_t handle)
     ESP_RETURN_ON_ERROR(dac_priv_sintx_release(), TAG, "release DAC sintx failed");
 #endif
     ESP_RETURN_ON_ERROR(dac_priv_channel_deregister(handle->cfg.chan_id), TAG, "deregister dac channel %d failed", handle->cfg.chan_id);
-    ESP_RETURN_ON_ERROR(dac_priv_clk_release_unified((soc_module_clk_t)handle->cfg.clk_src, DAC_LS_CLK_CONSTRAINT_DEFAULT),
+    const dac_ls_clk_constraint_t clk_constraint = dac_priv_get_clk_constraint(&handle->cfg.chan_cfg);
+    ESP_RETURN_ON_ERROR(dac_priv_clk_release_unified((soc_module_clk_t)handle->cfg.clk_src, clk_constraint),
                         TAG, "release DAC clock failed");
 
     /* Free resources */
