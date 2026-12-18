@@ -582,10 +582,19 @@ static bool ws_utf8_validate(ws_utf8_state_t *s, const uint8_t *data, int len)
     return true;
 }
 
+/* RFC 6455 Section 7.1.7: fail the connection. Close the underlying transport and discard
+ * any buffered input; reads, writes and polls return -1 until the next ws_connect. */
 static int ws_fail_connection(transport_ws_t *ws)
 {
-    ws->rx_failed = true;
-    esp_transport_close(ws->parent);
+    if (!ws->rx_failed) {
+        ws->rx_failed = true;
+#ifdef CONFIG_WS_DYNAMIC_BUFFER
+        free(ws->buffer);
+        ws->buffer = NULL;
+#endif
+        ws->buffer_len = 0;
+        esp_transport_close(ws->parent);
+    }
     return -1;
 }
 
@@ -781,16 +790,6 @@ static int ws_read_header(esp_transport_handle_t t, char *buffer, int len, int t
     if ((ws->frame_state.opcode & WS_OPCODE_CONTROL_FRAME) && payload_len > 125) {
         ESP_LOGE(TAG, "Control frame with excessive payload detected (opcode=0x%02X, payload_len=%d) - protocol violation",
                  ws->frame_state.opcode, payload_len);
-        // Consume the payload bytes from the TCP stream to keep it in sync before returning error
-        int remaining = payload_len;
-        while (remaining > 0 && len > 0) {
-            int to_read = remaining < len ? remaining : len;
-            int bytes_read = esp_transport_read_internal(ws, buffer, to_read, timeout_ms);
-            if (bytes_read <= 0) {
-                break;
-            }
-            remaining -= bytes_read;
-        }
         return -1;
     }
     ws->frame_state.payload_len = payload_len;
@@ -862,9 +861,8 @@ static int ws_read(esp_transport_handle_t t, char *buffer, int len, int timeout_
     if (ws->frame_state.bytes_remaining <= 0) {
 
         if ( (rlen = ws_read_header(t, buffer, len, timeout_ms)) < 0) {
-            // If something when wrong then we prepare for reading a new header
-            ws->frame_state.bytes_remaining = 0;
-            return rlen;
+            // A protocol violation or read error leaves the stream at an unknown offset
+            return ws_fail_connection(ws);
         }
 
         // If the new opcode is a control frame and we don't pass it to the app
@@ -873,7 +871,10 @@ static int ws_read(esp_transport_handle_t t, char *buffer, int len, int timeout_
                 ws->propagate_control_frames == false) {
             // automatically handle only 0 payload frames and make the transport read to return 0 on success
             // which might be interpreted as timeouts
-            return ws_handle_control_frame_internal(t, timeout_ms);
+            if (ws_handle_control_frame_internal(t, timeout_ms) < 0) {
+                return ws_fail_connection(ws);
+            }
+            return 0;
         }
 
         // Read the full control frame payload into the caller's buffer in one shot.
@@ -883,12 +884,12 @@ static int ws_read(esp_transport_handle_t t, char *buffer, int len, int timeout_
             int payload_len = ws->frame_state.payload_len;
             if (payload_len > len) {
                 ESP_LOGE(TAG, "Control frame payload (%d) exceeds caller buffer (%d)", payload_len, len);
-                return -1;
+                return ws_fail_connection(ws);
             }
             int bytes_read = esp_transport_read_exact_size(ws, buffer, payload_len, timeout_ms);
             if (bytes_read != payload_len) {
                 ESP_LOGE(TAG, "Control frame payload read failed (expected=%d, got=%d)", payload_len, bytes_read);
-                return -1;
+                return ws_fail_connection(ws);
             }
             ws->frame_state.bytes_remaining = 0;
             if (ws_check_close_reason(ws, buffer, payload_len) < 0) {
@@ -912,7 +913,7 @@ static int ws_read(esp_transport_handle_t t, char *buffer, int len, int timeout_
         if ( (rlen = ws_read_payload(t, buffer, len, timeout_ms)) <= 0) {
             if (rlen < 0) {
                 ESP_LOGE(TAG, "Error reading payload data(%d)", rlen);
-                ws->frame_state.bytes_remaining = 0;
+                return ws_fail_connection(ws);
             }
             return rlen;
         }
