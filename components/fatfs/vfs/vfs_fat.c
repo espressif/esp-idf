@@ -1693,6 +1693,37 @@ cleanup:
     return res;
 }
 
+/* Whether FatFs can represent a file of `length` bytes on this volume: FAT12/16/32 stop at 4 GiB - 1. */
+static bool fits_in_file_size(const FIL* fp, off_t length)
+{
+#if FF_FS_EXFAT
+    if (fp->obj.fs->fs_type == FS_EXFAT) {
+        return true;
+    }
+#endif
+    return (uint64_t) length <= 0xFFFFFFFFu;
+}
+
+/*
+ * In write mode f_lseek() past the end of the file stretches the cluster chain and, when the volume
+ * runs out of free clusters, stops short of the requested offset while returning FR_OK, leaving the
+ * file extended up to where it stopped. Shrink the file back to `size` and restore the file pointer,
+ * so a failed resize leaves the file unaffected, as POSIX requires.
+ */
+static void undo_partial_stretch(FIL* fp, FSIZE_t size, FSIZE_t pos, const char* func_name)
+{
+    FRESULT res = f_lseek(fp, size);
+    if (res == FR_OK) {
+        res = f_truncate(fp);
+    }
+    if (res == FR_OK) {
+        res = f_lseek(fp, pos);
+    }
+    if (res != FR_OK) {
+        ESP_LOGE(TAG, "%s: restoring the file after a failed resize failed (fresult=%d)", func_name, res);
+    }
+}
+
 /**
  * Resize an already-open FIL to `length` (extend with zeros or truncate).
  * Caller must hold fat_ctx->lock. Sets errno on failure.
@@ -1706,14 +1737,21 @@ static int vfs_fat_resize_file(FIL *file, off_t length, const char *func_name)
     FSIZE_t sz = (FSIZE_t) f_size(file); // current file size (end of file position)
 
     do {
+        if (!fits_in_file_size(file, length)) {
+            errno = EFBIG;
+            map_fresult_to_errno = false;
+            ret = -1;
+            break;
+        }
         res = f_lseek(file, length);
         if (res != FR_OK) {
             ret = -1;
             break;
         }
         if (f_tell(file) != length) {
-            /* Requested size does not fit FSIZE_t, or FatFs did not reach `length`. */
-            errno = EFBIG;
+            /* The volume ran out of free clusters before the chain reached `length` */
+            undo_partial_stretch(file, sz, seek_ptr_pos, func_name);
+            errno = ENOSPC;
             map_fresult_to_errno = false;
             ret = -1;
             break;

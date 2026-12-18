@@ -908,6 +908,54 @@ void test_fatfs_readdir_stat_dual_opendir(const char* base_prefix)
     rmdir(base_prefix);
 }
 
+void test_fatfs_resize_on_full_volume(const char* target_path, const char* filler_path)
+{
+    const char input[] = "ABCDE";
+    const off_t grown_len = 64 * 1024; // more than one cluster, so growing needs free clusters
+
+    int fd = open(target_path, O_RDWR | O_CREAT | O_TRUNC);
+    TEST_ASSERT_NOT_EQUAL(-1, fd);
+    TEST_ASSERT_EQUAL(strlen(input), write(fd, input, strlen(input)));
+    TEST_ASSERT_EQUAL(2, lseek(fd, 2, SEEK_SET));
+
+    // Fill the rest of the volume
+    int filler = open(filler_path, O_WRONLY | O_CREAT | O_TRUNC);
+    TEST_ASSERT_NOT_EQUAL(-1, filler);
+    char buf[512];
+    memset(buf, 0xAA, sizeof(buf));
+    ssize_t written;
+    do {
+        written = write(filler, buf, sizeof(buf));
+    } while (written > 0);
+    TEST_ASSERT_EQUAL(-1, written);
+    TEST_ASSERT_EQUAL(ENOSPC, errno);
+    TEST_ASSERT_EQUAL(0, close(filler));
+
+    // Growing the file must fail with ENOSPC and leave it unaffected
+    errno = 0;
+    TEST_ASSERT_EQUAL(-1, ftruncate(fd, grown_len));
+    TEST_ASSERT_EQUAL(ENOSPC, errno);
+
+    struct stat st;
+    TEST_ASSERT_EQUAL(0, fstat(fd, &st));
+    TEST_ASSERT_EQUAL(strlen(input), st.st_size);
+    TEST_ASSERT_EQUAL(2, lseek(fd, 0, SEEK_CUR));
+    TEST_ASSERT_EQUAL(0, close(fd));
+
+    errno = 0;
+    TEST_ASSERT_EQUAL(-1, truncate(target_path, grown_len));
+    TEST_ASSERT_EQUAL(ENOSPC, errno);
+    TEST_ASSERT_EQUAL(0, stat(target_path, &st));
+    TEST_ASSERT_EQUAL(strlen(input), st.st_size);
+
+    // The clusters a failed resize allocated were freed: freeing the filler lets the file grow
+    TEST_ASSERT_EQUAL(0, unlink(filler_path));
+    TEST_ASSERT_EQUAL(0, truncate(target_path, grown_len));
+    TEST_ASSERT_EQUAL(0, stat(target_path, &st));
+    TEST_ASSERT_EQUAL(grown_len, st.st_size);
+    TEST_ASSERT_EQUAL(0, unlink(target_path));
+}
+
 void test_fatfs_readdir_stat_stale_after_truncate(const char* dir_prefix)
 {
     char filepath[320];
