@@ -166,6 +166,33 @@ esp_err_t nvs_flash_deinit(void);
 esp_err_t nvs_flash_deinit_partition(const char* partition_label);
 
 /**
+ * @brief Report whether an initialized NVS partition uses NVS encryption
+ *
+ * A partition is encrypted when it was initialized with nvs_flash_secure_init(),
+ * nvs_flash_secure_init_partition() with a non-NULL security configuration, or
+ * nvs_flash_init() with CONFIG_NVS_ENCRYPTION enabled. Call this function to check the
+ * state of a partition that another part of the application may have initialized first.
+ *
+ * Only NVS encryption is reported. NVS does not accept a partition marked for flash
+ * encryption in the partition table.
+ *
+ * @note The result holds only until the partition is deinitialized: it may then be
+ *       initialized again with different encryption. A caller that relies on the result
+ *       must make sure the partition is not deinitialized meanwhile.
+ *
+ * @param[in]  part_name      Label of the partition
+ * @param[out] out_encrypted  Set to true if the partition is NVS-encrypted, false otherwise.
+ *                            Not changed on error.
+ *
+ * @return
+ *      - ESP_OK on success
+ *      - ESP_ERR_INVALID_ARG if part_name or out_encrypted is NULL
+ *      - ESP_ERR_NVS_NOT_INITIALIZED if the partition is not initialized, or no
+ *        partition with this label exists
+ */
+esp_err_t nvs_flash_partition_is_encrypted(const char *part_name, bool *out_encrypted);
+
+/**
  * @brief Erase the default NVS partition
  *
  * Erases all contents of the default NVS partition (one with label "nvs").
