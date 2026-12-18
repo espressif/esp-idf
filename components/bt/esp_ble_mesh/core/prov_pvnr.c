@@ -1784,6 +1784,12 @@ static void prov_gen_dh_key(struct bt_mesh_prov_link *link)
     uint8_t pub_key[64] = {0};
     uint8_t dhkey[32] = {0};
 
+    if (!memcmp(&link->conf_inputs[17], &link->conf_inputs[81], 64)) {
+        BT_ERR("Remote public key is identical to ours, rejecting");
+        close_link(link, CLOSE_REASON_FAILED);
+        return;
+    }
+
     /* Copy public key in little-endian for generating DHKey.
      * X and Y halves are swapped independently.
      */
@@ -1945,6 +1951,12 @@ static void prov_pub_key(struct bt_mesh_prov_link *link,
      */
     if (!bt_mesh_check_public_key(buf->data)) {
         BT_ERR("Invalid public key");
+        close_link(link, CLOSE_REASON_FAILED);
+        return;
+    }
+
+    if (!memcmp(buf->data, &link->conf_inputs[17], 64)) {
+        BT_ERR("Remote public key is identical to ours, rejecting");
         close_link(link, CLOSE_REASON_FAILED);
         return;
     }
@@ -2513,7 +2525,7 @@ static void prov_msg_recv(struct bt_mesh_prov_link *link)
         goto fail;
     }
 
-    if (!bt_mesh_prov_pdu_check(type, link->rx.buf->len, NULL)) {
+    if (!bt_mesh_prov_pdu_check_link(link, type, link->rx.buf->len, NULL)) {
         goto fail;
     }
 
@@ -2733,7 +2745,7 @@ int bt_mesh_provisioner_pb_gatt_recv(struct bt_mesh_conn *conn, struct net_buf_s
         return -EINVAL;
     }
 
-    if (!bt_mesh_prov_pdu_check(type, buf->len, NULL)) {
+    if (!bt_mesh_prov_pdu_check_link(link, type, buf->len, NULL)) {
         close_link(link, CLOSE_REASON_FAILED);
         return -EINVAL;
     }
@@ -3160,6 +3172,10 @@ void bt_mesh_provisioner_prov_adv_recv(struct net_buf_simple *buf,
 int bt_mesh_rpr_cli_pdu_recv(struct bt_mesh_prov_link *link, uint8_t type,
                              struct net_buf_simple *buf)
 {
+    if (!link || !buf) {
+        return -EINVAL;
+    }
+
     if (type >= ARRAY_SIZE(prov_handlers)) {
         BT_ERR("NPPI, unknown provisioning PDU type 0x%02x", type);
         return -EINVAL;
@@ -3167,6 +3183,11 @@ int bt_mesh_rpr_cli_pdu_recv(struct bt_mesh_prov_link *link, uint8_t type,
 
     if (type != PROV_FAILED && type != link->expect) {
         BT_ERR("PB-Remote, unexpected msg 0x%02x != 0x%02x", type, link->expect);
+        return -EINVAL;
+    }
+
+    if (!bt_mesh_prov_pdu_check_link(link, type, buf->len, NULL)) {
+        close_link(link, CLOSE_REASON_FAILED);
         return -EINVAL;
     }
 

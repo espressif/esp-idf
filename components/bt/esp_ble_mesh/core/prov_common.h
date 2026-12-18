@@ -305,6 +305,8 @@ bt_mesh_output_action_t bt_mesh_prov_output_action(uint8_t action);
 
 bt_mesh_input_action_t bt_mesh_prov_input_action(uint8_t action);
 
+bool bt_mesh_prov_pdu_check_link(const struct bt_mesh_prov_link *link,
+                                 uint8_t type, uint16_t length, uint8_t *reason);
 bool bt_mesh_prov_pdu_check(uint8_t type, uint16_t length, uint8_t *reason);
 
 int bt_mesh_prov_send_adv(struct bt_mesh_prov_link *link, struct net_buf_simple *msg);

@@ -285,7 +285,9 @@ end:
     return err;
 }
 
-int bt_mesh_pub_key_gen(void)
+static int psa_gen_ecc_keypair(psa_key_id_t *out_key_id,
+                               uint8_t pub_uncomp[PUB_KEY_SIZE + 1],
+                               uint8_t *out_priv)
 {
     psa_key_attributes_t key_attributes = PSA_KEY_ATTRIBUTES_INIT;
     psa_status_t status;
@@ -294,6 +296,105 @@ int bt_mesh_pub_key_gen(void)
     int err;
     int ret = 0;
 
+    /* Generate a random private key and let PSA validate the range.
+     * For NIST P-256, the private key scalar d must satisfy: 1 <= d < n.
+     * PSA will return PSA_ERROR_INVALID_ARGUMENT if the key is out of range.
+     */
+    #define MAX_KEY_GEN_RETRIES 10
+    int retries = 0;
+    while (true) {
+        do {
+            err = bt_mesh_rand(private_key, sizeof(private_key));
+            if (err) {
+                BT_ERR("Failed to generate random private key");
+                ret = err;
+                goto cleanup;
+            }
+            if (++retries > MAX_KEY_GEN_RETRIES) {
+                BT_ERR("Exceeded maximum key generation retries");
+                ret = -EIO;
+                goto cleanup;
+            }
+            /* Minimal check for obviously invalid keys (all zeros in MSB region) */
+        } while (private_key[0] == 0 && private_key[1] == 0 &&
+                 private_key[2] == 0 && private_key[3] == 0);
+
+        /* Configure key attributes for ECDH with P-256 */
+        psa_set_key_usage_flags(&key_attributes, PSA_KEY_USAGE_DERIVE);
+        psa_set_key_lifetime(&key_attributes, PSA_KEY_LIFETIME_VOLATILE);
+        psa_set_key_algorithm(&key_attributes, PSA_ALG_ECDH);
+        psa_set_key_type(&key_attributes, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
+        psa_set_key_bits(&key_attributes, 256);
+
+        /* Import the private key */
+        status = psa_import_key(&key_attributes, private_key, sizeof(private_key),
+                                out_key_id);
+        psa_reset_key_attributes(&key_attributes);
+        if (status == PSA_SUCCESS) {
+            break;
+        }
+        if (status != PSA_ERROR_INVALID_ARGUMENT || retries >= MAX_KEY_GEN_RETRIES) {
+            BT_ERR("PSA import private key failed: %d", status);
+            *out_key_id = PSA_KEY_ID_NULL;
+            ret = -EIO;
+            goto cleanup;
+        }
+    }
+
+    /* Export public key (PSA computes it from the private key) */
+    status = psa_export_public_key(*out_key_id, pub_uncomp,
+                                   PUB_KEY_SIZE + 1, &key_len);
+    if (status != PSA_SUCCESS || key_len != PUB_KEY_SIZE + 1) {
+        BT_ERR("PSA export public key failed: %d", status);
+        psa_destroy_key(*out_key_id);
+        *out_key_id = PSA_KEY_ID_NULL;
+        ret = -EIO;
+        goto cleanup;
+    }
+
+    if (out_priv != NULL) {
+        memcpy(out_priv, private_key, PRIV_KEY_SIZE);
+    }
+
+cleanup:
+    /* Securely clear private key from stack to prevent key leakage */
+    memset(private_key, 0, sizeof(private_key));
+    /* Memory barrier to prevent compiler from optimizing out the memset */
+    __asm__ __volatile__("" : : "r"(private_key) : "memory");
+#undef MAX_KEY_GEN_RETRIES
+
+    return ret;
+}
+
+int bt_mesh_pub_key_gen_pair_raw(uint8_t pub_key[PUB_KEY_SIZE],
+                                 uint8_t priv_key[PRIV_KEY_SIZE])
+{
+    psa_key_id_t key_id = PSA_KEY_ID_NULL;
+    uint8_t pub_uncomp[PUB_KEY_SIZE + 1];
+    int ret;
+
+    if (pub_key == NULL || priv_key == NULL) {
+        return -EINVAL;
+    }
+
+    ret = psa_gen_ecc_keypair(&key_id, pub_uncomp, priv_key);
+    if (key_id != PSA_KEY_ID_NULL) {
+        psa_destroy_key(key_id);
+    }
+    if (ret != 0) {
+        memset(priv_key, 0, PRIV_KEY_SIZE);
+        __asm__ __volatile__("" : : "r"(priv_key) : "memory");
+        return ret;
+    }
+
+    memcpy(pub_key, &pub_uncomp[1], PUB_KEY_SIZE);
+    return 0;
+}
+
+int bt_mesh_pub_key_gen(void)
+{
+    int ret;
+
     /* Destroy any existing key */
     if (dh_pair.priv_key_id != PSA_KEY_ID_NULL) {
         psa_destroy_key(dh_pair.priv_key_id);
@@ -301,64 +402,10 @@ int bt_mesh_pub_key_gen(void)
     }
     dh_pair.is_ready = false;
 
-    /* Generate a random private key and let PSA validate the range.
-     * For NIST P-256, the private key scalar d must satisfy: 1 <= d < n.
-     * PSA will return PSA_ERROR_INVALID_ARGUMENT if the key is out of range.
-     */
-    #define MAX_KEY_GEN_RETRIES 10
-    int retries = 0;
-    do {
-        err = bt_mesh_rand(private_key, sizeof(private_key));
-        if (err) {
-            BT_ERR("Failed to generate random private key");
-            ret = err;
-            goto cleanup;
-        }
-        if (++retries > MAX_KEY_GEN_RETRIES) {
-            BT_ERR("Exceeded maximum key generation retries");
-            ret = -EIO;
-            goto cleanup;
-        }
-        /* Minimal check for obviously invalid keys (all zeros in MSB region) */
-    } while (private_key[0] == 0 && private_key[1] == 0 && private_key[2] == 0 && private_key[3] == 0);
-
-    /* Configure key attributes for ECDH with P-256 */
-    psa_set_key_usage_flags(&key_attributes, PSA_KEY_USAGE_DERIVE);
-    psa_set_key_lifetime(&key_attributes, PSA_KEY_LIFETIME_VOLATILE);
-    psa_set_key_algorithm(&key_attributes, PSA_ALG_ECDH);
-    psa_set_key_type(&key_attributes, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
-    psa_set_key_bits(&key_attributes, 256);
-
-    /* Import the private key */
-    status = psa_import_key(&key_attributes, private_key, sizeof(private_key),
-                            &dh_pair.priv_key_id);
-    if (status != PSA_SUCCESS) {
-        BT_ERR("PSA import private key failed: %d", status);
-        psa_reset_key_attributes(&key_attributes);
-        ret = -EIO;
-        goto cleanup;
+    ret = psa_gen_ecc_keypair(&dh_pair.priv_key_id, dh_pair.public_key, NULL);
+    if (ret == 0) {
+        dh_pair.is_ready = true;
     }
-
-    /* Export public key (PSA computes it from the private key) */
-    status = psa_export_public_key(dh_pair.priv_key_id, dh_pair.public_key,
-                                   sizeof(dh_pair.public_key), &key_len);
-    if (status != PSA_SUCCESS || key_len != PUB_KEY_SIZE + 1) {
-        BT_ERR("PSA export public key failed: %d", status);
-        psa_destroy_key(dh_pair.priv_key_id);
-        dh_pair.priv_key_id = PSA_KEY_ID_NULL;
-        psa_reset_key_attributes(&key_attributes);
-        ret = -EIO;
-        goto cleanup;
-    }
-
-    dh_pair.is_ready = true;
-    psa_reset_key_attributes(&key_attributes);
-
-cleanup:
-    /* Securely clear private key from stack to prevent key leakage */
-    memset(private_key, 0, sizeof(private_key));
-    /* Memory barrier to prevent compiler from optimizing out the memset */
-    __asm__ __volatile__("" : : "r"(private_key) : "memory");
 
     return ret;
 }
