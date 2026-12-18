@@ -66,6 +66,7 @@ extern int brk_sym_coexHook_wiWNhAUWlHyTZ7Z5ZC5Z(void *param);
 extern int brk_sym_coexStack_hzrw4DdhxAw5xAlGFEwI(void *param);
 extern int brk_sym_coexStack_sMPrrpveO5HOIb2qa5I8(void *param);
 extern int brk_sym_extAdv_65JKSxhAHiLFV63DSxJk(void *param);
+extern int brk_sym_extAdv_Y4uj6ivNkfGZ8tOx3Tyw(void *param);
 extern int brk_sym_extAdv_cxB4HBdDRajzTQg8DqKC(void *param);
 extern int brk_sym_extAdv_j9EFs8yTWikhycyNL2tu(void *param);
 extern int brk_sym_memMgmt_7tLw3T7RgI6l7DQc4dMI(void *param);
@@ -250,6 +251,9 @@ extern int brk_sym_iso_xew5NrC4aBwCavwqySPp(void *param);
 #if UC_BT_CTRL_LE_ISO_TEST_ENABLED
 extern int brk_sym_isoTest_5PdPi383ybOLAxKaMTk5(void *param);
 #endif /* UC_BT_CTRL_LE_ISO_TEST_ENABLED */
+#if UC_BT_CTRL_LE_SUBRATE_ENABLED
+extern int brk_sym_subrate_rMkzpuv4KDLdaKzX9qn3(void *param);
+#endif /* UC_BT_CTRL_LE_SUBRATE_ENABLED */
 #if UC_BT_CTRL_LE_VS_CMD_EVT_ENABLED && CONFIG_BT_CTRL_SLEEP_ENABLE
 extern int brk_sym_sleep_Ayr8PrlSNd7F6hhsmt13(void *param);
 #endif /* UC_BT_CTRL_LE_VS_CMD_EVT_ENABLED && CONFIG_BT_CTRL_SLEEP_ENABLE */
@@ -726,6 +730,7 @@ const void * const _btdm_task_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH
 #if UC_BT_CTRL_LE_DTM_ENABLED
               brk_sym_dtm_wW4wnzkRa1kpb5NfwZVi,
 #endif /* UC_BT_CTRL_LE_DTM_ENABLED */
+              brk_sym_extAdv_Y4uj6ivNkfGZ8tOx3Tyw,
 #if UC_BT_CTRL_LE_ISO_ENABLED
               brk_sym_iso_WJJo4fn6Hkvt9xXAvziZ,
 #endif /* UC_BT_CTRL_LE_ISO_ENABLED */
@@ -734,6 +739,9 @@ const void * const _btdm_task_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH
 #endif /* UC_BLE_CTRL_PAWR_BCAST_SUPPORTED */
               brk_sym_resolv_GWz7Tb1ymxsyLQ1208Jj,
               brk_sym_scan_l1avG2cwTzJAlle4KLdU,
+#if UC_BT_CTRL_LE_SUBRATE_ENABLED
+              brk_sym_subrate_rMkzpuv4KDLdaKzX9qn3,
+#endif /* UC_BT_CTRL_LE_SUBRATE_ENABLED */
               brk_sym_sync_NOAs4m6LAUpamsUYHfqm,
 #endif /* UC_BT_CTRL_BLE_IS_ENABLE */
 #if UC_BT_CTRL_BR_EDR_IS_ENABLE
@@ -927,7 +935,7 @@ btdm_broker_init(void)
 {
 #if UC_BT_CTRL_BLE_IS_ENABLE
     extern const char *ble_controller_get_compile_version(void);
-    if (memcmp(ble_controller_get_compile_version(), "1089226", 7) != 0) {
+    if (memcmp(ble_controller_get_compile_version(), "4280bf2", 7) != 0) {
         return -1;
     }
 #endif /* UC_BT_CTRL_BLE_IS_ENABLE */
