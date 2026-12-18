@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2024-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2024-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -34,6 +34,14 @@ typedef enum {
     JPEG_YUV_RGB_CONV_STD_BT601 = COLOR_CONV_STD_RGB_YUV_BT601,     /*!< BT601 */
     JPEG_YUV_RGB_CONV_STD_BT709 = COLOR_CONV_STD_RGB_YUV_BT709,     /*!< BT709 */
 } jpeg_yuv_rgb_conv_std_t;
+
+/**
+ * @brief Enumeration for JPEG YUV to RGB color range.
+ */
+typedef enum {
+    JPEG_COLOR_RANGE_LIMIT = COLOR_RANGE_LIMIT,    /*!< Limited range */
+    JPEG_COLOR_RANGE_FULL = COLOR_RANGE_FULL,      /*!< Full range */
+} jpeg_color_range_t;
 
 /**
  * @brief Enumeration for jpeg big/small endian output.

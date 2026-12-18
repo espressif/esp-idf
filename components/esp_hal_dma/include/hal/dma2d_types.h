@@ -198,6 +198,21 @@ typedef enum {
     { 298,   541,     0,  -73918},                 \
 }
 
+// Full-range YCbCr: D = -128 * (B + C) keeps neutral gray unchanged.
+#define DMA2D_COLOR_SPACE_CONV_PARAM_YUV2RGB_BT601_FULL \
+{                                                       \
+    { 256,     0,   359,  -45952},                      \
+    { 256,   -88,  -183,   34688},                      \
+    { 256,   454,     0,  -58112},                      \
+}
+
+#define DMA2D_COLOR_SPACE_CONV_PARAM_YUV2RGB_BT709_FULL \
+{                                                       \
+    { 256,     0,   403,  -51584},                      \
+    { 256,   -48,  -120,   21504},                      \
+    { 256,   475,     0,  -60800},                      \
+}
+
 /**
  * @brief Enumeration of 2D-DMA TX color space conversion (CSC) option
  */
@@ -241,6 +256,10 @@ typedef enum {
     DMA2D_CSC_RX_YUV444_TO_RGB565_601,          /*!< 2D-DMA RX perform YUV444-JPEG to RGB565 conversion (follow BT601 standard) */
     DMA2D_CSC_RX_YUV444_TO_RGB888_709,          /*!< 2D-DMA RX perform YUV444-JPEG to RGB888 conversion (follow BT709 standard) */
     DMA2D_CSC_RX_YUV444_TO_RGB565_709,          /*!< 2D-DMA RX perform YUV444-JPEG to RGB565 conversion (follow BT709 standard) */
+    DMA2D_CSC_RX_YUV420_TO_RGB888_601_FULL,     /*!< Full-range JPEG to RGB888 (BT.601) */
+    DMA2D_CSC_RX_YUV420_TO_RGB565_601_FULL,     /*!< Full-range JPEG to RGB565 (BT.601) */
+    DMA2D_CSC_RX_YUV420_TO_RGB888_709_FULL,     /*!< Full-range JPEG to RGB888 (BT.709) */
+    DMA2D_CSC_RX_YUV420_TO_RGB565_709_FULL,     /*!< Full-range JPEG to RGB565 (BT.709) */
     DMA2D_CSC_RX_INVALID,                       /*!< Invalid 2D-DMA RX color space conversion */
 } dma2d_csc_rx_option_t;
 
