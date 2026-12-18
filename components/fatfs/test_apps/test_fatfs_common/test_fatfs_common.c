@@ -913,6 +913,10 @@ void test_fatfs_resize_on_full_volume(const char* target_path, const char* fille
     const char input[] = "ABCDE";
     const off_t grown_len = 64 * 1024; // more than one cluster, so growing needs free clusters
 
+    // Start from an empty volume even if an earlier run of this case stopped with the volume full
+    unlink(filler_path);
+    unlink(target_path);
+
     int fd = open(target_path, O_RDWR | O_CREAT | O_TRUNC);
     TEST_ASSERT_NOT_EQUAL(-1, fd);
     TEST_ASSERT_EQUAL(strlen(input), write(fd, input, strlen(input)));
@@ -953,6 +957,22 @@ void test_fatfs_resize_on_full_volume(const char* target_path, const char* fille
     TEST_ASSERT_EQUAL(0, truncate(target_path, grown_len));
     TEST_ASSERT_EQUAL(0, stat(target_path, &st));
     TEST_ASSERT_EQUAL(grown_len, st.st_size);
+
+    // A descriptor not open for writing cannot resize the file, and leaves it and its position as they were
+    fd = open(target_path, O_RDONLY);
+    TEST_ASSERT_NOT_EQUAL(-1, fd);
+    TEST_ASSERT_EQUAL(2, lseek(fd, 2, SEEK_SET));
+    errno = 0;
+    TEST_ASSERT_EQUAL(-1, ftruncate(fd, 2 * grown_len));
+    TEST_ASSERT_EQUAL(EINVAL, errno);
+    errno = 0;
+    TEST_ASSERT_EQUAL(-1, ftruncate(fd, 1));
+    TEST_ASSERT_EQUAL(EINVAL, errno);
+    TEST_ASSERT_EQUAL(0, fstat(fd, &st));
+    TEST_ASSERT_EQUAL(grown_len, st.st_size);
+    TEST_ASSERT_EQUAL(2, lseek(fd, 0, SEEK_CUR));
+    TEST_ASSERT_EQUAL(0, close(fd));
+
     TEST_ASSERT_EQUAL(0, unlink(target_path));
 }
 

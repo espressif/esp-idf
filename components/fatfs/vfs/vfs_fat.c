@@ -1737,6 +1737,15 @@ static int vfs_fat_resize_file(FIL *file, off_t length, const char *func_name)
     FSIZE_t sz = (FSIZE_t) f_size(file); // current file size (end of file position)
 
     do {
+        if (!(file->flag & FA_WRITE)) {
+            /* A descriptor not open for writing cannot be resized (POSIX lists EBADF or EINVAL; Linux
+             * returns EINVAL). Checked first: f_lseek() would clip a read-only seek past the end of the
+             * file and f_truncate() would refuse, which the checks below would misreport. */
+            errno = EINVAL;
+            map_fresult_to_errno = false;
+            ret = -1;
+            break;
+        }
         if (!fits_in_file_size(file, length)) {
             errno = EFBIG;
             map_fresult_to_errno = false;
