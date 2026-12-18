@@ -491,8 +491,29 @@ void rtc_clk_cpu_freq_set_xtal_for_sleep(void)
 }
 
 #ifndef BOOTLOADER_BUILD
-void rtc_clk_modem_state_mux_lock_release(void)
+void rtc_clk_cpu_freq_to_pll_and_pll_lock_release(int cpu_freq_mhz)
 {
+    if (cpu_freq_mhz == 240) {
+        esp_clk_tree_acquire_src(SOC_MOD_CLK_PLL_F240M, NULL);
+        rtc_clk_cpu_freq_to_pll_240_mhz(cpu_freq_mhz);
+    } else if (cpu_freq_mhz == 160) {
+        esp_clk_tree_acquire_src(SOC_MOD_CLK_PLL_F160M, NULL);
+        rtc_clk_cpu_freq_to_pll_160_mhz(cpu_freq_mhz);
+    } else {
+        assert(cpu_freq_mhz == 80 || (cpu_freq_mhz == 40 && rtc_clk_xtal_freq_get() == SOC_XTAL_FREQ_48M));
+        if (!ESP_CHIP_REV_ABOVE(efuse_hal_chip_revision(), 101)) {// (use 240mhz pll if max cpu freq is 240MHz)
+#if CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240
+            esp_clk_tree_acquire_src(SOC_MOD_CLK_PLL_F240M, NULL);
+            rtc_clk_cpu_freq_to_pll_240_mhz(cpu_freq_mhz);
+#else
+            esp_clk_tree_acquire_src(SOC_MOD_CLK_PLL_F160M, NULL);
+            rtc_clk_cpu_freq_to_pll_160_mhz(cpu_freq_mhz);
+#endif
+        } else {// (fixed for chip rev. >= ECO3)
+            esp_clk_tree_acquire_src(SOC_MOD_CLK_PLL_F160M, NULL);
+            rtc_clk_cpu_freq_to_pll_160_mhz(cpu_freq_mhz);
+        }
+    }
     clk_ll_cpu_clk_src_lock_release();
 }
 #endif

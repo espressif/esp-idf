@@ -285,13 +285,14 @@ void rtc_clk_cpu_freq_set_xtal(void);
 #endif
 
 /**
- * @brief Release root clock source locked by PMU
+ * @brief Switch the root clock to the PLL and release the PMU-owned mux.
  *
- * In PMU modem state, PMU owns the HP_ROOT mux (sysclk_slp_sel = 1) and
- * selects XTAL. After restoring the CPU clock config, software must set
- * PMU_UPDATE_DIG_SYS_CLK_SEL or the root stays on the modem-state source.
+ * Used by the sleep path when the CPU has to be restored to a PLL frequency
+ * before the mux is handed back to software.
+ *
+ * @param[in] cpu_freq_mhz Maximum CPU frequency, in MHz
  */
-void rtc_clk_modem_state_mux_lock_release(void);
+void rtc_clk_cpu_freq_to_pll_and_pll_lock_release(int cpu_freq_mhz);
 
 /**
  * @brief Get the current APB frequency.

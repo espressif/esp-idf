@@ -1445,6 +1445,11 @@ void IRAM_ATTR esp_pm_impl_cpu_max_freq_force(void)
     s_cpu_max_freq_forced = true;
     s_config_changed = true;
     portEXIT_CRITICAL_SAFE(&s_switch_lock);
+#if CONFIG_SOC_LIGHT_SLEEP_SUPPORTED
+    /* Keep the frequency used by the modem-state wake path in sync with the
+     * limit that is now in effect. */
+    sleep_modem_set_max_freq_mhz(s_cpu_max_freq_force_config.freq_mhz);
+#endif
     do_switch(PM_MODE_CPU_MAX);
     const unsigned wait_clock_stable_us = 10;
     esp_rom_delay_us(wait_clock_stable_us);
@@ -1456,6 +1461,10 @@ void IRAM_ATTR esp_pm_impl_cpu_max_freq_unforce(void)
     s_cpu_max_freq_forced = false;
     s_config_changed = true;
     portEXIT_CRITICAL_SAFE(&s_switch_lock);
+#if CONFIG_SOC_LIGHT_SLEEP_SUPPORTED
+    /* The configured PM_MODE_CPU_MAX frequency is allowed again. */
+    sleep_modem_set_max_freq_mhz(s_cpu_freq_by_mode[PM_MODE_CPU_MAX].freq_mhz);
+#endif
     do_switch(PM_MODE_CPU_MAX);
     const unsigned wait_clock_stable_us = 10;
     esp_rom_delay_us(wait_clock_stable_us);
