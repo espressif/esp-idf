@@ -904,6 +904,10 @@ static esp_err_t i2c_master_bus_destroy(i2c_master_bus_handle_t bus_handle)
     esp_err_t err = ESP_OK;
 
     if (i2c_master->base) {
+        i2c_port_num_t port_num = i2c_master->base->port_num;
+        if (port_num >= 0 && port_num < SOC_I2C_NUM && s_platform.handle[port_num] == i2c_master) {
+            s_platform.handle[port_num] = NULL;
+        }
         err = i2c_common_deinit_pins(i2c_master->base);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "failed to deinit i2c pins: %s", esp_err_to_name(err));
@@ -1269,9 +1273,13 @@ esp_err_t i2c_master_bus_reset(i2c_master_bus_handle_t bus_handle)
 
 esp_err_t i2c_master_get_bus_handle(i2c_port_num_t port_num, i2c_master_bus_handle_t *ret_handle)
 {
-    ESP_RETURN_ON_FALSE((port_num < SOC_I2C_NUM), ESP_ERR_INVALID_ARG, TAG, "invalid i2c port number");
+    ESP_RETURN_ON_FALSE((port_num >= 0 && port_num < SOC_I2C_NUM), ESP_ERR_INVALID_ARG, TAG, "invalid i2c port number");
+    ESP_RETURN_ON_FALSE(ret_handle, ESP_ERR_INVALID_ARG, TAG, "invalid argument");
     if (i2c_bus_occupied(port_num) == false) {
-        ESP_LOGE(TAG, "this port has not been initialized, please initialize it first");
+        ESP_LOGD(TAG, "this port has not been initialized, please initialize it first");
+        return ESP_ERR_INVALID_STATE;
+    } else if (s_platform.handle[port_num] == NULL) {
+        ESP_LOGD(TAG, "this port has not been initialized as master");
         return ESP_ERR_INVALID_STATE;
     } else {
         *ret_handle = s_platform.handle[port_num];
