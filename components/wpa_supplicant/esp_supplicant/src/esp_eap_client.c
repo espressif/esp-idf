@@ -210,29 +210,58 @@ struct wpa2_rx_param {
     STAILQ_ENTRY(wpa2_rx_param) bqentry;
 };
 static STAILQ_HEAD(, wpa2_rx_param) s_wpa2_rxq;
+static unsigned int s_wpa2_rxq_len;
+
+/*
+ * The Wi-Fi task no longer waits while wpa2T processes an EAP-Request, so
+ * frames that arrive during a TLS step pile up here. EAPOL is unauthenticated
+ * before the 4-way handshake, so cap the backlog to keep a spoofed sender from
+ * exhausting the heap.
+ */
+#define WPA2_RXQ_MAX_PENDING 8
 
 static void wpa2_rxq_init(void)
 {
     DATA_MUTEX_TAKE();
     STAILQ_INIT(&s_wpa2_rxq);
+    s_wpa2_rxq_len = 0;
     DATA_MUTEX_GIVE();
 }
 
-static void wpa2_rxq_enqueue(struct wpa2_rx_param *param)
+/*
+ * EAP-Success/Failure frames ('completion') are always accepted, so a backlog
+ * of EAP-Requests can never make the station drop the frame that publishes
+ * the PMK. They are posted with a wait, so the Wi-Fi task cannot queue another
+ * one until wpa2T has drained it.
+ */
+static bool wpa2_rxq_enqueue(struct wpa2_rx_param *param, bool completion)
 {
     DATA_MUTEX_TAKE();
+    if (!completion && s_wpa2_rxq_len >= WPA2_RXQ_MAX_PENDING) {
+        DATA_MUTEX_GIVE();
+        return false;
+    }
     STAILQ_INSERT_TAIL(&s_wpa2_rxq, param, bqentry);
+    s_wpa2_rxq_len++;
     DATA_MUTEX_GIVE();
+    return true;
 }
 
-static struct wpa2_rx_param * wpa2_rxq_dequeue(void)
+/*
+ * @discard is set when SIG_WPA2_TASK_DEL has been posted: the frame is stale
+ * and must be freed, not processed. It is read under the same lock as the
+ * dequeue, so it reflects the state at the time this frame was taken.
+ */
+static struct wpa2_rx_param * wpa2_rxq_dequeue(bool *discard)
 {
     struct wpa2_rx_param *param = NULL;
     DATA_MUTEX_TAKE();
     if ((param = STAILQ_FIRST(&s_wpa2_rxq)) != NULL) {
         STAILQ_REMOVE_HEAD(&s_wpa2_rxq, bqentry);
         STAILQ_NEXT(param, bqentry) = NULL;
+        s_wpa2_rxq_len--;
     }
+    *discard = s_wpa2_task_del_posted;
     DATA_MUTEX_GIVE();
     return param;
 }
@@ -247,6 +276,7 @@ static bool wpa2_rxq_remove(struct wpa2_rx_param *target)
         if (param == target) {
             STAILQ_REMOVE(&s_wpa2_rxq, param, wpa2_rx_param, bqentry);
             STAILQ_NEXT(param, bqentry) = NULL;
+            s_wpa2_rxq_len--;
             removed = true;
             break;
         }
@@ -266,6 +296,7 @@ static void wpa2_rxq_deinit(void)
         os_free(param->buf);
         os_free(param);
     }
+    s_wpa2_rxq_len = 0;
     DATA_MUTEX_GIVE();
 }
 
@@ -299,9 +330,20 @@ void wpa2_task(void *pvParameters)
                 break;
             case SIG_WPA2_RX: {
                 struct wpa2_rx_param *param = NULL;
+                bool discard = false;
 
-                while ((param = wpa2_rxq_dequeue()) != NULL) {
-                    eap_sm_rx_eapol_internal(param->sa, param->buf, param->len, param->bssid);
+                /*
+                 * Once task delete is posted, the station is tearing down EAP
+                 * (e.g. disconnect) and its caller is waiting for wpa2T to exit:
+                 * drop the remaining frames instead of running TLS steps and
+                 * sending responses for an association that is going away.
+                 */
+                while ((param = wpa2_rxq_dequeue(&discard)) != NULL) {
+                    if (discard) {
+                        wpa_printf(MSG_DEBUG, "EAP: task delete pending, drop queued RX frame");
+                    } else {
+                        eap_sm_rx_eapol_internal(param->sa, param->buf, param->len, param->bssid);
+                    }
                     os_free(param->buf);
                     os_free(param);
                 }
@@ -381,10 +423,8 @@ static int wpa2_post(uint32_t sig, uint32_t par, bool wait)
     if (wait) {
         os_semphr_take(s_wpa2_evt_done_sem, OS_BLOCK);
     } else if (sig == SIG_WPA2_TASK_DEL) {
-        if (!s_wifi_wpa2_sync_sem) {
-            wpa_printf(MSG_ERROR, "EAP: null wifi->EAP sync sem");
-            return ESP_FAIL;
-        }
+        /* wpa2_task_delete(), the only sender, aborts if this is NULL. */
+        assert(s_wifi_wpa2_sync_sem);
         os_semphr_take(s_wifi_wpa2_sync_sem, OS_BLOCK);
         wpa_printf(MSG_DEBUG, "EAP: EAP api return, sm->state(%d)", sm->finish_state);
     }
@@ -565,8 +605,20 @@ static int eap_sm_rx_eapol(u8 *src_addr, u8 *buf, u32 len, uint8_t *bssid)
     if (!sm) {
         return ESP_FAIL;
     }
+
+    /*
+     * Runs on the Wi-Fi task, like the EAPOL-Start timer: cancelling it here,
+     * before the frame is queued for wpa2T, ensures the timer cannot fire
+     * between this frame and wpa2T handling it and send an EAPOL-Start after
+     * our Identity Response (which makes the authenticator restart EAP).
+     */
+    if (!sm->eap_process_started) {
+        sm->eap_process_started = true;
+        eloop_cancel_timeout(eap_start_eapol, NULL, NULL);
+    }
 #ifdef USE_WPA2_TASK
     {
+        bool completion = eap_frame_publishes_completion(buf, len);
         struct wpa2_rx_param *param = (struct wpa2_rx_param *)os_zalloc(sizeof(struct wpa2_rx_param));   /* free in task */
 
         if (!param) {
@@ -583,9 +635,14 @@ static int eap_sm_rx_eapol(u8 *src_addr, u8 *buf, u32 len, uint8_t *bssid)
         param->len = len;
         memcpy(param->sa, src_addr, WPA_ADDR_LEN);
 
-        wpa2_rxq_enqueue(param);
-        int ret = wpa2_post(SIG_WPA2_RX, 0,
-                            eap_frame_publishes_completion(buf, len));
+        if (!wpa2_rxq_enqueue(param, completion)) {
+            wpa_printf(MSG_DEBUG, "EAP: RX queue full (%d pending), drop frame",
+                       WPA2_RXQ_MAX_PENDING);
+            os_free(param->buf);
+            os_free(param);
+            return ESP_FAIL;
+        }
+        int ret = wpa2_post(SIG_WPA2_RX, 0, completion);
         if (ret != ESP_OK && wpa2_rxq_remove(param)) {
             os_free(param->buf);
             os_free(param);
@@ -636,10 +693,6 @@ static int eap_sm_rx_eapol_internal(u8 *src_addr, u8 *buf, u32 len, uint8_t *bss
         return ESP_FAIL;
     }
 
-    if (!sm->eap_process_started) {
-        sm->eap_process_started = true;
-        eloop_cancel_timeout(eap_start_eapol, NULL, NULL);
-    }
     if (len < sizeof(*hdr) + sizeof(*ehdr)) {
         wpa_printf(MSG_DEBUG, "WPA: EAPOL frame too short to be a WPA "
                    "EAPOL-Key (len %lu, expecting at least %lu)",
@@ -749,6 +802,28 @@ _out:
 
 static void eap_start_eapol(void *ctx, void *data)
 {
+    /*
+     * Runs on the Wi-Fi task (eloop timer). Check the PMKSA and FT state here,
+     * not on wpa2T, where cur_pmksa could be freed under us by the Wi-Fi task.
+     */
+    if (wpa_sta_cur_pmksa_matches_akm() && wpa_sta_is_cur_pmksa_set()) {
+        wpa_printf(MSG_DEBUG,
+                   "RSN: PMKSA caching - do not send EAPOL-Start");
+        return;
+    }
+
+#ifdef CONFIG_IEEE80211R
+    /*
+     * FT reassoc already installed PMK-R1 and the PTK. ft_completed is
+     * cleared when the next FT auth IEs are prepared, so the flag that
+     * is still set when this timer fires is ft_reassoc_completed.
+     */
+    if (wpa_key_mgmt_ft(gWpaSm.key_mgmt) && gWpaSm.ft_reassoc_completed) {
+        wpa_printf(MSG_INFO, "FT: reassociation completed - do not send EAPOL-Start");
+        return;
+    }
+#endif /* CONFIG_IEEE80211R */
+
 #ifdef USE_WPA2_TASK
     wpa2_post(SIG_WPA2_START, 0, false);
 #else
@@ -780,24 +855,6 @@ static int wpa2_start_eapol_internal(void)
     if (!sm) {
         return ESP_FAIL;
     }
-
-    if (wpa_sta_cur_pmksa_matches_akm() && wpa_sta_is_cur_pmksa_set()) {
-        wpa_printf(MSG_DEBUG,
-                   "RSN: PMKSA caching - do not send EAPOL-Start");
-        return ESP_OK;
-    }
-
-#ifdef CONFIG_IEEE80211R
-    /*
-     * FT reassoc already installed PMK-R1 and the PTK. ft_completed is
-     * cleared when the next FT auth IEs are prepared, so the flag that
-     * is still set when this timer fires is ft_reassoc_completed.
-     */
-    if (wpa_key_mgmt_ft(gWpaSm.key_mgmt) && gWpaSm.ft_reassoc_completed) {
-        wpa_printf(MSG_INFO, "FT: reassociation completed - do not send EAPOL-Start");
-        return ESP_OK;
-    }
-#endif /* CONFIG_IEEE80211R */
 
     ret = esp_wifi_get_assoc_bssid_internal(bssid);
     if (ret != 0) {
