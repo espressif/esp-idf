@@ -364,7 +364,13 @@ size_t net_buf_simple_headroom(struct net_buf_simple *buf)
 
 size_t net_buf_simple_tailroom(struct net_buf_simple *buf)
 {
-    return buf->size - net_buf_simple_headroom(buf) - buf->len;
+    size_t used = net_buf_simple_headroom(buf) + buf->len;
+
+    if (used >= buf->size) {
+        return 0;
+    }
+
+    return buf->size - used;
 }
 
 void net_buf_reset(struct net_buf *buf)
