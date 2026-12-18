@@ -49,5 +49,21 @@
         "free_dram": 2400
       }
     ]
+  },
+  "lp_core_size": {
+    "data": [
+      {
+        "app": "tools/test_apps/size_metrics/lp_core_baseline",
+        "target": "esp32c6",
+        "config": "default",
+        "binary": "ulp_main",
+        "text": 1294,
+        "rodata": 24,
+        "data": 20,
+        "bss": 8,
+        "total": 1346,
+        "reserved_mem": 4096
+      }
+    ]
   }
 }

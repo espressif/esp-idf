@@ -1,5 +1,10 @@
 # Documentation: .gitlab/ci/README.md#manifest-file-to-control-the-buildtest-apps
 
+tools/test_apps/size_metrics/lp_core_baseline:
+  enable:
+    - if: SOC_LP_CORE_SUPPORTED == 1
+      reason: Only targets with an LP core
+
 tools/test_apps/size_metrics/minimal_baseline:
   disable:
     - if: IDF_TARGET == "linux" and CONFIG_NAME == "pm"
