@@ -1,10 +1,13 @@
 /*
- * SPDX-FileCopyrightText: 2023-2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2023-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+#include "sdkconfig.h"
+#include "esp_attr.h"
 #include "hal/assist_debug_hal.h"
 #include "hal/assist_debug_ll.h"
+#include "esp_private/debug_assist.h"
 #include "esp_private/hw_stack_guard.h"
 #include "esp_private/periph_ctrl.h"
 #include "esp_private/startup_internal.h"
@@ -24,8 +27,33 @@ static void esp_hw_debug_assist_enable_module(uint32_t core_id)
     }
 }
 
-#if CONFIG_ESP_SYSTEM_HW_STACK_GUARD
-static void esp_hw_stack_guard_init(uint32_t core_id)
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+static void IRAM_ATTR esp_debug_assist_dram0_monitor_config_core(uint32_t core_id)
+{
+    /* Configure DRAM0 exception monitor to fire on DBUS stall before DBUS timeout. */
+    assist_debug_hal_dram0_set_limit_cycle(CONFIG_CACHE_LIVELOCK_BUS_MONITOR_LIMIT_CYCLES);
+    assist_debug_hal_dram0_int_clear(core_id);
+    assist_debug_hal_dram0_mon_enable(core_id);
+    assist_debug_hal_dram0_int_enable(core_id);
+}
+
+void IRAM_ATTR esp_debug_assist_dram0_monitor_restore(void)
+{
+    /* Called from light sleep wake path with interrupts disabled and the other
+     * core stalled, while flash may not yet be ready. Avoid PERIPH_RCC_ATOMIC()
+     * so we do not call periph_rcc_enter/exit from flash. */
+    int __DECLARE_RCC_ATOMIC_ENV __attribute__((unused));
+    for (uint32_t core_id = 0; core_id < SOC_CPU_CORES_NUM; core_id++) {
+        assist_debug_ll_enable_bus_clock(core_id, true);
+    }
+    for (uint32_t core_id = 0; core_id < SOC_CPU_CORES_NUM; core_id++) {
+        esp_debug_assist_dram0_monitor_config_core(core_id);
+    }
+}
+#endif
+
+#if CONFIG_ESP_SYSTEM_HW_STACK_GUARD || CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+static void esp_hw_debug_assist_intr_init(uint32_t core_id)
 {
     ESP_INTR_DISABLE(ETS_ASSIST_DEBUG_INUM);
 
@@ -34,6 +62,7 @@ static void esp_hw_stack_guard_init(uint32_t core_id)
     esprv_int_set_type(ETS_ASSIST_DEBUG_INUM, INTR_TYPE_LEVEL);
     esprv_int_set_priority(ETS_ASSIST_DEBUG_INUM, SOC_INTERRUPT_LEVEL_MEDIUM);
 
+#if CONFIG_ESP_SYSTEM_HW_STACK_GUARD
     /*
      * Enable interrupt.
      * Note: to control hw_stack_guard use monitor enable/disable because in case:
@@ -45,6 +74,11 @@ static void esp_hw_stack_guard_init(uint32_t core_id)
      * And keep interrupt always enabled for better performance (don't spend cpu time for enable/disable)
      */
     assist_debug_hal_sp_int_enable(core_id);
+#endif
+
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+    esp_debug_assist_dram0_monitor_config_core(core_id);
+#endif
 
     ESP_INTR_ENABLE(ETS_ASSIST_DEBUG_INUM);
 }
@@ -60,8 +94,8 @@ ESP_SYSTEM_INIT_FN(esp_hw_debug_assist_init, SECONDARY, ESP_SYSTEM_INIT_ALL_CORE
     assist_debug_ll_enable_pc_recording(core_id, true);
 #endif
 
-#if CONFIG_ESP_SYSTEM_HW_STACK_GUARD
-    esp_hw_stack_guard_init(core_id);
+#if CONFIG_ESP_SYSTEM_HW_STACK_GUARD || CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+    esp_hw_debug_assist_intr_init(core_id);
 #endif
 
 #if SOC_CPU_LOCKUP_DEBUG_SUPPORTED
@@ -115,4 +149,9 @@ uint32_t esp_hw_stack_guard_get_fired_cpu(void)
 uint32_t esp_hw_stack_guard_get_pc(uint32_t core_id)
 {
     return assist_debug_hal_get_sp_ovf_pc(core_id);
+}
+
+/* Hook to force the linker to include this file */
+void esp_hw_debug_assist_include(void)
+{
 }

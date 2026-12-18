@@ -539,6 +539,10 @@ config SOC_CACHE_CNT_UNITS_NUM
     int
     default 4
 
+config SOC_CACHE_HAS_ARBITER_LIVELOCK_BUG
+    bool
+    default y
+
 config SOC_CPU_CORES_NUM
     int
     default 2

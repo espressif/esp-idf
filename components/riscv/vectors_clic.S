@@ -1,20 +1,26 @@
 /*
- * SPDX-FileCopyrightText: 2023-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2023-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "sdkconfig.h"
 #include "soc/soc.h"
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+#include "soc/assist_debug_reg.h"
+#include "esp_private/privilege_trap.h"
+#endif
 
 /* If memory protection interrupts are meant to trigger a panic, attach them to panic handler,
  * else, attach them to the interrupt handler. */
 #define MEMPROT_ISR _interrupt_handler
 
-#if CONFIG_ESP_SYSTEM_HW_STACK_GUARD
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+    #define ASTDBG_ISR _assist_debug_handler
+#elif CONFIG_ESP_SYSTEM_HW_STACK_GUARD
     #define ASTDBG_ISR _panic_handler
 #else
     #define ASTDBG_ISR _interrupt_handler
-#endif // CONFIG_ESP_SYSTEM_HW_STACK_GUARD
+#endif // CONFIG_CACHE_ARBITER_LIVELOCK_FIX / CONFIG_ESP_SYSTEM_HW_STACK_GUARD
 
 #if CONFIG_ESP_IPC_ISR_ENABLE
     #define IPC_ISR_HANDLER esp_ipc_isr_handler
@@ -124,3 +130,84 @@ _mtvt_table:
 
     .size _mtvt_table, .-_mtvt_table
     .option pop
+
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+    .section .exception_vectors.text, "ax"
+    /*
+     * Lightweight pre-dispatcher for ETS_ASSIST_DEBUG_INUM (level-triggered).
+     * Assumes only DRAM0_EXCEPTION_MONITOR (livelock workaround) and, when
+     * enabled, SP_SPILL (CONFIG_ESP_SYSTEM_HW_STACK_GUARD) are active on
+     * ASSIST_DEBUG/BUS_MONITOR. If other level-triggered ASSIST_DEBUG interrupt
+     * sources (e.g., AREA_DRAM0 or IRAM0_EXCEPTION_MONITOR) are ever enabled,
+     * they must also be handled/cleared or forwarded here to avoid an interrupt storm.
+     */
+    .global _assist_debug_handler
+    .type _assist_debug_handler, @function
+    .balign 4
+_assist_debug_handler:
+#if CONFIG_RISCV_USER_MODE_TRAPS
+    rv_user_trap_enter
+#endif /* CONFIG_RISCV_USER_MODE_TRAPS */
+    addi    sp, sp, -16
+    sw      t0, 0(sp)
+    sw      t1, 4(sp)
+    sw      t2, 8(sp)
+    sw      t3, 12(sp)
+
+    /* Read Core 0 raw status and clear DRAM0 exception monitor if set */
+    li      t2, ASSIST_DEBUG_CORE_0_INTR_RAW_REG
+    lw      t0, 0(t2)
+    li      t3, ASSIST_DEBUG_CORE_0_DRAM0_EXCEPTION_MONITOR_RAW
+    and     t2, t0, t3
+    beqz    t2, .Lassist_check_core1
+    li      t2, ASSIST_DEBUG_CORE_0_INTR_CLR_REG
+    li      t3, ASSIST_DEBUG_CORE_0_DRAM0_EXCEPTION_MONITOR_CLR
+    sw      t3, 0(t2)
+
+.Lassist_check_core1:
+    /* Read Core 1 raw status and clear DRAM0 exception monitor if set */
+    li      t2, ASSIST_DEBUG_CORE_1_INTR_RAW_REG
+    lw      t1, 0(t2)
+    li      t3, ASSIST_DEBUG_CORE_1_DRAM0_EXCEPTION_MONITOR_RAW
+    and     t2, t1, t3
+    beqz    t2, .Lassist_check_sp_spill
+    li      t2, ASSIST_DEBUG_CORE_1_INTR_CLR_REG
+    li      t3, ASSIST_DEBUG_CORE_1_DRAM0_EXCEPTION_MONITOR_CLR
+    sw      t3, 0(t2)
+
+.Lassist_check_sp_spill:
+#if CONFIG_ESP_SYSTEM_HW_STACK_GUARD
+    /* If either core triggered a hardware stack guard fault, hand off to _panic_handler */
+    or      t0, t0, t1
+    li      t3, (ASSIST_DEBUG_CORE_0_SP_SPILL_MIN_RAW | ASSIST_DEBUG_CORE_0_SP_SPILL_MAX_RAW)
+    and     t2, t0, t3
+    bnez    t2, .Lassist_to_panic
+#endif /* CONFIG_ESP_SYSTEM_HW_STACK_GUARD */
+
+    lw      t0, 0(sp)
+    lw      t1, 4(sp)
+    lw      t2, 8(sp)
+    lw      t3, 12(sp)
+    addi    sp, sp, 16
+#if CONFIG_RISCV_USER_MODE_TRAPS
+    /* Restore user sp (and save M-mode sp back to mscratch) if returning to U-mode */
+    rv_user_trap_enter
+#endif /* CONFIG_RISCV_USER_MODE_TRAPS */
+    mret
+
+#if CONFIG_ESP_SYSTEM_HW_STACK_GUARD
+.Lassist_to_panic:
+    lw      t0, 0(sp)
+    lw      t1, 4(sp)
+    lw      t2, 8(sp)
+    lw      t3, 12(sp)
+    addi    sp, sp, 16
+#if CONFIG_RISCV_USER_MODE_TRAPS
+    /* Restore user sp so _panic_handler's rv_user_trap_enter sees the original state */
+    rv_user_trap_enter
+#endif /* CONFIG_RISCV_USER_MODE_TRAPS */
+    j       _panic_handler
+#endif /* CONFIG_ESP_SYSTEM_HW_STACK_GUARD */
+
+    .size _assist_debug_handler, .-_assist_debug_handler
+#endif /* CONFIG_CACHE_ARBITER_LIVELOCK_FIX */

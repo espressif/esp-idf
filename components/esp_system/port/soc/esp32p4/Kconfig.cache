@@ -44,4 +44,46 @@ menu "Cache config"
         int
         default 64
 
+    config CACHE_ARBITER_LIVELOCK_FIX
+        bool "Enable L1 D-cache arbiter strategy 2 with livelock workaround"
+        depends on SOC_CACHE_HAS_ARBITER_LIVELOCK_BUG && !ESP_SYSTEM_SINGLE_CORE_MODE && !ESP32P4_SELECTS_REV_LESS_V3
+        default y
+        help
+            Enable the workaround for the dual-core L1 D-cache arbiter strategy 2
+            livelock hardware issue.
+
+            By default, L1 D-cache arbitration uses strategy 0. Enabling this
+            option switches L1 D-cache arbitration to strategy 2 after startup
+            for better cache performance. However, strategy 2 has a known issue
+            in dual-core configurations: it may rarely cause a cache arbiter
+            livelock and trigger a DBUS timeout. This can occur when one CPU
+            repeatedly accesses the same cached address, for example in a tight
+            loop of compressed load/store and branch instructions, while the
+            other CPU accesses the same cache bank and encounters a cache miss.
+            There is a small chance that the latter CPU will be blocked and
+            unable to issue its cache miss request until the first CPU exits the
+            tight loop.
+
+            When enabled, the ASSIST_DEBUG DRAM0 exception monitor triggers an
+            interrupt when a DBUS access stalls past the configured cycle
+            threshold, breaking the contention loop before a DBUS timeout occurs.
+
+            Note that this workaround does not operate while global interrupts
+            are disabled or interrupts below level 5 are masked, because the
+            ASSIST_DEBUG interrupt runs at level 4. If prolonged contention
+            occurs in such a masked section, the stalled CPU may still take an
+            exception due to a DBUS timeout.
+
+    config CACHE_LIVELOCK_BUS_MONITOR_LIMIT_CYCLES
+        int
+        depends on CACHE_ARBITER_LIVELOCK_FIX
+        range 1000 60000
+        default 20000
+        help
+            Number of CPU clock cycles a DBUS access may stall before the
+            ASSIST_DEBUG DRAM0 exception monitor fires an interrupt to break
+            cache arbiter livelock. The ASSIST_DEBUG counter runs at the CPU
+            clock frequency and must remain below the HP core DBUS timeout
+            threshold (65536 CPU cycles).
+
 endmenu  # Cache config
