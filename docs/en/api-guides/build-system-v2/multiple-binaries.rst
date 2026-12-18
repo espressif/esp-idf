@@ -30,6 +30,8 @@ Each executable then gets its own binary, flash, and configuration targets, name
 
 A single build now produces both ``app1.bin`` and ``app2.bin``, each with its own ``appN-flash`` and ``appN-menuconfig`` targets.
 
+To open the configuration with ``idf.py menuconfig``, create the ``menuconfig`` target for one executable, for example ``idf_create_menuconfig(app1.elf TARGET menuconfig)``.
+
 To emit the ``project_description.json`` and gdbinit files that tooling such as ``idf.py gdb`` consumes, call :cmakev2:ref:`idf_build_generate_metadata` for each executable. These outputs are written to project-wide default paths, so every executable past the first must be given a distinct ``OUTPUT_FILE`` and ``GDBINIT_DIR`` to keep its metadata and gdbinit files from overwriting the others':
 
 .. code-block:: cmake

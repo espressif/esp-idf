@@ -41,6 +41,10 @@ idf_build_generate_metadata(BINARY app1_binary)
 idf_create_menuconfig(app1.elf TARGET app1-menuconfig)
 idf_create_confserver(app1.elf TARGET app1-confserver)
 
+# Create the menuconfig target that idf.py menuconfig runs. The project has one
+# sdkconfig.
+idf_create_menuconfig(app1.elf TARGET menuconfig)
+
 # App2 binary
 idf_build_binary(app2.elf
                  OUTPUT_FILE "${CMAKE_BINARY_DIR}/app2.bin"
