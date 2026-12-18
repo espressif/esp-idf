@@ -173,6 +173,7 @@
 /docs/                                             @esp-idf-codeowners/docs
 /docs/docs_not_updated/                            @esp-idf-codeowners/all-maintainers
 /docs/**/api-guides/build-system*                  @esp-idf-codeowners/build-config
+/docs/**/api-guides/build-system*/                 @esp-idf-codeowners/build-config
 /docs/**/api-guides/tools/                         @esp-idf-codeowners/tools
 /docs/**/api-guides/kconfig/                       @esp-idf-codeowners/tools
 /docs/**/api-guides/core_dump.rst                  @esp-idf-codeowners/debugging
@@ -180,6 +181,8 @@
 /docs/**/api-guides/esp-wifi-mesh.rst              @esp-idf-codeowners/wifi
 /docs/**/api-guides/file-system-considerations.rst @esp-idf-codeowners/storage
 /docs/**/api-guides/jtag-debugging/                @esp-idf-codeowners/debugging
+/docs/**/api-guides/linker-script-generation.rst   @esp-idf-codeowners/build-config
+/docs/**/api-guides/reproducible-builds.rst        @esp-idf-codeowners/build-config
 /docs/**/api-guides/tools/esp-clangd.rst           @esp-idf-codeowners/toolchain
 /docs/**/api-guides/tracing/                       @esp-idf-codeowners/debugging
 /docs/**/api-reference/bluetooth/                  @esp-idf-codeowners/bluetooth
