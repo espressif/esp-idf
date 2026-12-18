@@ -21,7 +21,11 @@ The SD SPI driver uses software-controlled CS signal.
 SD Card Pull-ups
 ----------------
 
-In SPI mode, the SD card's CMD and DAT0–DAT3 lines require 10 kΩ pull-up resistors. This includes DAT1 and DAT2, even though they are not connected to the SPI host. Check the card socket or breakout board schematic for existing pull-ups before adding external resistors.
+In SPI mode, the SD card's CMD (MOSI), DAT0 (MISO), DAT3 (CS), and the unconnected DAT1 and DAT2 lines all require 10 kΩ pull-up resistors. Check the card socket or breakout board schematic for existing pull-ups before adding external resistors.
+
+.. only:: SOC_SDMMC_HOST_SUPPORTED or SOC_SDIO_SLAVE_SUPPORTED
+
+    For board-specific pull-up details and strapping pin considerations, see :doc:`sd_pullup_requirements`.
 
 How to Use
 ----------
