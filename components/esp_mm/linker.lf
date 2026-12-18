@@ -3,6 +3,7 @@ archive: libesp_mm.a
 entries:
 
     if APP_BUILD_TYPE_PURE_RAM_APP = n:
+        esp_cache_init (noflash)
         esp_cache_msync (noflash)
         esp_cache_utils (noflash)
 

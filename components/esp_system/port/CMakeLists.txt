@@ -12,8 +12,7 @@ endif()
 
 set(srcs "cpu_start.c" "panic_handler.c" "esp_system_chip.c")
 
-if(CONFIG_CACHE_ARBITER_LIVELOCK_FIX OR
-   (CONFIG_SOC_CACHE_HAS_ARBITER_LIVELOCK_BUG AND CONFIG_ESP_SYSTEM_SINGLE_CORE_MODE))
+if(CONFIG_CACHE_ARBITER_LIVELOCK_FIX)
     list(APPEND srcs "cache_arbiter_livelock_workaround.c")
     # Force the linker to pull the static PRE_APP_MAIN event registration from the archive.
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-u esp_cache_arbiter_livelock_workaround_include")

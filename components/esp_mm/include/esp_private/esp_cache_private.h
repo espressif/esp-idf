@@ -10,11 +10,19 @@
 #include "soc/soc_caps.h"
 #include "esp_err.h"
 #include "esp_bit_defs.h"
+#if !BOOTLOADER_BUILD
 #include "esp_heap_caps.h"
+#endif
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/**
+ * Cache init and cache hal context init
+ *
+ */
+void esp_cache_init(void);
 
 /**
  * @brief Suspend external memory cache

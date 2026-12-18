@@ -25,7 +25,6 @@ void IRAM_ATTR esp_cache_arbiter_sleep_restore(void)
     // Restore the arbiter strategy after waking up from sleep.
     cache_ll_dcache_arbiter_set_strategy(s_l1_dcache_arbiter_strategy);
 }
-#endif // CONFIG_CACHE_ARBITER_LIVELOCK_FIX
 
 /*
  * For chips affected by the cache arbiter livelock issue, L1 D-cache arbitration
@@ -44,5 +43,6 @@ ESP_PRE_APP_MAIN_HANDLER_REGISTER(configure_dcache_arbiter_strategy, 0)
     cache_ll_dcache_arbiter_set_strategy(CACHE_LL_ARBITER_ARBITRARY);
     return ESP_OK;
 }
+#endif // CONFIG_CACHE_ARBITER_LIVELOCK_FIX
 
 void esp_cache_arbiter_livelock_workaround_include(void) {}

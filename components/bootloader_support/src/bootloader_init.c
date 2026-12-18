@@ -22,7 +22,7 @@
 #include "hal/wdt_hal.h"
 #endif
 #include "hal/efuse_hal.h"
-#include "hal/cache_hal.h"
+#include "esp_private/esp_cache_private.h"
 #include "hal/mmu_hal.h"
 #include "esp_bootloader_desc.h"
 #include "esp_rom_sys.h"
@@ -141,18 +141,7 @@ void bootloader_print_banner(void)
 void bootloader_init_ext_mem(void)
 {
     //init cache hal
-    cache_hal_config_t cache_config = {
-#if CONFIG_ESP_SYSTEM_SINGLE_CORE_MODE
-        .core_nums = 1,
-#else
-        .core_nums = SOC_CPU_CORES_NUM,
-#endif
-#if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE
-        .l2_cache_size = CONFIG_CACHE_L2_CACHE_SIZE,
-        .l2_cache_line_size = CONFIG_CACHE_L2_CACHE_LINE_SIZE,
-#endif
-    };
-    cache_hal_init(&cache_config);
+    esp_cache_init();
     //reset mmu
     mmu_hal_config_t mmu_config = {
 #if CONFIG_ESP_SYSTEM_SINGLE_CORE_MODE
