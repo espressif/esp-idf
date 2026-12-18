@@ -474,7 +474,7 @@ conditional_include_dict = {
 
 # The emulator supports a different set of chips than QEMU, so its documentation page is managed
 # separately and added to its own target set.
-ESP_EMU_TARGETS = ['esp32c3', 'esp32c5', 'esp32c6', 'esp32h2', 'esp32p4', 'esp32s3', 'esp32s31']
+ESP_EMU_TARGETS = ['esp32', 'esp32c3', 'esp32c5', 'esp32c6', 'esp32h2', 'esp32p4', 'esp32s3', 'esp32s31']
 for _esp_emu_target in ESP_EMU_TARGETS:
     conditional_include_dict[_esp_emu_target] = conditional_include_dict[_esp_emu_target] + ESP_EMU_DOCS
 
