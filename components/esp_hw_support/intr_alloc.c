@@ -535,8 +535,8 @@ static int get_available_int(int flags, int cpu, int force, int source, bool new
 static void ESP_INTR_IRAM_ATTR shared_intr_isr(void *arg)
 {
     vector_desc_t *vd = (vector_desc_t*)arg;
-    shared_vector_desc_t *sh_vec = vd->shared_vec_info;
     esp_os_enter_critical_isr(&spinlock);
+    shared_vector_desc_t *sh_vec = vd->shared_vec_info;
     while(sh_vec) {
         if (!sh_vec->disabled) {
             if ((sh_vec->statusreg == NULL) || (*sh_vec->statusreg & sh_vec->statusmask)) {
