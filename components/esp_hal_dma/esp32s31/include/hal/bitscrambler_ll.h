@@ -40,6 +40,7 @@ typedef enum {
  * @param dir Direction, BITSCRAMBLER_DIR_TX or BITSCRAMBLER_DIR_RX
  * @param peri Peripheral to select, should pick the value from bitscrambler_peri_select.h
  */
+__attribute__((always_inline))
 static inline void bitscrambler_ll_select_peripheral(bitscrambler_dev_t *hw, bitscrambler_direction_t dir, int peri)
 {
     if (dir == BITSCRAMBLER_DIR_TX) {
@@ -55,6 +56,7 @@ static inline void bitscrambler_ll_select_peripheral(bitscrambler_dev_t *hw, bit
  * @param hw BitScrambler hardware instance address.
  * @param dir Direction, BITSCRAMBLER_DIR_TX or BITSCRAMBLER_DIR_RX
  */
+__attribute__((always_inline))
 static inline void bitscrambler_ll_enable(bitscrambler_dev_t *hw, bitscrambler_direction_t dir)
 {
     hw->ctrl[dir].ena = 1;
@@ -66,6 +68,7 @@ static inline void bitscrambler_ll_enable(bitscrambler_dev_t *hw, bitscrambler_d
  * @param hw BitScrambler hardware instance address.
  * @param dir Direction, BITSCRAMBLER_DIR_TX or BITSCRAMBLER_DIR_RX
  */
+__attribute__((always_inline))
 static inline void bitscrambler_ll_disable(bitscrambler_dev_t *hw, bitscrambler_direction_t dir)
 {
     hw->ctrl[dir].ena = 0;
@@ -80,6 +83,7 @@ static inline void bitscrambler_ll_disable(bitscrambler_dev_t *hw, bitscrambler_
  * @param word_idx Word within the instruction to write to
  * @param data Data to write
  */
+__attribute__((always_inline))
 static inline void bitscrambler_ll_instmem_write(bitscrambler_dev_t *hw, bitscrambler_direction_t dir, int inst_idx, int word_idx, uint32_t data)
 {
     hw->inst_cfg[dir].cfg0.inst_idx = inst_idx;
@@ -112,6 +116,7 @@ static inline uint32_t bitscrambler_ll_instmem_read(bitscrambler_dev_t *hw, bits
  * @param word_idx Word within the LUT to write to
  * @param data Data to write
  */
+__attribute__((always_inline))
 static inline void bitscrambler_ll_lutmem_write(bitscrambler_dev_t *hw, bitscrambler_direction_t dir, int word_idx, uint32_t data)
 {
     hw->lut_cfg[dir].cfg0.lut_idx = word_idx;
@@ -125,6 +130,7 @@ static inline void bitscrambler_ll_lutmem_write(bitscrambler_dev_t *hw, bitscram
  * @param dir Direction, BITSCRAMBLER_DIR_TX or BITSCRAMBLER_DIR_RX
  * @param width Width selection
  */
+__attribute__((always_inline))
 static inline void bitscrambler_ll_set_lut_width(bitscrambler_dev_t *hw, bitscrambler_direction_t dir, bitscrambler_lut_width_t width)
 {
     hw->lut_cfg[dir].cfg0.lut_mode = width;
@@ -148,6 +154,7 @@ static inline int bitscrambler_ll_get_lut_width(bitscrambler_dev_t *hw, bitscram
  * @param hw BitScrambler hardware instance address.
  * @param en True if loopback mode is enabled; false otherwise
  */
+__attribute__((always_inline))
 static inline void bitscrambler_ll_enable_loopback(bitscrambler_dev_t *hw, bool en)
 {
     hw->sys.loop_mode = en ? 1 : 0;
@@ -172,6 +179,7 @@ static inline void bitscrambler_ll_set_cond_mode(bitscrambler_dev_t *hw, bitscra
  * @param dir Direction, BITSCRAMBLER_DIR_TX or BITSCRAMBLER_DIR_RX
  * @param en True to enable prefetch mode; false to disable
  */
+__attribute__((always_inline))
 static inline void bitscrambler_ll_enable_prefetch_on_reset(bitscrambler_dev_t *hw, bitscrambler_direction_t dir, bool en)
 {
     // 0: means do data prefetch on reset, 1: means no reset prefetch, user has to load the data manually in the assembly code
@@ -185,6 +193,7 @@ static inline void bitscrambler_ll_enable_prefetch_on_reset(bitscrambler_dev_t *
  * @param dir Direction, BITSCRAMBLER_DIR_TX or BITSCRAMBLER_DIR_RX
  * @param mode Mode to set
  */
+__attribute__((always_inline))
 static inline void bitscrambler_ll_set_eof_mode(bitscrambler_dev_t *hw, bitscrambler_direction_t dir, bitscrambler_eof_mode_t mode)
 {
     hw->ctrl[dir].eof_mode = mode;
@@ -197,6 +206,7 @@ static inline void bitscrambler_ll_set_eof_mode(bitscrambler_dev_t *hw, bitscram
  * @param dir Direction, BITSCRAMBLER_DIR_TX or BITSCRAMBLER_DIR_RX
  * @param mode Mode to set
  */
+__attribute__((always_inline))
 static inline void bitscrambler_ll_set_dummy_mode(bitscrambler_dev_t *hw, bitscrambler_direction_t dir, bitscrambler_dummy_mode_t mode)
 {
     hw->ctrl[dir].rd_dummy = mode;
@@ -209,6 +219,7 @@ static inline void bitscrambler_ll_set_dummy_mode(bitscrambler_dev_t *hw, bitscr
  * @param dir Direction, BITSCRAMBLER_DIR_TX or BITSCRAMBLER_DIR_RX
  * @param mode Mode to set
  */
+__attribute__((always_inline))
 static inline void bitscrambler_ll_set_halt_mode(bitscrambler_dev_t *hw, bitscrambler_direction_t dir, bitscrambler_halt_mode_t mode)
 {
     hw->ctrl[dir].halt_mode = mode;
@@ -221,6 +232,7 @@ static inline void bitscrambler_ll_set_halt_mode(bitscrambler_dev_t *hw, bitscra
  * @param dir Direction, BITSCRAMBLER_DIR_TX or BITSCRAMBLER_DIR_RX
  * @param bitcount Number of bits to ignore
  */
+__attribute__((always_inline))
 static inline void bitscrambler_ll_set_tailing_bits(bitscrambler_dev_t *hw, bitscrambler_direction_t dir, int bitcount)
 {
     HAL_FORCE_MODIFY_U32_REG_FIELD(hw->tail_bits[dir], tailing_bits, bitcount);
@@ -232,6 +244,7 @@ static inline void bitscrambler_ll_set_tailing_bits(bitscrambler_dev_t *hw, bits
  * @param hw BitScrambler hardware instance address.
  * @param dir Direction, BITSCRAMBLER_DIR_TX or BITSCRAMBLER_DIR_RX
  */
+__attribute__((always_inline))
 static inline void bitscrambler_ll_reset_fifo(bitscrambler_dev_t *hw, bitscrambler_direction_t dir)
 {
     hw->ctrl[dir].fifo_rst = 1;
@@ -244,6 +257,7 @@ static inline void bitscrambler_ll_reset_fifo(bitscrambler_dev_t *hw, bitscrambl
  * @param hw BitScrambler hardware instance address.
  * @param dir Direction, BITSCRAMBLER_DIR_TX or BITSCRAMBLER_DIR_RX
  */
+__attribute__((always_inline))
 static inline void bitscrambler_ll_clear_eof_trace(bitscrambler_dev_t *hw, bitscrambler_direction_t dir)
 {
     hw->state[dir].eof_trace_clr = 1;
@@ -257,6 +271,7 @@ static inline void bitscrambler_ll_clear_eof_trace(bitscrambler_dev_t *hw, bitsc
  * @param dir Direction, BITSCRAMBLER_DIR_TX or BITSCRAMBLER_DIR_RX
  * @param state One of BITSCRAMBLER_SET_STATE_[RUN|HALT|PAUSE]. Note the WAIT state cannot be set externally.
  */
+__attribute__((always_inline))
 static inline void bitscrambler_ll_set_state(bitscrambler_dev_t *hw, bitscrambler_direction_t dir, bitscrambler_set_state_t state)
 {
     hw->ctrl[dir].pause = (state == BITSCRAMBLER_SET_STATE_PAUSE) ? 1 : 0;
@@ -271,6 +286,7 @@ static inline void bitscrambler_ll_set_state(bitscrambler_dev_t *hw, bitscramble
  *
  * @returns one of BITSCRAMBLER_STATE_* values
  */
+__attribute__((always_inline))
 static inline bitscrambler_state_t bitscrambler_ll_get_current_state(bitscrambler_dev_t *hw, bitscrambler_direction_t dir)
 {
     if (hw->state[dir].in_idle) {
