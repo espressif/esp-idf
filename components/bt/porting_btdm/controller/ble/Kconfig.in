@@ -66,6 +66,46 @@ menu "Connection vendor/Optimization Options"
             When this option is enabled, the Controller automatically initiates a data length update
             Using the appropriate data length parameters
             When a PHY update or a connection interval update occurs.
+
+    config BT_LE_SUBRATE_ENABLED
+        bool "LE Enhanced Connection Update (Connection Subrating)"
+        depends on SOC_BLE_SUBRATE_SUPPORTED
+        default y if BT_NIMBLE_SUBRATE || BT_BLE_FEAT_CONN_SUBRATING
+        default n
+        help
+            This enables the controller connection subrating feature to reduce power consumption at
+            the central unit.
+
+    config BT_LE_CTRL_FLUSHABLE_ACL_DATA
+        bool "Flushable ACL Data (EXPERIMENTAL)"
+        select BT_LE_CTRL_EXT_FEAT_ENABLED
+        default n
+        help
+            This enables flushable acl data feature. The flushable acl data can be
+            flushed when flush timer timeout.
+
+    config BT_LE_CTRL_ACL_CTRL_FIELD
+        bool "Use ACL data's first byte as private attribute (READ DOCS FIRST)"
+        default n
+        help
+            Take the first byte of GATT write/notify as the private control bit.
+            When the corresponding bit is set to 1, the packet has the following attributes:
+
+            - bit0: This packet can be flushed when flush timer timeout.
+            - bit1: This packet may be sent ahead of schedule (HCI/OTA packet fragmentation is not allowed).
+
+            This means the first byte will not be transmitted to the peer device and will be discarded internally
+            by the controller.
+
+    config BT_LE_CTRL_VS_LINK_QUALITY
+        bool "Enable vs command for connection link quality"
+        select BT_CTRL_LE_VS_CMD_EVT_ENABLED
+        default y if BT_NIMBLE_VS_LINK_QUALITY
+        help
+            This enables vendor-specific APIs to get the private link quality which can be used to
+            modify connection parameters. For example, when interference is low, increase the connection
+            interval to reduce power consumption; when interference is high, decrease the connection
+            interval to lower data latency.
 endmenu # "Connection vendor/Optimization Options"
 
 menu "Scanning vendor/Optimization Options"
@@ -75,6 +115,14 @@ menu "Scanning vendor/Optimization Options"
         default 32
         help
             The value of upperlimitmax needs to be a power of 2.
+
+    config BT_LE_CTRL_SPECIFY_SCAN_CHANNEL
+        bool "Specify the scanning channel (37/38/39)"
+        select BT_CTRL_LE_VS_CMD_EVT_ENABLED
+        default n
+        help
+            Enable the vendor-specific command to configure scanning channels
+            (supports one or more channels within the 37–39 range).
 endmenu # "Scanning vendor/Optimization Options"
 
 menu "Advertising vendor/Optimization Options"
@@ -360,13 +408,6 @@ config BT_LE_POWER_CONTROL_ENABLED
     help
         Set this option to enable the Power Control feature on controller
 
-config BT_LE_SUBRATE_ENABLED
-    bool "Enable BLE connection subrating"
-    depends on BT_LE_50_FEATURE_SUPPORT && SOC_BLE_SUBRATE_SUPPORTED
-    default n
-    help
-        Set this option to enable the Connection Subrating feature on controller
-
 config BT_LE_CTE_FEATURE_ENABLED
     bool "Enable Bluetooth LE Direction Finding (AoA/AoD)"
     depends on BT_LE_50_FEATURE_SUPPORT && SOC_BLE_CTE_SUPPORTED
@@ -599,6 +640,12 @@ config BT_LE_ISO_CIS_PER_CIG
         Maximum number of CISes per CIG.
         It follows the Host setting (BT_NIMBLE_ISO_CIS_PER_CIG or BT_BLE_ISO_CIS_PER_CIG)
         by default.
+
+config BT_LE_CTRL_EXT_FEAT_ENABLED
+    bool "LL Extended Feature Set"
+    default n
+    help
+        This enable controller ll extended feature set procedure.
 
 menu "Memory Settings"
     depends on !BT_NIMBLE_ENABLED

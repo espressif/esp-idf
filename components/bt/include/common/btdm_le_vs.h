@@ -211,6 +211,18 @@ struct bt_hci_vs_ble_set_const_peer_sca {
 };
 
 /**
+ * @brief Set the specified scanning channel (OCF: 0x0119)
+ */
+#define ESP_BT_VS_SPECIFY_SCAN_CHANNEL_OCF (0x0119)
+/**
+ * @brief Specify scanning channel cmd parameters
+ */
+struct bt_hci_vs_ble_specify_scan_channel {
+    uint8_t type;       /*!< 0, scanning; 1, initiating */
+    uint8_t channel[5]; /*!< Scanning channel */
+};
+
+/**
 * @brief Get CTE hardware information (OCF: 0x011B)
 *
 * @note This command is only used by internal test.
@@ -397,6 +409,34 @@ struct bt_hci_vs_set_scan_adi_filter {
     uint8_t sid_num;               /*!< SID number */
     struct bt_hci_vs_adi_entry adi_entry[0]; /*!< ADIs list */
 };
+
+/**
+ * @brief Get connection link quality (OCF: 0x012d)
+ */
+#define ESP_BT_VS_GET_CONN_LINK_QUALITY_OCF (0x012d)
+/**
+ * @brief Get connection link quality cmd parameters
+ */
+struct bt_hci_vs_ble_get_conn_link_quality_cp {
+    uint16_t handle; /*!< Connection handle */
+    uint8_t clear;   /*!< Clear the link quality statistics */
+} __attribute__((packed));
+
+/**
+ * @brief Get connection link quality cmd response
+ */
+struct bt_hci_vs_ble_get_conn_link_quality_rsp {
+    uint16_t handle;                  /*!< Connection handle */
+    uint32_t num_evts_without_packet; /*!< Number of events without receiving any
+                                        packet */
+    uint32_t num_evts_with_invalid_packet; /*!< Number of events with invalid
+                                                packet (CRC error) */
+    uint32_t num_evts_with_valid_packet;   /*!< Number of events with valid packet */
+    uint16_t max_consec_no_packet;      /*!< Maximum consecutive number of events
+                                            without receiving any packet */
+    uint16_t max_consec_invalid_packet; /*!< Maximum consecutive number of events
+                                            with invalid packet (CRC error) */
+} __attribute__((packed));
 
 // @brief HCI VS Events for Espressif's Bluetooth LE Host
 //

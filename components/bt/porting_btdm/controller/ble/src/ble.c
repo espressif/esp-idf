@@ -125,6 +125,10 @@ void api_conn_hci_enableChanMapUpdCompVsEvent(bool en);
 
 void api_sched_txn_bredrIsEnabled(bool en);
 
+#if UC_BT_CTRL_LE_ACL_CTRL_FIELD
+void api_conn_ll_enableVsAclCtrlField(bool en);
+#endif // UC_BT_CTRL_LE_ACL_CTRL_FIELD
+
 /*
  ***************************************************************************************************
  * Local Function Definitions
@@ -320,6 +324,10 @@ ble_stack_enable(void)
 #if UC_BT_CTRL_BR_EDR_IS_ENABLE
     api_sched_txn_bredrIsEnabled(true);
 #endif // UC_BT_CTRL_BR_EDR_IS_ENABLE
+
+#if UC_BT_CTRL_LE_ACL_CTRL_FIELD
+    api_conn_ll_enableVsAclCtrlField(true);
+#endif // UC_BT_CTRL_LE_ACL_CTRL_FIELD
 
     return 0;
 }

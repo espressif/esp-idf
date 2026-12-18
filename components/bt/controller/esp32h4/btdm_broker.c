@@ -239,6 +239,14 @@ extern int brk_sym_dtm_8YKzWpU1Xe3NGGMtUeY6(void *param);
 extern int brk_sym_dtm_Er3Vd8hhSABNIkl9x3At(void *param);
 extern int brk_sym_dtm_wW4wnzkRa1kpb5NfwZVi(void *param);
 #endif /* UC_BT_CTRL_LE_DTM_ENABLED */
+#if UC_BT_CTRL_LE_FLUSHABLE_ACL_DATA
+extern int brk_sym_flushableAclData_F5Np0bOWWPKgLsxif6Ur(void *param);
+extern int brk_sym_flushableAclData_Oc7DIHzv4QszrcIU82qf(void *param);
+extern int brk_sym_flushableAclData_ePTYhKz7c9A0lwr119DP(void *param);
+extern int brk_sym_flushableAclData_jk6MZqT5MU9VYFFRIZLY(void *param);
+extern int brk_sym_flushableAclData_ouE6Ra3PArFp4ZSI7UhG(void *param);
+extern int brk_sym_flushableAclData_w3wIsrH7ABcvlSiiExOK(void *param);
+#endif /* UC_BT_CTRL_LE_FLUSHABLE_ACL_DATA */
 #if UC_BT_CTRL_LE_ISOAL_TX_ENABLED
 extern int brk_sym_isoalTx_TSNWkNnBB9RuQf30I0D5(void *param);
 extern int brk_sym_isoalTx_npiy76xwrbl8OPBj1kcX(void *param);
@@ -258,12 +266,38 @@ extern int brk_sym_iso_xew5NrC4aBwCavwqySPp(void *param);
 #if UC_BT_CTRL_LE_ISO_TEST_ENABLED
 extern int brk_sym_isoTest_5PdPi383ybOLAxKaMTk5(void *param);
 #endif /* UC_BT_CTRL_LE_ISO_TEST_ENABLED */
+#if UC_BT_CTRL_LE_LL_EXT_FEAT_SET
+extern int brk_sym_extFeat_GbAqbBQZxOiEAD7rmQEn(void *param);
+extern int brk_sym_extFeat_WDR9weftWKCH2vjBzkOU(void *param);
+extern int brk_sym_extFeat_lANRQx8jfj2FPL0ipDIy(void *param);
+#endif /* UC_BT_CTRL_LE_LL_EXT_FEAT_SET */
+#if UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED
+extern int brk_sym_extFeatConn_1AlmBUGS98LhxlRiwk6U(void *param);
+extern int brk_sym_extFeatConn_2hSS4pqLFTY4SJAXB3Lu(void *param);
+extern int brk_sym_extFeatConn_FC1acu87jIc3qW4LCA0y(void *param);
+extern int brk_sym_extFeatConn_MlR5LCupBwDKSl2Nowp5(void *param);
+extern int brk_sym_extFeatConn_R8WopHtHUXObVjD1VQuH(void *param);
+extern int brk_sym_extFeatConn_S2XflWVoDCkFGw7nvqBP(void *param);
+extern int brk_sym_extFeatConn_cbF6sYmGAydIP6MR9FB1(void *param);
+extern int brk_sym_extFeatConn_m9nlDGAAZF2g1mBXfFwt(void *param);
+extern int brk_sym_extFeatConn_mMKbFBjgkOXHCYZXkbM3(void *param);
+extern int brk_sym_extFeatConn_uaMF0Upymj0GjBWj2dZ2(void *param);
+extern int brk_sym_extFeatConn_yCBrFqhvPBwsS8TH7vss(void *param);
+#endif /* UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED */
 #if UC_BT_CTRL_LE_SUBRATE_ENABLED
 extern int brk_sym_subrate_rMkzpuv4KDLdaKzX9qn3(void *param);
 #endif /* UC_BT_CTRL_LE_SUBRATE_ENABLED */
 #if UC_BT_CTRL_LE_VS_CMD_EVT_ENABLED && CONFIG_BT_CTRL_SLEEP_ENABLE
 extern int brk_sym_sleep_Ayr8PrlSNd7F6hhsmt13(void *param);
 #endif /* UC_BT_CTRL_LE_VS_CMD_EVT_ENABLED && CONFIG_BT_CTRL_SLEEP_ENABLE */
+#if UC_BT_CTRL_LE_VS_LINK_QUALITY
+extern int brk_sym_vsLinkQuality_3oq0lCIBoAGuqFWIOvYC(void *param);
+extern int brk_sym_vsLinkQuality_78DaBWrrzQHQFvyqWrQf(void *param);
+extern int brk_sym_vsLinkQuality_Yx42rJTSlFzAi5595VvT(void *param);
+extern int brk_sym_vsLinkQuality_e3rfpE6JE2BmTol3kjlL(void *param);
+extern int brk_sym_vsLinkQuality_k9S8l5iLK1ZmyFt1Pzqx(void *param);
+extern int brk_sym_vsLinkQuality_nuSt6DKyOwyL4l91Fx51(void *param);
+#endif /* UC_BT_CTRL_LE_VS_LINK_QUALITY */
 #endif /* UC_BT_CTRL_BLE_IS_ENABLE */
 
 /*
@@ -368,6 +402,15 @@ const void * const _base_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH(
               brk_sym_dtm_Er3Vd8hhSABNIkl9x3At,
 #endif /* UC_BT_CTRL_LE_DTM_ENABLED */
               brk_sym_extAdv_65JKSxhAHiLFV63DSxJk,
+#if UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED
+              brk_sym_extFeatConn_R8WopHtHUXObVjD1VQuH,
+#endif /* UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED */
+#if UC_BT_CTRL_LE_LL_EXT_FEAT_SET
+              brk_sym_extFeat_WDR9weftWKCH2vjBzkOU,
+#endif /* UC_BT_CTRL_LE_LL_EXT_FEAT_SET */
+#if UC_BT_CTRL_LE_FLUSHABLE_ACL_DATA
+              brk_sym_flushableAclData_w3wIsrH7ABcvlSiiExOK,
+#endif /* UC_BT_CTRL_LE_FLUSHABLE_ACL_DATA */
 #if UC_BT_CTRL_LE_ISO_ENABLED
               brk_sym_iso_gk1uwrtqhb5WsUZoPUJq,
 #endif /* UC_BT_CTRL_LE_ISO_ENABLED */
@@ -384,6 +427,9 @@ const void * const _base_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH(
               brk_sym_resolv_YX00BNf3Z2oJaizN1uK8,
               brk_sym_scan_Tfvee56pMZTiTxWnEWgP,
               brk_sym_sync_uoa5Xd4XcSSCUjyNsVGo,
+#if UC_BT_CTRL_LE_VS_LINK_QUALITY
+              brk_sym_vsLinkQuality_nuSt6DKyOwyL4l91Fx51,
+#endif /* UC_BT_CTRL_LE_VS_LINK_QUALITY */
           ),
     [2] = BTDM_BROKER_ENTRY_DEF_FLASH(
               brk_sym_acceptList_yfAo03VLjZhjCR2fnGvX,
@@ -420,6 +466,15 @@ const void * const _base_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH(
               brk_sym_dtm_8YKzWpU1Xe3NGGMtUeY6,
 #endif /* UC_BT_CTRL_LE_DTM_ENABLED */
               brk_sym_extAdv_cxB4HBdDRajzTQg8DqKC,
+#if UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED
+              brk_sym_extFeatConn_m9nlDGAAZF2g1mBXfFwt,
+#endif /* UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED */
+#if UC_BT_CTRL_LE_LL_EXT_FEAT_SET
+              brk_sym_extFeat_GbAqbBQZxOiEAD7rmQEn,
+#endif /* UC_BT_CTRL_LE_LL_EXT_FEAT_SET */
+#if UC_BT_CTRL_LE_FLUSHABLE_ACL_DATA
+              brk_sym_flushableAclData_ePTYhKz7c9A0lwr119DP,
+#endif /* UC_BT_CTRL_LE_FLUSHABLE_ACL_DATA */
 #if UC_BT_CTRL_LE_ISO_ENABLED
               brk_sym_iso_xew5NrC4aBwCavwqySPp,
 #endif /* UC_BT_CTRL_LE_ISO_ENABLED */
@@ -436,6 +491,9 @@ const void * const _base_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH(
               brk_sym_resolv_hQFDtxZqj5AP1IMR8s59,
               brk_sym_scan_cgn6c03k4ZQqi2dJOtfm,
               brk_sym_sync_dVvFbZ7ZwsleTM2nkzdV,
+#if UC_BT_CTRL_LE_VS_LINK_QUALITY
+              brk_sym_vsLinkQuality_78DaBWrrzQHQFvyqWrQf,
+#endif /* UC_BT_CTRL_LE_VS_LINK_QUALITY */
           ),
 #if UC_BT_CTRL_LE_CIS_ENABLED
     [3] = BTDM_BROKER_ENTRY_DEF_FLASH(
@@ -613,6 +671,15 @@ const void * const _btdm_task_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH
               brk_sym_cte_NjXx2EHiiDoBXhq2trhx,
 #endif /* UC_BT_CTRL_LE_CTE_ENABLED */
               brk_sym_extAdv_j9EFs8yTWikhycyNL2tu,
+#if UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED
+              brk_sym_extFeatConn_mMKbFBjgkOXHCYZXkbM3,
+#endif /* UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED */
+#if UC_BT_CTRL_LE_LL_EXT_FEAT_SET
+              brk_sym_extFeat_lANRQx8jfj2FPL0ipDIy,
+#endif /* UC_BT_CTRL_LE_LL_EXT_FEAT_SET */
+#if UC_BT_CTRL_LE_FLUSHABLE_ACL_DATA
+              brk_sym_flushableAclData_F5Np0bOWWPKgLsxif6Ur,
+#endif /* UC_BT_CTRL_LE_FLUSHABLE_ACL_DATA */
 #if UC_BT_CTRL_LE_ISO_TEST_ENABLED
               brk_sym_isoTest_5PdPi383ybOLAxKaMTk5,
 #endif /* UC_BT_CTRL_LE_ISO_TEST_ENABLED */
@@ -629,6 +696,9 @@ const void * const _btdm_task_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH
               brk_sym_pawrSync_k4txvaSWHJBXXqtE62MG,
 #endif /* UC_BLE_CTRL_PAWR_SYNC_SUPPORTED */
               brk_sym_scan_1G8QO0lWyTS0nKOqvZOE,
+#if UC_BT_CTRL_LE_VS_LINK_QUALITY
+              brk_sym_vsLinkQuality_e3rfpE6JE2BmTol3kjlL,
+#endif /* UC_BT_CTRL_LE_VS_LINK_QUALITY */
           ),
     [2] = BTDM_BROKER_ENTRY_DEF_FLASH(
               brk_sym_arr_SH7I2IviDsjnpqawpi0F,
@@ -648,6 +718,9 @@ const void * const _btdm_task_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH
 #if UC_BT_CTRL_LE_CTE_ENABLED
               brk_sym_cte_vx3COozMkhCXFbq2ZjHK,
 #endif /* UC_BT_CTRL_LE_CTE_ENABLED */
+#if UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED
+              brk_sym_extFeatConn_yCBrFqhvPBwsS8TH7vss,
+#endif /* UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED */
 #if UC_BT_CTRL_LE_ISO_ENABLED
               brk_sym_iso_Ywq26gNcDI3MQQVQbDEF,
 #endif /* UC_BT_CTRL_LE_ISO_ENABLED */
@@ -661,6 +734,9 @@ const void * const _btdm_task_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH
           ),
     [3] = BTDM_BROKER_ENTRY_DEF_FLASH(
               brk_sym_base_IdP4ncGWlpNArj2oW20N,
+#if UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED
+              brk_sym_extFeatConn_uaMF0Upymj0GjBWj2dZ2,
+#endif /* UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED */
           ),
 #endif /* UC_BT_CTRL_BLE_IS_ENABLE */
     [4] = BTDM_BROKER_ENTRY_DEF_FLASH(
@@ -697,6 +773,12 @@ const void * const _btdm_task_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH
               brk_sym_dtm_wW4wnzkRa1kpb5NfwZVi,
 #endif /* UC_BT_CTRL_LE_DTM_ENABLED */
               brk_sym_extAdv_Y4uj6ivNkfGZ8tOx3Tyw,
+#if UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED
+              brk_sym_extFeatConn_1AlmBUGS98LhxlRiwk6U,
+#endif /* UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED */
+#if UC_BT_CTRL_LE_FLUSHABLE_ACL_DATA
+              brk_sym_flushableAclData_ouE6Ra3PArFp4ZSI7UhG,
+#endif /* UC_BT_CTRL_LE_FLUSHABLE_ACL_DATA */
 #if UC_BT_CTRL_LE_ISO_ENABLED
               brk_sym_iso_WJJo4fn6Hkvt9xXAvziZ,
 #endif /* UC_BT_CTRL_LE_ISO_ENABLED */
@@ -709,6 +791,9 @@ const void * const _btdm_task_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH
               brk_sym_subrate_rMkzpuv4KDLdaKzX9qn3,
 #endif /* UC_BT_CTRL_LE_SUBRATE_ENABLED */
               brk_sym_sync_NOAs4m6LAUpamsUYHfqm,
+#if UC_BT_CTRL_LE_VS_LINK_QUALITY
+              brk_sym_vsLinkQuality_k9S8l5iLK1ZmyFt1Pzqx,
+#endif /* UC_BT_CTRL_LE_VS_LINK_QUALITY */
 #endif /* UC_BT_CTRL_BLE_IS_ENABLE */
           ),
 );
@@ -746,6 +831,9 @@ const void * const _conn_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH(
 #if UC_BT_CTRL_LE_CIS_ENABLED
               brk_sym_cis_wQtv7EbxMlyUdVE0TQ9T,
 #endif /* UC_BT_CTRL_LE_CIS_ENABLED */
+#if UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED
+              brk_sym_extFeatConn_cbF6sYmGAydIP6MR9FB1,
+#endif /* UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED */
           ),
     [7] = BTDM_BROKER_ENTRY_DEF_FLASH(
 #if UC_BT_CTRL_LE_CIS_CENT_ENABLED
@@ -754,6 +842,9 @@ const void * const _conn_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH(
 #if UC_BT_CTRL_LE_CIS_PRPH_ENABLED
               brk_sym_cisPrph_zr8KQ3aEASRV2ZptTSnX,
 #endif /* UC_BT_CTRL_LE_CIS_PRPH_ENABLED */
+#if UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED
+              brk_sym_extFeatConn_FC1acu87jIc3qW4LCA0y,
+#endif /* UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED */
           ),
     [8] = BTDM_BROKER_ENTRY_DEF_FLASH(
 #if UC_BT_CTRL_LE_CIS_CENT_ENABLED
@@ -762,12 +853,24 @@ const void * const _conn_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH(
 #if UC_BT_CTRL_LE_CIS_PRPH_ENABLED
               brk_sym_cisPrph_xR7NheKHstTWkDAuZROL,
 #endif /* UC_BT_CTRL_LE_CIS_PRPH_ENABLED */
+#if UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED
+              brk_sym_extFeatConn_MlR5LCupBwDKSl2Nowp5,
+#endif /* UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED */
           ),
-#if UC_BT_CTRL_LE_CIS_ENABLED
     [9] = BTDM_BROKER_ENTRY_DEF_FLASH(
+#if UC_BT_CTRL_LE_CIS_ENABLED
               brk_sym_cis_eeNELMi6IB5X3UF8MMvQ,
-          ),
 #endif /* UC_BT_CTRL_LE_CIS_ENABLED */
+#if UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED
+              brk_sym_extFeatConn_S2XflWVoDCkFGw7nvqBP,
+#endif /* UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED */
+#if UC_BT_CTRL_LE_FLUSHABLE_ACL_DATA
+              brk_sym_flushableAclData_jk6MZqT5MU9VYFFRIZLY,
+#endif /* UC_BT_CTRL_LE_FLUSHABLE_ACL_DATA */
+#if UC_BT_CTRL_LE_VS_LINK_QUALITY
+              brk_sym_vsLinkQuality_3oq0lCIBoAGuqFWIOvYC,
+#endif /* UC_BT_CTRL_LE_VS_LINK_QUALITY */
+          ),
     [10] = BTDM_BROKER_ENTRY_DEF_FLASH(
 #if UC_BT_CTRL_LE_CIS_CENT_ENABLED
               brk_sym_cisCent_wt1P0oioDDyNz026HxsK,
@@ -778,11 +881,22 @@ const void * const _conn_linear_broker_flash[] = BTDM_BROKER_NODE_DEF_FLASH(
 #if UC_BT_CTRL_LE_CIS_ENABLED
               brk_sym_cis_i4bfG8waTBMteoJaWD40,
 #endif /* UC_BT_CTRL_LE_CIS_ENABLED */
+#if UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED
+              brk_sym_extFeatConn_2hSS4pqLFTY4SJAXB3Lu,
+#endif /* UC_BT_CTRL_LE_LL_EXT_FEAT_SET && UC_BLE_CTRL_CONN_ENABLED */
+          ),
+    [12] = BTDM_BROKER_ENTRY_DEF_FLASH(
+#if UC_BT_CTRL_LE_CIS_ENABLED
+              brk_sym_cis_sHcp2gf28ZC99shUpnis,
+#endif /* UC_BT_CTRL_LE_CIS_ENABLED */
+#if UC_BT_CTRL_LE_FLUSHABLE_ACL_DATA
+              brk_sym_flushableAclData_Oc7DIHzv4QszrcIU82qf,
+#endif /* UC_BT_CTRL_LE_FLUSHABLE_ACL_DATA */
+#if UC_BT_CTRL_LE_VS_LINK_QUALITY
+              brk_sym_vsLinkQuality_Yx42rJTSlFzAi5595VvT,
+#endif /* UC_BT_CTRL_LE_VS_LINK_QUALITY */
           ),
 #if UC_BT_CTRL_LE_CIS_ENABLED
-    [12] = BTDM_BROKER_ENTRY_DEF_FLASH(
-              brk_sym_cis_sHcp2gf28ZC99shUpnis,
-          ),
     [13] = BTDM_BROKER_ENTRY_DEF_FLASH(
               brk_sym_cis_3DmpJ8V6gGsnSNopbei0,
           ),
@@ -898,7 +1012,7 @@ btdm_broker_init(void)
 {
 #if UC_BT_CTRL_BLE_IS_ENABLE
     extern const char *ble_controller_get_compile_version(void);
-    if (memcmp(ble_controller_get_compile_version(), "4280bf2", 7) != 0) {
+    if (memcmp(ble_controller_get_compile_version(), "d2bf99e", 7) != 0) {
         return -1;
     }
 #endif /* UC_BT_CTRL_BLE_IS_ENABLE */
