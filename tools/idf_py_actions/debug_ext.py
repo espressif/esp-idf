@@ -12,10 +12,13 @@ from threading import Thread
 from typing import Any
 
 from esp_coredump import CoreDump
+from esp_coredump.analysis import ReportError
 from esp_pylib.logger import log
 from rich.markup import escape
 from rich_click import INT
 from rich_click import Context
+from rich_click import IntRange
+from rich_click import Path
 
 from idf_py_actions.errors import FatalError
 from idf_py_actions.serial_ext import BAUD_RATE
@@ -507,6 +510,34 @@ def action_extensions(base_actions: dict, project_path: str) -> dict:
 
         espcoredump.info_corefile()
 
+    def coredump_analyze(
+        action: str,
+        ctx: Context,
+        args: PropertyDict,
+        gdb_timeout_sec: int,
+        core: str | None = None,
+        chip_rev: str | None = None,
+        save_core: str | None = None,
+        json_path: str | None = None,
+        trace_history: int = 12,
+    ) -> None:
+        project_desc = get_project_desc(args, ctx)
+        if not get_sdkconfig_value(project_desc['config_file'], 'CONFIG_IDF_TARGET_ARCH_RISCV'):
+            raise FatalError('No analysis was made. Crash analysis supports RISC-V targets only.', ctx)
+
+        try:
+            espcoredump = _get_espcoredump_instance(
+                ctx=ctx,
+                args=args,
+                gdb_timeout_sec=gdb_timeout_sec,
+                core=core,
+                chip_rev=chip_rev,
+                save_core=save_core,
+            )
+            espcoredump.analyze(json_path=json_path, trace_history=trace_history)
+        except (ReportError, OSError) as e:
+            raise FatalError(f'No analysis was made. {e}', ctx)
+
     def coredump_debug(
         action: str,
         ctx: Context,
@@ -542,6 +573,20 @@ def action_extensions(base_actions: dict, project_path: str) -> dict:
         'default': 3,
         'help': 'Overwrite the default internal delay for gdb responses',
     }
+    analyze_opts = [
+        {
+            'names': ['--json', 'json_path'],
+            'type': Path(dir_okay=False, writable=True),
+            'help': 'Also write the crash report as JSON to this path.',
+        },
+        {
+            'names': ['--trace-history'],
+            'type': IntRange(min=0),
+            'default': 12,
+            'show_default': True,
+            'help': 'Steps of the hardware trace to show before the crash. 0 shows none.',
+        },
+    ]
     print_var_opts = [
         {
             'names': ['--print-var'],
@@ -648,6 +693,13 @@ def action_extensions(base_actions: dict, project_path: str) -> dict:
                 'help': 'Print crashed task’s registers, callstack, list of available tasks in the system, '
                 'memory regions and contents of memory stored in core dump (TCBs and stacks)',
                 'options': coredump_base + [PORT, BAUD_RATE, gdb_timeout_sec_opt] + print_var_opts,  # type: ignore
+                'order_dependencies': ['all', 'flash'],
+            },
+            'coredump-analyze': {
+                'callback': coredump_analyze,
+                'help': 'Print a crash analysis of the core dump with the crash category, the crashed task, its '
+                'backtrace when available, and the results of independent checks. RISC-V targets only.',
+                'options': coredump_base + [PORT, BAUD_RATE, gdb_timeout_sec_opt] + analyze_opts,  # type: ignore
                 'order_dependencies': ['all', 'flash'],
             },
             'coredump-debug': {
