@@ -125,6 +125,11 @@ static esp_err_t get_valid_tee_otadata(const esp_partition_pos_t *tee_ota_info, 
             // Copy contents of second tee_otadata sector into first
             write_tee_otadata_sector(&two_otadata[1], tee_ota_info->offset);
             memcpy(tee_otadata, &two_otadata[1], sizeof(esp_tee_ota_select_entry_t));
+        } else if (memcmp(&two_otadata[1], &blank_otadata, sizeof(esp_tee_ota_select_entry_t)) == 0) {
+            /* NOTE: The very first write of the otadata was interrupted: the first sector is partial and the
+             * second was never written. Report it as blank, so that the caller initializes it again. */
+            ESP_LOGW(TAG, "First tee_otadata sector is invalid and the second is blank - treating as blank");
+            memcpy(tee_otadata, &blank_otadata, sizeof(esp_tee_ota_select_entry_t));
         } else {
             ESP_LOGE(TAG, "Both tee_otadata sectors are invalid!");
             abort();
@@ -247,7 +252,9 @@ int bootloader_utility_tee_get_selected_boot_partition(const bootloader_state_t 
             if (!check_tee_anti_rollback(&bs->tee[boot_partition & 0x01])) {
                 ESP_LOGD(TAG, "New TEE image has a lower secure version, not selected");
                 boot_partition = other_partition;
-                if (update_tee_otadata(tee_ota_info, boot_partition, ESP_TEE_OTA_IMG_INVALID) != ESP_OK) {
+                /* NOTE: Not INVALID, as a reset before esp_tee_init marks the fallback image VALID would then
+                 * reset the bootloader at every boot. UNDEFINED keeps the fallback bootable until confirmed. */
+                if (update_tee_otadata(tee_ota_info, boot_partition, ESP_TEE_OTA_IMG_UNDEFINED) != ESP_OK) {
                     return -1;
                 }
                 break;
@@ -259,7 +266,8 @@ int bootloader_utility_tee_get_selected_boot_partition(const bootloader_state_t 
         case ESP_TEE_OTA_IMG_PENDING_VERIFY:
             ESP_LOGD(TAG, "TEE otadata - Current image state: PENDING_VERIFY");
             boot_partition = other_partition;
-            if (update_tee_otadata(tee_ota_info, boot_partition, ESP_TEE_OTA_IMG_INVALID) != ESP_OK) {
+            /* NOTE: Not INVALID, see the anti-rollback case above */
+            if (update_tee_otadata(tee_ota_info, boot_partition, ESP_TEE_OTA_IMG_UNDEFINED) != ESP_OK) {
                 return -1;
             }
             break;
