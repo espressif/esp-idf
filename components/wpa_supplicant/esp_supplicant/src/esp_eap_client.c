@@ -65,17 +65,43 @@ static void eap_start_eapol(void *ctx, void *data);
 
 static int eap_sm_rx_eapol_internal(u8 *src_addr, u8 *buf, u32 len, uint8_t *bssid);
 static int wpa2_start_eapol_internal(void);
-int wpa2_post(uint32_t sig, uint32_t par);
 extern bool g_wpa_config_changed;
 
 #ifdef USE_WPA2_TASK
 #define WPA2_TASK_PRIORITY 7
+/* Flag carried in ETSEvent.par: the poster waits until wpa2T handled the event */
+#define WPA2_EVT_WAIT 0x1u
 static void *s_wpa2_task_hdl = NULL;
 static void *s_wpa2_queue = NULL;
 static wpa2_state_t s_wpa2_state = WPA2_STATE_DISABLED;
 static void *s_wpa2_api_lock = NULL;
 static void *s_wifi_wpa2_sync_sem = NULL;
+static void *s_wpa2_evt_done_sem = NULL;
+/* Set once SIG_WPA2_TASK_DEL is posted; wpa2T answers no wait after that. */
+static bool s_wpa2_task_del_posted = false;
 static bool s_disable_time_check = true;
+
+static int wpa2_post(uint32_t sig, uint32_t par, bool wait);
+
+/*
+ * EAP-Success/EAP-Failure publish the PMK that the 4-way handshake derives its
+ * PTK from (wpa_set_pmk()) and cost no crypto, so handling them synchronously
+ * keeps an EAPOL-Key frame that follows them from being processed before the
+ * PMK is published. EAP-Request frames, which are the expensive ones, stay
+ * asynchronous.
+ */
+static bool eap_frame_publishes_completion(const u8 *buf, u32 len)
+{
+    const struct ieee802_1x_hdr *hdr = (const struct ieee802_1x_hdr *)buf;
+    const struct eap_hdr *ehdr;
+
+    if (buf == NULL || len < sizeof(*hdr) + sizeof(*ehdr) ||
+            hdr->type != IEEE802_1X_TYPE_EAP_PACKET) {
+        return false;
+    }
+    ehdr = (const struct eap_hdr *)(hdr + 1);
+    return (ehdr->code == EAP_CODE_SUCCESS || ehdr->code == EAP_CODE_FAILURE);
+}
 
 static void config_changed_handler(void *ctx, void *data)
 {
@@ -141,16 +167,37 @@ static inline void wpa2_task_delete(void *arg)
     void *my_task_hdl = os_task_get_current_task();
     int ret = ESP_OK;
 
-    if (my_task_hdl == s_wpa2_task_hdl) {
-        wpa_printf(MSG_ERROR, "EAP: should never call task delete api in eap task context");
+    /*
+     * eap_peer_sm_init() can fail before wpa2T is started (the semaphores, the
+     * queue, the task itself, the blobs, the config, tls) and then call this
+     * through eap_peer_sm_deinit(). wpa2T also clears the handle and queue on
+     * its way out. Either way there is nothing to join.
+     */
+    if (!s_wpa2_task_hdl || !s_wpa2_queue) {
+        wpa_printf(MSG_DEBUG, "EAP: no wpa2 task to join");
         return;
     }
 
-    ret = wpa2_post(SIG_WPA2_TASK_DEL, 0);
+    if (my_task_hdl == s_wpa2_task_hdl) {
+        wpa_printf(MSG_ERROR, "EAP: should never call task delete api in eap task context");
+        abort();
+    }
+
+    /*
+     * Continuing into eap_peer_sm_deinit()'s frees is only safe once wpa2T is
+     * known to have exited; treat any failed join as fatal rather than racing
+     * with a still-running wpa2T.
+     */
+    if (!s_wifi_wpa2_sync_sem) {
+        wpa_printf(MSG_ERROR, "EAP: null wifi->EAP sync sem");
+        abort();
+    }
+
+    ret = wpa2_post(SIG_WPA2_TASK_DEL, 0, false);
 
     if (ESP_OK != ret) {
         wpa_printf(MSG_ERROR, "EAP: failed to post task delete event, ret=%d", ret);
-        return;
+        abort();
     }
 }
 
@@ -266,11 +313,8 @@ void wpa2_task(void *pvParameters)
             if (task_del) {
                 break;
             }
-            if (s_wifi_wpa2_sync_sem) {
-                wpa_printf(MSG_DEBUG, "EAP: wifi->EAP api completed");
-                os_semphr_give(s_wifi_wpa2_sync_sem);
-            } else {
-                wpa_printf(MSG_ERROR, "EAP: null wifi->EAP sync sem");
+            if ((e.par & WPA2_EVT_WAIT) && s_wpa2_evt_done_sem) {
+                os_semphr_give(s_wpa2_evt_done_sem);
             }
         }
     }
@@ -279,6 +323,8 @@ void wpa2_task(void *pvParameters)
     os_queue_delete(s_wpa2_queue);
     wpa_printf(MSG_DEBUG, "EAP: task deleted");
     s_wpa2_queue = NULL;
+    s_wpa2_task_hdl = NULL;
+    /* Wake wpa2_task_delete() which waits only for SIG_WPA2_TASK_DEL. */
     if (s_wifi_wpa2_sync_sem) {
         wpa_printf(MSG_DEBUG, "EAP: wifi->EAP api completed");
         os_semphr_give(s_wifi_wpa2_sync_sem);
@@ -290,7 +336,7 @@ void wpa2_task(void *pvParameters)
     os_task_delete(NULL);
 }
 
-int wpa2_post(uint32_t sig, uint32_t par)
+static int wpa2_post(uint32_t sig, uint32_t par, bool wait)
 {
     struct eap_sm *sm = gEapSm;
     ETSEvent evt;
@@ -300,16 +346,22 @@ int wpa2_post(uint32_t sig, uint32_t par)
     }
 
     DATA_MUTEX_TAKE();
-    if (sm->wpa2_sig_cnt[sig]) {
+    /*
+     * A waited event must never be queued behind SIG_WPA2_TASK_DEL: wpa2T
+     * exits on that event and would never answer the wait.
+     */
+    if (wait && (sig == SIG_WPA2_TASK_DEL || !s_wpa2_evt_done_sem || s_wpa2_task_del_posted)) {
+        wait = false;
+    }
+    if (sm->wpa2_sig_cnt[sig] && !wait) {
         DATA_MUTEX_GIVE();
         return ESP_OK;
     }
     sm->wpa2_sig_cnt[sig]++;
-    DATA_MUTEX_GIVE();
     evt.sig = sig;
-    evt.par = par;
+    evt.par = par | (wait ? WPA2_EVT_WAIT : 0);
+    /* Queue under the data lock so a task delete cannot slip in between the check above and this event. */
     if (os_queue_send(s_wpa2_queue, &evt, os_task_ms_to_tick(10)) != TRUE) {
-        DATA_MUTEX_TAKE();
         if (sm->wpa2_sig_cnt[sig]) {
             sm->wpa2_sig_cnt[sig]--;
         }
@@ -317,11 +369,24 @@ int wpa2_post(uint32_t sig, uint32_t par)
         wpa_printf(MSG_ERROR, "EAP: Q S E");
         return ESP_FAIL;
     }
-    if (s_wifi_wpa2_sync_sem) {
+    if (sig == SIG_WPA2_TASK_DEL) {
+        s_wpa2_task_del_posted = true;
+    }
+    DATA_MUTEX_GIVE();
+    /*
+     * EAP-Request/START must not block the Wi-Fi task during EAP-TLS crypto.
+     * EAP completion frames ('wait') must, so that the PMK is published before
+     * the next EAPOL-Key frame is processed; task delete joins before teardown.
+     */
+    if (wait) {
+        os_semphr_take(s_wpa2_evt_done_sem, OS_BLOCK);
+    } else if (sig == SIG_WPA2_TASK_DEL) {
+        if (!s_wifi_wpa2_sync_sem) {
+            wpa_printf(MSG_ERROR, "EAP: null wifi->EAP sync sem");
+            return ESP_FAIL;
+        }
         os_semphr_take(s_wifi_wpa2_sync_sem, OS_BLOCK);
         wpa_printf(MSG_DEBUG, "EAP: EAP api return, sm->state(%d)", sm->finish_state);
-    } else {
-        wpa_printf(MSG_ERROR, "EAP: null wifi->EAP sync sem");
     }
     return ESP_OK;
 }
@@ -519,7 +584,8 @@ static int eap_sm_rx_eapol(u8 *src_addr, u8 *buf, u32 len, uint8_t *bssid)
         memcpy(param->sa, src_addr, WPA_ADDR_LEN);
 
         wpa2_rxq_enqueue(param);
-        int ret = wpa2_post(SIG_WPA2_RX, 0);
+        int ret = wpa2_post(SIG_WPA2_RX, 0,
+                            eap_frame_publishes_completion(buf, len));
         if (ret != ESP_OK && wpa2_rxq_remove(param)) {
             os_free(param->buf);
             os_free(param);
@@ -684,7 +750,7 @@ _out:
 static void eap_start_eapol(void *ctx, void *data)
 {
 #ifdef USE_WPA2_TASK
-    wpa2_post(SIG_WPA2_START, 0);
+    wpa2_post(SIG_WPA2_START, 0, false);
 #else
     wpa2_start_eapol_internal();
 #endif
@@ -814,12 +880,15 @@ static int eap_peer_sm_init(void)
 
     wpa2_rxq_init();
 
+    sm->workaround = 1;
+    sm->eap_process_started = false;
     gEapSm = sm;
 #ifdef USE_WPA2_TASK
-    s_wpa2_queue = os_queue_create(SIG_WPA2_MAX, sizeof(ETSEvent));
-    ret = os_task_create(wpa2_task, "wpa2T", WPA2_TASK_STACK_SIZE, NULL, WPA2_TASK_PRIORITY, &s_wpa2_task_hdl);
-    if (ret != TRUE) {
-        wpa_printf(MSG_ERROR, "wps enable: failed to create task");
+    s_wpa2_task_del_posted = false;
+    s_wpa2_task_hdl = NULL;
+    s_wpa2_evt_done_sem = os_semphr_create(1, 0);
+    if (!s_wpa2_evt_done_sem) {
+        wpa_printf(MSG_ERROR, "EAP: failed create EAP event completion sem");
         ret = ESP_FAIL;
         goto _err;
     }
@@ -829,11 +898,23 @@ static int eap_peer_sm_init(void)
         ret = ESP_FAIL;
         goto _err;
     }
+    /* one slot per distinct signal, plus one non-coalesced synchronous RX */
+    s_wpa2_queue = os_queue_create(SIG_WPA2_MAX + 1, sizeof(ETSEvent));
+    if (!s_wpa2_queue) {
+        wpa_printf(MSG_ERROR, "EAP: failed create EAP event queue");
+        ret = ESP_FAIL;
+        goto _err;
+    }
+    ret = os_task_create(wpa2_task, "wpa2T", WPA2_TASK_STACK_SIZE, NULL, WPA2_TASK_PRIORITY, &s_wpa2_task_hdl);
+    if (ret != TRUE) {
+        wpa_printf(MSG_ERROR, "wps enable: failed to create task");
+        s_wpa2_task_hdl = NULL;
+        ret = ESP_FAIL;
+        goto _err;
+    }
 
     wpa_printf(MSG_INFO, "wifi_task prio:%d, stack:%d", WPA2_TASK_PRIORITY, WPA2_TASK_STACK_SIZE);
 #endif
-    sm->workaround = 1;
-    sm->eap_process_started = false;
     return ESP_OK;
 
 _err:
@@ -856,14 +937,18 @@ static void eap_peer_sm_deinit(void)
         return;
     }
 
+#ifdef USE_WPA2_TASK
+    /*
+     * Join wpa2T before freeing anything it uses: RX/START are posted
+     * asynchronously, so wpa2T may still be processing an EAP frame.
+     */
+    wpa2_task_delete(0);
+#endif
     eap_peer_config_deinit(sm);
     eap_peer_blob_deinit(sm);
     eap_deinit_prev_method(sm, "EAP deinit");
     eap_sm_abort(sm);
     tls_deinit(sm->ssl_ctx);
-#ifdef USE_WPA2_TASK
-    wpa2_task_delete(0);
-#endif
 
     if (STAILQ_FIRST((&s_wpa2_rxq)) != NULL) {
         wpa2_rxq_deinit();
@@ -872,6 +957,11 @@ static void eap_peer_sm_deinit(void)
     if (s_wifi_wpa2_sync_sem) {
         os_semphr_delete(s_wifi_wpa2_sync_sem);
         s_wifi_wpa2_sync_sem = NULL;
+    }
+
+    if (s_wpa2_evt_done_sem) {
+        os_semphr_delete(s_wpa2_evt_done_sem);
+        s_wpa2_evt_done_sem = NULL;
     }
 
     if (s_wpa2_data_lock) {
