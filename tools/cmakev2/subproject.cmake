@@ -50,6 +50,8 @@ include(ExternalProject)
     one, for example because its CMakeLists.txt sets ``SDKCONFIG``. A
     ``-DSDKCONFIG`` in the options of ``externalproject_add`` stops with an
     error too, and so does the main project's ``sdkconfig`` given as the path.
+    Such a subproject is listed in the main project's
+    ``project_description.json``, under ``subprojects``.
 
     Subprojects built from one directory use the same ``sdkconfig``, as the
     executables of one application do. They are configured and built one after
@@ -68,6 +70,18 @@ include(ExternalProject)
     ``GENERATE_SDKCONFIG`` set to 0. Its components are built with the main
     project's config option values, and a config option that only the
     subproject declares gets its default value.
+
+    For a subproject with a configuration of its own, the main project gets the
+    targets ``<name>-menuconfig``, ``<name>-confserver``,
+    ``<name>-save-defconfig`` and ``<name>-config-report``, which open the
+    subproject's configuration. ``<name>-menuconfig`` is registered with
+    ``idf_register_menuconfig``, so ``idf.py menuconfig`` in a
+    project that calls :cmakev2:ref:`idf_project_default` offers it.
+
+    Call it while components are processed, from a component's
+    ``CMakeLists.txt`` or ``project_include.cmake``. The subproject is then
+    added before :cmakev2:ref:`idf_project_default` creates the ``menuconfig``
+    target, so that ``idf.py menuconfig`` offers it.
 
     The subproject is passed ``IDF_PATH``, ``IDF_TARGET``, ``PYTHON`` and
     ``IDF_BUILD_V2`` from the project that builds it, in addition to the
@@ -193,6 +207,8 @@ function(idf_subproject_add name)
     # quoted argument is split here. A config option name has no semicolon.
     string(REPLACE "\\;" ";" config_options "${ARG_CONFIG_OPTIONS}")
 
+    idf_build_set_property(__SUBPROJECT_IMPORTED_CONFIG_${name} "${config_options}")
+
     # A list in CMAKE_ARGS would be split into separate arguments.
     list(JOIN config_options "," config_options)
 
@@ -260,8 +276,14 @@ function(idf_subproject_add name)
     endif()
     externalproject_add(${name} "${options}")
 
+    # A subproject that shares the main project's configuration is not listed
+    # in project_description.json and gets no configuration targets, because
+    # it has no configuration of its own to open.
     if(NOT ARG_SHARED_CONFIG)
         __subproject_use_sdkconfig(${name} "${sdkconfig}" "${generate_sdkconfig}")
+        __get_subprojects_metadata(OUTPUT subprojects_json)
+        idf_build_set_property(__SUBPROJECTS_JSON "${subprojects_json}")
+        __subproject_create_config_targets(${name})
     endif()
 endfunction()
 
@@ -346,6 +368,119 @@ function(__subproject_check_sdkconfig)
         idf_die("This subproject shares the configuration of the project that builds it, so it "
                 "uses that project's sdkconfig '${expected}', not '${sdkconfig}'.")
     endif()
+endfunction()
+
+#[[
+    __subproject_create_config_targets(<name>)
+
+    Create the targets <name>-menuconfig, <name>-confserver,
+    <name>-save-defconfig and <name>-config-report in the main project. Each
+    configures the subproject, without compiling it, and builds the target
+    subproject-<tool> in the subproject, which __subproject_publish_config_target()
+    creates for the subproject's target for the same tool, so the configuration
+    can be changed even if the subproject does not compile.
+
+    <name>-menuconfig is also registered with the menuconfig dispatcher, which
+    idf.py menuconfig runs when more than one configuration is registered.
+
+    The subproject creates the targets it runs, with idf_create_menuconfig()
+    and the other functions that create configuration targets, or with
+    idf_project_default(). Those functions cannot create the targets in the
+    main project, because they run the configuration tools on the configuration
+    of the project that calls them.
+#]]
+function(__subproject_create_config_targets name)
+    externalproject_get_property(${name} BINARY_DIR)
+    foreach(config_target IN ITEMS menuconfig confserver save-defconfig config-report)
+        add_custom_target(${name}-${config_target}
+            COMMAND ${CMAKE_COMMAND} --build ${BINARY_DIR} --target subproject-${config_target}
+            USES_TERMINAL
+            VERBATIM)
+        add_dependencies(${name}-${config_target} ${name}-configure)
+    endforeach()
+
+    idf_register_menuconfig(NAME "Subproject ${name}" TARGET ${name}-menuconfig)
+endfunction()
+
+#[[
+    __subproject_publish_config_target(<tool> <target>)
+
+    In a subproject with a configuration of its own, create the target
+    subproject-<tool>, which builds the configuration target <target> for
+    <tool>. The main project's <name>-<tool> target builds it, and an IDE can
+    build it in the subproject's build directory. <tool> is menuconfig, confserver,
+    save-defconfig or config-report. The subproject can name its
+    targets as it likes, for example menuconfig-app. If it creates more than one
+    target for a tool, the first one is used. That target shows the config
+    options of the components that its executable links.
+#]]
+function(__subproject_publish_config_target tool target)
+    if(NOT IDF_SUBPROJECT_OWN_CONFIG OR TARGET subproject-${tool})
+        return()
+    endif()
+    add_custom_target(subproject-${tool})
+    add_dependencies(subproject-${tool} ${target})
+endfunction()
+
+#[[
+    __get_subprojects_metadata(OUTPUT <variable>)
+
+    *OUTPUT[out]*
+
+        Output variable to store the JSON text.
+
+    Generate the "subprojects" entry of project_description.json from the
+    subprojects added with ``idf_subproject_add`` that have a configuration of
+    their own. Each subproject has its name,
+    its project and build directories, the path of its sdkconfig and the config
+    options it imports from the main project. All of them
+    are known when the main project is configured, before the subproject is
+    configured or built. idf_subproject_add() stores the result in the
+    __SUBPROJECTS_JSON build property, which project_description.json reads
+    when the build files are generated, so a subproject added after the
+    metadata of an executable is generated is listed too.
+
+    The output is a JSON array, which is empty if no such subproject was added.
+
+    The subproject also generates a project_description.json of its own, in its
+    build directory, so nothing else about it is repeated here.
+#]]
+function(__get_subprojects_metadata)
+    cmake_parse_arguments(ARG "" "OUTPUT" "" ${ARGN})
+
+    idf_build_get_property(subprojects __SUBPROJECTS)
+    if(NOT subprojects)
+        set(${ARG_OUTPUT} "[]" PARENT_SCOPE)
+        return()
+    endif()
+
+    set(entries "")
+    foreach(name IN LISTS subprojects)
+        externalproject_get_property(${name} SOURCE_DIR SOURCE_SUBDIR BINARY_DIR)
+        get_filename_component(source_dir "${SOURCE_DIR}${SOURCE_SUBDIR}" ABSOLUTE)
+        idf_build_get_property(config_file __SUBPROJECT_SDKCONFIG_${name})
+        set(keys name source_dir build_dir config_file)
+        set(values "${name}" "${source_dir}" "${BINARY_DIR}" "${config_file}")
+        set(fields "")
+        foreach(key value IN ZIP_LISTS keys values)
+            string(REPLACE "\\" "\\\\" value "${value}")
+            string(REPLACE "\"" "\\\"" value "${value}")
+            list(APPEND fields "            \"${key}\": \"${value}\"")
+        endforeach()
+        idf_build_get_property(imported_config __SUBPROJECT_IMPORTED_CONFIG_${name})
+        set(imported "")
+        foreach(option IN LISTS imported_config)
+            list(APPEND imported "\"${option}\"")
+        endforeach()
+        list(JOIN imported ", " imported)
+        list(APPEND fields "            \"imported_config\": [${imported}]")
+        list(JOIN fields ",\n" fields)
+        if(NOT "${entries}" STREQUAL "")
+            string(APPEND entries ",\n")
+        endif()
+        string(APPEND entries "        {\n${fields}\n        }")
+    endforeach()
+    set(${ARG_OUTPUT} "[\n${entries}\n    ]" PARENT_SCOPE)
 endfunction()
 
 #[[

@@ -8,8 +8,11 @@ links no esp_system. A component that both projects discover declares the
 config options that the subproject imports from the application.
 """
 
+import json
 import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -74,6 +77,13 @@ idf_subproject_add(sensor
     EXTERNALPROJECT_OPTIONS
         SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/sensor")
 """
+
+
+def _subprojects() -> list:
+    description = json.loads(Path('build/project_description.json').read_text())
+    subprojects: list = description['subprojects']
+    return subprojects
+
 
 REPLACED = 'imported from the main project, so the values set in this'
 DIFFER = 'but this subproject resolves them to other values'
@@ -790,3 +800,276 @@ def test_misspelled_option_is_reported(idf_py: IdfPyFunc, sensor: Path) -> None:
     built = idf_py('-DIDF_TARGET=esp32c6', '-DSDKCONFIG=build/sdkconfig', 'build')
     assert UNKNOWN in _log(built) and 'CONFIG_SHARED_SENSOR_CUONT' in _log(built), _log(built)
     assert '#define CONFIG_SHARED_SENSOR_COUNT 4' in _resolved()
+
+
+def test_subproject_is_listed_when_the_project_is_configured(idf_py: IdfPyFunc, sensor: Path) -> None:
+    # An IDE reads the list from project_description.json. Every entry is
+    # known when the main project is configured, before the subproject is
+    # configured or built.
+    idf_py('-DIDF_TARGET=esp32c6', '-DSDKCONFIG=build/sdkconfig', 'reconfigure')
+
+    description = json.loads(Path('build/project_description.json').read_text())
+    assert description['version'] == '1.4'
+    # CMake writes the paths with forward slashes, so they are compared as paths.
+    subprojects = _subprojects()
+    assert [entry['name'] for entry in subprojects] == ['sensor'], subprojects
+    entry = subprojects[0]
+    assert set(entry) == {'name', 'source_dir', 'build_dir', 'config_file', 'imported_config'}, entry
+    assert Path(entry['source_dir']) == (sensor / 'main/sensor').resolve(), entry
+    assert Path(entry['build_dir']) == (sensor / 'build/subprojects/sensor').resolve(), entry
+    assert Path(entry['config_file']) == (sensor / 'main/sensor/sdkconfig').resolve(), entry
+    assert entry['imported_config'] == ['CONFIG_SHARED_SENSOR_COUNT'], entry
+
+    # The subproject's own project description is in its build directory.
+    idf_py('sensor-configure')
+    own = json.loads((sensor / 'build/subprojects/sensor/project_description.json').read_text())
+    assert own['project_name'] == 'sensor'
+    assert own['subprojects'] == []
+
+
+def test_listed_subproject_follows_sdkconfig_and_source_subdir(idf_py: IdfPyFunc, sensor: Path) -> None:
+    # The listed paths are the ones the subproject uses, also when it is given
+    # SDKCONFIG, and when its project is in SOURCE_SUBDIR.
+    replace_in_file(
+        sensor / 'main/CMakeLists.txt',
+        '    EXTERNALPROJECT_OPTIONS\n        SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/sensor")',
+        '    SDKCONFIG sdkconfig.a\n    EXTERNALPROJECT_OPTIONS\n'
+        '        SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}"\n        SOURCE_SUBDIR sensor)',
+    )
+    idf_py('-DIDF_TARGET=esp32c6', '-DSDKCONFIG=build/sdkconfig', 'build')
+    entry = _subprojects()[0]
+    assert Path(entry['source_dir']) == (sensor / 'main/sensor').resolve(), entry
+    assert Path(entry['config_file']) == (sensor / 'main/sensor/sdkconfig.a').resolve(), entry
+    assert 'CONFIG_SENSOR_SAMPLE_RATE_HZ=100' in Path(entry['config_file']).read_text()
+
+
+def test_subproject_added_after_the_metadata_is_listed(idf_py: IdfPyFunc, sensor: Path) -> None:
+    # A project with several executables generates the metadata of each, and a
+    # subproject can be added after the first. project_description.json lists
+    # it all the same.
+    append_to_file(
+        sensor / 'CMakeLists.txt',
+        '\nidf_subproject_add(late\n    EXTERNALPROJECT_OPTIONS\n'
+        '        SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/main/sensor")\n',
+    )
+    idf_py('-DIDF_TARGET=esp32c6', '-DSDKCONFIG=build/sdkconfig', 'reconfigure')
+    assert [entry['name'] for entry in _subprojects()] == ['sensor', 'late']
+
+
+# Stands in for the menuconfig UI. It says that it was opened and saves nothing.
+MENUCONFIG_OPENS = """
+def menuconfig(kconf):
+    print('menuconfig opened')
+    return True
+"""
+
+
+def _use_stand_in(project: Path, env: EnvDict, source: str) -> None:
+    stand_in = project / 'stand_in' / 'esp_menuconfig'
+    stand_in.mkdir(parents=True)
+    (stand_in / '__init__.py').write_text(source)
+    env['PYTHONPATH'] = os.pathsep.join(filter(None, [str(stand_in.parent), env.get('PYTHONPATH')]))
+
+
+def test_menuconfig_offers_the_subprojects(idf_py: IdfPyFunc, default_idf_env: EnvDict, sensor: Path) -> None:
+    # idf.py menuconfig lists the application and each subproject with a
+    # configuration of its own, and opens the configuration chosen.
+    _use_stand_in(sensor, default_idf_env, MENUCONFIG_SAVES)
+    idf_py('-DIDF_TARGET=esp32c6', '-DSDKCONFIG=build/sdkconfig', 'reconfigure')
+    application = Path('build/sdkconfig').read_text()
+
+    opened = idf_py('menuconfig', input_str='1\n')
+    assert 'Main application' in _log(opened), _log(opened)
+    assert 'Subproject sensor' in _log(opened), _log(opened)
+    assert 'CONFIG_SENSOR_SAMPLE_RATE_HZ=200' in Path('main/sensor/sdkconfig').read_text()
+    assert Path('build/sdkconfig').read_text() == application, "the application's configuration was changed"
+
+
+def test_application_menuconfig_runs_in_the_terminal(idf_py: IdfPyFunc, default_idf_env: EnvDict, sensor: Path) -> None:
+    # The picker offers idf.py menuconfig-app for the application. idf.py runs
+    # it without hints, so menuconfig gets the terminal and its output is not
+    # written to the log files of build/log.
+    _use_stand_in(sensor, default_idf_env, MENUCONFIG_OPENS)
+    idf_py('-DIDF_TARGET=esp32c6', '-DSDKCONFIG=build/sdkconfig', 'reconfigure')
+
+    opened = idf_py('menuconfig-app')
+    assert 'menuconfig opened' in _log(opened), _log(opened)
+    for output in Path('build/log').glob('idf_py_stdout_output_*'):
+        assert 'menuconfig opened' not in output.read_text(), f'menuconfig ran with hints, see {output}'
+
+
+def _confserver(build_dir: str, target: str) -> str:
+    # An IDE starts confserver as below and talks to it over stdin and stdout.
+    served = subprocess.run(
+        ['cmake', '--build', build_dir, '--target', target],
+        input='{"version": 2}',
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return served.stdout
+
+
+@pytest.mark.usefixtures('sensor')
+def test_subproject_configuration_is_served_by_confserver(idf_py: IdfPyFunc) -> None:
+    # The subproject is configured but not compiled, so its configuration is
+    # served even though it does not compile.
+    Path('main/sensor/main/sensor_main.c').write_text('#error "does not compile"\n')
+    idf_py('-DIDF_TARGET=esp32c6', '-DSDKCONFIG=build/sdkconfig', 'reconfigure')
+
+    # An IDE configures the subproject through the main build, and starts its
+    # confserver in the subproject's build directory.
+    subprocess.run(['cmake', '--build', 'build', '--target', 'sensor-configure'], capture_output=True, check=True)
+    # kconfserver prints config options without the CONFIG_ prefix.
+    served = _confserver(_subprojects()[0]['build_dir'], 'subproject-confserver')
+    assert '"SENSOR_SAMPLE_RATE_HZ": 100' in served, served
+    # The subproject is configured with the application's value of the
+    # imported config option.
+    assert '#define CONFIG_SHARED_SENSOR_COUNT 4' in _resolved()
+
+    application = _confserver('build', 'confserver')
+    assert 'SENSOR_SAMPLE_RATE_HZ' not in application, application
+
+    # idf.py runs a subproject's confserver without hints, so the confserver's
+    # first line is served whole, although it is longer than a line idf.py
+    # reads for hints.
+    served = idf_py('sensor-confserver', input_str='{"version": 2}').stdout
+    assert '"SENSOR_SAMPLE_RATE_HZ": 100' in served, served
+
+
+def test_subproject_added_to_a_configured_project(idf_py: IdfPyFunc, default_idf_env: EnvDict, sensor: Path) -> None:
+    # Add the subproject after the project is configured, so that
+    # project_description.json does not list the subproject at the first run
+    # of the subproject's targets.
+    main_cmakelists = sensor / 'main/CMakeLists.txt'
+    replace_in_file(main_cmakelists, ADD_SENSOR, '')
+    idf_py('-DIDF_TARGET=esp32c6', '-DSDKCONFIG=build/sdkconfig', 'reconfigure')
+    append_to_file(main_cmakelists, ADD_SENSOR)
+    served = idf_py('sensor-confserver', input_str='{"version": 2}').stdout
+    assert '"SENSOR_SAMPLE_RATE_HZ": 100' in served, served
+
+    replace_in_file(main_cmakelists, ADD_SENSOR, '')
+    idf_py('reconfigure')
+    append_to_file(main_cmakelists, ADD_SENSOR)
+    _use_stand_in(sensor, default_idf_env, MENUCONFIG_SAVES)
+    idf_py('sensor-menuconfig')
+    assert 'CONFIG_SENSOR_SAMPLE_RATE_HZ=200' in Path('main/sensor/sdkconfig').read_text()
+
+
+@pytest.mark.usefixtures('sensor')
+def test_subproject_save_defconfig_and_config_report(idf_py: IdfPyFunc) -> None:
+    idf_py('-DIDF_TARGET=esp32c6', '-DSDKCONFIG=build/sdkconfig', 'reconfigure')
+
+    idf_py('sensor-save-defconfig')
+    defaults = Path('main/sensor/sdkconfig.defaults').read_text()
+    assert 'generated using idf.py save-defconfig' in defaults, defaults
+    assert 'CONFIG_SENSOR_SAMPLE_RATE_HZ=100' in defaults, defaults
+    assert not Path('sdkconfig.defaults').exists(), "the main project's sdkconfig.defaults was written"
+
+    idf_py('sensor-config-report')
+    assert Path('build/subprojects/sensor/config/kconfig_parse_report.json').exists()
+
+
+def test_two_subprojects(idf_py: IdfPyFunc, default_idf_env: EnvDict, sensor: Path) -> None:
+    # Each subproject has its own target for every configuration tool, which
+    # works on that subproject's configuration only.
+    shutil.copytree(sensor / 'main/sensor', sensor / 'main/sensor2')
+    replace_in_file(sensor / 'main/sensor2/CMakeLists.txt', 'project(sensor C ASM)', 'project(sensor2 C ASM)')
+    replace_in_file(sensor / 'main/sensor2/sdkconfig.defaults', 'RATE_HZ=100', 'RATE_HZ=200')
+    append_to_file(sensor / 'main/CMakeLists.txt', ADD_SENSOR.replace('sensor', 'sensor2'))
+    _use_stand_in(sensor, default_idf_env, MENUCONFIG_OPENS)
+
+    idf_py('-DIDF_TARGET=esp32c6', '-DSDKCONFIG=build/sdkconfig', 'reconfigure')
+    assert [s['name'] for s in _subprojects()] == ['sensor', 'sensor2']
+
+    offered = idf_py('menuconfig', input_str='q\n')
+    for name, rate in (('sensor', 100), ('sensor2', 200)):
+        assert f'(idf.py {name}-menuconfig)' in _log(offered), _log(offered)
+
+        opened = idf_py(f'{name}-menuconfig')
+        assert 'menuconfig opened' in _log(opened), _log(opened)
+
+        served = _confserver('build', f'{name}-confserver')
+        assert f'"SENSOR_SAMPLE_RATE_HZ": {rate}' in served, served
+
+        idf_py(f'{name}-save-defconfig')
+        defaults = Path(f'main/{name}/sdkconfig.defaults').read_text()
+        assert f'CONFIG_SENSOR_SAMPLE_RATE_HZ={rate}' in defaults, defaults
+
+        idf_py(f'{name}-config-report')
+        assert Path(f'build/subprojects/{name}/config/kconfig_parse_report.json').exists(), name
+
+
+@pytest.mark.usefixtures('test_app_copy')
+def test_project_without_subprojects_lists_none(idf_py: IdfPyFunc) -> None:
+    # A project without a subproject added with idf_subproject_add() has an
+    # empty "subprojects" list in project_description.json and no subproject
+    # targets.
+    idf_py('reconfigure')
+
+    description = json.loads(Path('build/project_description.json').read_text())
+    assert description['subprojects'] == []
+    assert description['version'] == '1.4'
+
+    ninja_targets = subprocess.run(['ninja', '-C', 'build', '-t', 'targets', 'all'], capture_output=True, text=True)
+    assert '-confserver:' not in ninja_targets.stdout
+
+
+def test_menuconfig_without_subprojects_opens_the_application(
+    idf_py: IdfPyFunc, default_idf_env: EnvDict, test_app_copy: Path
+) -> None:
+    # Without a subproject with a configuration of its own, idf.py menuconfig
+    # opens the application's configuration directly, as before.
+    _use_stand_in(test_app_copy, default_idf_env, MENUCONFIG_OPENS)
+    opened = idf_py('menuconfig')
+    assert 'menuconfig opened' in _log(opened), _log(opened)
+    assert 'Multiple menuconfig configurations' not in _log(opened), _log(opened)
+
+
+def test_subproject_sharing_the_configuration_has_no_configuration_targets(
+    idf_py: IdfPyFunc, default_idf_env: EnvDict, sensor: Path
+) -> None:
+    # A subproject added with SHARED_CONFIG has no configuration of its own, so
+    # it is not listed in project_description.json and the main project gets no
+    # targets that open its configuration.
+    replace_in_file(
+        sensor / 'main/CMakeLists.txt', '    CONFIG_OPTIONS CONFIG_SHARED_SENSOR_COUNT\n', '    SHARED_CONFIG\n'
+    )
+    idf_py('-DIDF_TARGET=esp32c6', '-DSDKCONFIG=build/sdkconfig', 'reconfigure')
+
+    assert _subprojects() == []
+
+    _use_stand_in(sensor, default_idf_env, MENUCONFIG_OPENS)
+    opened = idf_py('menuconfig')
+    assert 'Multiple menuconfig configurations' not in _log(opened), _log(opened)
+
+    ninja_targets = subprocess.run(['ninja', '-C', 'build', '-t', 'targets', 'all'], capture_output=True, text=True)
+    assert 'sensor-menuconfig:' not in ninja_targets.stdout
+    assert 'sensor:' in ninja_targets.stdout, 'the subproject was not added'
+
+
+def test_configuration_targets_with_other_names(idf_py: IdfPyFunc, default_idf_env: EnvDict, sensor: Path) -> None:
+    # The subproject can name its configuration targets as it likes, as a
+    # project with several executables does. <name>-menuconfig runs the
+    # subproject's menuconfig target whatever its name, and a tool without a
+    # target in the subproject fails.
+    sensor_cmakelists = sensor / 'main/sensor/CMakeLists.txt'
+    replace_in_file(sensor_cmakelists, 'TARGET menuconfig)', 'TARGET menuconfig-sensor)')
+    replace_in_file(sensor_cmakelists, 'idf_create_config_report(sensor TARGET config-report)\n', '')
+    _use_stand_in(sensor, default_idf_env, MENUCONFIG_SAVES)
+    idf_py('-DIDF_TARGET=esp32c6', '-DSDKCONFIG=build/sdkconfig', 'reconfigure')
+
+    idf_py('sensor-menuconfig')
+    assert 'CONFIG_SENSOR_SAMPLE_RATE_HZ=200' in Path('main/sensor/sdkconfig').read_text()
+
+    failed = idf_py('sensor-config-report', check=False)
+    assert failed.returncode != 0
+    assert 'subproject-config-report' in _log(failed), _log(failed)
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='idf.py has no Unix Makefiles generator on Windows')
+@pytest.mark.usefixtures('sensor')
+def test_subproject_confserver_with_unix_makefiles(idf_py: IdfPyFunc) -> None:
+    idf_py('-G', 'Unix Makefiles', '-DIDF_TARGET=esp32c6', '-DSDKCONFIG=build/sdkconfig', 'reconfigure')
+    served = idf_py('sensor-confserver', input_str='{"version": 2}').stdout
+    assert '"SENSOR_SAMPLE_RATE_HZ": 100' in served, served

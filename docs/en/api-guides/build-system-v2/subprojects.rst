@@ -41,6 +41,7 @@ The subproject resolves its configuration from the Kconfig files of the componen
 - Its components can add config options.
 - The ``sdkconfig.defaults`` in its directory sets its default values.
 - ``idf.py set-target`` in the main project changes the target of the subproject too. The subproject's ``sdkconfig`` is moved to ``sdkconfig.old`` and generated from scratch on the next build, as the main project's is.
+- ``idf.py menuconfig`` in the main project offers the subproject's configuration.
 
 Each project resolves its own values, so a config option that both projects declare can have a different value in each. Sometimes the two values must be the same, for example when a source file is compiled into both projects, or when the subproject uses memory that the main project reserves. In that case, import the config option from the main project, see `Importing a config option of the main project`_.
 
@@ -94,6 +95,45 @@ After the subproject's configuration is resolved, the build checks that each lis
 - No component of the subproject declares the config option.
 
 Importing the config options that the listed one depends on usually fixes the error. A listed name that has no value in either project gives a warning, because it may be misspelled.
+
+Opening the configuration of a subproject
+-----------------------------------------
+
+In a project that calls :cmakev2:ref:`idf_project_default`, ``idf.py menuconfig`` lists each subproject with a configuration of its own that a component adds, then the main application, and opens the configuration you choose.
+
+.. code-block:: none
+
+    Multiple menuconfig configurations available:
+
+      [1] Subproject sensor   (idf.py sensor-menuconfig)
+      [2] Main application    (idf.py menuconfig-app)
+
+    Select [1-2, q to quit]:
+
+For each subproject with a configuration of its own, the main project also has these targets, where ``<name>`` is the name of the subproject:
+
+- ``<name>-menuconfig`` opens the subproject's configuration in menuconfig.
+- ``<name>-confserver`` starts confserver on the subproject's configuration.
+- ``<name>-save-defconfig`` writes the subproject's ``sdkconfig.defaults``.
+- ``<name>-config-report`` writes a report on the subproject's configuration.
+
+Run them with ``idf.py`` in the main project's directory.
+
+.. code-block:: bash
+
+    idf.py sensor-menuconfig
+    idf.py sensor-confserver
+    idf.py sensor-save-defconfig
+
+In a project that does not call :cmakev2:ref:`idf_project_default`, ``idf.py menuconfig`` runs the project's ``menuconfig`` target, if the project creates one, and the subproject's configuration is opened with its ``<name>-menuconfig`` target.
+
+Each target configures the subproject first if needed, but does not compile it, so the configuration can be changed even when the subproject does not compile.
+
+A subproject with a configuration of its own creates its configuration targets with :cmakev2:ref:`idf_project_default`, which creates all four, or with :cmakev2:ref:`idf_create_menuconfig`, :cmakev2:ref:`idf_create_confserver`, ``idf_create_save_defconfig`` and ``idf_create_config_report``, so that the main project's ``idf.py menuconfig`` can open its configuration. The subproject can name these targets as it likes, for example ``menuconfig-app``.
+
+A config option listed in ``CONFIG_OPTIONS`` can be changed in the subproject's configuration, but the next build replaces the value with the main project's.
+
+``idf.py`` run in the subproject's own directory builds the subproject as a project of its own, which does not import the config options listed in ``CONFIG_OPTIONS`` and uses the ``sdkconfig`` in its directory.
 
 Subproject that shares the main project's configuration
 =======================================================

@@ -1293,6 +1293,15 @@ function(idf_build_generate_metadata)
     idf_build_get_property(component_interfaces COMPONENT_INTERFACES)
     __get_components_metadata(COMPONENTS "${component_interfaces}" OUTPUT all_component_info_json)
 
+    # Add the subprojects with a configuration of their own to
+    # project_description.json. The list is read when the build files are
+    # generated, after every subproject is added.
+    idf_build_get_property(subprojects_json __SUBPROJECTS_JSON)
+    if(NOT subprojects_json)
+        idf_build_set_property(__SUBPROJECTS_JSON "[]")
+    endif()
+    set(subprojects_json "$<TARGET_PROPERTY:idf_build_properties,__SUBPROJECTS_JSON>")
+
     if(NOT DEFINED ARG_GDBINIT_DIR)
         set(ARG_GDBINIT_DIR "${BUILD_DIR}/gdbinit")
     endif()

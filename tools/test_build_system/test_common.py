@@ -288,6 +288,15 @@ def test_toolchain_prefix_in_description_file(idf_py: IdfPyFunc, test_app_copy: 
     assert 'monitor_toolprefix' in data
 
 
+def test_description_file_lists_no_subprojects(idf_py: IdfPyFunc, test_app_copy: Path) -> None:
+    # This build system cannot add a subproject with a configuration of its
+    # own, so the subprojects key of project_description.json is an empty list.
+    idf_py('reconfigure')
+    data = json.loads((test_app_copy / 'build' / 'project_description.json').read_text())
+    assert data['version'] == '1.4'
+    assert data['subprojects'] == []
+
+
 @pytest.mark.usefixtures('test_app_copy')
 def test_subcommands_with_options(idf_py: IdfPyFunc, default_idf_env: EnvDict) -> None:
     logging.info('Can set options to subcommands: print_filter for monitor')

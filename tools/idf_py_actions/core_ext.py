@@ -192,6 +192,10 @@ def action_extensions(base_actions: dict, project_path: str) -> Any:
 
             raise FatalError(f'command "{target_name}" is not known to idf.py and is not a {args.generator} target')
 
+        if target_name.startswith(('menuconfig', 'confserver')) or target_name.endswith(('-menuconfig', '-confserver')):
+            # menuconfig needs the terminal, and confserver prints the whole
+            # configuration on one line, which is longer than a line read for hints.
+            args.no_hints = True
         run_target(target_name, args)
 
     def verbose_callback(ctx: Context, param: list, value: str) -> str | None:
