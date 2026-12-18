@@ -27,6 +27,8 @@
 #define I2S_LL_SUPPORT(_feat)   I2S_LL_SUPPORT_ ## _feat
 #define I2S_LL_BUS_WIDTH        24
 #define I2S_LL_INST_NUM         1
+// LCD mode requires the parallel data bus to mirror the DMA buffer.
+#define I2S_LL_SUPPORT_DMA_EQUAL 1
 
 #ifdef __cplusplus
 extern "C" {
