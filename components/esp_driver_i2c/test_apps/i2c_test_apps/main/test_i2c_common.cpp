@@ -428,8 +428,10 @@ TEST_CASE("I2C master transaction receive check nack return value", "[i2c]")
 
 TEST_CASE("Test get handle with known port", "[i2c]")
 {
-    i2c_master_bus_handle_t handle;
+    i2c_master_bus_handle_t handle = NULL;
     TEST_ESP_ERR(ESP_ERR_INVALID_ARG, i2c_master_get_bus_handle(10, &handle));
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, i2c_master_get_bus_handle(-1, &handle));
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, i2c_master_get_bus_handle(0, NULL));
     TEST_ESP_ERR(ESP_ERR_INVALID_STATE, i2c_master_get_bus_handle(0, &handle));
 
     i2c_master_bus_handle_t bus_handle;
@@ -440,6 +442,25 @@ TEST_CASE("Test get handle with known port", "[i2c]")
     // Check the handle retrieved is as same as original handle
     TEST_ASSERT((uint32_t)bus_handle == (uint32_t)handle);
     _test_i2c_del_bus_device(bus_handle, dev_handle);
+    TEST_ESP_ERR(ESP_ERR_INVALID_STATE, i2c_master_get_bus_handle(0, &handle));
+
+#if SOC_I2C_SUPPORT_SLAVE
+    i2c_slave_config_t i2c_slv_config = {};
+    i2c_slv_config.i2c_port = TEST_I2C_PORT;
+    i2c_slv_config.sda_io_num = I2C_SLAVE_SDA_IO;
+    i2c_slv_config.scl_io_num = I2C_SLAVE_SCL_IO;
+    i2c_slv_config.clk_source = I2C_CLK_SRC_DEFAULT;
+    i2c_slv_config.send_buf_depth = DATA_LENGTH;
+    i2c_slv_config.receive_buf_depth = DATA_LENGTH;
+    i2c_slv_config.slave_addr = ESP_SLAVE_ADDR;
+    i2c_slv_config.flags.enable_internal_pullup = true;
+    i2c_slave_dev_handle_t slave_handle = NULL;
+    TEST_ESP_OK(i2c_new_slave_device(&i2c_slv_config, &slave_handle));
+
+    TEST_ESP_ERR(ESP_ERR_INVALID_STATE, i2c_master_get_bus_handle(0, &handle));
+
+    TEST_ESP_OK(i2c_del_slave_device(slave_handle));
+#endif // SOC_I2C_SUPPORT_SLAVE
 }
 
 #if SOC_I2C_SUPPORT_SLAVE
