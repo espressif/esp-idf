@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2021-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2021-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -202,7 +202,11 @@ int pthread_rwlock_tryrdlock(pthread_rwlock_t *rwlock)
     }
 
     esp_rwlock = (esp_pthread_rwlock_t *)*rwlock;
-    res = pthread_mutex_trylock(&esp_rwlock->resource_mutex);
+    // The internal mutex is only held for a few instructions, never while waiting for the
+    // lock (pthread_cond_wait releases it): taking it is not blocking on the rwlock itself.
+    // A trylock here failed with EBUSY whenever another thread was taking or releasing
+    // a read lock, although nobody held the write lock.
+    res = pthread_mutex_lock(&esp_rwlock->resource_mutex);
     if (res != 0) {
         return res;
     }
@@ -258,7 +262,8 @@ int pthread_rwlock_trywrlock(pthread_rwlock_t *rwlock)
     }
 
     esp_rwlock = (esp_pthread_rwlock_t *)*rwlock;
-    res = pthread_mutex_trylock(&esp_rwlock->resource_mutex);
+    // Not a trylock: see pthread_rwlock_tryrdlock()
+    res = pthread_mutex_lock(&esp_rwlock->resource_mutex);
     if (res != 0) {
         return res;
     }
