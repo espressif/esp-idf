@@ -642,6 +642,7 @@ esp_err_t sd_host_slot_set_card_clk(sd_host_sdmmc_slot_t *slot)
     sdmmc_ll_set_data_timeout(slot->ctlr->hal.dev, data_timeout_cycles);
     // always set response timeout to highest value, it's small enough anyway
     sdmmc_ll_set_response_timeout(slot->ctlr->hal.dev, 255);
+    slot->freq.is_clk_applied = true;
 
     return ESP_OK;
 }
