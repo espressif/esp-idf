@@ -15,9 +15,8 @@ from pytest_embedded_idf.utils import soc_filtered_targets
             target,
             (
                 pytest.mark.disable_test(
-                    targets=['esp32h2', 'esp32s3'],
-                    reason='esp32h2: flash clock lose in startup (IDF-15212); '
-                    'esp32s3: memprot split addr out of range (IRAM < 16KB) (IDF-16823)',
+                    targets=['esp32h2'],
+                    reason='flash clock lose in startup (IDF-15212)',
                 ),
             ),
         )
