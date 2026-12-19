@@ -392,7 +392,7 @@ static esp_err_t read_tuning_block(sdmmc_card_t *card)
     ret = sdmmc_send_cmd(card, &cmd);
     if (ret != ESP_OK) {
         ESP_LOGW(TAG, "%s: sdmmc_send_cmd returned 0x%x", __func__, ret);
-        return ret;
+        goto out;
     }
 
     uint32_t status = 0;
@@ -404,13 +404,14 @@ static esp_err_t read_tuning_block(sdmmc_card_t *card)
         t1 = esp_timer_get_time();
         if (t1 - t0 > SDMMC_READY_FOR_DATA_TIMEOUT_US) {
             ESP_LOGW(TAG, "read sectors dma - timeout");
-            return ESP_ERR_TIMEOUT;
+            ret = ESP_ERR_TIMEOUT;
+            goto out;
         }
         sdmmc_poll_delay_and_backoff(&poll_period_us);
         ret = sdmmc_send_cmd_send_status(card, &status);
         if (ret != ESP_OK) {
             ESP_LOGW(TAG, "%s: sdmmc_send_cmd_send_status returned 0x%x", __func__, ret);
-            return ret;
+            goto out;
         }
         if (++count % 16 == 0) {
             ESP_LOGV(TAG, "waiting for card to become ready (%d)", count);
@@ -421,8 +422,11 @@ static esp_err_t read_tuning_block(sdmmc_card_t *card)
     if (memcmp(s_tuning_block_pattern, databuf, tuning_block_size) == 0) {
         success = true;
     }
+    ret = success ? ESP_OK : ESP_FAIL;
 
-    return success ? ESP_OK : ESP_FAIL;
+out:
+    heap_caps_free(databuf);
+    return ret;
 }
 
 esp_err_t sdmmc_do_timing_tuning(sdmmc_card_t *card, sdmmc_delay_mode_t delay_mode)
