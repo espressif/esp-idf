@@ -6,3 +6,5 @@ idf_component_register(SRC_DIRS "." ${mock_transport_dir}
                                       ${mock_transport_dir}
                     PRIV_REQUIRES esp_http_client tcp_transport test_utils unity
                     WHOLE_ARCHIVE)
+
+target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_transport_list_add")
