@@ -604,25 +604,16 @@ esp_err_t Storage::writeItem(uint8_t nsIndex, ItemType datatype, const char* key
     } else {
         // For all other data types, we have to check the potential page relocation.
 
-        // The findPage might have been relocated as a part of space reclaiming.
-        // First indication is the page state. It might become the "spare" page thus changing the state from FULL or ACTIVE.
-        bool wasRelocated = false;
-
-        if( findPage->state() != Page::PageState::ACTIVE &&
-            findPage->state() != Page::PageState::FULL) {
-                wasRelocated = true;
-        }
-
-        // Other indication of the multi step relocation is the page sequence number. If the sequence number is different than page
-        // sequence number at the moment initial item was found, the page was relocated.
-        if(!wasRelocated) {
-            uint32_t newPageSeqNumber;
-            err = findPage->getSeqNumber(newPageSeqNumber);
-            if(err != ESP_OK) {
-                return err;
-            }
-            if(newPageSeqNumber != findPageSeqNumber) {
-                wasRelocated = true;
+        // The findPage might have been relocated as a part of space reclaiming, and its object may have been
+        // released or reused for another page since. Sequence numbers are never reused, so the page is still there
+        // only if one in the list carries the sequence number noted when the item was found.
+        bool wasRelocated = true;
+        for(auto it = std::begin(mPageManager); it != std::end(mPageManager); ++it) {
+            uint32_t seqNumber;
+            if(it->getSeqNumber(seqNumber) == ESP_OK && seqNumber == findPageSeqNumber) {
+                findPage = it;
+                wasRelocated = false;
+                break;
             }
         }
 
@@ -1032,6 +1023,11 @@ esp_err_t Storage::purgeNamespace(uint8_t nsIndex){
         }
     }
 
+    auto err = mPageManager.eraseReleasedSectors();
+    if(err != ESP_OK) {
+        return err;
+    }
+
     for(auto it = std::begin(mPageManager); it != std::end(mPageManager); ++it) {
         auto err = it->purgeErasedItems(nsIndex);
         if(err != ESP_OK) {
@@ -1180,7 +1176,7 @@ bool Storage::findEntry(nvs_opaque_iterator_t* it, const char* namespace_name)
 {
     it->entryIndex = 0;
     it->nsIndex = Page::NS_ANY;
-    it->page = mPageManager.begin();
+    it->pageSeqNumber = 0;
 
     if(namespace_name != nullptr) {
         if(createOrOpenNamespace(namespace_name, false, it->nsIndex) != ESP_OK) {
@@ -1195,7 +1191,7 @@ bool Storage::findEntryNs(nvs_opaque_iterator_t* it, uint8_t nsIndex)
 {
     it->entryIndex = 0;
     it->nsIndex = nsIndex;
-    it->page = mPageManager.begin();
+    it->pageSeqNumber = 0;
 
     return nextEntry(it);
 }
@@ -1219,14 +1215,25 @@ bool Storage::nextEntry(nvs_opaque_iterator_t* it)
     Item item;
     esp_err_t err;
 
-    for(auto page = it->page; page != mPageManager.end(); ++page) {
+    // Resume at the first page at least as new as the last one, skipping pages without a sequence number (they hold
+    // no items). If the last page is gone, start the next one from its first entry.
+    auto page = mPageManager.begin();
+    uint32_t seqNumber = 0;
+    while (page != mPageManager.end() && (page->getSeqNumber(seqNumber) != ESP_OK || seqNumber < it->pageSeqNumber)) {
+        ++page;
+    }
+    if (page == mPageManager.end() || seqNumber != it->pageSeqNumber) {
+        it->entryIndex = 0;
+    }
+
+    for(; page != mPageManager.end(); ++page) {
         do {
             err = page->findItem(it->nsIndex, (ItemType)it->type, nullptr, it->entryIndex,
                     item, Page::CHUNK_ANY, VerOffset::VER_ANY, false);
             it->entryIndex += item.span;
             if(err == ESP_OK && isIterableItem(item) && !isMultipageBlob(item)) {
                 fillEntryInfo(item, it->entry_info);
-                it->page = page;
+                page->getSeqNumber(it->pageSeqNumber);
                 return true;
             }
         } while(err != ESP_ERR_NVS_NOT_FOUND);
