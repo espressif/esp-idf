@@ -59,8 +59,9 @@ struct btdm_mempool s_btdm_osal_co_pool;
 static btdm_membuf_t *s_btdm_osal_co_buf = NULL;
 
 static uint16_t s_btdm_osal_evtq_deepth = 0;
-static uint8_t s_btdm_osal_intr_nest = 0;
-static portMUX_TYPE s_btsm_osal_intr_mutex = portMUX_INITIALIZER_UNLOCKED;
+static DRAM_ATTR uint8_t s_btdm_osal_intr_nest[portNUM_PROCESSORS] = {0};
+static DRAM_ATTR portMUX_TYPE s_btsm_osal_intr_mutex = portMUX_INITIALIZER_UNLOCKED;
+static DRAM_ATTR portMUX_TYPE s_btdm_osal_eventq_mux = portMUX_INITIALIZER_UNLOCKED;
 
 /*
  ***************************************************************************************************
@@ -74,27 +75,115 @@ in_isr(void)
     return xPortInIsrContext() != 0;
 }
 
+static inline bool IRAM_ATTR
+btdm_osal_can_block_or_yield(void)
+{
+    return !in_isr() && xPortCanYield() && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING;
+}
+
 /*
  ***************************************************************************************************
  * BTDM OSAL Event Queue
  ***************************************************************************************************
  */
+static bool IRAM_ATTR
+btdm_osal_eventq_queued_get_isr(struct btdm_osal_event_freertos *event)
+{
+    bool queued;
+
+    portENTER_CRITICAL_ISR(&s_btdm_osal_eventq_mux);
+    queued = event->queued;
+    portEXIT_CRITICAL_ISR(&s_btdm_osal_eventq_mux);
+    return queued;
+}
+
+static bool IRAM_ATTR
+btdm_osal_eventq_queued_get_task(struct btdm_osal_event_freertos *event)
+{
+    bool queued;
+
+    portENTER_CRITICAL(&s_btdm_osal_eventq_mux);
+    queued = event->queued;
+    portEXIT_CRITICAL(&s_btdm_osal_eventq_mux);
+    return queued;
+}
+
+static void IRAM_ATTR
+btdm_osal_eventq_lost_event_clear(struct btdm_osal_event *ev)
+{
+    struct btdm_osal_event_freertos *lost;
+
+    if (ev == NULL) {
+        return;
+    }
+
+    lost = (struct btdm_osal_event_freertos *)ev->event;
+    if (lost == NULL) {
+        return;
+    }
+
+    lost->queued = false;
+}
+
+static struct btdm_osal_event *IRAM_ATTR
+btdm_osal_eventq_try_pop_task(struct btdm_osal_eventq_freertos *eventq)
+{
+    struct btdm_osal_event *ev = NULL;
+    BaseType_t woken = pdFALSE;
+    BaseType_t ret;
+
+    portENTER_CRITICAL(&s_btdm_osal_eventq_mux);
+    ret = xQueueReceiveFromISR(eventq->q, &ev, &woken);
+    if (ret == pdPASS && ev != NULL) {
+        struct btdm_osal_event_freertos *event = (struct btdm_osal_event_freertos *)ev->event;
+        if (event) {
+            event->queued = false;
+        }
+    } else {
+        ev = NULL;
+    }
+    portEXIT_CRITICAL(&s_btdm_osal_eventq_mux);
+
+    if (woken == pdTRUE && btdm_osal_can_block_or_yield()) {
+        taskYIELD();
+    }
+
+    return ev;
+}
+
 void
 wr_btdm_osal_eventq_init(struct btdm_osal_eventq *evq)
 {
     struct btdm_osal_eventq_freertos *eventq = (struct btdm_osal_eventq_freertos *)evq;
+    QueueHandle_t q;
 
     static_assert(sizeof(struct btdm_osal_eventq_freertos) == sizeof(struct btdm_osal_eventq),
                   "size of btdm_osal_eventq_freertos and btdm_osal_eventq must be the same");
 
+    portENTER_CRITICAL(&s_btdm_osal_eventq_mux);
     if (eventq->q) {
+        portEXIT_CRITICAL(&s_btdm_osal_eventq_mux);
         return;
     }
+    portEXIT_CRITICAL(&s_btdm_osal_eventq_mux);
 
-    memset(eventq, 0, sizeof(*eventq));
-    eventq->q = xQueueCreate(s_btdm_osal_evtq_deepth, sizeof(struct btdm_osal_event *));
+    q = xQueueCreate(s_btdm_osal_evtq_deepth, sizeof(struct btdm_osal_event *));
 
-    BTDM_OSAL_ASSERT(eventq->q);
+    portENTER_CRITICAL(&s_btdm_osal_eventq_mux);
+    if (eventq->q) {
+        portEXIT_CRITICAL(&s_btdm_osal_eventq_mux);
+        if (q) {
+            vQueueDelete(q);
+        }
+        return;
+    }
+    if (q) {
+        memset(eventq, 0, sizeof(*eventq));
+        eventq->q = q;
+    }
+    portEXIT_CRITICAL(&s_btdm_osal_eventq_mux);
+
+    BTDM_OSAL_ASSERT(q);
 }
 
 void
@@ -112,80 +201,142 @@ wr_btdm_osal_eventq_get(struct btdm_osal_eventq *evq, btdm_osal_time_t tmo)
 {
     struct btdm_osal_event *ev = NULL;
     struct btdm_osal_eventq_freertos *eventq = (struct btdm_osal_eventq_freertos *)evq;
-    BaseType_t woken;
+    BaseType_t woken = pdFALSE;
     BaseType_t ret;
 
     if (in_isr()) {
         BTDM_OSAL_ASSERT(tmo == 0);
+        portENTER_CRITICAL_ISR(&s_btdm_osal_eventq_mux);
         ret = xQueueReceiveFromISR(eventq->q, &ev, &woken);
+        if (ret == pdPASS && ev != NULL) {
+            struct btdm_osal_event_freertos *event = (struct btdm_osal_event_freertos *)ev->event;
+            if (event) {
+                event->queued = false;
+            }
+        } else {
+            ev = NULL;
+        }
+        portEXIT_CRITICAL_ISR(&s_btdm_osal_eventq_mux);
+        BTDM_OSAL_ASSERT(ret == pdPASS || ret == errQUEUE_EMPTY);
         if (woken == pdTRUE) {
             portYIELD_FROM_ISR();
         }
-    } else {
-        ret = xQueueReceive(eventq->q, &ev, tmo);
+        return ev;
     }
-    BTDM_OSAL_ASSERT(ret == pdPASS || ret == errQUEUE_EMPTY);
 
-    if (ev) {
-        struct btdm_osal_event_freertos *event = (struct btdm_osal_event_freertos *)ev->event;
-        if (event) {
-            event->queued = false;
+    ev = btdm_osal_eventq_try_pop_task(eventq);
+    if (ev != NULL || tmo == 0 || !btdm_osal_can_block_or_yield()) {
+        return ev;
+    }
+
+    TimeOut_t timeout;
+    TickType_t remaining = tmo;
+
+    if (tmo != portMAX_DELAY) {
+        vTaskSetTimeOutState(&timeout);
+    }
+
+    for (;;) {
+        if (tmo == portMAX_DELAY) {
+            ret = xQueuePeek(eventq->q, &ev, portMAX_DELAY);
+        } else {
+            if (xTaskCheckForTimeOut(&timeout, &remaining) != pdFALSE) {
+                return btdm_osal_eventq_try_pop_task(eventq);
+            }
+            ret = xQueuePeek(eventq->q, &ev, remaining);
+        }
+
+        ev = btdm_osal_eventq_try_pop_task(eventq);
+        if (ev != NULL) {
+            return ev;
+        }
+        if (ret != pdPASS) {
+            return NULL;
         }
     }
+}
 
-    return ev;
+static void IRAM_ATTR
+btdm_osal_eventq_put_common(struct btdm_osal_eventq *evq, struct btdm_osal_event *ev, bool to_front)
+{
+    BaseType_t woken = pdFALSE;
+    BaseType_t ret;
+    struct btdm_osal_eventq_freertos *eventq = (struct btdm_osal_eventq_freertos *)evq;
+    struct btdm_osal_event_freertos *event = (struct btdm_osal_event_freertos *)ev->event;
+
+    if (in_isr()) {
+        portENTER_CRITICAL_ISR(&s_btdm_osal_eventq_mux);
+        if (event->queued) {
+            portEXIT_CRITICAL_ISR(&s_btdm_osal_eventq_mux);
+            return;
+        }
+        ret = to_front ? xQueueSendToFrontFromISR(eventq->q, &ev, &woken)
+                       : xQueueSendToBackFromISR(eventq->q, &ev, &woken);
+        if (ret == pdPASS) {
+            event->queued = true;
+        }
+        portEXIT_CRITICAL_ISR(&s_btdm_osal_eventq_mux);
+        BTDM_OSAL_ASSERT(ret == pdPASS);
+        if (woken == pdTRUE) {
+            portYIELD_FROM_ISR();
+        }
+        return;
+    }
+
+    TimeOut_t timeout;
+    TickType_t remaining = pdMS_TO_TICKS(1000) > 0 ? pdMS_TO_TICKS(1000) : 1;
+    bool started = false;
+
+    for (;;) {
+        woken = pdFALSE;
+        portENTER_CRITICAL(&s_btdm_osal_eventq_mux);
+        if (event->queued) {
+            portEXIT_CRITICAL(&s_btdm_osal_eventq_mux);
+            return;
+        }
+        ret = to_front ? xQueueSendToFrontFromISR(eventq->q, &ev, &woken)
+                       : xQueueSendToBackFromISR(eventq->q, &ev, &woken);
+        if (ret == pdPASS) {
+            event->queued = true;
+        }
+        portEXIT_CRITICAL(&s_btdm_osal_eventq_mux);
+
+        if (ret == pdPASS) {
+            if (woken == pdTRUE && btdm_osal_can_block_or_yield()) {
+                taskYIELD();
+            }
+            return;
+        }
+
+        if (!btdm_osal_can_block_or_yield()) {
+            BTDM_OSAL_ASSERT(ret == pdPASS);
+            return;
+        }
+
+        if (!started) {
+            vTaskSetTimeOutState(&timeout);
+            started = true;
+        } else if (xTaskCheckForTimeOut(&timeout, &remaining) != pdFALSE) {
+            /* Fail fast after bounded wait rather than silently dropping events or stalling forever. */
+            BTDM_OSAL_ASSERT(ret == pdPASS);
+            return;
+        }
+
+        /* Queue is full: wait 1 tick with no locks held so the consumer can drain a slot. */
+        vTaskDelay(1);
+    }
 }
 
 void IRAM_ATTR
 wr_btdm_osal_eventq_put(struct btdm_osal_eventq *evq, struct btdm_osal_event *ev)
 {
-    BaseType_t woken;
-    BaseType_t ret;
-    struct btdm_osal_eventq_freertos *eventq = (struct btdm_osal_eventq_freertos *)evq;
-    struct btdm_osal_event_freertos *event = (struct btdm_osal_event_freertos *)ev->event;
-
-    if (event->queued) {
-        return;
-    }
-
-    event->queued = true;
-
-    if (in_isr()) {
-        ret = xQueueSendToBackFromISR(eventq->q, &ev, &woken);
-        if (woken == pdTRUE) {
-            portYIELD_FROM_ISR();
-        }
-    } else {
-        ret = xQueueSendToBack(eventq->q, &ev, portMAX_DELAY);
-    }
-
-    BTDM_OSAL_ASSERT(ret == pdPASS);
+    btdm_osal_eventq_put_common(evq, ev, false);
 }
 
 void IRAM_ATTR
 wr_btdm_osal_eventq_put_to_front(struct btdm_osal_eventq *evq, struct btdm_osal_event *ev)
 {
-    BaseType_t woken;
-    BaseType_t ret;
-    struct btdm_osal_eventq_freertos *eventq = (struct btdm_osal_eventq_freertos *)evq;
-    struct btdm_osal_event_freertos *event = (struct btdm_osal_event_freertos *)ev->event;
-
-    if (event->queued) {
-        return;
-    }
-
-    event->queued = true;
-
-    if (in_isr()) {
-        ret = xQueueSendToFrontFromISR(eventq->q, &ev, &woken);
-        if (woken == pdTRUE) {
-            portYIELD_FROM_ISR();
-        }
-    } else {
-        ret = xQueueSendToFront(eventq->q, &ev, portMAX_DELAY);
-    }
-
-    BTDM_OSAL_ASSERT(ret == pdPASS);
+    btdm_osal_eventq_put_common(evq, ev, true);
 }
 
 void IRAM_ATTR
@@ -195,13 +346,10 @@ wr_btdm_osal_eventq_remove(struct btdm_osal_eventq *evq, struct btdm_osal_event 
     BaseType_t ret;
     int i;
     int count;
-    BaseType_t woken, woken2;
+    bool removed;
+    BaseType_t woken;
     struct btdm_osal_eventq_freertos *eventq = (struct btdm_osal_eventq_freertos *)evq;
     struct btdm_osal_event_freertos *event = (struct btdm_osal_event_freertos *)ev->event;
-
-    if (!event->queued) {
-        return;
-    }
 
     /*
      * XXX We cannot extract element from inside FreeRTOS queue so as a quick
@@ -211,56 +359,88 @@ wr_btdm_osal_eventq_remove(struct btdm_osal_eventq *evq, struct btdm_osal_event 
      */
 
     if (in_isr()) {
+        removed = false;
         woken = pdFALSE;
 
+        portENTER_CRITICAL_ISR(&s_btdm_osal_eventq_mux);
+        if (!event->queued) {
+            portEXIT_CRITICAL_ISR(&s_btdm_osal_eventq_mux);
+            return;
+        }
         count = uxQueueMessagesWaitingFromISR(eventq->q);
         for (i = 0; i < count; i++) {
-            ret = xQueueReceiveFromISR(eventq->q, &tmp_ev, &woken2);
-            BTDM_OSAL_ASSERT(ret == pdPASS);
-            woken |= woken2;
+            ret = xQueueReceiveFromISR(eventq->q, &tmp_ev, &woken);
+            if (ret != pdPASS) {
+                break;
+            }
 
             if (tmp_ev == ev) {
+                removed = true;
                 continue;
             }
 
-            ret = xQueueSendToBackFromISR(eventq->q, &tmp_ev, &woken2);
-            BTDM_OSAL_ASSERT(ret == pdPASS);
-            woken |= woken2;
+            ret = xQueueSendToBackFromISR(eventq->q, &tmp_ev, &woken);
+            if (ret != pdPASS) {
+                btdm_osal_eventq_lost_event_clear(tmp_ev);
+                break;
+            }
         }
+        if (removed) {
+            event->queued = false;
+        }
+        portEXIT_CRITICAL_ISR(&s_btdm_osal_eventq_mux);
 
         if (woken == pdTRUE) {
             portYIELD_FROM_ISR();
         }
     } else {
-        /* RISK: For multi-core, this mutex can't protect the queue from being changed by other cores
-         * with wr_btdm_osal_eventq_put(). The count maybe less than the actual.
-         */
-        portENTER_CRITICAL_SAFE(&s_btsm_osal_intr_mutex);
+        removed = false;
+        woken = pdFALSE;
 
-        count = uxQueueMessagesWaiting(eventq->q);
+        portENTER_CRITICAL(&s_btdm_osal_eventq_mux);
+        if (!event->queued) {
+            portEXIT_CRITICAL(&s_btdm_osal_eventq_mux);
+            return;
+        }
+        count = uxQueueMessagesWaitingFromISR(eventq->q);
         for (i = 0; i < count; i++) {
-            ret = xQueueReceive(eventq->q, &tmp_ev, 0);
-            BTDM_OSAL_ASSERT(ret == pdPASS);
+            ret = xQueueReceiveFromISR(eventq->q, &tmp_ev, &woken);
+            if (ret != pdPASS) {
+                break;
+            }
 
             if (tmp_ev == ev) {
+                removed = true;
                 continue;
             }
 
-            ret = xQueueSendToBack(eventq->q, &tmp_ev, 0);
-            BTDM_OSAL_ASSERT(ret == pdPASS);
+            ret = xQueueSendToBackFromISR(eventq->q, &tmp_ev, &woken);
+            if (ret != pdPASS) {
+                btdm_osal_eventq_lost_event_clear(tmp_ev);
+                break;
+            }
         }
+        if (removed) {
+            event->queued = false;
+        }
+        portEXIT_CRITICAL(&s_btdm_osal_eventq_mux);
 
-        portEXIT_CRITICAL_SAFE(&s_btsm_osal_intr_mutex);
+        if (woken == pdTRUE && btdm_osal_can_block_or_yield()) {
+            taskYIELD();
+        }
     }
-
-    event->queued = 0;
 }
 
 bool IRAM_ATTR
 wr_btdm_osal_eventq_is_empty(struct btdm_osal_eventq *evq)
 {
+    bool empty;
     struct btdm_osal_eventq_freertos *eventq = (struct btdm_osal_eventq_freertos *)evq;
-    return xQueueIsQueueEmptyFromISR(eventq->q);
+
+    portENTER_CRITICAL_SAFE(&s_btdm_osal_eventq_mux);
+    empty = xQueueIsQueueEmptyFromISR(eventq->q) != pdFALSE;
+    portEXIT_CRITICAL_SAFE(&s_btdm_osal_eventq_mux);
+    return empty;
 }
 
 /*
@@ -325,7 +505,9 @@ wr_btdm_osal_event_reset(struct btdm_osal_event *ev)
 {
     struct btdm_osal_event_freertos *event = (struct btdm_osal_event_freertos *)ev->event;
     BTDM_OSAL_ASSERT(event);
-    event->queued = 0;
+    portENTER_CRITICAL_SAFE(&s_btdm_osal_eventq_mux);
+    event->queued = false;
+    portEXIT_CRITICAL_SAFE(&s_btdm_osal_eventq_mux);
 }
 
 bool IRAM_ATTR
@@ -333,7 +515,8 @@ wr_btdm_osal_event_is_queued(struct btdm_osal_event *ev)
 {
     struct btdm_osal_event_freertos *event = (struct btdm_osal_event_freertos *)ev->event;
     if (event) {
-        return event->queued;
+        return in_isr() ? btdm_osal_eventq_queued_get_isr(event)
+                        : btdm_osal_eventq_queued_get_task(event);
     }
     return false;
 }
@@ -944,22 +1127,37 @@ wr_btdm_osal_get_time_forever(void)
 uint32_t IRAM_ATTR
 wr_btdm_osal_hw_enter_critical(void)
 {
+    BaseType_t core;
+
     portENTER_CRITICAL_SAFE(&s_btsm_osal_intr_mutex);
-    ++s_btdm_osal_intr_nest;
+    core = xPortGetCoreID();
+    if (core >= 0 && core < portNUM_PROCESSORS) {
+        ++s_btdm_osal_intr_nest[core];
+    }
     return 0;
 }
 
 uint8_t IRAM_ATTR
 wr_btdm_osal_hw_is_in_critical(void)
 {
-    return s_btdm_osal_intr_nest;
+    UBaseType_t ps = portSET_INTERRUPT_MASK_FROM_ISR();
+    BaseType_t core = xPortGetCoreID();
+    uint8_t nest = (core >= 0 && core < portNUM_PROCESSORS) ? s_btdm_osal_intr_nest[core] : 0;
+
+    portCLEAR_INTERRUPT_MASK_FROM_ISR(ps);
+    return nest;
 }
 
 void IRAM_ATTR
 wr_btdm_osal_hw_exit_critical(uint32_t ctx)
 {
+    BaseType_t core;
+
     ESP_UNUSED(ctx);
-    --s_btdm_osal_intr_nest;
+    core = xPortGetCoreID();
+    if (core >= 0 && core < portNUM_PROCESSORS && s_btdm_osal_intr_nest[core] > 0) {
+        --s_btdm_osal_intr_nest[core];
+    }
     portEXIT_CRITICAL_SAFE(&s_btsm_osal_intr_mutex);
 }
 
