@@ -29,6 +29,7 @@ BT_DOCS = [
     'api-reference/bluetooth/bt_vhci.rst',
     'api-reference/bluetooth/controller_vhci.rst',
     'api-reference/bluetooth/index.rst',
+    'api-reference/bluetooth/esp_hid.rst',
     'migration-guides/release-5.x/5.4/bt_common.rst',
     'migration-guides/release-6.x/6.1/bt_common.rst',
 ]
