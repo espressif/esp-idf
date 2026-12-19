@@ -61,6 +61,8 @@ ESP-IDF 默认禁用对 C++ 异常处理的支持，可以用 :menuitem:`CONFIG_
 
 如果抛出了异常处理，却没有相应的 ``catch`` 块，程序将由 ``abort`` 函数终止，并打印回溯信息。有关回溯信息的更多信息，请参见 :doc:`fatal-errors`。
 
+禁用 C++ 异常时，任何本应抛出异常的 libstdc++ 代码都会改为调用 ``abort``。唯一的例外是 ``new (std::nothrow)``：ESP-IDF 自行提供了 ``operator new`` 的 nothrow 形式，分配失败时返回 ``nullptr``。会抛出异常的 ``operator new`` 形式仍然会调用 ``abort``，应用程序如果自行定义了这些 nothrow 形式，则继续使用自己的定义。
+
 C++ 异常处理应 **仅** 应用于异常情况，即意外情况及罕见情况，如发生频率低于 1% 的事件。**请勿** 将 C++ 异常处理用于流程控制，详情请参阅下文的资源使用部分。有关使用 C++ 异常处理的更多详情，请参阅 `ISO C++ FAQ <https://isocpp.org/wiki/faq/exceptions>`_ 和 `CPP 核心指南 <https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#S-errors>`_。
 
 有关 C++ 异常处理的示例，请参阅 :example:`cxx/exceptions`。该示例演示了如何在 {IDF_TARGET_NAME} 中启用和使用 C++ 异常，示例中声明了一个类，当提供的参数等于 0 时，这个类会在构造函数中抛出异常。
