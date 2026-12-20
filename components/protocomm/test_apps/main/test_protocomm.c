@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2018-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2018-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -1194,4 +1194,42 @@ TEST_CASE("security 1 insecure client test", "[PROTOCOMM]")
 TEST_CASE("security 1 weak session test", "[PROTOCOMM]")
 {
     TEST_ASSERT(test_security1_weak_session() == ESP_OK);
+}
+
+static int counting_handler_calls;
+
+static esp_err_t counting_handler(uint32_t session_id, const uint8_t *inbuf, ssize_t inlen,
+                                  uint8_t **outbuf, ssize_t *outlen, void *priv_data)
+{
+    counting_handler_calls++;
+    *outbuf = NULL;
+    *outlen = 0;
+    return ESP_OK;
+}
+
+TEST_CASE("protocomm refuses the reserved session id", "[PROTOCOMM]")
+{
+    protocomm_t *pc = protocomm_new();
+    TEST_ASSERT_NOT_NULL(pc);
+    TEST_ASSERT_EQUAL(ESP_OK, protocomm_add_endpoint(pc, "test-ep", counting_handler, NULL));
+    counting_handler_calls = 0;
+
+    uint8_t *outbuf = NULL;
+    ssize_t outlen = 0;
+    esp_err_t opened = protocomm_open_session(pc, UINT32_MAX);
+    esp_err_t reserved = protocomm_req_handle(pc, "test-ep", UINT32_MAX,
+                                              (const uint8_t *) "x", 1, &outbuf, &outlen);
+    int reserved_calls = counting_handler_calls;
+    free(outbuf);
+    outbuf = NULL;
+    esp_err_t other = protocomm_req_handle(pc, "test-ep", 1,
+                                           (const uint8_t *) "x", 1, &outbuf, &outlen);
+    free(outbuf);
+    protocomm_delete(pc);
+
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_ERR_INVALID_ARG, opened, "reserved id opened as a session");
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_ERR_INVALID_ARG, reserved, "request under the reserved id not refused");
+    TEST_ASSERT_EQUAL_MESSAGE(0, reserved_calls, "handler ran for the reserved id");
+    TEST_ASSERT_EQUAL(ESP_OK, other);
+    TEST_ASSERT_EQUAL(1, counting_handler_calls);
 }
