@@ -740,16 +740,20 @@ esp_err_t httpd_req_async_handler_complete(httpd_req_t *r)
     free(r->aux);
     free(r);
 
-    // Send a dummy control message(httpd_ctrl_data) to unblock the main HTTP server task from the select() call.
-    // Since the current connection FD was marked as inactive for async requests, the main task
-    // will now re-add this FD to its select() descriptor list. This ensures that subsequent requests
-    // on the same FD are processed correctly
+    /* Send a control message that carries no work. It wakes the server task from select() to
+     * add this socket back to its descriptor set, and forces one more loop pass for input
+     * already buffered in httpd for the session (a pipelined request, pending TLS data),
+     * which select() cannot see. The server task is the only consumer of the control queue,
+     * so it must never wait for a slot. With no free slot on that task nothing is sent:
+     * every slot is then reserved by a message that is queued, is about to be sent, or is
+     * being processed right now, so the session is looked at again in this pass or the next. */
     struct httpd_ctrl_data msg = {.hc_msg = HTTPD_CTRL_MAX};
-
-    /* Reserve an mbox slot so we don't overrun ctrl_sock_semaphore's
-     * accounting and starve concurrent httpd_queue_work() producers. The
-     * httpd main task is the consumer and will drain the mbox shortly. */
-    if (xSemaphoreTake(hd->ctrl_sock_semaphore, portMAX_DELAY) != pdTRUE) {
+    const bool on_server_task = httpd_is_server_task(hd);
+    if (xSemaphoreTake(hd->ctrl_sock_semaphore, on_server_task ? 0 : portMAX_DELAY) != pdTRUE) {
+        if (on_server_task) {
+            ESP_LOGD(TAG, LOG_FMT("no free ctrl slot on the server task, notification skipped"));
+            return ESP_OK;
+        }
         ESP_LOGW(TAG, LOG_FMT("failed to acquire ctrl socket semaphore"));
         return ESP_FAIL;
     }

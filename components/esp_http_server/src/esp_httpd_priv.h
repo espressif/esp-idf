@@ -149,6 +149,27 @@ struct httpd_data {
 };
 
 /**
+ * @brief   Check if the caller is running on the HTTPD task of this server
+ *
+ * The HTTPD task is the only consumer of the control queue. Code running on
+ * it must not wait for something that only this task can complete, so some
+ * APIs need to know if they were called on it.
+ *
+ * The result is meaningful only while the server is running: the handle is
+ * not cleared when the server task exits.
+ *
+ * @param[in] hd    Server instance data
+ *
+ * @return
+ *  - true  : The caller is the HTTPD task of this server
+ *  - false : The caller is any other task
+ */
+static inline bool httpd_is_server_task(const struct httpd_data *hd)
+{
+    return httpd_os_thread_handle() == hd->hd_td.handle;
+}
+
+/**
  * @brief Options for receiving HTTP request data
  */
 typedef enum {

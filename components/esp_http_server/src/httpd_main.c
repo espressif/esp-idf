@@ -159,9 +159,12 @@ esp_err_t httpd_queue_work(httpd_handle_t handle, httpd_work_fn_t work, void *ar
 
     /* Reserve a slot in the control mbox before sending. In blocking mode
      * the caller waits for a slot; in the default non-blocking mode we
-     * fail fast so the caller knows the work was not queued. */
+     * fail fast so the caller knows the work was not queued. The server
+     * task is the only consumer of the control queue, so it must never wait
+     * for a slot: calls made on it (from a URI handler, a work function or
+     * the server's own session-close path) fail fast in blocking mode too. */
 #if CONFIG_HTTPD_QUEUE_WORK_BLOCKING
-    const TickType_t wait = portMAX_DELAY;
+    const TickType_t wait = httpd_is_server_task(hd) ? 0 : portMAX_DELAY;
 #else
     const TickType_t wait = 0;
 #endif
@@ -335,6 +338,7 @@ static void httpd_thread(void *arg)
 {
     int ret;
     struct httpd_data *hd = (struct httpd_data *) arg;
+    hd->hd_td.handle = httpd_os_thread_handle();
     hd->hd_td.status = THREAD_RUNNING;
 
     ESP_LOGD(TAG, LOG_FMT("web server started"));
@@ -583,6 +587,15 @@ esp_err_t httpd_stop(httpd_handle_t handle)
     struct httpd_data *hd = (struct httpd_data *) handle;
     if (hd == NULL) {
         return ESP_ERR_INVALID_ARG;
+    }
+
+    /* This function waits until the server task has stopped and then frees
+     * the server data. Called on the server task itself, it would wait for
+     * itself and never return. Reject the call before anything is taken,
+     * sent or freed. */
+    if (httpd_is_server_task(hd)) {
+        ESP_LOGE(TAG, LOG_FMT("must not be called from the HTTP server task"));
+        return ESP_ERR_INVALID_STATE;
     }
 
     struct httpd_ctrl_data msg;
