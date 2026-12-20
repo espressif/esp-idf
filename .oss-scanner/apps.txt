@@ -1,0 +1,11 @@
+# <id> <app path relative to IDF_PATH> <required|optional>
+# Per-app Kconfig overrides: sdkconfig/<id>.conf
+wifi_sta       examples/wifi/getting_started/station          required
+wifi_eap       examples/wifi/wifi_enterprise                  required
+http_server    examples/protocols/http_server/simple          required
+ws_server      examples/protocols/http_server/ws_echo_server  required
+https_server   examples/protocols/https_server/simple         required
+ota_client     examples/system/ota/advanced_https_ota         required
+ble_periph     examples/bluetooth/nimble/bleprph              required
+flash_enc      examples/security/flash_encryption             required
+supplicant_ut  components/wpa_supplicant/test_apps            optional
