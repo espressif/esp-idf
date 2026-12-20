@@ -1,0 +1,6 @@
+# bumble-requirements.txt is generated from this file. In .oss-scanner/, delete
+# it first (uv keeps the pins and hashes it finds there), then run:
+#   uv pip compile --universal --generate-hashes --only-binary :all: \
+#       bumble-requirements.in -o bumble-requirements.txt
+# That picks the newest versions in the range; run selftest.sh after.
+bumble>=0.0.220,<0.1

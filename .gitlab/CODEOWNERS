@@ -53,6 +53,7 @@
 /.gitlab/ci/                          @esp-idf-codeowners/ci
 /.idf_build_apps.toml                 @esp-idf-codeowners/ci
 /.idf_ci.toml                         @esp-idf-codeowners/ci
+/.oss-scanner/                        @esp-idf-codeowners/security
 /.pre-commit-config.yaml              @esp-idf-codeowners/ci
 /.vale.ini                            @esp-idf-codeowners/docs
 /CMakeLists.txt                       @esp-idf-codeowners/build-config
