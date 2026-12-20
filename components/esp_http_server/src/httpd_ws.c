@@ -1014,6 +1014,15 @@ static void httpd_ws_send_cb(void *arg)
 
 esp_err_t httpd_ws_send_data(httpd_handle_t handle, int socket, httpd_ws_frame_t *frame)
 {
+    /* The wait at the end of this function is completed by httpd_ws_send_cb(),
+     * which runs on the server task. If the caller is the server task, that
+     * wait can never end. Send the frame directly instead */
+    if (handle != NULL && httpd_is_server_task((struct httpd_data *) handle)) {
+        esp_err_t ret = httpd_ws_send_frame_async(handle, socket, frame);
+        /* Like the queued path, report only whether the send succeeded */
+        return (ret == ESP_OK) ? ESP_OK : ESP_FAIL;
+    }
+
     async_transfer_t *transfer = calloc(1, sizeof(async_transfer_t));
     if (transfer == NULL) {
         return ESP_ERR_NO_MEM;

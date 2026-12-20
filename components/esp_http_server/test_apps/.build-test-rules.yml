@@ -1,0 +1,6 @@
+# Documentation: .gitlab/ci/README.md#manifest-file-to-control-the-buildtest-apps
+
+components/esp_http_server/test_apps:
+  disable:
+    - if: CONFIG_NAME == "blocking" and IDF_TARGET not in ["esp32s3", "esp32c5"]
+      reason: one dual-core and one single-core target are enough for the blocking mode of httpd_queue_work()

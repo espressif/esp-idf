@@ -345,6 +345,11 @@ esp_err_t httpd_start(httpd_handle_t *handle, const httpd_config_t *config);
  * deletes it. Once deleted the handle can no longer be used for accessing
  * the instance.
  *
+ * @note    This function must not be called from the task of the server that
+ *          is being stopped, for example from one of its URI handlers, work
+ *          functions or session callbacks. It waits for that task to stop,
+ *          so such a call fails with ESP_ERR_INVALID_STATE and stops nothing.
+ *
  * Example usage:
  * @code{c}
  *
@@ -364,6 +369,7 @@ esp_err_t httpd_start(httpd_handle_t *handle, const httpd_config_t *config);
  * @return
  *  - ESP_OK : Server stopped successfully
  *  - ESP_ERR_INVALID_ARG : Handle argument is Null
+ *  - ESP_ERR_INVALID_STATE : Called from the task of this server
  */
 esp_err_t httpd_stop(httpd_handle_t handle);
 
@@ -939,10 +945,24 @@ esp_err_t httpd_req_async_handler_begin(httpd_req_t *r, httpd_req_t **out);
  * will no longer accept incoming connections. The server will log a
  * "httpd_accept_conn: error in accept (23)" message if this happens.
  *
+ * @note This function may be called from any task, including the HTTP server
+ * task itself (for example from the URI handler that called
+ * httpd_req_async_handler_begin()). When called from another task, it may
+ * wait until the server task has room in its control queue. On the server
+ * task it never waits: if no slot is free, it skips the control message that
+ * wakes the server task, and the server still looks at the session again in
+ * this pass or the next.
+ *
  * @param[in]   r   The request to mark async work as completed
  *
  * @return
- *  - ESP_OK : async request was marked completed
+ *  - ESP_OK : async request was marked completed. On the server task this
+ *             includes the case where the wake-up message was skipped
+ *             because no control queue slot was free.
+ *  - ESP_ERR_INVALID_ARG : Null request pointer
+ *  - ESP_FAIL : The control message that wakes the server task could not be
+ *               sent. The request has already been completed and freed, so
+ *               do not call this function again for it.
  */
 esp_err_t httpd_req_async_handler_complete(httpd_req_t *r);
 
@@ -1800,13 +1820,20 @@ typedef void (*httpd_work_fn_t)(void *arg);
  *          and send it to the persistently opened connection. This facility is for use
  *          by such protocols.
  *
+ * @note    When CONFIG_HTTPD_QUEUE_WORK_BLOCKING is enabled, this function waits for a
+ *          free slot in the control queue, except when it is called on the HTTP server
+ *          task itself (for example from a URI handler or a work function). That task
+ *          is the one that drains the queue, so there the function never waits and
+ *          returns ESP_FAIL if no slot is free. The same holds for functions that queue
+ *          work internally, such as httpd_ws_send_data_async().
+ *
  * @param[in] handle    Handle to server returned by httpd_start
  * @param[in] work      Pointer to the function to be executed in the HTTPD's context
  * @param[in] arg       Pointer to the arguments that should be passed to this function
  *
  * @return
  *  - ESP_OK   : On successfully queueing the work
- *  - ESP_FAIL : Failure in ctrl socket
+ *  - ESP_FAIL : Failure in ctrl socket, or no free slot in the control queue
  *  - ESP_ERR_INVALID_ARG : Null arguments
  */
 esp_err_t httpd_queue_work(httpd_handle_t handle, httpd_work_fn_t work, void *arg);
@@ -1980,6 +2007,10 @@ httpd_ws_client_info_t httpd_ws_get_fd_info(httpd_handle_t hd, int fd);
 /**
  * @brief Sends data to to specified websocket synchronously
  *
+ * @note    When called on the HTTP server task (for example from a URI handler
+ *          or a work function), the frame is sent directly, before any work
+ *          that is already queued.
+ *
  * @param[in] handle  Server instance data
  * @param[in] socket  Socket descriptor
  * @param[in] frame   Websocket frame
@@ -2000,7 +2031,9 @@ esp_err_t httpd_ws_send_data(httpd_handle_t handle, int socket, httpd_ws_frame_t
  * @param[in] arg       User data passed to provided callback
  * @return
  *  - ESP_OK                    : On successful
- *  - ESP_FAIL                  : When socket errors occurs
+ *  - ESP_FAIL                  : When socket errors occurs, or when the work could
+ *                                not be queued because the control queue has no
+ *                                free slot. The callback is then not called
  *  - ESP_ERR_NO_MEM            : Unable to allocate memory
  */
 esp_err_t httpd_ws_send_data_async(httpd_handle_t handle, int socket, httpd_ws_frame_t *frame,

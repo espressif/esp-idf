@@ -954,7 +954,7 @@ bool httpd_validate_req_ptr(httpd_req_t *r)
         if (hd) {
             /* Check if this function is running in the context of
              * the correct httpd server thread */
-            if (httpd_os_thread_handle() == hd->hd_td.handle) {
+            if (httpd_is_server_task(hd)) {
                 return true;
             }
         }
