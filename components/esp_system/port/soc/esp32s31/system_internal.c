@@ -115,6 +115,14 @@ FORCE_INLINE_ATTR void force_ecc_mem(void)
     SET_PERI_REG_MASK(HP_SYSTEM_ECC_MEM_LP_CTRL_REG, HP_SYSTEM_ECC_MEM_LP_FORCE_CTRL);
 }
 
+// The ROM and the MPI driver both leave the RSA memory powered down after use.
+// Restore its power-on state (powered, under hardware low-power control).
+FORCE_INLINE_ATTR void force_rsa_mem(void)
+{
+    CLEAR_PERI_REG_MASK(HP_SYSTEM_RSA_MEM_LP_CTRL_REG,
+                        HP_SYSTEM_RSA_MEM_LP_EN | HP_SYSTEM_RSA_MEM_LP_FORCE_CTRL);
+}
+
 void esp_system_reset_modules_on_exit(void)
 {
     // A software reset leaves the trace encoders running, and they would write into RAM after restart
@@ -125,6 +133,7 @@ void esp_system_reset_modules_on_exit(void)
     reset_peripherals();
     reset_bus_dma();
     force_ecc_mem();
+    force_rsa_mem();
     // Reset crypto clk mux to XTAL (always-on); otherwise if the parent is gated off,
     // next-boot ROM encryption ops can hang.
     sec_ll_crypto_clk_src_sel(SOC_MOD_CLK_XTAL);

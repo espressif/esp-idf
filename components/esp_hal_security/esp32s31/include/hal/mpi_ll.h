@@ -13,6 +13,8 @@
 #include "soc/hp_sys_clkrst_struct.h"
 #include "soc/mpi_periph.h"
 #include "soc/rsa_reg.h"
+#include "soc/hp_system_reg.h"
+#include "esp_fault.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -61,13 +63,19 @@ static inline size_t mpi_ll_calculate_hardware_words(size_t words)
     return words;
 }
 
-// No need to initialize Power Control Registers in case of ESP32-S31
 static inline void mpi_ll_power_up(void)
 {
+    REG_CLR_BIT(HP_SYSTEM_RSA_MEM_LP_CTRL_REG, HP_SYSTEM_RSA_MEM_LP_EN);
+    REG_SET_BIT(HP_SYSTEM_RSA_MEM_LP_CTRL_REG, HP_SYSTEM_RSA_MEM_LP_FORCE_CTRL);
+    /* Anti-FI: confirm the RSA memory is powered up. */
+    ESP_FAULT_ASSERT(REG_GET_BIT(HP_SYSTEM_RSA_MEM_LP_CTRL_REG, HP_SYSTEM_RSA_MEM_LP_EN) == 0 &&
+                     REG_GET_BIT(HP_SYSTEM_RSA_MEM_LP_CTRL_REG, HP_SYSTEM_RSA_MEM_LP_FORCE_CTRL) != 0);
 }
 
 static inline void mpi_ll_power_down(void)
 {
+    /* Power down the RSA memory while it is not in use. This is not an erase */
+    REG_SET_BIT(HP_SYSTEM_RSA_MEM_LP_CTRL_REG, HP_SYSTEM_RSA_MEM_LP_EN);
 }
 
 static inline void mpi_ll_enable_interrupt(void)

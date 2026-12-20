@@ -13,6 +13,9 @@
 #include "soc/soc_caps.h"
 #include "esp_newlib.h"
 #include "esp_random.h"
+#if CONFIG_IDF_TARGET_ESP32S31
+#include "soc/hp_system_reg.h"
+#endif
 
 #define CALL_SZ (32 * 1024)
 
@@ -51,6 +54,11 @@ void setUp(void)
     psa_hash_compute(PSA_ALG_SHA_256, sha_buf, 1024, digest, sizeof(digest), &digest_len);
     heap_caps_free(sha_buf);
 #endif // SOC_SHA_SUPPORT_DMA
+
+#if CONFIG_IDF_TARGET_ESP32S31
+    // Test to check if the MPI driver powers up before each operation.
+    REG_SET_BIT(HP_SYSTEM_RSA_MEM_LP_CTRL_REG, HP_SYSTEM_RSA_MEM_LP_EN);
+#endif
 
     test_utils_record_free_mem();
     test_utils_set_leak_level(CONFIG_UNITY_CRITICAL_LEAK_LEVEL_GENERAL, ESP_LEAK_TYPE_CRITICAL, ESP_COMP_LEAK_GENERAL);
