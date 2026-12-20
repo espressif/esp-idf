@@ -24,14 +24,25 @@
 static const char *TAG = "ws_echo_server";
 
 /*
- * Structure holding server handle
- * and internal socket fd in order
- * to use out of request send
+ * Structure holding server handle, internal socket fd and session id
+ * in order to use out of request send
  */
 struct async_resp_arg {
     httpd_handle_t hd;
     int fd;
+    uint32_t sess_id;
 };
+
+/* A new client can get the fd before the queued work runs: check the session id */
+static bool ws_client_unchanged(const struct async_resp_arg *resp_arg)
+{
+    if (resp_arg->sess_id != 0 &&
+            httpd_sess_get_id(resp_arg->hd, resp_arg->fd) == resp_arg->sess_id) {
+        return true;
+    }
+    ESP_LOGW(TAG, "Client on fd %d closed or replaced, dropping async frame", resp_arg->fd);
+    return false;
+}
 
 /*
  * async send function, which we put into the httpd work queue
@@ -40,6 +51,10 @@ static void ws_async_send(void *arg)
 {
     static const char * data = "Async data";
     struct async_resp_arg *resp_arg = arg;
+    if (!ws_client_unchanged(resp_arg)) {
+        free(resp_arg);
+        return;
+    }
     httpd_handle_t hd = resp_arg->hd;
     int fd = resp_arg->fd;
     httpd_ws_frame_t ws_pkt;
@@ -55,6 +70,10 @@ static void ws_async_send(void *arg)
 static void ws_ping_send(void *arg)
 {
     struct async_resp_arg *resp_arg = arg;
+    if (!ws_client_unchanged(resp_arg)) {
+        free(resp_arg);
+        return;
+    }
     httpd_handle_t hd = resp_arg->hd;
     int fd = resp_arg->fd;
     httpd_ws_frame_t ping_pkt;
@@ -72,6 +91,7 @@ static esp_err_t trigger_async_send(httpd_handle_t handle, httpd_req_t *req)
     }
     resp_arg->hd = req->handle;
     resp_arg->fd = httpd_req_to_sockfd(req);
+    resp_arg->sess_id = httpd_req_get_sess_id(req);
     esp_err_t ret = httpd_queue_work(handle, ws_async_send, resp_arg);
     if (ret != ESP_OK) {
         free(resp_arg);
@@ -88,6 +108,7 @@ static esp_err_t trigger_ping_send(httpd_handle_t handle, httpd_req_t *req)
     }
     resp_arg->hd = req->handle;
     resp_arg->fd = httpd_req_to_sockfd(req);
+    resp_arg->sess_id = httpd_req_get_sess_id(req);
     esp_err_t ret = httpd_queue_work(handle, ws_ping_send, resp_arg);
     if (ret != ESP_OK) {
         free(resp_arg);

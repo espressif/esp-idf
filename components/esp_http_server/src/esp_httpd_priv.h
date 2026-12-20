@@ -46,11 +46,26 @@ struct httpd_ctrl_data {
     enum httpd_ctrl_msg {
         HTTPD_CTRL_SHUTDOWN,
         HTTPD_CTRL_WORK,
-        HTTPD_CTRL_MAX,
+        HTTPD_CTRL_CLOSE_SESSION,   /*!< Close hc_work_arg if it still has hc_sess_id and hc_fd */
+        HTTPD_CTRL_MAX,             /*!< Also a no-op message to wake select() */
     } hc_msg;
     httpd_work_fn_t hc_work;
     void *hc_work_arg;
+    uint32_t hc_sess_id;
+    int hc_fd;
 };
+
+#if CONFIG_HTTPD_QUEUE_WORK_BLOCKING
+#define HTTPD_CTRL_QUEUE_WAIT portMAX_DELAY
+#else
+#define HTTPD_CTRL_QUEUE_WAIT 0
+#endif
+
+struct httpd_data;
+
+/* Reserve a control queue slot within @p wait (else ESP_ERR_TIMEOUT) and send @p msg;
+ * on ESP_FAIL the slot is released */
+esp_err_t httpd_ctrl_send(struct httpd_data *hd, struct httpd_ctrl_data *msg, TickType_t wait);
 
 /**
  * @brief Thread related data for internal use
@@ -70,6 +85,8 @@ struct thread_data {
  */
 struct sock_db {
     int fd;                                 /*!< The file descriptor for this socket */
+    uint32_t sess_id;                       /*!< Unique per connection, never 0 */
+    bool close_deferred;                    /*!< Server task only: close once the async request ends */
     void *ctx;                              /*!< A custom context for this socket */
     bool ignore_sess_ctx_changes;           /*!< Flag indicating if session context changes should be ignored */
     void *transport_ctx;                    /*!< A custom 'transport' context for this socket, to be used by send/recv/pending */
@@ -80,7 +97,6 @@ struct sock_db {
     httpd_recv_func_t recv_fn;              /*!< Receive function for this socket */
     httpd_pending_func_t pending_fn;        /*!< Pending function for this socket */
     uint64_t lru_counter;                   /*!< LRU Counter indicating when the socket was last used */
-    bool lru_socket;                        /*!< Flag indicating LRU socket */
     char pending_data[PARSER_BLOCK_SIZE];   /*!< Buffer for pending data to be received */
     size_t pending_len;                     /*!< Length of pending data to be received */
     bool for_async_req;                     /*!< If true, the socket will not be LRU purged */
@@ -101,6 +117,7 @@ struct sock_db {
  */
 struct httpd_req_aux {
     struct sock_db *sd;                             /*!< Pointer to socket database */
+    uint32_t        sess_id;                        /*!< Session id at receive time; an async copy keeps it */
     char           *scratch;                        /*!< Temporary buffer for our operations (1 byte extra for null termination) */
     size_t          scratch_size_limit;             /*!< Scratch buffer size limit (By default this value is set to CONFIG_HTTPD_MAX_REQ_HDR_LEN, overwrite is possible) */
     size_t          scratch_cur_size;               /*!< Scratch buffer cur size (By default this value is set to CONFIG_HTTPD_MAX_URI_LEN, overwrite is possible) */
@@ -138,6 +155,7 @@ struct httpd_data {
     struct thread_data hd_td;               /*!< Information for the HTTPD thread */
     struct sock_db *hd_sd;                  /*!< The socket database */
     int hd_sd_active_count;                 /*!< The number of the active sockets */
+    uint32_t next_sess_id;                  /*!< Last session id given out. Server task only */
     httpd_uri_t **hd_calls;                 /*!< Registered URI handlers */
     struct httpd_req hd_req;                /*!< The current HTTPD request */
     struct httpd_req_aux hd_req_aux;        /*!< Additional data about the HTTPD request kept unexposed */
@@ -215,6 +233,15 @@ struct sock_db *httpd_sess_get_free(struct httpd_data *hd);
  * @return pointer into the socket DB, or NULL if not found
  */
 struct sock_db *httpd_sess_get(struct httpd_data *hd, int sockfd);
+
+struct sock_db *httpd_sess_get_by_id(struct httpd_data *hd, int sockfd, uint32_t sess_id);
+
+/* Server task only. Close @p session if it still has @p sess_id and @p sockfd. */
+void httpd_sess_close_by_id(struct httpd_data *hd, struct sock_db *session, uint32_t sess_id, int sockfd);
+
+/* Server task only. Delete @p session now or, if it is async, once the request
+ * completes (returns true). Does not disconnect: a failed handler's copy still responds. */
+bool httpd_sess_close_or_defer(struct httpd_data *hd, struct sock_db *session);
 
 /**
  * @brief Delete sessions whose FDs have became invalid.
@@ -644,6 +671,7 @@ esp_err_t httpd_ws_handle_control_frame(httpd_req_t *req);
  *
  * @param[in] handle    Handle to server returned by httpd_start
  * @param[in] session   Session to be closed
+ * @param[in] sockfd    The fd the close is for; skipped if the session no longer has it
  *
  * @return
  *  - ESP_OK    : On successfully initiating closure
@@ -651,7 +679,7 @@ esp_err_t httpd_ws_handle_control_frame(httpd_req_t *req);
  *  - ESP_ERR_NOT_FOUND   : Socket fd not found
  *  - ESP_ERR_INVALID_ARG : Null arguments
  */
-esp_err_t httpd_sess_trigger_close_(httpd_handle_t handle, struct sock_db *session);
+esp_err_t httpd_sess_trigger_close_(httpd_handle_t handle, struct sock_db *session, int sockfd);
 
 /**
  * @brief   Directly closes the least recently used session

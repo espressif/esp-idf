@@ -145,6 +145,22 @@ exit:
     return ESP_FAIL;
 }
 
+esp_err_t httpd_ctrl_send(struct httpd_data *hd, struct httpd_ctrl_data *msg, TickType_t wait)
+{
+    /* The server task drains the control queue, so it must never wait for a slot */
+    if (httpd_is_server_task(hd)) {
+        wait = 0;
+    }
+    if (xSemaphoreTake(hd->ctrl_sock_semaphore, wait) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    if (cs_send_to_ctrl_sock(hd->msg_fd, hd->config.ctrl_port, msg, sizeof(*msg)) < 0) {
+        xSemaphoreGive(hd->ctrl_sock_semaphore);
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
 esp_err_t httpd_queue_work(httpd_handle_t handle, httpd_work_fn_t work, void *arg)
 {
     if (handle == NULL || work == NULL) {
@@ -158,29 +174,18 @@ esp_err_t httpd_queue_work(httpd_handle_t handle, httpd_work_fn_t work, void *ar
         .hc_work_arg = arg,
     };
 
-    /* Reserve a slot in the control mbox before sending. In blocking mode
-     * the caller waits for a slot; in the default non-blocking mode we
-     * fail fast so the caller knows the work was not queued. The server
-     * task is the only consumer of the control queue, so it must never wait
-     * for a slot: calls made on it (from a URI handler, a work function or
-     * the server's own session-close path) fail fast in blocking mode too. */
-#if CONFIG_HTTPD_QUEUE_WORK_BLOCKING
-    const TickType_t wait = httpd_is_server_task(hd) ? 0 : portMAX_DELAY;
-#else
-    const TickType_t wait = 0;
-#endif
-    if (xSemaphoreTake(hd->ctrl_sock_semaphore, wait) != pdTRUE) {
+    /* In blocking mode the caller waits for a slot; in the default non-blocking
+     * mode we fail fast so the caller knows the work was not queued. The server
+     * task is the only consumer of the control queue, so httpd_ctrl_send() never
+     * lets it wait for a slot: calls made on it (from a URI handler, a work
+     * function or the server's own session-close path) fail fast too. */
+    esp_err_t err = httpd_ctrl_send(hd, &msg, HTTPD_CTRL_QUEUE_WAIT);
+    if (err == ESP_ERR_TIMEOUT) {
         ESP_LOGW(TAG, LOG_FMT("ctrl socket queue full, work not queued"));
-        return ESP_FAIL;
-    }
-
-    int ret = cs_send_to_ctrl_sock(hd->msg_fd, hd->config.ctrl_port, &msg, sizeof(msg));
-    if (ret < 0) {
+    } else if (err != ESP_OK) {
         ESP_LOGW(TAG, LOG_FMT("failed to queue work"));
-        xSemaphoreGive(hd->ctrl_sock_semaphore);
-        return ESP_FAIL;
     }
-    return ESP_OK;
+    return (err == ESP_OK) ? ESP_OK : ESP_FAIL;
 }
 
 esp_err_t httpd_get_client_list(httpd_handle_t handle, size_t *fds, int *client_fds)
@@ -244,6 +249,10 @@ static void httpd_process_ctrl_msg(struct httpd_data *hd)
         ESP_LOGD(TAG, LOG_FMT("shutdown"));
         hd->hd_td.status = THREAD_STOPPING;
         break;
+    case HTTPD_CTRL_CLOSE_SESSION:
+        ESP_LOGD(TAG, LOG_FMT("close session"));
+        httpd_sess_close_by_id(hd, msg.hc_work_arg, msg.hc_sess_id, msg.hc_fd);
+        break;
     default:
         break;
     }
@@ -267,12 +276,22 @@ static int httpd_process_session(struct sock_db *session, void *context)
     }
 
     process_session_context_t *ctx = (process_session_context_t *)context;
+
+    /* The async request that deferred this close has completed */
+    if (session->close_deferred) {
+        httpd_sess_delete(ctx->hd, session);
+        return 1;
+    }
+
     int fd = session->fd;
 
     if (FD_ISSET(fd, ctx->fdset) || httpd_sess_pending(ctx->hd, session)) {
         ESP_LOGD(TAG, LOG_FMT("processing socket %d"), fd);
         if (httpd_sess_process(ctx->hd, session) != ESP_OK) {
-            httpd_sess_delete(ctx->hd, session); // Delete session
+            if (httpd_sess_close_or_defer(ctx->hd, session)) {
+                ESP_LOGW(TAG, LOG_FMT("handler failed after httpd_req_async_handler_begin(), "
+                                      "closing fd %d after httpd_req_async_handler_complete()"), fd);
+            }
         }
     }
     return 1;
@@ -603,18 +622,14 @@ esp_err_t httpd_stop(httpd_handle_t handle)
     memset(&msg, 0, sizeof(msg));
     msg.hc_msg = HTTPD_CTRL_SHUTDOWN;
 
-    /* Reserve a slot in the ctrl mbox before sending so we never push past
-     * its capacity. Blocking is safe: the httpd task is the consumer and
-     * keeps draining the mbox until it observes HTTPD_CTRL_SHUTDOWN. */
-    if (xSemaphoreTake(hd->ctrl_sock_semaphore, portMAX_DELAY) != pdTRUE) {
+    /* Blocking is safe: the httpd task drains the queue until it sees SHUTDOWN */
+    esp_err_t err = httpd_ctrl_send(hd, &msg, portMAX_DELAY);
+    if (err == ESP_ERR_TIMEOUT) {
         ESP_LOGE(TAG, "Failed to acquire ctrl socket semaphore");
         return ESP_FAIL;
     }
-
-    int ret = cs_send_to_ctrl_sock(hd->msg_fd, hd->config.ctrl_port, &msg, sizeof(msg));
-    if (ret < 0) {
-        ESP_LOGE(TAG, "Failed to send shutdown signal err=%d", ret);
-        xSemaphoreGive(hd->ctrl_sock_semaphore);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to send shutdown signal");
         return ESP_FAIL;
     }
 

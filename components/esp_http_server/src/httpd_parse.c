@@ -838,6 +838,7 @@ esp_err_t httpd_req_new(struct httpd_data *hd, struct sock_db *sd)
     /* Associate the request to the socket */
     struct httpd_req_aux *ra = r->aux;
     ra->sd = sd;
+    ra->sess_id = sd->sess_id;
 
     /* Set defaults */
     ra->status = (char *)HTTPD_200;

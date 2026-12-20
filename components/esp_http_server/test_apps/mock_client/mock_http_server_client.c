@@ -60,6 +60,111 @@ static int parse_status_code(const char *data, size_t len)
     return code;
 }
 
+static int connect_loopback(uint16_t port)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        ESP_LOGE(TAG, "socket() failed: errno=%d", errno);
+        return -1;
+    }
+
+    struct sockaddr_in addr = {
+        .sin_family      = AF_INET,
+        .sin_port        = htons(port),
+        .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
+    };
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        ESP_LOGE(TAG, "connect() to 127.0.0.1:%u failed: errno=%d", port, errno);
+        close(fd);
+        return -1;
+    }
+    ESP_LOGD(TAG, "connected to 127.0.0.1:%u", port);
+    return fd;
+}
+
+/* Store the time left until @p deadline in @p remaining. False once it passed. */
+static bool time_left(const struct timeval *deadline, struct timeval *remaining)
+{
+    struct timeval now;
+    gettimeofday(&now, NULL);
+    remaining->tv_sec  = deadline->tv_sec  - now.tv_sec;
+    remaining->tv_usec = deadline->tv_usec - now.tv_usec;
+    if (remaining->tv_usec < 0) {
+        remaining->tv_sec--;
+        remaining->tv_usec += 1000000;
+    }
+    return remaining->tv_sec >= 0;
+}
+
+/* Wait for @p fd to be readable, then read once into @p resp. Returns the recv()
+ * result, -1 on a timeout or an error, or -2 to retry (EINTR/EAGAIN). */
+static int recv_once(int fd, mock_server_response_t *resp, struct timeval *remaining)
+{
+    fd_set read_fds;
+    FD_ZERO(&read_fds);
+    FD_SET(fd, &read_fds);
+    int ready = select(fd + 1, &read_fds, NULL, NULL, remaining);
+    if (ready < 0) {
+        if (errno == EINTR) {
+            return -2;
+        }
+        ESP_LOGE(TAG, "select() error: errno=%d", errno);
+        return -1;
+    }
+    if (ready == 0) {
+        ESP_LOGD(TAG, "recv deadline elapsed after %zu bytes", resp->len);
+        return -1;
+    }
+    int n = recv(fd, resp->data + resp->len, sizeof(resp->data) - 1 - resp->len, 0);
+    if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) {
+        return -2;
+    }
+    if (n < 0) {
+        ESP_LOGE(TAG, "recv() error after %zu bytes: errno=%d", resp->len, errno);
+    } else if (n == 0) {
+        ESP_LOGD(TAG, "server closed connection after %zu bytes", resp->len);
+    }
+    return n;
+}
+
+/* Read into zeroed @p resp until close, full, timeout or (@p stop_at_headers) end of headers */
+static void recv_response(int fd, mock_server_response_t *resp, int timeout_ms, bool stop_at_headers)
+{
+    /* Absolute deadline, so that EINTR retries don't reset the clock. */
+    struct timeval deadline;
+    gettimeofday(&deadline, NULL);
+    deadline.tv_sec  += timeout_ms / 1000;
+    deadline.tv_usec += (timeout_ms % 1000) * 1000;
+    if (deadline.tv_usec >= 1000000) {
+        deadline.tv_sec++;
+        deadline.tv_usec -= 1000000;
+    }
+
+    struct timeval remaining;
+    while (resp->len < sizeof(resp->data) - 1 && time_left(&deadline, &remaining)) {
+        int n = recv_once(fd, resp, &remaining);
+        if (n == -2) {
+            continue;
+        }
+        if (n <= 0) {
+            resp->server_closed = (n == 0);
+            break;
+        }
+        resp->len += (size_t)n;
+        resp->data[resp->len] = '\0';
+        if (stop_at_headers && strstr(resp->data, "\r\n\r\n")) {
+            break;
+        }
+    }
+
+    if (resp->len > 0) {
+        resp->status_code = parse_status_code(resp->data, resp->len);
+        ESP_LOGD(TAG, "response: status=%d, len=%zu", resp->status_code, resp->len);
+    } else {
+        ESP_LOGW(TAG, "no response received from server");
+    }
+}
+
 /* -----------------------------------------------------------------------
  * Public API
  * --------------------------------------------------------------------- */
@@ -75,25 +180,11 @@ mock_server_response_t *mock_server_send_request(uint16_t port,
     resp->status_code = -1;
 
     /* ---- Create socket and connect ---- */
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    int fd = connect_loopback(port);
     if (fd < 0) {
-        ESP_LOGE(TAG, "socket() failed: errno=%d", errno);
         free(resp);
         return NULL;
     }
-
-    struct sockaddr_in addr = {
-        .sin_family      = AF_INET,
-        .sin_port        = htons(port),
-        .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
-    };
-    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-        ESP_LOGE(TAG, "connect() to 127.0.0.1:%u failed: errno=%d", port, errno);
-        close(fd);
-        free(resp);
-        return NULL;
-    }
-    ESP_LOGD(TAG, "connected to 127.0.0.1:%u", port);
 
     /* ---- Send the scripted request ---- */
     size_t total_len = req->len ? req->len : strlen(req->data);
@@ -148,75 +239,7 @@ mock_server_response_t *mock_server_send_request(uint16_t port,
 
     /* ---- Read the response ---- */
     int timeout_ms = (req->recv_timeout_ms > 0) ? req->recv_timeout_ms : 2000;
-
-    /* Record absolute deadline so that EINTR retries don't reset the clock. */
-    struct timeval deadline;
-    gettimeofday(&deadline, NULL);
-    deadline.tv_sec  += timeout_ms / 1000;
-    deadline.tv_usec += (timeout_ms % 1000) * 1000;
-    if (deadline.tv_usec >= 1000000) {
-        deadline.tv_sec++;
-        deadline.tv_usec -= 1000000;
-    }
-
-    size_t received = 0;
-    while (received < sizeof(resp->data) - 1) {
-        /* Calculate remaining time until deadline. */
-        struct timeval now, remaining;
-        gettimeofday(&now, NULL);
-        remaining.tv_sec  = deadline.tv_sec  - now.tv_sec;
-        remaining.tv_usec = deadline.tv_usec - now.tv_usec;
-        if (remaining.tv_usec < 0) {
-            remaining.tv_sec--;
-            remaining.tv_usec += 1000000;
-        }
-        if (remaining.tv_sec < 0) {
-            ESP_LOGD(TAG, "recv deadline elapsed after %zu bytes", received);
-            break;
-        }
-
-        /* Wait for data (or deadline) — handles EINTR safely. */
-        fd_set read_fds;
-        FD_ZERO(&read_fds);
-        FD_SET(fd, &read_fds);
-        int ready = select(fd + 1, &read_fds, NULL, NULL, &remaining);
-        if (ready < 0) {
-            if (errno == EINTR) {
-                continue; /* signal interrupted select — recalculate remaining time */
-            }
-            ESP_LOGE(TAG, "select() error: errno=%d", errno);
-            break;
-        }
-        if (ready == 0) {
-            ESP_LOGD(TAG, "recv deadline elapsed after %zu bytes", received);
-            break;
-        }
-
-        int n = recv(fd, resp->data + received, sizeof(resp->data) - 1 - received, 0);
-        if (n < 0) {
-            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
-                continue;
-            }
-            ESP_LOGE(TAG, "recv() error after %zu bytes: errno=%d", received, errno);
-            break;
-        }
-        if (n == 0) {
-            resp->server_closed = true;
-            ESP_LOGD(TAG, "server closed connection after %zu bytes", received);
-            break;
-        }
-        received += (size_t)n;
-    }
-
-    resp->len            = received;
-    resp->data[received] = '\0'; /* NUL-terminate for easy string inspection */
-
-    if (received > 0) {
-        resp->status_code = parse_status_code(resp->data, received);
-        ESP_LOGD(TAG, "response: status=%d, len=%zu", resp->status_code, received);
-    } else {
-        ESP_LOGW(TAG, "no response received from server");
-    }
+    recv_response(fd, resp, timeout_ms, false);
 
     close(fd);
     return resp;
@@ -241,4 +264,41 @@ void mock_server_assert_status(const mock_server_response_t *resp, int expected_
     }
     TEST_ASSERT_EQUAL_MESSAGE(expected_status, resp->status_code,
                               "HTTP status code mismatch");
+}
+
+int mock_server_connect(uint16_t port)
+{
+    return connect_loopback(port);
+}
+
+esp_err_t mock_server_send_raw(int fd, const void *data, size_t len)
+{
+    if (fd < 0 || (data == NULL && len > 0)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    size_t sent = 0;
+    while (sent < len) {
+        int n = send(fd, (const char *)data + sent, len - sent, 0);
+        if (n <= 0) {
+            ESP_LOGE(TAG, "send() failed after %zu bytes: errno=%d", sent, errno);
+            return ESP_FAIL;
+        }
+        sent += (size_t)n;
+    }
+    return ESP_OK;
+}
+
+mock_server_response_t *mock_server_recv_headers(int fd, int timeout_ms)
+{
+    if (fd < 0) {
+        return NULL;
+    }
+    mock_server_response_t *resp = calloc(1, sizeof(*resp));
+    if (!resp) {
+        ESP_LOGE(TAG, "calloc() failed");
+        return NULL;
+    }
+    resp->status_code = -1;
+    recv_response(fd, resp, (timeout_ms > 0) ? timeout_ms : 2000, true);
+    return resp;
 }
