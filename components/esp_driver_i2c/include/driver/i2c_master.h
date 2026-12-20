@@ -25,7 +25,7 @@ typedef struct {
     union {
         i2c_clock_source_t clk_source;        /*!< Clock source of I2C master bus */
 #if SOC_LP_I2C_SUPPORTED
-        lp_i2c_clock_source_t lp_source_clk;       /*!< LP_UART source clock selection */
+        lp_i2c_clock_source_t lp_source_clk;       /*!< LP_I2C source clock selection */
 #endif
     };
     uint8_t glitch_ignore_cnt;            /*!< If the glitch period on the line is less than this value, it can be filtered out, typically value is 7 (unit: I2C module clock cycle)*/
