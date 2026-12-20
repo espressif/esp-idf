@@ -215,11 +215,14 @@ UART 驱动程序函数通过 :cpp:type:`uart_port_t` 识别不同的 UART 控�
     // Read data from UART.
     const uart_port_t uart_num = {IDF_TARGET_UART_EXAMPLE_PORT};
     uint8_t data[128];
-    int length = 0;
-    ESP_ERROR_CHECK(uart_get_buffered_data_len(uart_num, (size_t*)&length));
-    length = uart_read_bytes(uart_num, data, length, 100);
+    size_t length = 0;
+    ESP_ERROR_CHECK(uart_get_buffered_data_len(uart_num, &length));
+    if (length > sizeof(data)) {
+        length = sizeof(data);
+    }
+    int bytes_read = uart_read_bytes(uart_num, data, length, 100);
 
-如果不再需要 Rx FIFO 缓冲区中的数据，可以调用 :cpp:func:`uart_flush` 清空缓冲区。
+如果不再需要 RX FIFO 缓冲区中的数据，可以调用 :cpp:func:`uart_flush` 清空缓冲区。
 
 
 软件流控
@@ -233,7 +236,7 @@ UART 驱动程序函数通过 :cpp:type:`uart_port_t` 识别不同的 UART 控�
 
 UART 控制器支持多种通信模式，使用函数 :cpp:func:`uart_set_mode` 可以选择模式。选择特定模式后，UART 驱动程序将处理已连接 UART 设备的相应行为。例如，使用 RTS 线控制 RS485 驱动芯片，能够实现半双工 RS485 通信。
 
-.. code-block:: bash
+.. code-block:: c
 
     // Setup UART in rs485 half duplex mode
     ESP_ERROR_CHECK(uart_set_mode(uart_num, UART_MODE_RS485_HALF_DUPLEX));
