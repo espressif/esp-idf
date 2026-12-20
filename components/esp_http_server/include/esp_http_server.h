@@ -926,6 +926,9 @@ esp_err_t httpd_sess_set_pending_override(httpd_handle_t hd, int sockfd, httpd_p
  * See examples/async_requests for example usage.
  * - You must call httpd_req_async_handler_complete() when you are done with the request
  * and also on any error conditions.
+ * - If the handler then returns an error, the session is closed only after
+ * httpd_req_async_handler_complete(), so the copy can still send its response.
+ * - Call httpd_req_async_handler_complete() for every copy before httpd_stop().
  *
  * @param[in]   r       The request to create an async copy of
  * @param[out]  out     A newly allocated request which can be used on an async thread
@@ -940,6 +943,7 @@ esp_err_t httpd_req_async_handler_begin(httpd_req_t *r, httpd_req_t **out);
  *  - free the request memory
  *  - relinquish ownership of the underlying socket, so it can be reused.
  *  - allow the http server to close our socket if needed (lru_purge_enable)
+ *  - let the http server close the session, if a close was requested or the handler failed meanwhile
  *
  * @note If async requests are not marked completed, eventually the server
  * will no longer accept incoming connections. The server will log a
@@ -987,6 +991,19 @@ esp_err_t httpd_req_async_handler_complete(httpd_req_t *r);
  *  - -1 : Invalid/NULL request pointer
  */
 int httpd_req_to_sockfd(httpd_req_t *r);
+
+/**
+ * @brief   Get the id of the session a request was received on (see httpd_sess_get_id())
+ *
+ * @note    Can also be called with an async request copy on any task, until it is completed.
+ *
+ * @param[in] r The request whose session id should be found
+ *
+ * @return
+ *  - Session id : The id of the session of this request, never 0
+ *  - 0 : NULL or invalid request
+ */
+uint32_t httpd_req_get_sess_id(httpd_req_t *r);
 
 /**
  * @brief   API to read content data from the HTTP request
@@ -1689,6 +1706,27 @@ void *httpd_sess_get_ctx(httpd_handle_t handle, int sockfd);
 void httpd_sess_set_ctx(httpd_handle_t handle, int sockfd, void *ctx, httpd_free_ctx_fn_t free_fn);
 
 /**
+ * @brief   Get the id of the session that uses a socket descriptor now
+ *
+ * Each connection gets a new id; 0 is never a valid id. A closed connection's descriptor
+ * can be given to a new connection. Record the id when you get the descriptor
+ * (httpd_req_get_sess_id() in a URI handler, this function in httpd_config_t::open_fn),
+ * and act on the descriptor later only if the recorded id is not 0 and this function
+ * still returns it.
+ *
+ * @note    On the HTTP server task, the result stays valid until the calling function
+ *          returns. From another task, it is only a snapshot.
+ *
+ * @param[in] handle    Handle to server returned by httpd_start
+ * @param[in] sockfd    The socket descriptor of the session
+ *
+ * @return
+ *  - Session id : The id of the session that uses this socket descriptor
+ *  - 0 : No session uses this socket descriptor / Invalid handle
+ */
+uint32_t httpd_sess_get_id(httpd_handle_t handle, int sockfd);
+
+/**
  * @brief   Get session 'transport' context by socket descriptor
  * @see     httpd_sess_get_ctx()
  *
@@ -1734,6 +1772,12 @@ void *httpd_get_global_transport_ctx(httpd_handle_t handle);
  *
  * @note    Calling this API is only required in special circumstances wherein
  *          some application requires to close an httpd client session asynchronously.
+ *
+ * @note    For a session in an async request, the client is disconnected when the
+ *          close runs, and the session is freed after httpd_req_async_handler_complete().
+ *
+ * @note    If the connection on @p sockfd already closed and a new client uses the fd,
+ *          the new client is closed. Stop using an fd when httpd_config_t::close_fn runs.
  *
  * @param[in] handle    Handle to server returned by httpd_start
  * @param[in] sockfd    The socket descriptor of the session to be closed
@@ -1819,6 +1863,9 @@ typedef void (*httpd_work_fn_t)(void *arg);
  * @note    Some protocols require that the web server generate some asynchronous data
  *          and send it to the persistently opened connection. This facility is for use
  *          by such protocols.
+ *
+ * @note    An fd that @p work uses can belong to a new connection by the time it runs.
+ *          Record the session id with the fd and check it as httpd_sess_get_id() describes.
  *
  * @note    When CONFIG_HTTPD_QUEUE_WORK_BLOCKING is enabled, this function waits for a
  *          free slot in the control queue, except when it is called on the HTTP server
@@ -2007,6 +2054,8 @@ httpd_ws_client_info_t httpd_ws_get_fd_info(httpd_handle_t hd, int fd);
 /**
  * @brief Sends data to to specified websocket synchronously
  *
+ * @note    As for httpd_ws_send_data_async(), but a dropped frame returns ESP_FAIL.
+ *
  * @note    When called on the HTTP server task (for example from a URI handler
  *          or a work function), the frame is sent directly, before any work
  *          that is already queued.
@@ -2023,6 +2072,11 @@ esp_err_t httpd_ws_send_data(httpd_handle_t handle, int socket, httpd_ws_frame_t
 
 /**
  * @brief Sends data to to specified websocket asynchronously
+ *
+ * @note    A frame queued for a connection that closes before the send runs is
+ *          dropped, and @p callback gets ESP_ERR_INVALID_ARG. If @p socket already
+ *          belongs to a new client when this is called, the frame goes to that client:
+ *          stop sending on an fd when httpd_config_t::close_fn runs for it.
  *
  * @param[in] handle    Server instance data
  * @param[in] socket    Socket descriptor

@@ -725,10 +725,8 @@ esp_err_t httpd_req_async_handler_complete(httpd_req_t *r)
         return ESP_ERR_INVALID_ARG;
     }
 
-    // Get server handle and control socket info before freeing the request
+    // Get server handle before freeing the request
     struct httpd_data *hd = (struct httpd_data *) r->handle;
-    int msg_fd = hd->msg_fd;
-    int port = hd->config.ctrl_port;
 
     struct httpd_req_aux *ra = r->aux;
     ra->sd->for_async_req = false;
@@ -748,20 +746,17 @@ esp_err_t httpd_req_async_handler_complete(httpd_req_t *r)
      * every slot is then reserved by a message that is queued, is about to be sent, or is
      * being processed right now, so the session is looked at again in this pass or the next. */
     struct httpd_ctrl_data msg = {.hc_msg = HTTPD_CTRL_MAX};
-    const bool on_server_task = httpd_is_server_task(hd);
-    if (xSemaphoreTake(hd->ctrl_sock_semaphore, on_server_task ? 0 : portMAX_DELAY) != pdTRUE) {
-        if (on_server_task) {
+    esp_err_t err = httpd_ctrl_send(hd, &msg, portMAX_DELAY);
+    if (err == ESP_ERR_TIMEOUT) {
+        if (httpd_is_server_task(hd)) {
             ESP_LOGD(TAG, LOG_FMT("no free ctrl slot on the server task, notification skipped"));
             return ESP_OK;
         }
         ESP_LOGW(TAG, LOG_FMT("failed to acquire ctrl socket semaphore"));
         return ESP_FAIL;
     }
-
-    int ret = cs_send_to_ctrl_sock(msg_fd, port, &msg, sizeof(msg));
-    if (ret < 0) {
+    if (err != ESP_OK) {
         ESP_LOGW(TAG, LOG_FMT("failed to send socket notification"));
-        xSemaphoreGive(hd->ctrl_sock_semaphore);
         return ESP_FAIL;
     }
 
@@ -782,6 +777,17 @@ int httpd_req_to_sockfd(httpd_req_t *r)
 
     struct httpd_req_aux *ra = r->aux;
     return ra->sd->fd;
+}
+
+uint32_t httpd_req_get_sess_id(httpd_req_t *r)
+{
+    /* No httpd_valid_req(): it can accept only the server task, and async copies are
+     * used on other tasks. sd is NULL in the server's request between requests. */
+    if (r == NULL || r->aux == NULL) {
+        return 0;
+    }
+    struct httpd_req_aux *ra = r->aux;
+    return ra->sd ? ra->sess_id : 0;
 }
 
 static int httpd_sock_err(const char *ctx, int sockfd)
@@ -816,7 +822,8 @@ int httpd_default_send(httpd_handle_t hd, int sockfd, const char *buf, size_t bu
         return HTTPD_SOCK_ERR_INVALID;
     }
 
-    int ret = send(sockfd, buf, buf_len, flags);
+    /* Avoids SIGPIPE on the linux target if the peer is gone; lwIP ignores the flag */
+    int ret = send(sockfd, buf, buf_len, flags | MSG_NOSIGNAL);
     if (ret < 0) {
         return httpd_sock_err("send", sockfd);
     }

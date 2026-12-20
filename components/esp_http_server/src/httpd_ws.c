@@ -33,6 +33,7 @@ typedef struct {
     httpd_ws_frame_t frame;
     httpd_handle_t handle;
     int socket;
+    uint32_t sess_id;       /* Session that owned `socket` at queue time; 0 if none */
     transfer_complete_cb callback;
     void *arg;
     bool blocking;
@@ -1001,7 +1002,14 @@ static void httpd_ws_send_cb(void *arg)
 {
     async_transfer_t *trans = arg;
 
-    esp_err_t err = httpd_ws_send_frame_async(trans->handle, trans->socket, &trans->frame);
+    /* Send only if the fd still has the session it had at queue time. This check and
+     * httpd_ws_send_frame_async() both run on the server task, so they see the same slot. */
+    esp_err_t err = ESP_ERR_INVALID_ARG;
+    if (httpd_sess_get_by_id(trans->handle, trans->socket, trans->sess_id)) {
+        err = httpd_ws_send_frame_async(trans->handle, trans->socket, &trans->frame);
+    } else {
+        ESP_LOGD(TAG, LOG_FMT("dropping frame for ended session on fd %d"), trans->socket);
+    }
 
     if (trans->blocking) {
         xEventGroupSetBits(trans->transfer_done, err ? WS_SEND_FAILED : WS_SEND_OK);
@@ -1037,6 +1045,7 @@ esp_err_t httpd_ws_send_data(httpd_handle_t handle, int socket, httpd_ws_frame_t
     transfer->blocking = true;
     transfer->handle = handle;
     transfer->socket = socket;
+    transfer->sess_id = httpd_sess_get_id(handle, socket);
     transfer->transfer_done = transfer_done;
     memcpy(&transfer->frame, frame, sizeof(httpd_ws_frame_t));
 
@@ -1067,6 +1076,7 @@ esp_err_t httpd_ws_send_data_async(httpd_handle_t handle, int socket, httpd_ws_f
     transfer->callback = callback;
     transfer->handle = handle;
     transfer->socket = socket;
+    transfer->sess_id = httpd_sess_get_id(handle, socket);
     memcpy(&transfer->frame, frame, sizeof(httpd_ws_frame_t));
 
     esp_err_t err = httpd_queue_work(handle, httpd_ws_send_cb, transfer);
