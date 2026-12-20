@@ -172,7 +172,7 @@ Given that i2c master handle has been initialized in some module(e.g. an audio m
         #include "driver/i2c_master.h"
 
         i2c_master_bus_config_t i2c_mst_config = {
-            .clk_source = LP_I2C_SCLK_DEFAULT,    // clock source for LP i2c, might different from HP I2C
+            .lp_source_clk = LP_I2C_SCLK_DEFAULT, // clock source for LP I2C, might different from HP I2C
             .i2c_port = LP_I2C_NUM_0,             // Assign to LP I2C port
             .scl_io_num = 7,                      // SCL IO number. Please refer to technical reference manual
             .sda_io_num = 6,                      // SDA IO number. Please refer to technical reference manual
@@ -217,7 +217,7 @@ I2C slave requires the configuration that specified by :cpp:type:`i2c_slave_conf
     :SOC_I2C_SLAVE_SUPPORT_I2CRAM_ACCESS: - :cpp:member:`i2c_slave_config_t::access_ram_en` Set true to enable the non-fifo mode. Thus the I2C data fifo can be used as RAM, and double addressing will be synchronised opened.
     :SOC_I2C_SLAVE_SUPPORT_SLAVE_UNMATCH: - :cpp:member:`i2c_slave_config_t::slave_unmatch_en` Set true to enable the slave unmatch interrupt. If master send command address cannot match the slave address, and unmatch interrupt will be triggered.
 
-Once the :cpp:type:`i2c_slave_config_t` structure is populated with mandatory parameters, users can call :cpp:func:`i2c_new_slave_device` to allocate and initialize an I2C master bus. This function will return an I2C bus handle if it runs correctly. Specifically, when there are no more I2C port available, this function will return :c:macro:`ESP_ERR_NOT_FOUND` error.
+Once the :cpp:type:`i2c_slave_config_t` structure is populated with mandatory parameters, users can call :cpp:func:`i2c_new_slave_device` to allocate and initialize an I2C slave device. This function will return an I2C slave device handle if it runs correctly. Specifically, when there are no more I2C port available, this function will return :c:macro:`ESP_ERR_NOT_FOUND` error.
 
 .. code:: c
 
