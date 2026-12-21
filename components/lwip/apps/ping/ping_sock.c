@@ -199,6 +199,9 @@ static void esp_ping_thread(void *args)
                         ep->on_ping_success((esp_ping_handle_t)ep, ep->cb_args);
                     }
                 } else {
+                    if (!(ep->flags & PING_FLAGS_START) || !(ep->flags & PING_FLAGS_INIT)) {
+                        break;
+                    }
                     if (ep->on_ping_timeout) {
                         ep->on_ping_timeout((esp_ping_handle_t)ep, ep->cb_args);
                     }
