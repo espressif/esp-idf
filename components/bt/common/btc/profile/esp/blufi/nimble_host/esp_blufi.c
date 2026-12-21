@@ -250,6 +250,11 @@ void esp_blufi_rx_worker_release(void)
     }
     blufi_rx_worker_stop();
 }
+#else /* SOC_MPI_SUPPORTED */
+void esp_blufi_rx_worker_release(void)
+{
+    /* Writes are handled on the NimBLE host task. There is no worker. */
+}
 #endif /* !SOC_MPI_SUPPORTED */
 
 enum {

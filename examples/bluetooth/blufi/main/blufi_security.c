@@ -21,7 +21,6 @@
 #endif
 
 #include "esp_blufi_api.h"
-#include "esp_blufi.h"
 #include "blufi_example.h"
 #include "sdkconfig.h"
 #include "soc/soc_caps.h"
@@ -166,9 +165,8 @@ void blufi_dh_negotiate_data_handler(uint8_t *data, int len, uint8_t **output_da
 
         mbedtls_aes_setkey_enc(&blufi_sec->aes, blufi_sec->psk, PSK_LEN * 8);
 
-#if !SOC_MPI_SUPPORTED && defined(CONFIG_BT_NIMBLE_ENABLED)
+        /* The key is installed. Give back the BLUFI receive task, if there is one. */
         esp_blufi_rx_worker_release();
-#endif
 
         /* alloc output data */
         *output_data = &blufi_sec->self_public_key[0];
