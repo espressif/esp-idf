@@ -148,6 +148,12 @@
 
     {IDF_TARGET_NAME} 上的 USB 使用 **{IDF_TARGET_USB_PIN_DP}** 作为 **D+**， **{IDF_TARGET_USB_PIN_DM}** 作为 **D-**。
 
+    .. only:: esp32s31
+
+        .. note::
+
+            {IDF_TARGET_NAME} 具有两个独立的 USB 接口。**GPIO33** (D-) 和 **GPIO34** (D+) 连接到 USB 串口/JTAG 控制器，该控制器是默认的 USB 烧录与调试端口。专用的 **USB_DP** 和 **USB_DM** 管脚连接到独立的 USB 2.0 高速 OTG 控制器，在 SPI Boot 模式下默认不会被 USB 主机识别，除非应用程序将其初始化。通过该接口进行 ROM 烧录需要进入 Joint Download Boot 模式。
+
     .. only:: SOC_USB_SERIAL_JTAG_SUPPORTED
 
         .. only:: not SOC_USB_OTG_SUPPORTED
