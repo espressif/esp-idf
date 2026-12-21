@@ -189,6 +189,17 @@ wr_btdm_osal_eventq_put_to_front(struct btdm_osal_eventq *evq, struct btdm_osal_
     BTDM_OSAL_ASSERT(ret == pdPASS);
 }
 
+static void IRAM_ATTR
+btdm_osal_eventq_lost_event_clear(struct btdm_osal_event *ev)
+{
+    struct btdm_osal_event_freertos *lost = (struct btdm_osal_event_freertos *)ev->event;
+
+    if (lost) {
+        /* Allow the owner to post this event again */
+        lost->queued = false;
+    }
+}
+
 void IRAM_ATTR
 wr_btdm_osal_eventq_remove(struct btdm_osal_eventq *evq, struct btdm_osal_event *ev)
 {
@@ -196,6 +207,8 @@ wr_btdm_osal_eventq_remove(struct btdm_osal_eventq *evq, struct btdm_osal_event 
     BaseType_t ret;
     int i;
     int count;
+    int dropped = 0;
+    bool removed = false;
     BaseType_t woken, woken2;
     struct btdm_osal_eventq_freertos *eventq = (struct btdm_osal_eventq_freertos *)evq;
     struct btdm_osal_event_freertos *event = (struct btdm_osal_event_freertos *)ev->event;
@@ -214,19 +227,41 @@ wr_btdm_osal_eventq_remove(struct btdm_osal_eventq *evq, struct btdm_osal_event 
     if (in_isr()) {
         woken = pdFALSE;
 
+        portENTER_CRITICAL_SAFE(&s_btsm_osal_intr_mutex);
+
         count = uxQueueMessagesWaitingFromISR(eventq->q);
         for (i = 0; i < count; i++) {
+            woken2 = pdFALSE;
             ret = xQueueReceiveFromISR(eventq->q, &tmp_ev, &woken2);
-            BTDM_OSAL_ASSERT(ret == pdPASS);
+            if (ret != pdPASS) {
+                /* Queue was drained by the other core */
+                break;
+            }
             woken |= woken2;
 
             if (tmp_ev == ev) {
+                removed = true;
                 continue;
             }
 
+            woken2 = pdFALSE;
             ret = xQueueSendToBackFromISR(eventq->q, &tmp_ev, &woken2);
-            BTDM_OSAL_ASSERT(ret == pdPASS);
+            if (ret != pdPASS) {
+                /* Queue was filled by the other core, this event is lost */
+                btdm_osal_eventq_lost_event_clear(tmp_ev);
+                dropped++;
+                continue;
+            }
             woken |= woken2;
+        }
+
+        if (removed) {
+            event->queued = false;
+        }
+        portEXIT_CRITICAL_SAFE(&s_btsm_osal_intr_mutex);
+
+        if (dropped) {
+            ESP_DRAM_LOGE(DRAM_STR("BTDM OSAL"), "eventq full in remove, dropped %d event(s)", dropped);
         }
 
         if (woken == pdTRUE) {
@@ -241,20 +276,33 @@ wr_btdm_osal_eventq_remove(struct btdm_osal_eventq *evq, struct btdm_osal_event 
         count = uxQueueMessagesWaiting(eventq->q);
         for (i = 0; i < count; i++) {
             ret = xQueueReceive(eventq->q, &tmp_ev, 0);
-            BTDM_OSAL_ASSERT(ret == pdPASS);
+            if (ret != pdPASS) {
+                /* Queue was drained by the other core */
+                break;
+            }
 
             if (tmp_ev == ev) {
+                removed = true;
                 continue;
             }
 
             ret = xQueueSendToBack(eventq->q, &tmp_ev, 0);
-            BTDM_OSAL_ASSERT(ret == pdPASS);
+            if (ret != pdPASS) {
+                /* Queue was filled by the other core, this event is lost */
+                btdm_osal_eventq_lost_event_clear(tmp_ev);
+                dropped++;
+            }
         }
 
+        if (removed) {
+            event->queued = false;
+        }
         portEXIT_CRITICAL_SAFE(&s_btsm_osal_intr_mutex);
-    }
 
-    event->queued = 0;
+        if (dropped) {
+            ESP_DRAM_LOGE(DRAM_STR("BTDM OSAL"), "eventq full in remove, dropped %d event(s)", dropped);
+        }
+    }
 }
 
 bool IRAM_ATTR
