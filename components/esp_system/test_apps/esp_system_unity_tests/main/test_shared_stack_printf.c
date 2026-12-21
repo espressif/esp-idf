@@ -4,11 +4,13 @@
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  */
 #include <stdio.h>
+#include <inttypes.h>
 #include <string.h>
 #include "unity.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
+#include "esp_heap_caps.h"
 #include "sdkconfig.h"
 #include "test_utils.h"
 #include "esp_expression_with_stack.h"
@@ -207,5 +209,93 @@ TEST_CASE("test shared stack function called from another shared stack function"
         vSemaphoreDelete(s_users[i].lock);
         free(s_users[i].shared_stack);
     }
+}
+
+#define PREEMPTION_TEST_STACK_SIZE  4096
+#define PREEMPTION_TEST_TIME_MS     1000
+
+static volatile bool s_preemption_test_stop;
+static volatile uint32_t s_preempted_calls;
+
+static void count_call_function(void)
+{
+    s_preempted_calls++;
+}
+
+static void preempting_task(void *arg)
+{
+    while (!s_preemption_test_stop) {
+        vTaskDelay(1);
+    }
+    xSemaphoreGive((SemaphoreHandle_t)arg);
+    vTaskSuspend(NULL);
+}
+
+static void preempted_task(void *arg)
+{
+    shared_stack_user_t *user = (shared_stack_user_t *)arg;
+
+    while (!s_preemption_test_stop) {
+        esp_execute_shared_stack_function(user->lock, user->shared_stack, PREEMPTION_TEST_STACK_SIZE, count_call_function);
+    }
+    xSemaphoreGive(user->done);
+    vTaskSuspend(NULL);
+}
+
+/*
+ * The task is preempted on every tick while it switches to the shared stack and back.
+ * If the stack bounds in the TCB and SP are not switched together, a context switch can see SP
+ * outside of the stack bounds, which is reported as a stack overflow by CONFIG_FREERTOS_CHECK_STACKOVERFLOW_PTRVAL.
+ * SP is only below the bounds if the shared stack is located above the task stack.
+ */
+TEST_CASE("test shared stack switching while the task is preempted", "[shared_stack]")
+{
+    StackType_t *buffers[2] = {
+        heap_caps_malloc(PREEMPTION_TEST_STACK_SIZE, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+        heap_caps_malloc(PREEMPTION_TEST_STACK_SIZE, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+    };
+    TEST_ASSERT_NOT_NULL(buffers[0]);
+    TEST_ASSERT_NOT_NULL(buffers[1]);
+    StackType_t *task_stack = (buffers[0] < buffers[1]) ? buffers[0] : buffers[1];
+    StaticTask_t *task_tcb = heap_caps_calloc(1, sizeof(StaticTask_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    TEST_ASSERT_NOT_NULL(task_tcb);
+    SemaphoreHandle_t preempting_done = xSemaphoreCreateBinary();
+    TEST_ASSERT_NOT_NULL(preempting_done);
+
+    shared_stack_user_t user = {
+        .lock = xSemaphoreCreateMutex(),
+        .shared_stack = (buffers[0] < buffers[1]) ? buffers[1] : buffers[0],
+        .done = xSemaphoreCreateBinary(),
+    };
+    TEST_ASSERT_NOT_NULL(user.lock);
+    TEST_ASSERT_NOT_NULL(user.done);
+    s_preemption_test_stop = false;
+    s_preempted_calls = 0;
+
+    TaskHandle_t preempted = xTaskCreateStaticPinnedToCore(preempted_task, "preempted", PREEMPTION_TEST_STACK_SIZE, &user,
+                                                           uxTaskPriorityGet(NULL), task_stack, task_tcb, 0);
+    TEST_ASSERT_NOT_NULL(preempted);
+    TaskHandle_t preempting = NULL;
+    TEST_ASSERT_EQUAL(pdPASS, xTaskCreatePinnedToCore(preempting_task, "preempting", 2048, preempting_done,
+                                                      uxTaskPriorityGet(NULL) + 1, &preempting, 0));
+
+    vTaskDelay(pdMS_TO_TICKS(PREEMPTION_TEST_TIME_MS));
+    s_preemption_test_stop = true;
+    TEST_ASSERT_TRUE(xSemaphoreTake(user.done, pdMS_TO_TICKS(1000)));
+    TEST_ASSERT_TRUE(xSemaphoreTake(preempting_done, pdMS_TO_TICKS(1000)));
+    vTaskDelete(preempted);
+    vTaskDelete(preempting);
+    /* Let the idle task free the deleted tasks */
+    vTaskDelay(pdMS_TO_TICKS(10));
+
+    printf("Calls on the shared stack: %" PRIu32 "\n", s_preempted_calls);
+    TEST_ASSERT_GREATER_THAN_UINT32(0, s_preempted_calls);
+
+    vSemaphoreDelete(user.lock);
+    vSemaphoreDelete(user.done);
+    vSemaphoreDelete(preempting_done);
+    free(task_tcb);
+    free(buffers[0]);
+    free(buffers[1]);
 }
 #endif // !TEMPORARY_DISABLED_FOR_TARGETS(ESP32P4)

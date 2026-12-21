@@ -20,18 +20,24 @@ typedef struct {
     StackType_t *stack_top;
     shared_stack_function function;
     jmp_buf env;
-    void *task_stack;
 } shared_stack_ctx_t;
 
 /* These offsets are hardcoded in expression_with_stack_asm.S */
 ESP_STATIC_ASSERT(offsetof(shared_stack_ctx_t, stack_top) == 0, "update expression_with_stack_asm.S");
-ESP_STATIC_ASSERT(offsetof(shared_stack_ctx_t, function) == 4, "update expression_with_stack_asm.S");
 ESP_STATIC_ASSERT(offsetof(shared_stack_ctx_t, env) == 8, "update expression_with_stack_asm.S");
 
 static portMUX_TYPE xtensa_shared_stack_spinlock = portMUX_INITIALIZER_UNLOCKED;
 
-/* Calls ctx->function on ctx->stack_top and then returns by longjmp(ctx->env, 1) */
-extern void esp_shared_stack_invoke_function(shared_stack_ctx_t *ctx) __attribute__((noreturn));
+/* Calls entry(ctx) on ctx->stack_top and then returns by longjmp(ctx->env, 1) */
+extern void esp_shared_stack_invoke_function(shared_stack_ctx_t *ctx, void (*entry)(shared_stack_ctx_t *ctx)) __attribute__((noreturn));
+
+/* Runs on the shared stack. Entered and left with xtensa_shared_stack_spinlock held. */
+static void esp_shared_stack_entry(shared_stack_ctx_t *ctx)
+{
+    portEXIT_CRITICAL(&xtensa_shared_stack_spinlock);
+    ctx->function();
+    portENTER_CRITICAL(&xtensa_shared_stack_spinlock);
+}
 
 static void esp_switch_stack_setup(shared_stack_ctx_t *ctx, StackType_t *stack, size_t stack_size)
 {
@@ -41,7 +47,6 @@ static void esp_switch_stack_setup(shared_stack_ctx_t *ctx, StackType_t *stack, 
 
     StaticTask_t *current = (StaticTask_t *)xTaskGetCurrentTaskHandle();
     //Then put the fake stack inside of TCB:
-    ctx->task_stack = current->pxDummy6;
     current->pxDummy6 = (void *)stack;
 
     StackType_t *top_of_stack = stack + stack_size;
@@ -68,19 +73,27 @@ void esp_execute_shared_stack_function(SemaphoreHandle_t lock, void *stack, size
     };
 
     xSemaphoreTake(lock, portMAX_DELAY);
-    portENTER_CRITICAL(&xtensa_shared_stack_spinlock);
-    esp_switch_stack_setup(&ctx, stack, stack_size);
-    portEXIT_CRITICAL(&xtensa_shared_stack_spinlock);
 
+    /*
+     * Saved before setjmp(), so that it is not modified between setjmp() and longjmp().
+     * Only the current task changes its own stack start, so it can be read outside of the critical section.
+     */
+    StaticTask_t *current = (StaticTask_t *)xTaskGetCurrentTaskHandle();
+    void *const task_stack = current->pxDummy6;
+
+    /*
+     * The stack bounds in the TCB and SP are switched within one critical section, in both directions.
+     * Otherwise a context switch in between sees SP outside of the stack bounds (false stack overflow).
+     */
     if (setjmp(ctx.env) == 0) {
-        esp_shared_stack_invoke_function(&ctx);
+        portENTER_CRITICAL(&xtensa_shared_stack_spinlock);
+        esp_switch_stack_setup(&ctx, stack, stack_size);
+        esp_shared_stack_invoke_function(&ctx, esp_shared_stack_entry);
     }
 
-    portENTER_CRITICAL(&xtensa_shared_stack_spinlock);
-    StaticTask_t *current = (StaticTask_t *)xTaskGetCurrentTaskHandle();
-
+    /* Returned here by longjmp() with xtensa_shared_stack_spinlock held */
     //Restore current task stack:
-    current->pxDummy6 = ctx.task_stack;
+    current->pxDummy6 = task_stack;
 #if CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK
     vPortSetStackWatchpoint(current->pxDummy6);
 #endif
