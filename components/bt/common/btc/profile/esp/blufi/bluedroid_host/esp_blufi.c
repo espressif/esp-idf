@@ -225,6 +225,11 @@ static bool blufi_rx_enqueue(const uint8_t *data, uint16_t len, uint32_t session
 }
 #endif /* !SOC_MPI_SUPPORTED */
 
+void esp_blufi_rx_worker_release(void)
+{
+    /* The Bluedroid worker, if any, stays until profile deinit. */
+}
+
 static uint8_t server_if;
 static uint16_t conn_id;
 

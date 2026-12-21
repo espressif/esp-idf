@@ -515,6 +515,8 @@ If you require a higher level of security, you may consider one of the following
 
 1. **Custom Security Callbacks** – Implement your own encryption, decryption, authentication, and checksum algorithms by customizing the security callbacks in the Blufi framework:
 
+   If you implement your own Negotiate_data_handler, call :cpp:func:`esp_blufi_rx_worker_release` from it after the shared key is installed. On targets without an MPI accelerator, this frees the NimBLE BluFi receive task. In other configurations, the call does nothing.
+
    .. code-block:: c
 
       esp_err_t esp_blufi_register_callbacks(esp_blufi_callbacks_t *callbacks);
