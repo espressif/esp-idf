@@ -9,6 +9,7 @@
     :SOC_BT_CLASSIC_SUPPORTED: bluetooth-classic
     peripherals
     security
+    storage
     system
     tools
     :SOC_WIFI_SUPPORTED: wifi
