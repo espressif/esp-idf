@@ -16,6 +16,9 @@
 #include "esp_memory_utils.h"
 #include "esp_timer.h"
 #include "test_utils.h"
+#if __riscv
+#include "riscv/rv_utils.h"
+#endif
 
 static intptr_t __attribute__((noinline)) get_call_addr_delta(void)
 {
@@ -214,6 +217,22 @@ TEST_CASE("CPU basic: compare and set fails on mismatched value", "[cpu][cpu_bas
     TEST_ASSERT_FALSE(esp_cpu_compare_and_set(&value, 1, 3));
     TEST_ASSERT_EQUAL_UINT32(2, value);
 }
+
+#if __riscv
+/*
+ * Call the inline function directly so that the compiler sees the constant zero operands. Two calls in one file
+ * also check that the inline asm can be inlined more than once.
+ */
+TEST_CASE("CPU basic: rv_utils_compare_and_set with constant zero operands", "[cpu][cpu_basic]")
+{
+    volatile uint32_t value = 5;
+
+    TEST_ASSERT_FALSE(rv_utils_compare_and_set(&value, 0, 1));
+    TEST_ASSERT_EQUAL_UINT32(5, value);
+    TEST_ASSERT_TRUE(rv_utils_compare_and_set(&value, 5, 0));
+    TEST_ASSERT_EQUAL_UINT32(0, value);
+}
+#endif
 
 #if CONFIG_SPIRAM && CONFIG_FREERTOS_NUMBER_OF_CORES > 1
 #define CAS_PSRAM_ITERATIONS 100000
