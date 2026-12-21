@@ -76,7 +76,7 @@ void esp_execute_shared_stack_function(SemaphoreHandle_t lock, void *stack, size
                      "mv   sp, %0      \n"     /* set shared stack as new SP */
                      "addi sp, sp, -16 \n"     /* allocate memory for previous SP */
                      "sw   t0, 0(sp)   \n"     /* store previous SP in a safe place */
-                     :: "r"(stack));
+                     :: "r"(stack) : "t0", "memory");
 #if CONFIG_ESP_SYSTEM_HW_STACK_GUARD
     esp_hw_stack_guard_monitor_start();
 #endif
@@ -88,7 +88,7 @@ void esp_execute_shared_stack_function(SemaphoreHandle_t lock, void *stack, size
 #if CONFIG_ESP_SYSTEM_HW_STACK_GUARD
     esp_hw_stack_guard_monitor_stop();
 #endif
-    __asm__ volatile("lw   sp, 0(sp)");         /* restore real SP of current task */
+    __asm__ volatile("lw   sp, 0(sp)" ::: "memory"); /* restore real SP of current task */
     esp_shared_stack_restore_context(tcb, sp_min, sp_max);
     portEXIT_CRITICAL(&shared_stack_spinlock);
 
