@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2025-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -47,11 +47,8 @@ static size_t try_malloc_write_free(void)
             total_mem += rm_sz;
             memset(blocks[n_blks].ptr, 0xEF, rm_sz);
             n_blks++;
-        } else {
-            esp_rom_printf("Failed to allocate leftover bytes\n");
-            free(blocks);
-            return -1;
         }
+        /* NOTE: This may fail - TLSF rounds the request up to its size class */
     }
 
     int *ptr = malloc(blk_sz);
