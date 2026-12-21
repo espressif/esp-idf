@@ -1563,6 +1563,33 @@ menu "Extra Features"
             can disrupt the GATT context,causing the service discovery callback to not be invoked.
             A temporary list is maintained to preserve the GATT context and use it in case of preemption.
 
+            Has no effect when BT_NIMBLE_GATTC_REGISTER_BEFORE_TX is enabled, which covers
+            every GATT procedure, discovery included.
+
+    config BT_NIMBLE_GATTC_REGISTER_BEFORE_TX
+        bool "Register GATT procedures in the same step that sends their request"
+        depends on BT_NIMBLE_ENABLED
+        default y
+        help
+            Adds each GATT client procedure and each indication to the host's list of
+            active procedures in the same locked step that sends or queues its ATT
+            request. A response that arrives before the API call returns is then matched
+            to its procedure, and procedures are listed in the order their requests go
+            out.
+
+            With this enabled, the BLE_GAP_EVENT_NOTIFY_TX event with status 0 for an
+            indication is reported from the host task after the API call returns, and
+            before the event for its confirmation, timeout or error. Only a failure is
+            reported from inside the API call. On EATT, status 0 is not reported for an
+            indication whose send fails, or that times out or is disconnected before its
+            send returns.
+
+            When disabled, the procedure is added after the send. If the peer answers
+            within that gap, the response is dropped, the procedure times out after
+            30 seconds and the connection is terminated.
+
+            Disable only to restore the earlier ordering.
+
     config BT_NIMBLE_GATTC_AUTO_PAIR
         bool "Automatically pair upon receiving service request failure"
         depends on BT_NIMBLE_ENABLED
