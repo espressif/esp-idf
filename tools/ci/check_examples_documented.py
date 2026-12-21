@@ -150,6 +150,7 @@ KNOWN_MISSING = {
     'peripherals/usb/host/cherryusb_host',
     'peripherals/usb/host/hid',
     'peripherals/usb/host/msc',
+    'peripherals/usb/host/multi_class',
     'peripherals/usb/host/usb_host_lib',
     'peripherals/usb/host/uvc',
     # TODO IDF-15384: add :example: references for wifi examples
