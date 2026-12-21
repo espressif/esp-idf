@@ -1,7 +1,20 @@
 idf_build_get_property(idf_target IDF_TARGET)
 
 if(${idf_target} STREQUAL "linux")
-    return() # This component is not supported by the POSIX/Linux simulator
+    if(CONFIG_OPENTHREAD_ENABLED)
+        include(linux.cmake)
+        openthread_linux_device_sources(core_sources port_sources)
+    endif()
+    idf_component_register(SRCS ${core_sources} ${port_sources}
+                           INCLUDE_DIRS "openthread/include" REQUIRES mbedtls)
+    if(CONFIG_OPENTHREAD_ENABLED)
+        idf_build_get_property(config_dir CONFIG_DIR)
+        openthread_linux_configure_target(${COMPONENT_LIB} "${config_dir}")
+        if(CONFIG_OPENTHREAD_LINUX_PORT)
+            target_include_directories(${COMPONENT_LIB} PUBLIC include)
+        endif()
+    endif()
+    return()
 endif()
 
 if(CONFIG_OPENTHREAD_ENABLED OR CONFIG_IDF_DOC_BUILD OR CONFIG_OPENTHREAD_SPINEL_ONLY)
@@ -10,27 +23,17 @@ if(CONFIG_OPENTHREAD_ENABLED OR CONFIG_IDF_DOC_BUILD OR CONFIG_OPENTHREAD_SPINEL
         "openthread/include")
 endif()
 
-if(CONFIG_OPENTHREAD_ENABLED)
-    set(private_include_dirs
-        "openthread/examples/platforms"
-        "openthread/src"
-        "openthread/src/core"
-        "openthread/src/include"
-        "openthread/src/lib"
-        "openthread/src/lib/hdlc"
-        "openthread/src/lib/spinel"
-        "openthread/src/ncp"
-        "private_include")
+if(CONFIG_OPENTHREAD_ENABLED OR CONFIG_OPENTHREAD_SPINEL_ONLY)
+    include(config.cmake)
+endif()
 
-    if(CONFIG_OPENTHREAD_FTD)
+if(CONFIG_OPENTHREAD_ENABLED)
+    set(private_include_dirs ${ot_private_include_dirs})
+
+    if(CONFIG_OPENTHREAD_FTD OR CONFIG_OPENTHREAD_MTD)
         include(srcs_ftd_mtd.cmake)
-        set(device_type "OPENTHREAD_FTD=1")
-    elseif(CONFIG_OPENTHREAD_MTD)
-        include(srcs_ftd_mtd.cmake)
-        set(device_type "OPENTHREAD_MTD=1")
     elseif(CONFIG_OPENTHREAD_RADIO)
         include(srcs_radio.cmake)
-        set(device_type "OPENTHREAD_RADIO=1")
     endif()
 elseif(CONFIG_OPENTHREAD_SPINEL_ONLY)
     include(srcs_spinel.cmake)
@@ -105,23 +108,9 @@ else()
 endif()
 
 if(CONFIG_OPENTHREAD_ENABLED OR CONFIG_OPENTHREAD_SPINEL_ONLY)
-    if(CONFIG_OPENTHREAD_RADIO)
-        set(CONFIG_FILE_TYPE "radio")
-    elseif(CONFIG_OPENTHREAD_FTD)
-        set(CONFIG_FILE_TYPE "ftd")
-    elseif(CONFIG_OPENTHREAD_MTD)
-        set(CONFIG_FILE_TYPE "mtd")
-    elseif(CONFIG_OPENTHREAD_SPINEL_ONLY)
-        set(CONFIG_FILE_TYPE "spinel")
-    endif()
-
     target_compile_definitions(
         ${COMPONENT_LIB}
-        PUBLIC
-        "OPENTHREAD_CONFIG_FILE=\"openthread-core-esp32x-${CONFIG_FILE_TYPE}-config.h\""
-            "${device_type}"
-        "OPENTHREAD_PROJECT_LIB_CONFIG_FILE=\"openthread-core-esp32x-${CONFIG_FILE_TYPE}-config.h\""
-            "${device_type}"
+        PUBLIC ${ot_config_definitions}
         PRIVATE
         "PACKAGE_VERSION=\"${IDF_VERSION_FOR_OPENTHREAD_PACKAGE}-${OPENTHREAD_VERSION}\""
         "OPENTHREAD_BUILD_DATETIME=\"${OT_BUILD_TIMESTAMP}\""
@@ -131,7 +120,7 @@ if(CONFIG_OPENTHREAD_ENABLED OR CONFIG_OPENTHREAD_SPINEL_ONLY)
         file(WRITE ${CMAKE_BINARY_DIR}/rcp_version ${OT_FULL_VERSION_STRING})
     endif()
 
-    if(CONFIG_OPENTHREAD_BORDER_ROUTER OR CONFIG_OPENTHREAD_RADIO_TREL)
+    if(ot_needs_br)
         foreach(required_config
                 CONFIG_MDNS_ENABLE_BROWSE
                 CONFIG_LWIP_IPV4

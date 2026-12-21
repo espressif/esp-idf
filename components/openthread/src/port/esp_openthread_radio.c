@@ -77,7 +77,7 @@ static uint32_t s_csl_period;
 static uint32_t s_csl_sample_time;
 #endif // OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
 
-#if OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
+// The radio advertises transmit security for every supported Thread version.
 static uint32_t s_mac_frame_counter;
 static uint8_t s_key_id;
 static struct otMacKeyMaterial s_previous_key;
@@ -88,9 +88,11 @@ static uint8_t s_pervious_key_bytes[16];
 static uint8_t s_current_key_bytes[16];
 static uint8_t s_next_key_bytes[16];
 #endif
+#if OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
 static bool s_with_security_enh_ack = false;
 static uint32_t s_ack_frame_counter;
 static uint8_t s_ack_key_id;
+#endif
 static uint8_t s_security_key[16];
 static uint8_t s_security_addr[8];
 
@@ -111,8 +113,6 @@ static void ot_set_security_key_from_key_material(struct otMacKeyMaterial a_key_
     memcpy(s_security_key, a_key_material.mKeyMaterial.mKey.m8, sizeof(a_key_material.mKeyMaterial.mKey.m8));
 #endif
 }
-
-#endif // OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
 
 static esp_openthread_circular_queue_info_t s_recv_queue = {.head = 0, .tail = 0, .used = 0};
 
@@ -141,8 +141,10 @@ static void ot_radio_transmit_done(const uint8_t *frame, const uint8_t *ack,
 static void ot_radio_transmit_failed(const uint8_t *frame, esp_ieee802154_tx_error_t error);
 static void ot_radio_transmit_sfd_done(uint8_t *frame);
 static void ot_radio_energy_detect_done(int8_t power);
+#if OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
 static esp_err_t ot_radio_enh_ack_generator(uint8_t *frame, esp_ieee802154_frame_info_t *frame_info,
-                                                 uint8_t *enhack_frame);
+                                           uint8_t *enhack_frame);
+#endif
 
 esp_err_t esp_openthread_radio_init(const esp_openthread_platform_config_t *config)
 {
@@ -156,7 +158,9 @@ esp_err_t esp_openthread_radio_init(const esp_openthread_platform_config_t *conf
         .tx_failed_cb = ot_radio_transmit_failed,
         .tx_sfd_done_cb = ot_radio_transmit_sfd_done,
         .ed_done_cb = ot_radio_energy_detect_done,
+#if OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
         .enh_ack_generator_cb = ot_radio_enh_ack_generator,
+#endif
     };
     ESP_RETURN_ON_ERROR(esp_ieee802154_event_callback_list_register(cb_list), OT_PLAT_LOG_TAG,
                         "Failed to register ieee802154 event callbacks");
@@ -537,7 +541,6 @@ void otPlatDiagAlarmCallback(otInstance *aInstance)
 
 #endif // CONFIG_OPENTHREAD_DIAG
 
-#if OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
 void otPlatRadioSetMacKey(otInstance *aInstance, uint8_t aKeyIdMode, uint8_t aKeyId, const otMacKeyMaterial *aPrevKey,
                           const otMacKeyMaterial *aCurrKey, const otMacKeyMaterial *aNextKey, otRadioKeyType aKeyType)
 {
@@ -579,7 +582,6 @@ void otPlatRadioSetMacFrameCounterIfLarger(otInstance *aInstance, uint32_t aMacF
         s_mac_frame_counter = aMacFrameCounter;
     }
 }
-#endif // OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
 
 uint64_t otPlatRadioGetNow(otInstance *aInstance)
 {
@@ -672,6 +674,7 @@ static void IRAM_ATTR convert_to_ot_frame(uint8_t *data, esp_ieee802154_frame_in
     radio_frame->mInfo.mRxInfo.mTimestamp = frame_info->timestamp;
 }
 
+#if OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
 static esp_err_t IRAM_ATTR enh_ack_set_security_addr_and_key(otRadioFrame *ack_frame)
 {
     struct otMacKeyMaterial *key = NULL;
@@ -751,27 +754,26 @@ static esp_err_t IRAM_ATTR ot_radio_enh_ack_generator(uint8_t *frame, esp_ieee80
     }
     return ESP_OK;
 }
+#endif // OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
 
 static void IRAM_ATTR ot_radio_receive_done(uint8_t *data, esp_ieee802154_frame_info_t *frame_info)
 {
-    otRadioFrame ot_frame;
-    ot_frame.mPsdu = data + 1;
-
     if (atomic_load(&s_recv_queue.used) == CONFIG_IEEE802154_RX_BUFFER_SIZE) {
         ESP_EARLY_LOGE(OT_PLAT_LOG_TAG, "radio receive buffer full!");
         esp_ieee802154_receive_handle_done(data);
         return;
     }
 
-    convert_to_ot_frame(data, frame_info, &(s_receive_frame[s_recv_queue.tail]));
+    otRadioFrame *ot_frame = &s_receive_frame[s_recv_queue.tail];
+    convert_to_ot_frame(data, frame_info, ot_frame);
 #if OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
     // Inform if this frame was acknowledged with secured Enh-ACK.
-    if (otMacFrameIsAckRequested(&ot_frame) && otMacFrameIsVersion2015(&ot_frame)) {
-        s_receive_frame[s_recv_queue.tail].mInfo.mRxInfo.mAckedWithSecEnhAck = s_with_security_enh_ack;
-        s_receive_frame[s_recv_queue.tail].mInfo.mRxInfo.mAckFrameCounter = s_ack_frame_counter;
-        s_receive_frame[s_recv_queue.tail].mInfo.mRxInfo.mAckKeyId = s_ack_key_id;
+    if (otMacFrameIsAckRequested(ot_frame) && otMacFrameIsVersion2015(ot_frame)) {
+        ot_frame->mInfo.mRxInfo.mAckedWithSecEnhAck = s_with_security_enh_ack;
+        ot_frame->mInfo.mRxInfo.mAckFrameCounter = s_ack_frame_counter;
+        ot_frame->mInfo.mRxInfo.mAckKeyId = s_ack_key_id;
     } else {
-        s_receive_frame[s_recv_queue.tail].mInfo.mRxInfo.mAckedWithSecEnhAck = false;
+        ot_frame->mInfo.mRxInfo.mAckedWithSecEnhAck = false;
     }
     s_with_security_enh_ack = false;
 #endif // OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
