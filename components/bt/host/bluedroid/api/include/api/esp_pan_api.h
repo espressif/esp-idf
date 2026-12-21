@@ -72,11 +72,11 @@ typedef uint8_t esp_pan_mac_addr_t[ESP_PAN_MAC_ADDR_LEN];
  * Each role is a single bit. Combine values with bitwise OR into an
  * esp_pan_role_mask_t when registering multiple local roles at initialization.
  *
- * Typical connection role pairs:
- * - PANU (client)  -> NAP (server)
- * - PANU (client)  -> GN  (server)
- * - GN   (client)  -> GN  (server)
- * - NAP  (server)  <- PANU (client, incoming connection)
+ * A connection is allowed only when at least one side is PANU:
+ * - PANU -> PANU, GN, or NAP
+ * - GN   -> PANU
+ * - NAP  -> PANU
+ * GN-GN, GN-NAP, NAP-GN and NAP-NAP are rejected.
  */
 typedef enum {
     ESP_PAN_ROLE_PANU = 0x01,           /*!< PAN User role. Connects to NAP or GN for network access. */
@@ -336,8 +336,10 @@ esp_err_t esp_pan_deinit(void);
  * @param[in]   local_role: Local PAN role for this connection. One of ESP_PAN_ROLE_PANU, ESP_PAN_ROLE_GN, ESP_PAN_ROLE_NAP.
  * @param[in]   peer_role:  Expected peer PAN role for this connection.
  *
- * @note        Valid outgoing role pairs include PANU->NAP, PANU->GN, and GN->GN.
- *              A PANU device can only maintain one PANU-role connection at a time.
+ * @note        Valid outgoing pairs are PANU->PANU, PANU->GN, PANU->NAP, GN->PANU
+ *              and NAP->PANU. GN->GN, GN->NAP, NAP->GN and NAP->NAP are rejected
+ *              locally and reported as ESP_PAN_OPEN_EVT with a failure status.
+ *              A device in the PANU role can only maintain one connection at a time.
  *
  * @return
  *              - ESP_OK: success
