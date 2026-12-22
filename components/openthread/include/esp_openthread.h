@@ -126,6 +126,22 @@ esp_err_t esp_openthread_start(const esp_openthread_config_t *config);
  */
 esp_err_t esp_openthread_stop(void);
 
+#if CONFIG_OPENTHREAD_RADIO_TREL
+/**
+ * @brief Set the infrastructure netif used by TREL.
+ *
+ * @note This function must be called before utilizing TREL functions.
+ *       Border routers will use backbone netif as TREL netif by default and do not need to call this function explicitly.
+ *
+ * @param[in]   netif   ESP network interface used by TREL.
+ *
+ * @return
+ *      - ESP_OK on success
+ *      - ESP_ERR_INVALID_ARG if @ref netif is NULL or OpenThread netif.
+ */
+esp_err_t esp_openthread_set_trel_netif(esp_netif_t *netif);
+#endif
+
 #ifdef __cplusplus
 } // end of extern "C"
 #endif
