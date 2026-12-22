@@ -72,7 +72,7 @@ def logtrace_parse(fname):
     return recs
 
 
-def logtrace_formated_print(recs, elfname, no_err):
+def logtrace_formatted_print(recs, elfname, no_err):
     try:
         felf = elffile.ELFFile(open(elfname, 'rb'))
     except OSError as e:
@@ -120,7 +120,7 @@ def main(trace_file, elf_file, no_errors):
         log.die(escape(f'Failed to parse log trace ({e})!'), exit_code=2)
     log.print('====================================================================')
     try:
-        logtrace_formated_print(lrecs, elf_file, no_errors)
+        logtrace_formatted_print(lrecs, elf_file, no_errors)
     except ESPLogTraceParserError as e:
         log.die(escape(f'Failed to print log trace ({e})!'), exit_code=2)
     log.print('\n====================================================================\n')

@@ -40,7 +40,7 @@ Some filesystems are also tested in two modes:
 - New file - new file gets created every time
 - Normal - the old file gets overwritten each time (`O_TRUNC`)
 
-Every benchmark (except SPIFFS ones) is run multiple times (can be configuredd) for better accuracy, as the results often vary between runs.
+Every benchmark (except SPIFFS ones) is run multiple times (can be configured) for better accuracy, as the results often vary between runs.
 We recommend using at least `100` runs, but default is set to `10` for convenience.
 
 ### Disclaimer

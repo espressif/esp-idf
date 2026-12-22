@@ -12,7 +12,7 @@ from pytest_embedded_idf.utils import idf_parametrize
 @pytest.mark.disable_test(targets=['esp32s31'], reason='s31 bringup on this module is not done')
 def test_examples_perf_benchmark_spiflash(dut: Dut) -> None:
     # SPI flash
-    dut.expect('example: Mountig WL layer...', timeout=10)
+    dut.expect('example: Mounting WL layer...', timeout=10)
     dut.expect('example: WL layer mounted', timeout=90)
     dut.expect('example: WL layer unmounted', timeout=240)  # SPI flash has slow write speed
 
