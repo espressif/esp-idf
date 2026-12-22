@@ -22,6 +22,12 @@ extern "C" {
 
 /**
  * @brief Enable analog I2C master clock
+ *
+ * This only sets the clock enable; it does not program the MODEM_LPCON /
+ * MODEM_SYSCON ICG maps. Before the first regi2c transfer, the caller must
+ * ensure the I2C_MST / LP_APB / MODEM_APB domains are un-gated in the
+ * PMU_ACTIVE state. In the bootloader this is done by
+ * esp_modem_domain_init_early() via SOC_MODEM_DOMAIN_ICG_ACTIVE_PREINIT_SUPPORTED.
  */
 static inline __attribute__((always_inline)) void _regi2c_ctrl_ll_master_enable_clock(bool en)
 {

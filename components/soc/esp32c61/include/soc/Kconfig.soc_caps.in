@@ -163,6 +163,10 @@ config SOC_MODEM_CLOCK_SUPPORTED
     bool
     default y
 
+config SOC_MODEM_DOMAIN_RESET_WITH_CHIP_RESET
+    bool
+    default y
+
 config SOC_REGI2C_SUPPORTED
     bool
     default y
@@ -1064,6 +1068,10 @@ config SOC_PM_SUPPORT_PMU_CLK_ICG
     default y
 
 config SOC_PM_SUPPORT_MODEM_CLOCK_DOMAIN_ICG
+    bool
+    default y
+
+config SOC_MODEM_DOMAIN_ICG_ACTIVE_PREINIT_SUPPORTED
     bool
     default y
 

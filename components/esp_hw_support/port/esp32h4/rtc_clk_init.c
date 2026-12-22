@@ -19,10 +19,6 @@
 #include "hal/clk_tree_ll.h"
 #include "hal/pmu_ll.h"
 #include "soc/pmu_reg.h"
-#if SOC_MODEM_CLOCK_SUPPORTED
-#include "hal/modem_syscon_ll.h"
-#include "hal/modem_lpcon_ll.h"
-#endif
 #include "pmu_param.h"
 #include "soc/regi2c_dcdc.h"
 

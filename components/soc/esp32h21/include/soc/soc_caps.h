@@ -75,6 +75,7 @@
 #define SOC_SPI_EXTERNAL_NOR_FLASH_SUPPORTED    1
 #define SOC_RNG_SUPPORTED               1
 #define SOC_MODEM_CLOCK_SUPPORTED       1
+#define SOC_MODEM_DOMAIN_RESET_WITH_CHIP_RESET  1
 #define SOC_REGI2C_SUPPORTED           1
 #define SOC_PHY_SUPPORTED               1
 #define SOC_PCNT_SUPPORTED              1
