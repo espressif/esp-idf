@@ -158,6 +158,14 @@ static esp_err_t esp_aes_isr_initialise( void )
 
     return ESP_OK;
 }
+
+static void esp_aes_isr_deinitialise(void)
+{
+#if !ESP_TEE_BUILD && defined(CONFIG_PM_ENABLE)
+    esp_pm_lock_release(s_pm_cpu_lock);
+    esp_pm_lock_release(s_pm_sleep_lock);
+#endif
+}
 #endif // CONFIG_MBEDTLS_AES_USE_INTERRUPT
 
 static inline void esp_aes_wait_dma_done(crypto_dma_desc_t *output)
@@ -181,10 +189,6 @@ static int esp_aes_dma_wait_complete(bool use_intr, crypto_dma_desc_t *output_de
             ESP_LOGE(TAG, "Timed out waiting for completion of AES Interrupt");
             return -1;
         }
-#ifdef CONFIG_PM_ENABLE
-        esp_pm_lock_release(s_pm_cpu_lock);
-        esp_pm_lock_release(s_pm_sleep_lock);
-#endif  // CONFIG_PM_ENABLE
 #else
     /* NOTE: ESP-TEE does not support multitasking - secure service calls are serialized.
      * When waiting for AES interrupt here, we simply busy-wait since there are no
@@ -630,12 +634,12 @@ int esp_aes_process_dma(esp_aes_context *ctx, const unsigned char *input, unsign
 #if defined (CONFIG_MBEDTLS_AES_USE_INTERRUPT)
     /* Only use interrupt for long AES operations */
     if (len > AES_DMA_INTR_TRIG_LEN) {
-        use_intr = true;
         if (esp_aes_isr_initialise() != ESP_OK) {
             ESP_LOGE(TAG, "ESP-AES ISR initialisation failed");
             ret = -1;
             goto cleanup;
         }
+        use_intr = true;
     } else
 #endif
     {
@@ -711,6 +715,11 @@ int esp_aes_process_dma(esp_aes_context *ctx, const unsigned char *input, unsign
     }
 
 cleanup:
+#if defined (CONFIG_MBEDTLS_AES_USE_INTERRUPT)
+    if (use_intr) {
+        esp_aes_isr_deinitialise();
+    }
+#endif
     if (ret != 0) {
         mbedtls_platform_zeroize(output, len);
     }
@@ -871,12 +880,12 @@ int esp_aes_process_dma_gcm(esp_aes_context *ctx, const unsigned char *input, un
 #if defined (CONFIG_MBEDTLS_AES_USE_INTERRUPT)
     /* Only use interrupt for long AES operations */
     if (len > AES_DMA_INTR_TRIG_LEN) {
-        use_intr = true;
         if (esp_aes_isr_initialise() != ESP_OK) {
             ESP_LOGE(TAG, "ESP-AES ISR initialisation failed");
             ret = -1;
             goto cleanup;
         }
+        use_intr = true;
     } else
 #endif
     {
@@ -932,6 +941,11 @@ int esp_aes_process_dma_gcm(esp_aes_context *ctx, const unsigned char *input, un
     }
 
 cleanup:
+#if defined (CONFIG_MBEDTLS_AES_USE_INTERRUPT)
+    if (use_intr) {
+        esp_aes_isr_deinitialise();
+    }
+#endif
     if (ret != 0) {
         mbedtls_platform_zeroize(output, len);
     }
@@ -1197,12 +1211,12 @@ int esp_aes_process_dma(esp_aes_context *ctx, const unsigned char *input, unsign
 #if defined (CONFIG_MBEDTLS_AES_USE_INTERRUPT)
     /* Only use interrupt for long AES operations */
     if (len > AES_DMA_INTR_TRIG_LEN) {
-        use_intr = true;
         if (esp_aes_isr_initialise() != ESP_OK) {
             ESP_LOGE(TAG, "ESP-AES ISR initialisation failed");
             ret = -1;
             goto cleanup;
         }
+        use_intr = true;
     } else
 #endif
     {
@@ -1235,6 +1249,11 @@ int esp_aes_process_dma(esp_aes_context *ctx, const unsigned char *input, unsign
     }
 
 cleanup:
+#if defined (CONFIG_MBEDTLS_AES_USE_INTERRUPT)
+    if (use_intr) {
+        esp_aes_isr_deinitialise();
+    }
+#endif
     if (ret != 0) {
         mbedtls_platform_zeroize(output, len);
     }
@@ -1368,12 +1387,12 @@ int esp_aes_process_dma_gcm(esp_aes_context *ctx, const unsigned char *input, un
 #if defined (CONFIG_MBEDTLS_AES_USE_INTERRUPT)
     /* Only use interrupt for long AES operations */
     if (len > AES_DMA_INTR_TRIG_LEN) {
-        use_intr = true;
         if (esp_aes_isr_initialise() != ESP_OK) {
             ESP_LOGE(TAG, "ESP-AES ISR initialisation failed");
             ret = -1;
             goto cleanup;
         }
+        use_intr = true;
     } else
 #endif
     {
@@ -1406,6 +1425,11 @@ int esp_aes_process_dma_gcm(esp_aes_context *ctx, const unsigned char *input, un
     }
 
 cleanup:
+#if defined (CONFIG_MBEDTLS_AES_USE_INTERRUPT)
+    if (use_intr) {
+        esp_aes_isr_deinitialise();
+    }
+#endif
     if (ret != 0) {
         mbedtls_platform_zeroize(output, len);
     }
