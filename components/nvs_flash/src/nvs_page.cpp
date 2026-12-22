@@ -832,11 +832,13 @@ esp_err_t Page::mLoadEntryTable(bool allowRepair)
         }
 
         // check that last item is not duplicate
-        if (lastItemIndex != INVALID_ENTRY) {
+        // BLOB_DATA is skipped: chunks of the previous blob version are not duplicates,
+        // incomplete or orphaned blob versions are resolved at the logical level in Storage::init
+        if (lastItemIndex != INVALID_ENTRY && item.datatype != ItemType::BLOB_DATA) {
             size_t findItemIndex = 0;
             Item dupItem;
             if (findItem(item.nsIndex, item.datatype, item.key, findItemIndex, dupItem,
-                    item.chunkIndex, VerOffset::VER_ANY, allowRepair) == ESP_OK) {
+                    CHUNK_ANY, VerOffset::VER_ANY, allowRepair) == ESP_OK) {
                 if (findItemIndex < lastItemIndex) {
                     auto err = eraseEntryAndSpan(findItemIndex, DEFAULT_PURGE_AFTER_ERASE, allowRepair);
                     if (err != ESP_OK) {
