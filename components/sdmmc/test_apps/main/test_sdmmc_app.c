@@ -41,6 +41,63 @@ static esp_err_t test_fail_transaction(int slot, sdmmc_command_t *cmdinfo)
     return ESP_ERR_INVALID_STATE;
 }
 
+static uint32_t s_erase_timeout_ms;
+
+static esp_err_t test_record_erase_timeout(int slot, sdmmc_command_t *cmdinfo)
+{
+    (void)slot;
+    if (cmdinfo->opcode == MMC_ERASE) {
+        s_erase_timeout_ms = cmdinfo->timeout_ms;
+    }
+    return ESP_OK;
+}
+
+static uint32_t test_get_erase_timeout_ms(sdmmc_card_t *card, size_t sector_count)
+{
+    card->host.do_transaction = test_record_erase_timeout;
+    card->ocr = SD_OCR_SDHC_CAP;
+    card->csd.sector_size = 512;
+    card->csd.capacity = sector_count;
+    s_erase_timeout_ms = 0;
+    TEST_ESP_OK(sdmmc_erase_sectors(card, 0, sector_count, SDMMC_ERASE_ARG));
+    return s_erase_timeout_ms;
+}
+
+TEST_CASE("sdmmc erase timeout does not overflow for large erases", "[sdmmc]")
+{
+    // SD card that does not report erase timeout parameters
+    sdmmc_card_t card = {};
+    TEST_ASSERT_EQUAL_UINT32(1000, test_get_erase_timeout_ms(&card, 8));
+    TEST_ASSERT_EQUAL_UINT32(2048000, test_get_erase_timeout_ms(&card, 8388608));  // 4 GiB
+    TEST_ASSERT_EQUAL_UINT32(15218250, test_get_erase_timeout_ms(&card, 62333952));  // 32 GB card
+
+    // SD card that reports erase timeout parameters
+    card.ssr.alloc_unit_kb = 4096;
+    card.ssr.erase_size_au = 8;
+    card.ssr.erase_timeout = 2;
+    card.ssr.erase_offset = 1;
+    TEST_ASSERT_EQUAL_UINT32(3000, test_get_erase_timeout_ms(&card, 65536));  // 32 MiB
+    TEST_ASSERT_EQUAL_UINT32(513000, test_get_erase_timeout_ms(&card, 16777216));  // 8 GiB
+
+    card.ssr.alloc_unit_kb = 65536;
+    card.ssr.erase_size_au = 2;
+    card.ssr.erase_timeout = 16;
+    TEST_ASSERT_EQUAL_UINT32(65544000, test_get_erase_timeout_ms(&card, 1073741824));  // 512 GiB
+
+    // the longest timeout is limited to what the hosts can handle
+    card.ssr.alloc_unit_kb = 16;
+    card.ssr.erase_size_au = 1;
+    card.ssr.erase_timeout = 63;
+    card.ssr.erase_offset = 3;
+    TEST_ASSERT_EQUAL_UINT32(INT32_MAX, test_get_erase_timeout_ms(&card, 8388608));
+
+    // eMMC
+    sdmmc_card_t mmc = {};
+    mmc.is_mmc = 1;
+    mmc.ext_csd.sec_feature = EXT_CSD_SEC_GB_CL_EN;
+    TEST_ASSERT_EQUAL_UINT32(15218250, test_get_erase_timeout_ms(&mmc, 62333952));
+}
+
 TEST_CASE("sdmmc card deinit releases allocated aligned buffer", "[sdmmc]")
 {
     sdmmc_card_t card = {};
