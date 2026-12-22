@@ -22,6 +22,7 @@
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_attr.h"
+#include "esp_macros.h"
 #include "esp_memory_utils.h"
 #include "dac_priv_dma.h"
 
@@ -47,10 +48,9 @@ struct dac_continuous_s {
 
     QueueHandle_t           free_desc_queue;            /* Queue of free DMA descriptors indices. Only used in sync writing mode. */
     SemaphoreHandle_t       mutex;                      /* Serializes the public writing APIs (sync / cyclic) */
-#if SOC_IS(ESP32)
+    SemaphoreHandle_t       dma_done;                   /* Signals the final TEOF to a waiting stop operation */
     portMUX_TYPE            dma_lock;                   /* Serializes the link/restart decision between the sync writing task and the ISR */
-    bool                    dma_running;                /* Whether the DMA is running (guarded by 'dma_lock'). Only used in sync writing mode. */
-#endif
+    _Atomic bool            dma_running;                /* Whether DMA is running. */
 
     gdma_link_list_handle_t link;                       /* DMA descriptor link list */
     uint8_t                 *bufs[];                    /* Array of DMA buffers pointers */
@@ -64,12 +64,13 @@ typedef enum {
     DAC_CONT_FSM_CYCLIC,
     DAC_CONT_FSM_SYNC,      // Sync writing mode. DMA may or may not be running.
     DAC_CONT_FSM_SYNC_WAIT, // Transition state for sync writing mode
+    DAC_CONT_FSM_STOPPING,  // Waiting for a cyclic or async transfer to reach TEOF
     DAC_CONT_FSM_WAIT,      // Transition state
 } dac_continuous_fsm_t;
 
 static _Atomic dac_continuous_fsm_t s_dac_cont_fsm = DAC_CONT_FSM_IDLE;
 
-static esp_err_t s_dac_continuous_stop_sync(dac_continuous_handle_t handle);
+static esp_err_t s_dac_continuous_stop(dac_continuous_handle_t handle, dac_continuous_fsm_t mode);
 
 static void s_dac_free_dma_desc(dac_continuous_handle_t handle)
 {
@@ -142,20 +143,21 @@ bool dac_dma_done_callback(void *ctx)
     bool need_awoke = false;
 
     dac_continuous_fsm_t fsm = atomic_load(&s_dac_cont_fsm);
-    if (fsm == DAC_CONT_FSM_SYNC || fsm == DAC_CONT_FSM_SYNC_WAIT) {
-        /* Sync writing mode: Recycle the descriptor */
-        BaseType_t tmp = pdFALSE;
-        xQueueSendFromISR(handle->free_desc_queue, &handle->cur_index, &tmp);
-        need_awoke |= (tmp == pdTRUE);
-    }
 
-    if (handle->cbs.on_convert_done) {
+    if (handle->cbs.on_convert_done && fsm != DAC_CONT_FSM_STOPPING) {
         dac_event_data_t evt_data = {
             .buf = handle->bufs[handle->cur_index],
             .buf_size = handle->cfg.buf_size,
             .write_bytes = gdma_link_get_length(handle->link, handle->cur_index),
         };
         need_awoke |= handle->cbs.on_convert_done(handle, &evt_data, handle->user_data);
+    }
+
+    if (fsm == DAC_CONT_FSM_SYNC || fsm == DAC_CONT_FSM_SYNC_WAIT) {
+        /* Sync writing mode: Recycle the descriptor */
+        BaseType_t tmp = pdFALSE;
+        xQueueSendFromISR(handle->free_desc_queue, &handle->cur_index, &tmp);
+        need_awoke |= (tmp == pdTRUE);
     }
 
     handle->cur_index = (handle->cur_index + 1) % handle->used_desc_num;
@@ -167,33 +169,29 @@ bool dac_dma_teof_callback(void *ctx)
     dac_continuous_handle_t handle = ctx;
     bool need_awoke = false;
 
-    /**
-     * Total EOF interrupt: DMA has reached the end of a descriptor chain (NULL next pointer).
-     * This only occurs naturally in sync writing mode when all queued data has been transmitted.
-     */
-    bool dma_restart = false;
-#if SOC_IS(ESP32)
-    /**
-     * Due to a hardware limitation affecting the ESP32 I2S DMA append() operation, dac_continuous_write()
-     * uses start() to chain subsequent transfers. As a result, descriptor prefetching can cause issues.
-     */
     dac_continuous_fsm_t fsm = atomic_load(&s_dac_cont_fsm);
-    if (fsm == DAC_CONT_FSM_SYNC || fsm == DAC_CONT_FSM_SYNC_WAIT) {
-        /* Check for any remaining descriptors (ignored due to prefetching), and restart the DMA */
-        portENTER_CRITICAL_ISR(&handle->dma_lock);
-        if (!handle->dma_running) {
-            /* Stop already in progress, do not restart */
-        } else if (gdma_link_check_end(handle->link, (int)handle->cur_index - 1) == false) {
-            dac_priv_dma_trans_start(gdma_link_get_item_addr(handle->link, handle->cur_index));
-            dma_restart = true;
-        } else {
-            handle->dma_running = false;
-        }
-        portEXIT_CRITICAL_ISR(&handle->dma_lock);
+    bool is_sync = fsm == DAC_CONT_FSM_SYNC || fsm == DAC_CONT_FSM_SYNC_WAIT;
+    if (!is_sync && fsm != DAC_CONT_FSM_STOPPING) {
+        return false;
     }
-#endif
 
-    if (!dma_restart && handle->cbs.on_stop) {
+    portENTER_CRITICAL_ISR(&handle->dma_lock);
+    /* DONE recycles descriptors before TEOF. A non-full queue means DMA prefetch
+     * missed descriptors appended by the writer under the same lock. */
+    if (is_sync && !xQueueIsQueueFullFromISR(handle->free_desc_queue)) {
+        dac_priv_dma_trans_start(gdma_link_get_item_addr(handle->link, handle->cur_index));
+        portEXIT_CRITICAL_ISR(&handle->dma_lock);
+        return false;
+    }
+
+    atomic_store(&handle->dma_running, false);
+    BaseType_t task_woken = pdFALSE;
+    xSemaphoreGiveFromISR(handle->dma_done, &task_woken);
+    need_awoke = task_woken == pdTRUE;
+    portEXIT_CRITICAL_ISR(&handle->dma_lock);
+
+    /* Ending a ring is an internal stop operation. */
+    if (is_sync && handle->cbs.on_stop) {
         need_awoke |= handle->cbs.on_stop(handle, NULL, handle->user_data);
     }
     return need_awoke;
@@ -237,14 +235,14 @@ esp_err_t dac_continuous_new_channels(const dac_continuous_config_t *cont_cfg, d
         handle->cfg.clk_src = DAC_DIGI_CLK_SRC_DEFAULT;
     }
 
-#if SOC_IS(ESP32)
     handle->dma_lock = (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
-#endif
-
+    atomic_init(&handle->dma_running, false);
     handle->free_desc_queue = xQueueCreateWithCaps(cont_cfg->desc_num, sizeof(int), DAC_MEM_ALLOC_CAPS);
     ESP_GOTO_ON_FALSE(handle->free_desc_queue, ESP_ERR_NO_MEM, err_free, TAG, "Failed to create free descriptor queue");
     handle->mutex = xSemaphoreCreateMutexWithCaps(DAC_MEM_ALLOC_CAPS);
     ESP_GOTO_ON_FALSE(handle->mutex, ESP_ERR_NO_MEM, err_free, TAG, "Failed to create mutex");
+    handle->dma_done = xSemaphoreCreateBinaryWithCaps(DAC_MEM_ALLOC_CAPS);
+    ESP_GOTO_ON_FALSE(handle->dma_done, ESP_ERR_NO_MEM, err_free, TAG, "Failed to create DMA completion semaphore");
 
     /* Create PM lock */
 #if CONFIG_PM_ENABLE
@@ -277,6 +275,9 @@ err_desc:
 err_free:
     if (handle->free_desc_queue) {
         vQueueDeleteWithCaps(handle->free_desc_queue);
+    }
+    if (handle->dma_done) {
+        vSemaphoreDeleteWithCaps(handle->dma_done);
     }
     if (handle->mutex) {
         vSemaphoreDeleteWithCaps(handle->mutex);
@@ -317,6 +318,9 @@ esp_err_t dac_continuous_del_channels(dac_continuous_handle_t handle)
     if (handle->free_desc_queue) {
         vQueueDeleteWithCaps(handle->free_desc_queue);
         handle->free_desc_queue = NULL;
+    }
+    if (handle->dma_done) {
+        vSemaphoreDeleteWithCaps(handle->dma_done);
     }
     if (handle->mutex) {
         vSemaphoreDeleteWithCaps(handle->mutex);
@@ -419,7 +423,7 @@ esp_err_t dac_continuous_disable(dac_continuous_handle_t handle)
 
     /* Check if there is any ongoing SYNC writing and stop it */
     if (atomic_load(&s_dac_cont_fsm) == DAC_CONT_FSM_SYNC) {
-        ESP_RETURN_ON_ERROR(s_dac_continuous_stop_sync(handle), TAG, "Failed to stop sync writing");
+        ESP_RETURN_ON_ERROR(s_dac_continuous_stop(handle, DAC_CONT_FSM_SYNC), TAG, "Failed to stop sync writing");
     }
 
     /* FSM: ENABLED -> WAIT */
@@ -457,7 +461,7 @@ esp_err_t dac_continuous_start_async_writing(dac_continuous_handle_t handle)
 
     /* Check if there is any ongoing SYNC writing and stop it */
     if (atomic_load(&s_dac_cont_fsm) == DAC_CONT_FSM_SYNC) {
-        ESP_RETURN_ON_ERROR(s_dac_continuous_stop_sync(handle), TAG, "Failed to stop sync writing");
+        ESP_RETURN_ON_ERROR(s_dac_continuous_stop(handle, DAC_CONT_FSM_SYNC), TAG, "Failed to stop sync writing");
     }
 
     /* FSM: ENABLED -> WAIT */
@@ -476,6 +480,7 @@ esp_err_t dac_continuous_start_async_writing(dac_continuous_handle_t handle)
     handle->cur_index = 0;
     handle->used_desc_num = handle->cfg.desc_num;
     /* Start with an all-zero buffer. User will be notified by the 'on_convert_done' callback, then load the data into the buffer. */
+    atomic_store(&handle->dma_running, true);
     dac_priv_dma_trans_start(gdma_link_get_head_addr(handle->link));
 
     /* FSM: WAIT -> ASYNC */
@@ -488,19 +493,7 @@ esp_err_t dac_continuous_stop_async_writing(dac_continuous_handle_t handle)
 {
     DAC_NULL_POINTER_CHECK(handle);
 
-    /* FSM: ASYNC -> WAIT */
-    dac_continuous_fsm_t expected_fsm = DAC_CONT_FSM_ASYNC;
-    if (!atomic_compare_exchange_strong(&s_dac_cont_fsm, &expected_fsm, DAC_CONT_FSM_WAIT)) {
-        ESP_LOGE(TAG, "DAC continuous is not in asynchronous writing mode");
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    dac_priv_dma_trans_stop();
-
-    /* FSM: WAIT -> ENABLED */
-    atomic_store(&s_dac_cont_fsm, DAC_CONT_FSM_ENABLED);
-
-    return ESP_OK;
+    return s_dac_continuous_stop(handle, DAC_CONT_FSM_ASYNC);
 }
 
 //////////////////////////////////// Data loading ////////////////////////////////////
@@ -572,8 +565,9 @@ size_t dac_load_data_into_desc(dac_continuous_handle_t handle, int desc_index, c
         /**
          * The remaining samples can fit into two descriptors.
          * Load about half now so the next round takes the rest.
+         * Round up to an even sample count so a DMA restart begins on a stereo frame boundary.
          */
-        load_cnt = (cnt + 1) / 2;
+        load_cnt = ESP_ALIGN_UP((cnt + 1) / 2, 2);
     } else {
         load_cnt = sample_per_buf;  // load as much as possible
     }
@@ -688,7 +682,7 @@ esp_err_t dac_continuous_write_cyclically(dac_continuous_handle_t handle, const 
 
     /* Check if there is any ongoing SYNC writing and stop it */
     if (atomic_load(&s_dac_cont_fsm) == DAC_CONT_FSM_SYNC) {
-        ESP_GOTO_ON_ERROR(s_dac_continuous_stop_sync(handle), err, TAG, "Failed to stop sync writing");
+        ESP_GOTO_ON_ERROR(s_dac_continuous_stop(handle, DAC_CONT_FSM_SYNC), err, TAG, "Failed to stop sync writing");
     }
 
     /* FSM: ENABLED -> WAIT */
@@ -715,6 +709,7 @@ esp_err_t dac_continuous_write_cyclically(dac_continuous_handle_t handle, const 
 
     handle->cur_index = 0;
     handle->used_desc_num = index;
+    atomic_store(&handle->dma_running, true);
     dac_priv_dma_trans_start(gdma_link_get_head_addr(handle->link));
 
     /* FSM: WAIT -> CYCLIC */
@@ -737,19 +732,7 @@ esp_err_t dac_continuous_stop_cyclically(dac_continuous_handle_t handle)
 {
     DAC_NULL_POINTER_CHECK(handle);
 
-    /* FSM: CYCLIC -> WAIT */
-    dac_continuous_fsm_t expected_fsm = DAC_CONT_FSM_CYCLIC;
-    if (!atomic_compare_exchange_strong(&s_dac_cont_fsm, &expected_fsm, DAC_CONT_FSM_WAIT)) {
-        ESP_LOGE(TAG, "DAC continuous is not in cyclic writing mode");
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    dac_priv_dma_trans_stop();
-
-    /* FSM: WAIT -> ENABLED */
-    atomic_store(&s_dac_cont_fsm, DAC_CONT_FSM_ENABLED);
-
-    return ESP_OK;
+    return s_dac_continuous_stop(handle, DAC_CONT_FSM_CYCLIC);
 }
 
 //////////////////////////////////// Synchronous writing ////////////////////////////////////
@@ -801,10 +784,8 @@ esp_err_t dac_continuous_write(dac_continuous_handle_t handle, const void *data,
         remain -= loaded;
         src += loaded * s_dac_input_bytes_per_sample(handle);
         gdma_link_concat(handle->link, 0, NULL, 0);
-#if SOC_IS(ESP32)
         /* It is safe to operate without the lock here because the DMA is not running yet. */
-        handle->dma_running = true;
-#endif
+        atomic_store(&handle->dma_running, true);
         dac_priv_dma_trans_start(gdma_link_get_head_addr(handle->link));
 
         goto skip_cas;
@@ -818,7 +799,8 @@ esp_err_t dac_continuous_write(dac_continuous_handle_t handle, const void *data,
 skip_cas:
         while (remain > 0) {
             int index;
-            if (xQueueReceive(handle->free_desc_queue, &index, timeout_tick) != pdTRUE) {
+            /* Keep the descriptor in the free queue until it is actually linked into the list. */
+            if (xQueuePeek(handle->free_desc_queue, &index, timeout_tick) != pdTRUE) {
                 ret = ESP_ERR_TIMEOUT;
                 break;
             }
@@ -831,22 +813,20 @@ skip_cas:
              */
             gdma_link_concat(handle->link, index, NULL, 0);
 
-#if SOC_IS(ESP32)
             /**
-             * The ESP32 I2S DMA append() (restart) has a hardware limitation, so we re-issue start() when the DMA has stopped. See IDF-15791.
+             * Restart DMA if it has already reached the end of the descriptor chain.
              * Synchronize with the TEOF handler via dma_lock to prevent duplicate or missed starts.
              */
             portENTER_CRITICAL(&handle->dma_lock);
             gdma_link_concat(handle->link, index - 1, handle->link, index);
-            if (!handle->dma_running) {
-                handle->dma_running = true;
+            int index_take;
+            BaseType_t r = xQueueReceive(handle->free_desc_queue, &index_take, 0);
+            assert(r == pdTRUE && index == index_take);  // same as the index peeked above
+            if (!atomic_load(&handle->dma_running)) {
+                atomic_store(&handle->dma_running, true);
                 dac_priv_dma_trans_start(gdma_link_get_item_addr(handle->link, index));
             }
             portEXIT_CRITICAL(&handle->dma_lock);
-#else
-            gdma_link_concat(handle->link, index - 1, handle->link, index);
-            dac_priv_dma_trans_append();
-#endif
         }
         break;
 
@@ -870,27 +850,35 @@ err:
     return ret;
 }
 
-static esp_err_t s_dac_continuous_stop_sync(dac_continuous_handle_t handle)
+static esp_err_t s_dac_continuous_stop(dac_continuous_handle_t handle, dac_continuous_fsm_t mode)
 {
-    /* FSM: SYNC -> WAIT */
-    dac_continuous_fsm_t expected_fsm = DAC_CONT_FSM_SYNC;
-    ESP_RETURN_ON_FALSE(atomic_compare_exchange_strong(&s_dac_cont_fsm, &expected_fsm, DAC_CONT_FSM_WAIT),
-                        ESP_ERR_INVALID_STATE, TAG, "DAC continuous is not in sync writing mode");
-
-#if SOC_IS(ESP32)
     /**
-     * Serialize with the TEOF ISR which may also call trans_start() on another core.
-     * Both must be guarded by dma_lock to prevent concurrent hardware register access.
+     * CYCLIC -> STOPPING
+     * ASYNC -> STOPPING
+     * SYNC -> SYNC_WAIT
      */
-    portENTER_CRITICAL(&handle->dma_lock);
-    dac_priv_dma_trans_stop();
-    handle->dma_running = false;
-    portEXIT_CRITICAL(&handle->dma_lock);
-#else
-    dac_priv_dma_trans_stop();
-#endif
+    bool is_sync = mode == DAC_CONT_FSM_SYNC;
+    dac_continuous_fsm_t next = is_sync ? DAC_CONT_FSM_SYNC_WAIT : DAC_CONT_FSM_STOPPING;
+    ESP_RETURN_ON_FALSE(atomic_compare_exchange_strong(&s_dac_cont_fsm, &mode, next),
+                        ESP_ERR_INVALID_STATE, TAG, "DAC continuous is not in the requested writing mode");
 
-    /* FSM: WAIT -> ENABLED */
+    if (!is_sync) {
+        /**
+         * Break the descriptor ring to allow the DMA transfer to stop naturally.
+         * Forcibly aborting the DMA transfer may trigger a known issue (DIG-910).
+         */
+        for (uint32_t i = 0; i < handle->used_desc_num; i++) {
+            gdma_link_concat(handle->link, i, NULL, 0);
+        }
+    }
+
+    /* A pending signal may belong to an earlier transfer. Recheck DMA state after each wakeup. */
+    while (atomic_load(&handle->dma_running)) {
+        xSemaphoreTake(handle->dma_done, portMAX_DELAY);
+    }
+
+    dac_priv_dma_trans_stop();
+
     atomic_store(&s_dac_cont_fsm, DAC_CONT_FSM_ENABLED);
 
     return ESP_OK;

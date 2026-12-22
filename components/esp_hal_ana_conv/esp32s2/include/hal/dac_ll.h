@@ -234,6 +234,7 @@ static inline void dac_ll_dma_set_timer_target(uint32_t timer_target)
  *
  * @param enable true to enable, false to disable
  */
+__attribute__((always_inline))
 static inline void dac_ll_dma_enable_timer(bool enable)
 {
     APB_SARADC.apb_dac_ctrl.dac_timer_en = enable;
@@ -261,6 +262,7 @@ static inline void dac_ll_dma_reset_fifo(void)
 /**
  * @brief Reset the DAC DMA FSM, i.e. the DAC-side consumer of DMA samples (timer, alter-mode demux).
  */
+__attribute__((always_inline))
 static inline void dac_ll_dma_reset_fsm(void)
 {
     APB_SARADC.apb_dac_ctrl.apb_dac_rst = 1;

@@ -545,15 +545,15 @@ static inline void dac_ll_dma_set_timer_target(uint32_t timer_target)
  *
  * @param enable true to enable, false to disable
  */
+__attribute__((always_inline))
 static inline void dac_ll_dma_enable_timer(bool enable)
 {
-    if (enable) {
-        LP_DAC.pdma_timer_cfg.pdma_timer_en = 1;
-        LP_DAC.pdma_cfg.pdma_trans = 1;
-    } else {
-        LP_DAC.pdma_cfg.pdma_trans = 0;
-        LP_DAC.pdma_timer_cfg.pdma_timer_en = 0;
-    }
+    /**
+     * Start FIFO transmission before enabling channel distribution to
+     * ensure the correct channel distribution order.
+     */
+    LP_DAC.pdma_cfg.pdma_trans = enable;
+    LP_DAC.pdma_timer_cfg.pdma_timer_en = enable;
 }
 
 /**
@@ -569,6 +569,7 @@ static inline void dac_ll_dma_enable_alternate_mode(bool enable)
 /**
  * @brief Reset the DAC DMA FIFO.
  */
+__attribute__((always_inline))
 static inline void dac_ll_dma_reset_fifo(void)
 {
     LP_DAC.pdma_cfg.pdma_reset_fifo = 1;
