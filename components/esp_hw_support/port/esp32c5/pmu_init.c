@@ -232,14 +232,17 @@ void pmu_init(void)
 #endif
 
 #if CONFIG_ESP_ENABLE_PVT
-    /*setup pvt function*/
+    /* Setup pvt function */
     uint32_t blk_version = efuse_hal_blk_version();
+    soc_reset_reason_t rst_reason = esp_rom_get_reset_reason(0);
     if (blk_version >= 2) {
-        pvt_auto_dbias_init();
-        charge_pump_init();
-
-        pvt_func_enable(true);
-        charge_pump_enable(true);
+        if (soc_reset_get_level(rst_reason) >= SOC_RESET_LEVEL_SYSTEM) {
+            /* INIT + hand over DBIAS_SEL together on system/chip reset,
+            the DIG_DBIAS gear lives in the retained LP/PMU domain,
+            so a core reset that keeps DBIAS_SEL = 0 does not need to re-pulse DBIAS_INIT */
+            pvt_dig_dbias_init();
+        }
+        pvt_auto_dbias_enable(true, true);
         esp_rom_delay_us(1000);
     }
     else {

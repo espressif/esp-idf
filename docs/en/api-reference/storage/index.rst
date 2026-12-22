@@ -63,6 +63,10 @@ Examples
       - Shows the use of the API available to the bootloader code to read NVS data.
     * - :example:`nvsgen <storage/nvs/nvsgen>`
       - Demonstrates how to use the Python-based NVS image generation tool to create an NVS partition image from the contents of a CSV file.
+    * - :example:`nvs_partition_bdl <storage/bdl/nvs_partition>`
+      - NVS on an IDF partition through a block device. NVS already wear-levels.
+    * - :example:`nvs_ext_flash_bdl <storage/bdl/advanced/nvs_ext_flash>`
+      - NVS on a 24 KB slice of external NOR. No journal; NVS already wear-levels.
     * - :example:`nvs_console <storage/nvs/nvs_console>`
       - Demonstrates how to use NVS through an interactive console interface.
 
@@ -85,12 +89,24 @@ Examples
       - **Description**
     * - :example:`fatfsgen <storage/fatfs/fatfsgen>`
       - Demonstrates the capabilities of Python-based tooling for FATFS images available on host computers.
+    * - :example:`fatfs_sdmmc_bdl <storage/bdl/fatfs_sdmmc>`
+      - FatFS on a whole SD card through the BDL mount.
     * - :example:`ext_flash_fatfs <storage/fatfs/ext_flash>`
       - Demonstrates using FATFS over wear leveling on external flash.
-    * - :example:`bdl_wl <storage/fatfs/bdl_wl>`
-      - Demonstrates using FATFS over BDL wear-levelling stack on internal flash.
+    * - :example:`fatfs_sdmmc_gpart_bdl <storage/bdl/fatfs_sdmmc_gpart>`
+      - FatFS on one raw slice of an SD card.
+    * - :example:`fatfs_wl_bdl <storage/bdl/basic>`
+      - Demonstrates using FATFS over a BDL wear-levelling stack on internal flash.
+    * - :example:`fatfs_wl_jrnl_bdl <storage/bdl/advanced/fatfs_wl_jrnl>`
+      - Power-loss-safe FatFS on internal flash: partition, wear levelling, journal.
+    * - :example:`fatfs_ext_flash_bdl <storage/bdl/advanced/fatfs_ext_flash>`
+      - FatFS on external NOR, whole chip or a 1 MiB slice, with wear levelling.
+    * - :example:`fatfs_sdmmc_jrnl_bdl <storage/bdl/advanced/fatfs_sdmmc_jrnl>`
+      - Crash-safe FatFS on a whole SD card.
     * - :example:`wear_leveling <storage/wear_levelling>`
       - Demonstrates using FATFS over wear leveling on internal flash.
+    * - :example:`fatfs_sdmmc_gpart_jrnl_bdl <storage/bdl/advanced/fatfs_sdmmc_gpart_jrnl>`
+      - Journaled FatFS on one slice of an SD card.
 
 .. list-table:: SPIFFS API examples
     :widths: 25 75
@@ -102,6 +118,8 @@ Examples
       - Shows the use of the SPIFFS API to initialize the filesystem and work with files using POSIX functions.
     * - :example:`spiffsgen <storage/spiffsgen>`
       - Demonstrates the capabilities of Python-based tooling for SPIFFS images available on host computers.
+    * - :example:`fatfs_ext_flash_jrnl_bdl <storage/bdl/advanced/fatfs_ext_flash_jrnl>`
+      - Journaled FatFS on external NOR, with wear levelling under the journal.
 
 .. list-table:: Partition API examples
     :widths: 25 75

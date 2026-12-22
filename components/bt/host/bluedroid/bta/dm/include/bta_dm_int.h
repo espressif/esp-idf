@@ -73,6 +73,7 @@ enum {
     BTA_DM_API_PAGE_TO_GET_EVT,
     BTA_DM_API_SET_ACL_PKT_TYPES_EVT,
     BTA_DM_API_SET_MIN_ENC_KEY_SIZE_EVT,
+    BTA_DM_API_SET_SNIFF_ALLOWED_EVT,
     BTA_DM_API_SET_AFH_CHANNELS_EVT,
 #if (SDP_INCLUDED == TRUE)
     BTA_DM_API_GET_REMOTE_NAME_EVT,
@@ -249,29 +250,33 @@ enum {
     BTA_DM_API_BLE_READ_CH_MAP_EVT,
 #endif
 #if (BLE_FEAT_ISO_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
     BTA_DM_API_ISO_BIG_CREATE_EVT,
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
     BTA_DM_API_ISO_BIG_CREATE_TEST_EVT,
+#endif // #if (BLE_FEAT_ISO_TEST_EN == TRUE)
     BTA_DM_API_ISO_BIG_TERMINATE_EVT,
-#endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
     BTA_DM_API_ISO_BIG_SYNC_CREATE_EVT,
     BTA_DM_API_ISO_BIG_SYNC_TERMINATE_EVT,
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
     BTA_DM_API_ISO_SET_DATA_PATH_EVT,
     BTA_DM_API_ISO_REMOVE_DATA_PATH_EVT,
     BTA_DM_API_ISO_READ_TX_SYNC_EVT,
     BTA_DM_API_ISO_READ_LINK_QUALITY_EVT,
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
     BTA_DM_API_SET_CIG_PARAMS_EVT,
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
     BTA_DM_API_SET_CIG_PARAMS_TEST_EVT,
+#endif // #if (BLE_FEAT_ISO_TEST_EN == TRUE)
     BTA_DM_API_CREATE_CIS_EVT,
     BTA_DM_API_REMOVE_CIG_PARAMS_EVT,
-#endif // #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
     BTA_DM_API_ACCEPT_CIS_REQ_PARAMS_EVT,
     BTA_DM_API_REJECT_CIS_REQ_PARAMS_EVT,
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 #if (BLE_FEAT_ISO_CIG_EN == TRUE)
     BTA_DM_API_DISCON_CIS_EVT,
 #endif // #if (BLE_FEAT_ISO_CIG_EN == TRUE)
@@ -451,6 +456,14 @@ typedef struct {
     UINT8               key_size;
     tBTM_CMPL_CB        *set_min_enc_key_size_cb;
 } tBTA_DM_API_SET_MIN_ENC_KEY_SIZE;
+
+/* data type for BTA_DM_API_SET_SNIFF_ALLOWED_EVT */
+typedef struct {
+    BT_HDR              hdr;
+    BD_ADDR             remote_bda;
+    BOOLEAN             allowed;
+    tBTM_CMPL_CB        *set_sniff_allowed_cb;
+} tBTA_DM_API_SET_SNIFF_ALLOWED;
 
 /* data type for BTA_DM_API_GET_REMOTE_NAME_EVT */
 typedef struct {
@@ -1564,7 +1577,7 @@ typedef struct {
 #endif // #if (BLE_FEAT_PERIODIC_ADV_SYNC_TRANSFER == TRUE)
 
 #if (BLE_FEAT_ISO_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 typedef struct {
     BT_HDR                          hdr;
     tBTA_DM_BLE_BIG_CREATE_PARAMS big_creat_param;
@@ -1577,8 +1590,8 @@ typedef struct {
     BT_HDR                          hdr;
     tBTA_DM_BLE_BIG_TERMINATE_PARAMS big_terminate_param;
 } tBTA_DM_API_BIG_TERMINATE;
-#endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 typedef struct {
     BT_HDR                          hdr;
     tBTA_DM_BLE_BIG_SYNC_CREATE_PARAMS big_sync_param;
@@ -1588,7 +1601,7 @@ typedef struct {
     BT_HDR                          hdr;
     tBTA_DM_BLE_BIG_SYNC_TERMINATE_PARAMS big_sync_terminate_param;
 } tBTA_DM_API_BIG_SYNC_TERMINATE;
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 typedef struct {
     BT_HDR                          hdr;
     tBTA_DM_BLE_ISO_SET_DATA_PATH_PARAMS iso_data_path_param;
@@ -1609,7 +1622,7 @@ typedef struct {
     uint16_t                        iso_hdl;
 } tBTA_DM_API_ISO_READ_LINK_QUALITY;
 
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 struct bta_iso_cis_params {
     UINT8 cis_id;
     UINT16 max_sdu_c_to_p;
@@ -1644,7 +1657,7 @@ typedef struct {
     UINT16                          mtl_c_to_p; // max_transport_latency_c_to_p
     UINT16                          mtl_p_to_c; // max_transport_latency_p_to_c
     UINT8                           cis_cnt;
-    struct bta_iso_cis_params       cis_params[BLE_ISO_CIS_MAX_COUNT];
+    struct bta_iso_cis_params       cis_params[BLE_ISO_CIS_PER_CIG_MAX_COUNT];
 } tBTA_DM_API_SET_CIG_PARAM;
 
 typedef struct {
@@ -1659,7 +1672,7 @@ typedef struct {
     UINT8                           packing;
     UINT8                           framing;
     UINT8                           cis_cnt;
-    struct bta_iso_cis_params_test  cis_params_test[BLE_ISO_CIS_MAX_COUNT];
+    struct bta_iso_cis_params_test  cis_params_test[BLE_ISO_CIS_PER_CIG_MAX_COUNT];
 } tBTA_DM_API_SET_CIG_PARAM_TEST;
 
 struct bta_iso_cis_hdls {
@@ -1678,9 +1691,9 @@ typedef struct {
     UINT8                           cig_id;
 } tBTA_DM_API_REMOVE_CIG_PARAM;
 
-#endif // #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 typedef struct {
     BT_HDR                          hdr;
     UINT16                          cis_handle;
@@ -1691,7 +1704,7 @@ typedef struct {
     UINT16                          cis_handle;
     UINT8                           reason;
 } tBTA_DM_API_REJECT_CIS_REQ_PARAM;
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 
 #if (BLE_FEAT_ISO_CIG_EN == TRUE)
 typedef struct {
@@ -1791,6 +1804,7 @@ typedef union {
     tBTA_DM_API_PAGE_TO_SET set_page_timeout;
     tBTA_DM_API_PAGE_TO_GET get_page_timeout;
     tBTA_DM_API_SET_ACL_PKT_TYPES set_acl_pkt_types;
+    tBTA_DM_API_SET_SNIFF_ALLOWED set_sniff_allowed;
 #endif /* CLASSIC_BT_INCLUDED */
     tBTA_DM_API_SET_MIN_ENC_KEY_SIZE set_min_enc_key_size;
 #if (SDP_INCLUDED == TRUE)
@@ -1972,29 +1986,29 @@ typedef union {
     tBTA_DM_API_BLE_SET_VENDOR_EVT_MASK ble_set_vendor_evt_mask;
 #endif
 #if (BLE_FEAT_ISO_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
     tBTA_DM_API_BIG_CREATE              big_creat;
     tBTA_DM_API_BIG_CREATE_TEST         big_creat_test;
     tBTA_DM_API_BIG_TERMINATE           big_terminate;
-#endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
     tBTA_DM_API_BIG_SYNC_CREATE         big_sync;
     tBTA_DM_API_BIG_SYNC_TERMINATE      big_sync_terminate;
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
     tBTA_DM_API_ISO_DATA_PATH           iso_set_data_path;
     tBTA_DM_API_ISO_DATA_PATH_REMOVE    iso_remove_data_path;
     tBTA_DM_API_ISO_READ_TX_SYNC        iso_read_tx_sync;
     tBTA_DM_API_ISO_READ_LINK_QUALITY   iso_read_link_quality;
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
     tBTA_DM_API_SET_CIG_PARAM           api_cig_params;
     tBTA_DM_API_SET_CIG_PARAM_TEST      api_cig_params_test;
     tBTA_DM_API_CREATE_CIS_PARAM        create_cis;
     tBTA_DM_API_REMOVE_CIG_PARAM        remove_cig;
-#endif // #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
     tBTA_DM_API_ACCEPT_CIS_REQ_PARAM    accept_cis_req;
     tBTA_DM_API_REJECT_CIS_REQ_PARAM    reject_cis_req;
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 #if (BLE_FEAT_ISO_CIG_EN == TRUE)
     tBTA_DM_API_DISCON_CIS_PARAM        discon_cis;
 #endif // #if (BLE_FEAT_ISO_CIG_EN == TRUE)
@@ -2079,6 +2093,7 @@ typedef UINT8   tBTA_DM_PM_REQ;
 typedef struct {
     BD_ADDR                     peer_bdaddr;
     UINT16                      link_policy;
+    UINT16                      active_link_policy;     /* policy last submitted to the controller */
     tBTA_DM_CONN_STATE          conn_state;
     tBTA_PREF_ROLES             pref_role;
     BOOLEAN                     in_use;
@@ -2090,6 +2105,7 @@ typedef struct {
     tBTA_DM_PM_ACTION           pm_mode_attempted;
     tBTA_DM_PM_ACTION           pm_mode_failed;
     BOOLEAN                     remove_dev_pending;
+    BOOLEAN                     sniff_allowed;          /* FALSE: host keeps this ACL out of sniff */
 #if BLE_INCLUDED == TRUE
     UINT16                      conn_handle;
 #endif
@@ -2415,6 +2431,8 @@ extern void bta_dm_set_page_timeout (tBTA_DM_MSG *p_data);
 extern void bta_dm_get_page_timeout (tBTA_DM_MSG *p_data);
 extern void bta_dm_set_acl_pkt_types (tBTA_DM_MSG *p_data);
 extern void bta_dm_set_min_enc_key_size (tBTA_DM_MSG *p_data);
+extern void bta_dm_set_sniff_allowed (tBTA_DM_MSG *p_data);
+extern tBTM_STATUS bta_dm_apply_link_policy(tBTA_DM_PEER_DEVICE *p_dev, UINT16 settings);
 #endif
 extern void bta_dm_set_afh_channels (tBTA_DM_MSG *p_data);
 extern void bta_dm_read_rmt_name(tBTA_DM_MSG *p_data);
@@ -2572,7 +2590,7 @@ extern void bta_dm_search_cancel_cmpl (tBTA_DM_MSG *p_data);
 extern void bta_dm_search_cancel_notify (tBTA_DM_MSG *p_data);
 extern void bta_dm_search_cancel_transac_cmpl(tBTA_DM_MSG *p_data);
 extern void bta_dm_disc_rmt_name (tBTA_DM_MSG *p_data);
-extern tBTA_DM_PEER_DEVICE *bta_dm_find_peer_device(BD_ADDR peer_addr);
+extern tBTA_DM_PEER_DEVICE *bta_dm_find_peer_device(BD_ADDR peer_addr, tBT_TRANSPORT transport);
 void bta_dm_eir_update_uuid(tBT_UUID uuid, BOOLEAN adding);
 
 extern void bta_dm_enable_test_mode(tBTA_DM_MSG *p_data);
@@ -2668,29 +2686,33 @@ extern void bta_dm_ble_gap_utp_send(tBTA_DM_MSG *p_data);
 #endif // #if (BLE_FEAT_LE_UTP == TRUE)
 
 #if (BLE_FEAT_ISO_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 extern void bta_dm_ble_big_create(tBTA_DM_MSG *p_data);
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
 extern void bta_dm_ble_big_create_test(tBTA_DM_MSG *p_data);
+#endif // #if (BLE_FEAT_ISO_TEST_EN == TRUE)
 extern void bta_dm_ble_big_terminate(tBTA_DM_MSG *p_data);
-#endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 extern void bta_dm_ble_big_sync_create(tBTA_DM_MSG *p_data);
 extern void bta_dm_ble_big_sync_terminate(tBTA_DM_MSG *p_data);
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 extern void bta_dm_ble_iso_set_data_path(tBTA_DM_MSG *p_data);
 extern void bta_dm_ble_iso_remove_data_path(tBTA_DM_MSG *p_data);
 extern void bta_dm_ble_iso_read_tx_sync(tBTA_DM_MSG *p_data);
 void bta_dm_ble_iso_read_link_quality(tBTA_DM_MSG *p_data);
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 void bta_dm_ble_set_cig_params(tBTA_DM_MSG *p_data);
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
 void bta_dm_ble_set_cig_params_test(tBTA_DM_MSG *p_data);
+#endif // #if (BLE_FEAT_ISO_TEST_EN == TRUE)
 void bta_dm_ble_create_cis(tBTA_DM_MSG *p_data);
 void bta_dm_ble_remove_cig(tBTA_DM_MSG *p_data);
-#endif // #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 void bta_dm_ble_accept_cis_req(tBTA_DM_MSG *p_data);
 void bta_dm_ble_reject_cis_req(tBTA_DM_MSG *p_data);
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 #if (BLE_FEAT_ISO_CIG_EN == TRUE)
 void bta_dm_ble_discon_cis(tBTA_DM_MSG *p_data);
 #endif // #if (BLE_FEAT_ISO_CIG_EN == TRUE)

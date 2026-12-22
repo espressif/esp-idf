@@ -41,6 +41,7 @@
 #define SDP_DEBUG_RAW       FALSE
 #endif
 
+
 /********************************************************************************/
 /*              L O C A L    F U N C T I O N     P R O T O T Y P E S            */
 /********************************************************************************/
@@ -66,6 +67,8 @@ static UINT8         *add_attr (UINT8 *p, UINT8 *p_end, tSDP_DISCOVERY_DB *p_db,
  * sequence, so it is covered as well. */
 #define SDP_MAX_REQ_LEN     (5 + (2 + SDP_MAX_UUID_FILTERS * (1 + LEN_UUID_128)) + 2 \
                              + (3 + SDP_MAX_ATTR_FILTERS * 3) + (1 + SDP_MAX_CONTINUATION_LEN))
+/* prepare_I_frame writes L2CAP_FCS_LEN after an SDU that already fills this buffer. */
+#define SDP_REQ_BUF_SIZE    (sizeof(BT_HDR) + L2CAP_MIN_OFFSET + SDP_MAX_REQ_LEN + L2CAP_FCS_LEN)
 
 
 /*******************************************************************************
@@ -128,7 +131,7 @@ static void sdp_snd_service_search_req(tCONN_CB *p_ccb, UINT8 cont_len, UINT8 *p
     UINT16          param_len;
 
     /* Get a buffer to send the packet to L2CAP */
-    if ((p_cmd = (BT_HDR *) osi_malloc(sizeof(BT_HDR) + L2CAP_MIN_OFFSET + SDP_MAX_REQ_LEN)) == NULL) {
+    if ((p_cmd = (BT_HDR *) osi_malloc(SDP_REQ_BUF_SIZE)) == NULL) {
         sdp_disconnect (p_ccb, SDP_NO_RESOURCES);
         return;
     }
@@ -201,6 +204,12 @@ void sdp_disc_connected (tCONN_CB *p_ccb)
         p_ccb->disc_state = SDP_DISC_WAIT_SEARCH_ATTR;
 
         process_service_search_attr_rsp (p_ccb, NULL, NULL);
+#if BT_SDP_BQB_INCLUDED
+    } else if (p_ccb->is_attr_only) {
+        /* BQB SA-only: skip SS and send Service Attribute Request. */
+        p_ccb->disc_state = SDP_DISC_WAIT_ATTR;
+        process_service_attr_rsp (p_ccb, NULL, NULL);
+#endif
     } else {
         /* First step is to get a list of the handles from the server. */
         /* We are not searching for a specific attribute, so we will   */
@@ -342,6 +351,14 @@ static void process_service_search_rsp (tCONN_CB *p_ccb, UINT8 *p_reply, UINT8 *
         /* stay in the same state */
         sdp_snd_service_search_req(p_ccb, cont_len, p_reply);
     } else {
+#if BT_SDP_BQB_INCLUDED
+        if (p_ccb->is_search_only) {
+            /* BQB SS-only: report handles and close, do not auto-send SA. */
+            sdp_bqb_save_search_handles(p_ccb->handles, p_ccb->num_handles);
+            sdp_disconnect (p_ccb, SDP_SUCCESS);
+            return;
+        }
+#endif
         /* change state */
         p_ccb->disc_state = SDP_DISC_WAIT_ATTR;
 
@@ -394,7 +411,7 @@ static void sdp_copy_raw_data (tCONN_CB *p_ccb, BOOLEAN offset)
             cpy_len--;
             uint8_t *p_old = p;
             p = sdpu_get_len_from_type (p, p_end, type, &list_len);
-            if ((p == NULL) || (p + list_len) > p_end) {
+            if ((p == NULL) || (p > p_end) || ((UINT32)(p_end - p) < list_len)) {
                 SDP_TRACE_WARNING("bad length\n");
                 return;
             }
@@ -518,7 +535,7 @@ static void process_service_attr_rsp (tCONN_CB *p_ccb, UINT8 *p_reply, UINT8 *p_
 
     /* Now, ask for the next handle. Reuse the buffer we just got. */
     if (p_ccb->cur_handle < p_ccb->num_handles) {
-        BT_HDR  *p_msg = (BT_HDR *) osi_malloc(sizeof(BT_HDR) + L2CAP_MIN_OFFSET + SDP_MAX_REQ_LEN);
+        BT_HDR  *p_msg = (BT_HDR *) osi_malloc(SDP_REQ_BUF_SIZE);
         UINT8   *p;
 
         if (!p_msg) {
@@ -667,7 +684,7 @@ static void process_service_search_attr_rsp (tCONN_CB *p_ccb, UINT8 *p_reply, UI
 #endif
     /* If continuation request (or first time request) */
     if ((cont_request_needed) || (!p_reply)) {
-        BT_HDR  *p_msg = (BT_HDR *) osi_malloc(sizeof(BT_HDR) + L2CAP_MIN_OFFSET + SDP_MAX_REQ_LEN);
+        BT_HDR  *p_msg = (BT_HDR *) osi_malloc(SDP_REQ_BUF_SIZE);
         UINT8   *p;
 
         if (!p_msg) {
@@ -719,8 +736,22 @@ static void process_service_search_attr_rsp (tCONN_CB *p_ccb, UINT8 *p_reply, UI
         UINT16_TO_BE_STREAM (p_param_len, param_len);
 
         /* Set the length of the SDP data in the buffer */
-        p_msg->len = p - p_start;
-
+#if BT_SDP_BQB_INCLUDED
+        /* L2CAP/COS/CFD/BV-09-C: send at least 48 bytes. Pad a short
+         * Service Search Attribute Request; do not truncate a longer one. */
+        if (sdp_bqb_take_data_len_min_48()) {
+            UINT16 pdu_len = (UINT16)(p - p_start);
+            if (pdu_len <= 48) {
+                memset(p, 0, (size_t)(48 - pdu_len));
+                p_msg->len = 48;
+            } else {
+                p_msg->len = pdu_len;
+            }
+        } else
+#endif /* BT_SDP_BQB_INCLUDED */
+        {
+            p_msg->len = (UINT16)(p - p_start);
+        }
 
         L2CA_DataWrite (p_ccb->connection_id, p_msg);
 
@@ -750,13 +781,13 @@ static void process_service_search_attr_rsp (tCONN_CB *p_ccb, UINT8 *p_reply, UI
         sdp_disconnect (p_ccb, SDP_ILLEGAL_PARAMETER);
         return;
     }
-    p = sdpu_get_len_from_type (p, p + p_ccb->list_len, type, &seq_len);
-    if (p == NULL || (p + seq_len) > (p + p_ccb->list_len)) {
+    p_end = &p_ccb->rsp_list[p_ccb->list_len];
+
+    p = sdpu_get_len_from_type (p, p_end, type, &seq_len);
+    if ((p == NULL) || (p > p_end) || ((UINT32)(p_end - p) < seq_len)) {
         sdp_disconnect(p_ccb, SDP_ILLEGAL_PARAMETER);
         return;
     }
-
-    p_end = &p_ccb->rsp_list[p_ccb->list_len];
 
     if ((p + seq_len) != p_end) {
         sdp_disconnect (p_ccb, SDP_INVALID_CONT_STATE);
@@ -800,7 +831,7 @@ static UINT8 *save_attr_seq (tCONN_CB *p_ccb, UINT8 *p, UINT8 *p_msg_end)
     }
 
     p = sdpu_get_len_from_type (p, p_msg_end, type, &seq_len);
-    if ((p == NULL) || (p + seq_len) > p_msg_end) {
+    if ((p == NULL) || (p > p_msg_end) || ((UINT32)(p_msg_end - p) < seq_len)) {
         SDP_TRACE_WARNING ("SDP - Bad len in attr_rsp %d\n", seq_len);
         return (NULL);
     }
@@ -818,7 +849,7 @@ static UINT8 *save_attr_seq (tCONN_CB *p_ccb, UINT8 *p, UINT8 *p_msg_end)
         /* First get the attribute ID */
         type = *p++;
         p = sdpu_get_len_from_type (p, p_msg_end, type, &attr_len);
-        if ((p == NULL) || (p + attr_len) > p_seq_end) {
+        if ((p == NULL) || (p > p_seq_end) || ((UINT32)(p_seq_end - p) < attr_len)) {
             SDP_TRACE_WARNING ("SDP - Bad len in attr_rsp %d\n", attr_len);
             return (NULL);
         }
@@ -909,9 +940,13 @@ static UINT8 *add_attr (UINT8 *p, UINT8 *p_end, tSDP_DISCOVERY_DB *p_db, tSDP_DI
 
     nest_level &= ~(SDP_ADDITIONAL_LIST_MASK);
 
+    if (p >= p_end) {
+        return NULL;
+    }
     type = *p++;
+
     p = sdpu_get_len_from_type (p, p_end, type, &attr_len);
-    if ((p == NULL) || (p + attr_len > p_end)) {
+    if ((p == NULL) || (p > p_end) || ((UINT32)(p_end - p) < attr_len)) {
         SDP_TRACE_WARNING ("SDP - Bad len in attr_rsp %d\n", attr_len);
         return NULL;
     }
@@ -920,9 +955,13 @@ static UINT8 *add_attr (UINT8 *p, UINT8 *p_end, tSDP_DISCOVERY_DB *p_db, tSDP_DI
     attr_len &= SDP_DISC_ATTR_LEN_MASK;
     attr_type = (type >> 3) & 0x0f;
 
-    /* See if there is enough space in the database */
-    if (attr_len > 4) {
-        total_len = attr_len - 4 + (UINT16)sizeof (tSDP_DISC_ATTR);
+    /* Text and URL values keep one extra byte for a NUL terminator. */
+    UINT32 value_len = attr_len;
+    if (attr_type == TEXT_STR_DESC_TYPE || attr_type == URL_DESC_TYPE) {
+        value_len++;
+    }
+    if (value_len > 4) {
+        total_len = value_len - 4 + (UINT16)sizeof (tSDP_DISC_ATTR);
     } else {
         total_len = sizeof (tSDP_DISC_ATTR);
     }
@@ -1058,6 +1097,7 @@ static UINT8 *add_attr (UINT8 *p, UINT8 *p_end, tSDP_DISCOVERY_DB *p_db, tSDP_DI
     case TEXT_STR_DESC_TYPE:
     case URL_DESC_TYPE:
         BE_STREAM_TO_ARRAY (p, p_attr->attr_value.v.array, (INT32)attr_len);
+        p_attr->attr_value.v.array[attr_len] = '\0';
         break;
 
     case BOOLEAN_DESC_TYPE:

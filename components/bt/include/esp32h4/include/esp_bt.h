@@ -113,7 +113,7 @@
  #include "../../common/btdm_le.h"
  #endif /* SOC_BLE_SUPPORTED */
 
- #define BTDM_CONFIG_VERSION     0x20260916
+ #define BTDM_CONFIG_VERSION     0x20261116
  #define BTDM_CONFIG_MAGIC_VALUE 0x5a5aa5a5
 
  /* Types definition
@@ -134,6 +134,8 @@
     uint8_t version_num;                    /*!< Hardware version number of this chip */
     uint8_t bluetooth_mode;                 /*!< Controller mode: BR/EDR, BLE or Dual Mode */
     uint8_t etm_triggered_rf;               /*!< Enable enabling RF using ETM */
+    uint8_t hci_leading_len;                /*!< HCI transport leading length */
+    uint8_t hci_require_align_4bytes;       /*!< HCI transport require aligned to 4 bytes */
     uint32_t magic;                         /*!< Magic number for configuration validation */
  } esp_bt_ctrl_btdm_config_t;
 
@@ -158,13 +160,6 @@
  #define BTDM_CONTROLLER_MODE_EFF                    ESP_BT_MODE_BTDM
  #endif // defined(CONFIG_BTDM_CTRL_MODE_BLE_ONLY)
 
- #if CONFIG_BT_CTRL_SLEEP_ETM_TRIGGERED_RF
- #define MODEM_ETM_CHAN_EN               (0x600C8800)
- #define MODEM_ETM_CHAN_SET              (0x600C8804)
- #define MODEM_ETM_CHAN_CLR              (0x600C8808)
- #define MODEM_ETM_CHAN_MASK             (BIT(11))
- #endif // CONFIG_BT_CTRL_SLEEP_ETM_TRIGGERED_RF
-
  #if SOC_BT_CLASSIC_SUPPORTED
 #define BT_CONTROLLER_INIT_CONFIG_DEFAULT()                                                       \
      {                                                                                             \
@@ -182,6 +177,8 @@
                 .version_num = 0,                                                                  \
                 .bluetooth_mode = BTDM_CONTROLLER_MODE_EFF,                                        \
                 .etm_triggered_rf = UC_BT_CTRL_SLEEP_ETM_TRIGGERED_RF,                             \
+                .hci_leading_len = 0,                                                              \
+                .hci_require_align_4bytes = 0,                                                     \
                 .magic = BTDM_CONFIG_MAGIC_VALUE,                                                  \
              },                                                                                    \
      }
@@ -201,6 +198,8 @@
                 .version_num = 0,                                                                   \
                 .bluetooth_mode = BTDM_CONTROLLER_MODE_EFF,                                         \
                 .etm_triggered_rf = UC_BT_CTRL_SLEEP_ETM_TRIGGERED_RF,                              \
+                .hci_leading_len = 0,                                                               \
+                .hci_require_align_4bytes = 0,                                                      \
                 .magic = BTDM_CONFIG_MAGIC_VALUE,                                                   \
              },                                                                                     \
      }
@@ -237,6 +236,9 @@
   *               Due to a known issue, you cannot call esp_bt_controller_enable() a second time
   *               to change the controller mode dynamically. To change controller mode, call
   *               esp_bt_controller_disable() and then call esp_bt_controller_enable() with the new mode.
+  * @note With controller BLE Log v2 enabled, enabling the controller does not reopen
+  *       logging paused by disable. A full BLE Log deinit/init cycle is required
+  *       to start a new logging session; repeated log init alone does not reopen it.
   * @param mode : the mode(BLE/BT/BTDM) to enable. For compatible of API, retain this argument. This mode must be
   *               equal as the mode in "cfg" of esp_bt_controller_init().
   * @return       ESP_OK - success, other - failed
@@ -245,6 +247,10 @@
 
  /**
   * @brief  Disable BT controller
+  * @note With controller BLE Log v2 enabled, once disable pauses logging, the shared
+  *       write gate stays closed, including if the controller subsequently fails to
+  *       disable. This also stops host and HCI writes to BLE Log. Buffered output
+  *       can still drain. A later controller enable does not reopen logging.
   * @return       ESP_OK - success, other - failed
   */
  esp_err_t esp_bt_controller_disable(void);

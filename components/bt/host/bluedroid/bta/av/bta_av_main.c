@@ -665,13 +665,13 @@ static void bta_av_api_register(tBTA_AV_DATA *p_data)
 #if( defined BTA_AR_INCLUDED ) && (BTA_AR_INCLUDED == TRUE)
                 bta_ar_reg_avct(p_bta_av_cfg->avrc_mtu, p_bta_av_cfg->avrc_br_mtu,
                                 (UINT8)(bta_av_cb.sec_mask & (~BTA_SEC_AUTHORIZE)), BTA_ID_AV);
-                if (p_data->api_reg.tsep == AVDT_TSEP_SRC) {
-                    bta_ar_reg_avrc(UUID_SERVCLASS_AV_REM_CTRL_TARGET, "AV Remote Control Target\n", NULL,
-                                p_bta_av_cfg->avrc_src_tg_cat, BTA_ID_AV, p_bta_av_cfg->avrc_br);
-                } else {
-                    bta_ar_reg_avrc(UUID_SERVCLASS_AV_REM_CTRL_TARGET, "AV Remote Control Target\n", NULL,
-                                p_bta_av_cfg->avrc_snk_tg_cat, BTA_ID_AV, p_bta_av_cfg->avrc_br);
+                UINT16 tg_cat = (p_data->api_reg.tsep == AVDT_TSEP_SRC) ?
+                                p_bta_av_cfg->avrc_src_tg_cat : p_bta_av_cfg->avrc_snk_tg_cat;
+                if (bta_av_cb.features & BTA_AV_FEAT_APP_SETTING) {
+                    tg_cat |= AVRC_SUPF_TG_APP_SETTINGS;
                 }
+                bta_ar_reg_avrc(UUID_SERVCLASS_AV_REM_CTRL_TARGET, "AV Remote Control Target\n", NULL,
+                                tg_cat, BTA_ID_AV, p_bta_av_cfg->avrc_br);
 #endif
             }
 
@@ -907,6 +907,10 @@ static void bta_av_api_reg_sep(tBTA_AV_DATA *p_data)
                     p_scb->seps[index].codec_type = codec_type;
                     p_scb->seps[index].tsep = cs.tsep;
                     p_scb->seps[index].p_app_data_cback = p_data->api_reg_sep.p_data_cback[p_scb->hdi];
+#if (BTA_AV_CODEC_VENDOR_INCLUDED == TRUE)
+                    memcpy(p_scb->seps[index].vendor_ids, cs.cfg.codec_info + A2D_VENDOR_ID_IDX,
+                           A2D_VENDOR_IDS_LEN);
+#endif
                     sep_reg.reg_state = BTA_AV_SUCCESS;
                 } else {
                     APPL_TRACE_WARNING("%s fail to create sep", __FUNCTION__);
@@ -1412,6 +1416,47 @@ void bta_av_sm_execute(tBTA_AV_CB *p_cb, UINT16 event, tBTA_AV_DATA *p_data)
     if ((action = state_table[event][BTA_AV_ACTION_COL]) != BTA_AV_IGNORE) {
         (*bta_av_action[action])(p_cb, p_data);
     }
+}
+
+
+/*******************************************************************************
+**
+** Function         bta_av_free_nested
+**
+** Description      Free the buffers an AV event owns beyond its BT_HDR. Called
+**                  by BTA SYS for the messages no AV handler will receive: the
+**                  AV subsystem is already deregistered, or the message was
+**                  dropped before the BTA task got to it.
+**
+**                  The layouts live in bta_av_int.h, so the release lives next
+**                  to bta_av_rc_free_rsp(), which frees the same packet on the
+**                  delivered path. An AV event that starts carrying a pointer
+**                  of its own has to be released here too.
+**
+** Returns          void
+**
+*******************************************************************************/
+void bta_av_free_nested(BT_HDR *p_msg)
+{
+    if (p_msg->event == BTA_AV_API_META_RSP_EVT) {
+        tBTA_AV_API_META_RSP *meta_rsp = (tBTA_AV_API_META_RSP *)p_msg;
+
+        if (meta_rsp->p_pkt != NULL) {
+            osi_free(meta_rsp->p_pkt);
+            meta_rsp->p_pkt = NULL;
+        }
+    }
+#if (BTA_AV_CA_INCLUDED == TRUE)
+    else if ((p_msg->event == BTA_AV_CA_RESPONSE_EVT) ||
+             (p_msg->event == BTA_AV_CA_RESPONSE_FINAL_EVT)) {
+        tBTA_AV_CA_RESPONSE *ca_rsp = (tBTA_AV_CA_RESPONSE *)p_msg;
+
+        if (ca_rsp->pkt != NULL) {
+            osi_free(ca_rsp->pkt);
+            ca_rsp->pkt = NULL;
+        }
+    }
+#endif
 }
 
 

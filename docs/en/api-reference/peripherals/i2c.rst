@@ -470,7 +470,7 @@ Some devices do not require an address, and allow direct transaction with data:
 
     i2c_master_execute_defined_operations(dev_handle, i2c_ops, sizeof(i2c_ops) / sizeof(i2c_operation_job_t), -1);
 
-The principle of read operations is the same as that of write operations. Note to always ensure the last byte read before the stop condition is a ``NACK``. An example is as follows:
+The principle of read operations is the same as that of write operations. The ``ack_value`` in a READ operation applies to every byte read by that operation. Therefore, when ``ack_value`` is ``I2C_NACK_VAL``, ``total_bytes`` must be 1, or the function returns ``ESP_ERR_INVALID_ARG``. To read multiple bytes, use ``READ (N-1, ACK)`` followed by ``READ (1, NACK)`` so that the last byte read before the stop condition is a ``NACK``. An example is as follows:
 
 .. code:: c
 
@@ -604,7 +604,7 @@ Although I2C is a synchronous communication protocol, asynchronous behavior is s
 
     I2C master asynchronous transaction is still an experimental feature (The issue is that when asynchronous transaction is very large, it will cause memory problem).
 
-- :cpp:member:`i2c_master_event_callbacks_t::on_recv_done` sets a callback function for master "transaction-done" event. The function prototype is declared in :cpp:type:`i2c_master_callback_t`.
+- :cpp:member:`i2c_master_event_callbacks_t::on_trans_done` sets a callback function for master "transaction-done" event. The function prototype is declared in :cpp:type:`i2c_master_callback_t`.
 
 I2C slave callbacks
 ~~~~~~~~~~~~~~~~~~~
@@ -693,6 +693,8 @@ Application Examples
 - :example:`peripherals/i2c/i2c_slave_network_sensor` demonstrates how to use the I2C slave for developing I2C related applications, providing how I2C slave can behave as a network sensor, and use event callbacks to receive and send data.
 
 - :example:`peripherals/i2c/i2c_u8g2` demonstrates how to use the I2C master mode to interface with U8G2 library for controlling OLED displays.
+
+- :example:`peripherals/i2c/i2c_tps55288` demonstrates how to control a TPS55288 buck-boost converter from the I2C master, using a console to set the voltage, current limit, and output enable.
 
 API Reference
 -------------

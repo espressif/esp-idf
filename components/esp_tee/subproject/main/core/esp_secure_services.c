@@ -536,7 +536,7 @@ esp_err_t _ss_esp_tee_sec_storage_clear_key(const char *key_id)
         return ESP_ERR_INVALID_ARG;
     }
 
-    bool valid_arg = !esp_tee_sec_storage_is_key_tee_owned(key_id);
+    bool valid_arg = (key_id != NULL && !esp_tee_sec_storage_is_key_tee_owned(key_id));
     if (!valid_arg) {
         return ESP_ERR_INVALID_ARG;
     }

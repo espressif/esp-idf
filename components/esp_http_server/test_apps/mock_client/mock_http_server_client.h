@@ -92,6 +92,28 @@ void mock_server_response_free(mock_server_response_t *resp);
  */
 void mock_server_assert_status(const mock_server_response_t *resp, int expected_status);
 
+/* Persistent-connection API: the caller owns the socket and must close() it. */
+
+/**
+ * @brief Open a TCP connection to a running httpd on 127.0.0.1:@p port.
+ * @return  Connected socket, or -1 on error.
+ */
+int mock_server_connect(uint16_t port);
+
+/**
+ * @brief Send all @p len bytes of @p data on @p fd.
+ * @return  ESP_OK, ESP_ERR_INVALID_ARG, or ESP_FAIL if send() failed.
+ */
+esp_err_t mock_server_send_raw(int fd, const void *data, size_t len);
+
+/**
+ * @brief Read one response header block from @p fd, waiting up to @p timeout_ms (0: 2000 ms).
+ *        Body bytes after it can stay unread in the socket.
+ * @return  Heap-allocated response (free with mock_server_response_free()), with status_code -1
+ *          on a timeout or close; NULL if @p fd < 0 or allocation fails.
+ */
+mock_server_response_t *mock_server_recv_headers(int fd, int timeout_ms);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,0 +1,3 @@
+# Phase 1 accepts any identity; phase 2 matches the example defaults.
+* PEAP,TTLS,TLS
+"espressif" MSCHAPV2,TTLS-MSCHAPV2 "test11" [2]

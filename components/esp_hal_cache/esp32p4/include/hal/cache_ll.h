@@ -555,6 +555,10 @@ static inline void cache_ll_l2_invalidate_cache_addr(uint32_t cache_id, uint32_t
 __attribute__((always_inline))
 static inline void cache_ll_invalidate_addr(uint32_t cache_level, cache_type_t type, uint32_t cache_id, uint32_t vaddr, uint32_t size)
 {
+    if (cache_level == 2 || cache_level == CACHE_LL_LEVEL_ALL) {
+        cache_ll_l2_invalidate_cache_addr(cache_id, vaddr, size);
+    }
+
     if (cache_level == 1 || cache_level == 2 || cache_level == CACHE_LL_LEVEL_ALL) {
         switch (type) {
         case CACHE_TYPE_INSTRUCTION:
@@ -569,10 +573,6 @@ static inline void cache_ll_invalidate_addr(uint32_t cache_level, cache_type_t t
             cache_ll_l1_invalidate_dcache_addr(cache_id, vaddr, size);
             break;
         }
-    }
-
-    if (cache_level == 2 || cache_level == CACHE_LL_LEVEL_ALL) {
-        cache_ll_l2_invalidate_cache_addr(cache_id, vaddr, size);
     }
 }
 
@@ -629,6 +629,10 @@ static inline void cache_ll_l2_invalidate_cache_all(uint32_t cache_id)
 __attribute__((always_inline))
 static inline void cache_ll_invalidate_all(uint32_t cache_level, cache_type_t type, uint32_t cache_id)
 {
+    if (cache_level == 2 || cache_level == CACHE_LL_LEVEL_ALL) {
+        cache_ll_l2_invalidate_cache_all(cache_id);
+    }
+
     if (cache_level == 1 || cache_level == 2 || cache_level == CACHE_LL_LEVEL_ALL) {
         switch (type) {
         case CACHE_TYPE_INSTRUCTION:
@@ -643,10 +647,6 @@ static inline void cache_ll_invalidate_all(uint32_t cache_level, cache_type_t ty
             cache_ll_l1_invalidate_dcache_all(cache_id);
             break;
         }
-    }
-
-    if (cache_level == 2 || cache_level == CACHE_LL_LEVEL_ALL) {
-        cache_ll_l2_invalidate_cache_all(cache_id);
     }
 }
 
@@ -710,6 +710,31 @@ static inline void cache_ll_writeback_addr(uint32_t cache_level, cache_type_t ty
     if (cache_level == 2 || cache_level == CACHE_LL_LEVEL_ALL) {
         cache_ll_l2_writeback_cache_addr(cache_id, vaddr, size);
     }
+}
+
+/**
+ * @brief Writeback and invalidate cache supported addr in one pass
+ *
+ * @param cache_level  level of the cache
+ * @param cache_id     id of the cache in this type and level
+ * @param vaddr        start address of the region
+ * @param size         size of the region
+ */
+__attribute__((always_inline))
+static inline void cache_ll_writeback_invalidate_addr(uint32_t cache_level, uint32_t cache_id, uint32_t vaddr, uint32_t size)
+{
+    uint32_t map = 0;
+
+    if (cache_id != 0 && cache_id != CACHE_LL_ID_ALL) {
+        return;
+    }
+    if (cache_level == 1 || cache_level == 2 || cache_level == CACHE_LL_LEVEL_ALL) {
+        map |= CACHE_MAP_L1_DCACHE;
+    }
+    if (cache_level == 2 || cache_level == CACHE_LL_LEVEL_ALL) {
+        map |= CACHE_MAP_L2_CACHE;
+    }
+    Cache_WriteBack_Invalidate_Addr(map, vaddr, size);
 }
 
 /**
@@ -1053,15 +1078,47 @@ static inline void cache_ll_preload_set_strategy(uint32_t cache_level, cache_typ
             CACHE.l1_icache_ctrl.l1_icache_undef_op = strategy;
             break;
         case CACHE_TYPE_DATA:
-            CACHE.l1_dcache_ctrl.l1_dcache_undef_op = strategy;
+            /* Force L1 D-cache undef_op to strategy 0 to avoid cache arbiter livelock. */
+            CACHE.l1_dcache_ctrl.l1_dcache_undef_op = CACHE_LL_PRELOAD_UNTIL_FETCH_DONE;
             break;
         case CACHE_TYPE_ALL:
         default:
             CACHE.l1_icache_ctrl.l1_icache_undef_op = strategy;
-            CACHE.l1_dcache_ctrl.l1_dcache_undef_op = strategy;
+            /* Force L1 D-cache undef_op to strategy 0 to avoid cache arbiter livelock. */
+            CACHE.l1_dcache_ctrl.l1_dcache_undef_op = CACHE_LL_PRELOAD_UNTIL_FETCH_DONE;
             break;
         }
     }
+#endif
+}
+
+/**
+ * @brief Set D-cache undef_op for dual-core arbiter livelock workaround
+ *
+ * @param strategy preload strategy to set for the L1 D-cache arbiter
+ */
+__attribute__((always_inline))
+static inline void cache_ll_dcache_arbiter_set_strategy(cache_ll_preload_strategy_t strategy)
+{
+#if HAL_CONFIG(CHIP_SUPPORT_MIN_REV) >= 300
+    CACHE.l1_dcache_ctrl.l1_dcache_undef_op = strategy;
+#else
+    (void)strategy;
+#endif
+}
+
+/**
+ * @brief Get D-cache undef_op for dual-core arbiter livelock workaround
+ *
+ * @return current preload strategy set for the L1 D-cache arbiter
+ */
+__attribute__((always_inline))
+static inline cache_ll_preload_strategy_t cache_ll_dcache_arbiter_get_strategy(void)
+{
+#if HAL_CONFIG(CHIP_SUPPORT_MIN_REV) >= 300
+    return (cache_ll_preload_strategy_t)CACHE.l1_dcache_ctrl.l1_dcache_undef_op;
+#else
+    return CACHE_LL_PRELOAD_UNTIL_FETCH_DONE;
 #endif
 }
 

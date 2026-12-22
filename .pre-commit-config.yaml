@@ -78,6 +78,17 @@ repos:
           - cmakelint==1.4.1
         files: 'CMakeLists.txt$|\.cmake$'
         exclude: '\/third_party\/'
+      - id: check-cmake-min-version
+        name: Check CMake minimum version
+        entry: tools/ci/check_cmake_min_version.py
+        language: python
+        files: 'CMakeLists[^/]*\.txt$|\.cmake$|^tools/idf_py_actions/create_ext\.py$'
+      - id: check-cmake-min-version-test
+        name: Test CMake minimum version check
+        entry: python -m unittest tools/ci/test_check_cmake_min_version.py
+        language: python
+        files: 'tools/ci/(test_)?check_cmake_min_version\.py$'
+        pass_filenames: false
       - id: check-codeowners
         name: Validate Codeowner File
         entry: tools/ci/check_codeowners.py ci-check
@@ -142,7 +153,7 @@ repos:
         pass_filenames: false
         additional_dependencies:
           - pyparsing
-          - 'esp-pylib>=1.1.0'
+          - 'esp-pylib[cli]>=1.1.0'
       - id: check-all-apps-readmes
         name: Check if all apps readme files match given .build-test-rules.yml files. Modify the supported target tables
         entry: tools/ci/check_build_test_rules.py check-readmes
@@ -151,7 +162,7 @@ repos:
         require_serial: true
         additional_dependencies:
           - PyYAML == 5.3.1
-          - idf-build-apps>=2.16.1,<3
+          - idf-build-apps>=3.1,<4
       - id: check-build-test-rules-depends-components
         name: Check if all depends_components in .build-test-rules.yml files are existing components
         entry: tools/ci/check_build_test_rules.py check-depends-components
@@ -160,7 +171,7 @@ repos:
         pass_filenames: false
         additional_dependencies:
           - PyYAML == 5.3.1
-          - idf-build-apps>=2.16.1,<3
+          - idf-build-apps>=3.1,<4
       - id: sort-yaml-files
         name: sort yaml files
         entry: tools/ci/sort_yaml.py
@@ -202,6 +213,8 @@ repos:
         language: python
         files: 'components/.+\.h$|components/.+CMakeLists\.txt$'
         pass_filenames: false
+        additional_dependencies:
+          - 'esp-pylib>=1.1.0'
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v4.0.1
     hooks:
@@ -251,12 +264,12 @@ repos:
         name: Lint rST files in docs folder using Sphinx Lint
         files: ^(docs/en|docs/zh_CN)/.*\.(rst|inc)$
   - repo: https://github.com/espressif/esp-idf-kconfig.git
-    rev: v3.10.0
+    rev: v3.14.0
     hooks:
       - id: check-kconfig-files
       - id: check-deprecated-kconfig-options
   - repo: https://github.com/espressif/idf-ci
-    rev: v1.1.0
+    rev: v1.6.2
     hooks:
       - id: check-tests-missing-config
         files: 'pytest_.*\.py$|sdkconfig(\..*)?$|\.idf_build_apps\.toml$|\.idf_ci\.toml$'

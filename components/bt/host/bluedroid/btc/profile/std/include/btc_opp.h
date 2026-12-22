@@ -15,6 +15,11 @@
 
 #if BTC_OPP_INCLUDED
 
+/* btc_opp_vfs_pull_tx() return values. */
+#define BTC_OPP_VFS_PULL_OK     0       /* bytes copied, or waiting / final with an empty body */
+#define BTC_OPP_VFS_PULL_FAIL   (-1)    /* bad args, missing slot, or declared length not queued */
+#define BTC_OPP_VFS_PULL_ABORT  (-2)    /* local cancel: length_error is already set */
+
 typedef enum {
 #if BTC_OPP_SERVER_INCLUDED
     BTC_OPP_SERVER_INIT_EVT,

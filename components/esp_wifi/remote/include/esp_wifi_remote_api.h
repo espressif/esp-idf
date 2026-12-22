@@ -78,6 +78,8 @@ esp_err_t esp_wifi_remote_ftm_initiate_session(wifi_ftm_initiator_cfg_t *cfg);
 esp_err_t esp_wifi_remote_ftm_end_session(void);
 esp_err_t esp_wifi_remote_ftm_resp_set_offset(int16_t offset_cm);
 esp_err_t esp_wifi_remote_ftm_get_report(wifi_ftm_report_entry_t *report, uint8_t num_entries);
+esp_err_t esp_wifi_remote_ftm_get_vendor_data(wifi_ftm_vendor_data_t *data, uint8_t num_entries);
+esp_err_t esp_wifi_remote_ftm_register_callbacks(const wifi_ftm_resp_cb_config_t *config);
 esp_err_t esp_wifi_remote_config_11b_rate(wifi_interface_t ifx, _Bool disable);
 esp_err_t esp_wifi_remote_connectionless_module_set_wake_interval(uint16_t wake_interval);
 esp_err_t esp_wifi_remote_force_wakeup_acquire(void);
@@ -101,6 +103,7 @@ esp_err_t esp_wifi_remote_set_bandwidths(wifi_interface_t ifx, wifi_bandwidths_t
 esp_err_t esp_wifi_remote_get_bandwidths(wifi_interface_t ifx, wifi_bandwidths_t *bw);
 esp_err_t esp_wifi_remote_action_tx_req(wifi_action_tx_req_t *req);
 esp_err_t esp_wifi_remote_remain_on_channel(wifi_roc_req_t *req);
+esp_err_t esp_wifi_remote_configure_station_tbtt_event(_Bool enabled);
 
 #ifdef __cplusplus
 }

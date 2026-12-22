@@ -5,6 +5,24 @@ lwIP
 
 ESP-IDF uses the open source `lwIP lightweight TCP/IP stack`_. The ESP-IDF version of lwIP (`esp-lwip`_) has some modifications and additions compared to the upstream project.
 
+.. _lwip-on-linux:
+
+Running lwIP on Linux
+---------------------
+
+ESP-IDF can build and run the real ``esp-lwip`` stack on a Linux host with the FreeRTOS POSIX/Linux simulator (the ``linux`` preview target). Application socket calls go through lwIP, not through the host OS TCP/IP stack. Use this when you want to develop or debug networking code on the host against the same stack that runs on chip targets.
+
+That is different from examples that also build for Linux but use native host sockets. For example, :example:`protocols/sockets/tcp_client` stubs ESP-NETIF and calls the Linux BSD socket API. Those apps exercise application logic against the host stack; they do not run lwIP.
+
+To run real lwIP on Linux:
+
+1. Set the target: ``idf.py --preview set-target linux``.
+2. Build and run an example that links lwIP for Linux, such as :example:`protocols/sockets/udp_client`.
+
+In :example:`protocols/sockets/udp_client`, ``sdkconfig.defaults.linux`` disables ``EXAMPLE_CONNECT_LWIP_TAPIF``, so ``example_connect()`` does not attach lwIP to the host network and traffic stays on lwIP-internal interfaces such as loopback. Enable that option to attach lwIP to a host TAP interface. With the option enabled, ``EXAMPLE_CONNECT_WAIT_FOR_IP`` defaults to enabled and the example waits for DHCP. Host TAP setup is described in the example README and in :idf_file:`examples/common_components/protocol_examples_tapif_io/README.md`.
+
+For general information on the Linux target, see :doc:`host-apps`.
+
 Supported APIs
 --------------
 
@@ -75,7 +93,7 @@ A number of ESP-IDF examples show how to use the BSD Sockets APIs:
 
 - :example:`protocols/sockets/tcp_server` demonstrates how to create a TCP server that accepts client connection requests and receives data.
 
-- :example:`protocols/sockets/tcp_client` demonstrates how to create a TCP client that connects to a server using a predefined IP address and port.
+- :example:`protocols/sockets/tcp_client` demonstrates how to create a TCP client that connects to a server using a predefined IP address and port. On the ``linux`` target, this example uses native host sockets, not lwIP (see :ref:`lwip-on-linux`).
 
 - :example:`protocols/sockets/tcp_transport_client` demonstrates how to create a TCP client with the ``tcp_transport`` component, including optional SOCKS proxy support.
 
@@ -85,7 +103,7 @@ A number of ESP-IDF examples show how to use the BSD Sockets APIs:
 
 - :example:`protocols/sockets/udp_server` demonstrates how to create a UDP server that receives client connection requests and data.
 
-- :example:`protocols/sockets/udp_client` demonstrates how to create a UDP client that connects to a server using a predefined IP address and port.
+- :example:`protocols/sockets/udp_client` demonstrates how to create a UDP client that connects to a server using a predefined IP address and port. On the ``linux`` target, this example runs the real lwIP stack (optionally bridged to the host via TAP); see :ref:`lwip-on-linux`.
 
 - :example:`protocols/sockets/udp_multicast` demonstrates how to use the IPV4 and IPV6 UDP multicast features via the BSD-style sockets interface.
 
@@ -515,6 +533,28 @@ The original lwIP supports implementing custom compile-time modifications via ``
    idf_component_get_property(lwip lwip COMPONENT_LIB)
    target_compile_options(${lwip} PRIVATE "-I${PROJECT_DIR}/main")
    target_compile_definitions(${lwip} PRIVATE "-DESP_IDF_LWIP_HOOK_FILENAME=\"my_hook.h\"")
+
+IPv4/IPv6 Output Hooks
+~~~~~~~~~~~~~~~~~~~~~~
+
+ESP-IDF's lwIP port adds ``LWIP_HOOK_IP4_OUTPUT`` and ``LWIP_HOOK_IP6_OUTPUT``, which are not present in upstream lwIP. The IPv4 hook is invoked from ``ip4_output_if_src()``, and the IPv6 hook from ``ip6_output_if_src()``, after the IP header is in place and before the packet is looped back, fragmented, or passed to the netif driver. Typical uses include outbound firewalling and connection tracking.
+
+Define the hooks in the application hook header specified by ``ESP_IDF_LWIP_HOOK_FILENAME``, for example:
+
+.. code-block:: c
+
+   err_t my_ip4_output_hook(struct pbuf *p, const ip4_addr_t *src, const ip4_addr_t *dest,
+                            u8_t ttl, u8_t tos, u8_t proto, struct netif *netif,
+                            void *ip_options, u16_t optlen);
+   #define LWIP_HOOK_IP4_OUTPUT my_ip4_output_hook
+
+   err_t my_ip6_output_hook(struct pbuf *p, const ip6_addr_t *src, const ip6_addr_t *dest,
+                            u8_t hl, u8_t tc, u8_t nexth, struct netif *netif);
+   #define LWIP_HOOK_IP6_OUTPUT my_ip6_output_hook
+
+Return ``ERR_OK`` to allow the packet, or any other ``err_t`` to drop it. **Do not free the pbuf in the hook** — many lwIP callers always call ``pbuf_free()`` after ``ip*_output_if*()`` regardless of the returned error, so freeing inside the hook can cause a double-free.
+
+See the :example:`protocols/sockets/lwip_filtered_host` example for a complete TCP client that logs (and optionally drops) outbound packets via these hooks.
 
 Customized lwIP Options From ESP-IDF Build System
 ++++++++++++++++++++++++++++++++++++++++++++++++++

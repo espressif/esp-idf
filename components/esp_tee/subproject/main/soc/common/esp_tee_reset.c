@@ -68,6 +68,7 @@ void IRAM_ATTR esp_tee_soc_reset_crypto_peripherals(void)
 #if SOC_MPI_SUPPORTED
     mpi_ll_enable_bus_clock(true);
     mpi_ll_reset_register();
+    mpi_ll_power_up();
     mpi_ll_enable_bus_clock(false);
 #endif
 

@@ -36,7 +36,6 @@
 #include "stack/sdp_api.h"
 #include "stack/l2c_api.h"
 #include "bta/utl.h"
-#include "stack/gap_api.h"    /* For GAP_BleReadPeerPrefConnParams */
 #include <string.h>
 #include <stdint.h>
 #include "device/controller.h"
@@ -482,6 +481,10 @@ static void bta_dm_sys_hw_cback( tBTA_SYS_HW_EVT status )
     }
 
     if ( status == BTA_SYS_HW_OFF_EVT ) {
+        /* Disable has completed. Stop delivering DM events until the next
+         * BTA_EnableBluetooth() registers DM again. */
+        bta_sys_deregister(BTA_ID_DM);
+
         if ( bta_dm_cb.p_sec_cback != NULL ) {
             bta_dm_cb.p_sec_cback(BTA_DM_DISABLE_EVT, NULL);
         }
@@ -719,18 +722,17 @@ static void bta_dm_disable_timer_cback (TIMER_LIST_ENT *p_tle)
             bta_dm_cb.disable_timer.p_cback = (TIMER_CBACK *)&bta_dm_disable_timer_cback;
             bta_dm_cb.disable_timer.param = 1;
             bta_sys_start_timer(&bta_dm_cb.disable_timer, 0, 1500);
-        }
-    } else {
-        bta_dm_cb.disabling = FALSE;
-#if (CLASSIC_BT_INCLUDED == TRUE)
-        bta_sys_remove_uuid(UUID_SERVCLASS_PNP_INFORMATION);
-#endif // #if (CLASSIC_BT_INCLUDED == TRUE)
-        if (bta_dm_cb.p_sec_cback) {
-            bta_dm_cb.p_sec_cback(BTA_DM_DISABLE_EVT, NULL);
-        } else {
-            APPL_TRACE_ERROR("%s, security callback is not registered", __func__);
+            return;
         }
     }
+
+#if (CLASSIC_BT_INCLUDED == TRUE)
+    bta_sys_remove_uuid(UUID_SERVCLASS_PNP_INFORMATION);
+#endif // #if (CLASSIC_BT_INCLUDED == TRUE)
+    /* No ACL left, disconnect already retried, or ACL exists without a peer
+     * record to disconnect. Finish through the BTA SYS HW-off path so the next
+     * enable runs BTM_DeviceReset() and re-inits the resolving list. */
+    bta_dm_disable_conn_down_timer_cback(NULL);
 }
 
 
@@ -864,6 +866,11 @@ void bta_dm_set_afh_channels (tBTA_DM_MSG *p_data)
 *******************************************************************************/
 static BOOLEAN bta_dm_read_remote_device_name (BD_ADDR bd_addr, tBT_TRANSPORT transport)
 {
+#if (CLASSIC_BT_INCLUDED != TRUE)
+    UNUSED(bd_addr);
+    UNUSED(transport);
+    return FALSE;
+#else
     tBTM_STATUS  btm_status;
 
     APPL_TRACE_DEBUG("bta_dm_read_remote_device_name");
@@ -892,6 +899,7 @@ static BOOLEAN bta_dm_read_remote_device_name (BD_ADDR bd_addr, tBT_TRANSPORT tr
 
         return (FALSE);
     }
+#endif /* CLASSIC_BT_INCLUDED == TRUE */
 }
 
 /*******************************************************************************
@@ -905,6 +913,10 @@ static BOOLEAN bta_dm_read_remote_device_name (BD_ADDR bd_addr, tBT_TRANSPORT tr
 *******************************************************************************/
 void bta_dm_read_rmt_name(tBTA_DM_MSG *p_data)
 {
+#if (CLASSIC_BT_INCLUDED != TRUE)
+    UNUSED(p_data);
+    return;
+#else
     APPL_TRACE_DEBUG("%s",__func__);
     bdcpy(bta_dm_search_cb.peer_bdaddr, p_data->get_rmt_name.rmt_addr);
     bta_dm_search_cb.peer_name[0] = '\0';
@@ -920,6 +932,7 @@ void bta_dm_read_rmt_name(tBTA_DM_MSG *p_data)
     } else {
         BTM_TRACE_WARNING("%s: BTM_ReadRemoteDeviceName returns 0x%02X",__func__, btm_status);
     }
+#endif /* CLASSIC_BT_INCLUDED == TRUE */
 }
 #endif  ///SDP_INCLUDED == TRUE
 
@@ -1479,6 +1492,35 @@ void bta_dm_pin_reply (tBTA_DM_MSG *p_data)
 #if (CLASSIC_BT_INCLUDED == TRUE)
 /*******************************************************************************
 **
+** Function         bta_dm_apply_link_policy
+**
+** Description      Submit link policy when it differs from the policy last
+**                  submitted. link_policy itself is unchanged.
+**
+** Returns          BTM_SUCCESS if settings match the last submission or the
+**                  write was submitted.
+**
+*******************************************************************************/
+tBTM_STATUS bta_dm_apply_link_policy(tBTA_DM_PEER_DEVICE *p_dev, UINT16 settings)
+{
+    tBTM_STATUS status;
+
+    if (settings == p_dev->active_link_policy) {
+        return BTM_SUCCESS;
+    }
+
+    status = BTM_SetLinkPolicy(p_dev->peer_bdaddr, &settings);
+    if (status != BTM_CMD_STARTED) {
+        return status;
+    }
+
+    /* BTM_SetLinkPolicy may clear bits the controller does not support. */
+    p_dev->active_link_policy = settings;
+    return BTM_SUCCESS;
+}
+
+/*******************************************************************************
+**
 ** Function         bta_dm_policy_cback
 **
 ** Description      process the link policy changes
@@ -1493,7 +1535,7 @@ static void bta_dm_policy_cback(tBTA_SYS_CONN_STATUS status, UINT8 id, UINT8 app
     UINT32  mask = (UINT32)(1 << id);
 
     if (peer_addr) {
-        p_dev = bta_dm_find_peer_device(peer_addr);
+        p_dev = bta_dm_find_peer_device(peer_addr, BT_TRANSPORT_BR_EDR);
     }
 
     APPL_TRACE_DEBUG(" bta_dm_policy_cback cmd:%d, policy:0x%x",
@@ -1505,7 +1547,14 @@ static void bta_dm_policy_cback(tBTA_SYS_CONN_STATUS status, UINT8 id, UINT8 app
         }
         /* restore the default link policy */
         p_dev->link_policy |= policy;
-        BTM_SetLinkPolicy(p_dev->peer_bdaddr, &(p_dev->link_policy));
+        {
+            /* link_policy keeps the stack intent; mask sniff only for the HCI write. */
+            UINT16 settings = p_dev->link_policy;
+            if (!p_dev->sniff_allowed) {
+                settings &= ~HCI_ENABLE_SNIFF_MODE;
+            }
+            bta_dm_apply_link_policy(p_dev, settings);
+        }
         break;
 
     case BTA_SYS_PLCY_CLR:
@@ -1514,7 +1563,13 @@ static void bta_dm_policy_cback(tBTA_SYS_CONN_STATUS status, UINT8 id, UINT8 app
         }
         /* clear the policy from the default link policy */
         p_dev->link_policy &= (~policy);
-        BTM_SetLinkPolicy(p_dev->peer_bdaddr, &(p_dev->link_policy));
+        {
+            UINT16 settings = p_dev->link_policy;
+            if (!p_dev->sniff_allowed) {
+                settings &= ~HCI_ENABLE_SNIFF_MODE;
+            }
+            bta_dm_apply_link_policy(p_dev, settings);
+        }
 
 #if (BTA_DM_PM_INCLUDED == TRUE)
         if (policy & (HCI_ENABLE_SNIFF_MODE | HCI_ENABLE_PARK_MODE)) {
@@ -1789,7 +1844,9 @@ void bta_dm_search_cancel (tBTA_DM_MSG *p_data)
     }
     /* If no Service Search going on then issue cancel remote name in case it is active */
     else if (!bta_dm_search_cb.name_discover_done) {
+#if (CLASSIC_BT_INCLUDED == TRUE)
         BTM_CancelRemoteDeviceName();
+#endif
 
         if ((p_msg = (tBTA_DM_MSG *) osi_malloc(sizeof(tBTA_DM_MSG))) != NULL) {
             p_msg->hdr.event = BTA_DM_SEARCH_CMPL_EVT;
@@ -2573,7 +2630,9 @@ void bta_dm_search_cancel_notify (tBTA_DM_MSG *p_data)
         bta_dm_search_cb.p_search_cback(BTA_DM_SEARCH_CANCEL_CMPL_EVT, NULL);
     }
     if (!bta_dm_search_cb.name_discover_done) {
+#if (CLASSIC_BT_INCLUDED == TRUE)
         BTM_CancelRemoteDeviceName();
+#endif
     }
 #if (BLE_INCLUDED == TRUE) && (BTA_GATT_INCLUDED == TRUE) && (SDP_INCLUDED == TRUE) && (GATTC_INCLUDED) == TRUE
     if (bta_dm_search_cb.gatt_disc_active) {
@@ -2785,10 +2844,10 @@ static void bta_dm_discover_device(BD_ADDR remote_bd_addr)
                          bta_dm_search_cb.p_btm_inq_info->appl_knows_rem_name);
     }
 
-    if ((bta_dm_search_cb.p_btm_inq_info)
-            && (bta_dm_search_cb.p_btm_inq_info->results.device_type == BT_DEVICE_TYPE_BLE)
-            && (bta_dm_search_cb.state == BTA_DM_SEARCH_ACTIVE)) {
-        /* Do not perform RNR for LE devices at inquiry complete*/
+    if (transport == BT_TRANSPORT_LE) {
+        /* BTA DM no longer reads the peer's GATT Device Name (0x2A00) over LE;
+         * BTA_DM_DISC_RES_EVT.disc_res.bd_name stays empty unless already cached
+         * (ESP_BT_GAP_RMT_SRVCS_EVT does not carry bd_name). */
         bta_dm_search_cb.name_discover_done = TRUE;
     }
 
@@ -3004,7 +3063,9 @@ static void bta_dm_inq_cmpl_cb (void *p_result)
 static void bta_dm_service_search_remname_cback (BD_ADDR bd_addr, DEV_CLASS dc, BD_NAME bd_name)
 {
     tBTM_REMOTE_DEV_NAME    rem_name;
+#if (CLASSIC_BT_INCLUDED == TRUE)
     tBTM_STATUS             btm_status;
+#endif
     UNUSED(dc);
 
     APPL_TRACE_DEBUG("bta_dm_service_search_remname_cback name=<%s>", bd_name);
@@ -3020,6 +3081,7 @@ static void bta_dm_service_search_remname_cback (BD_ADDR bd_addr, DEV_CLASS dc, 
 
         bta_dm_remname_cback(&rem_name);
     } else {
+#if (CLASSIC_BT_INCLUDED == TRUE)
         /* get name of device */
         btm_status = BTM_ReadRemoteDeviceName (bta_dm_search_cb.peer_bdaddr,
                                                (tBTM_CMPL_CB *) bta_dm_remname_cback,
@@ -3036,6 +3098,12 @@ static void bta_dm_service_search_remname_cback (BD_ADDR bd_addr, DEV_CLASS dc, 
             rem_name.status = btm_status;
             bta_dm_remname_cback(&rem_name);
         }
+#else
+        rem_name.length = 0;
+        rem_name.remote_bd_name[0] = '\0';
+        rem_name.status = BTM_MODE_UNSUPPORTED;
+        bta_dm_remname_cback(&rem_name);
+#endif
     }
 }
 
@@ -3060,12 +3128,6 @@ static void bta_dm_remname_cback (tBTM_REMOTE_DEV_NAME *p_remote_name)
     BCM_STRLCPY_S((char *)bta_dm_search_cb.peer_name, (char *)p_remote_name->remote_bd_name, BD_NAME_LEN + 1);
 
     BTM_SecDeleteRmtNameNotifyCallback(&bta_dm_service_search_remname_cback);
-
-#if BLE_INCLUDED == TRUE && GATTS_INCLUDED == TRUE
-    if (bta_dm_search_cb.transport == BT_TRANSPORT_LE ) {
-        GAP_BleReadPeerPrefConnParams (bta_dm_search_cb.peer_bdaddr);
-    }
-#endif
 
     if ((p_msg = (tBTA_DM_REM_NAME *) osi_malloc(sizeof(tBTA_DM_REM_NAME))) != NULL) {
         bdcpy (p_msg->result.disc_res.bd_addr, bta_dm_search_cb.peer_bdaddr);
@@ -3714,7 +3776,7 @@ void bta_dm_acl_change(tBTA_DM_MSG *p_data)
         return;
 #if (CLASSIC_BT_INCLUDED == TRUE)
     case BTM_BL_ROLE_CHG_EVT:   /* role change event */
-        p_dev = bta_dm_find_peer_device(p_bda);
+        p_dev = bta_dm_find_peer_device(p_bda, BT_TRANSPORT_BR_EDR);
         if (p_dev) {
             APPL_TRACE_DEBUG("bta_dm_acl_change role chg info:x%x new_role:%d dev count:%d",
                              p_dev->info, p_data->acl_change.new_role, bta_dm_cb.device_list.count);
@@ -3773,6 +3835,8 @@ void bta_dm_acl_change(tBTA_DM_MSG *p_data)
             if (bta_dm_cb.device_list.count < BTA_DM_NUM_PEER_DEVICE) {
                 bdcpy(bta_dm_cb.device_list.peer_device[bta_dm_cb.device_list.count].peer_bdaddr, p_bda);
                 bta_dm_cb.device_list.peer_device[bta_dm_cb.device_list.count].link_policy = bta_dm_cb.cur_policy;
+                bta_dm_cb.device_list.peer_device[bta_dm_cb.device_list.count].active_link_policy = bta_dm_cb.cur_policy;
+                bta_dm_cb.device_list.peer_device[bta_dm_cb.device_list.count].sniff_allowed = TRUE;
                 bta_dm_cb.device_list.count++;
 #if BLE_INCLUDED == TRUE
                 bta_dm_cb.device_list.peer_device[i].conn_handle = p_data->acl_change.handle;
@@ -3793,6 +3857,8 @@ void bta_dm_acl_change(tBTA_DM_MSG *p_data)
 #if BLE_INCLUDED == TRUE
         conn.link_up.link_type = p_data->acl_change.transport;
         bta_dm_cb.device_list.peer_device[i].transport = p_data->acl_change.transport;
+#else
+        bta_dm_cb.device_list.peer_device[i].transport = BT_TRANSPORT_BR_EDR;
 #endif
 
         if (((NULL != (p = BTM_ReadLocalFeatures ())) && HCI_SNIFF_SUB_RATE_SUPPORTED(p)) &&
@@ -4000,7 +4066,7 @@ static void bta_dm_rm_cback(tBTA_SYS_CONN_STATUS status, UINT8 id, UINT8 app_id,
     tBTA_PREF_ROLES role;
     tBTA_DM_PEER_DEVICE *p_dev;
 
-    p_dev = bta_dm_find_peer_device(peer_addr);
+    p_dev = bta_dm_find_peer_device(peer_addr, BT_TRANSPORT_BR_EDR);
     if ( status == BTA_SYS_CONN_OPEN) {
         if (p_dev) {
             /* Do not set to connected if we are in the middle of unpairing. When AV stream is
@@ -5983,7 +6049,7 @@ void bta_dm_ble_gap_ext_scan(tBTA_DM_MSG *p_data)
 
 void bta_dm_ble_gap_set_prefer_ext_conn_params(tBTA_DM_MSG *p_data)
 {
-    tBTM_EXT_CONN_PARAMS conn_params;
+    tBTM_EXT_CONN_PARAMS conn_params = {0};
     conn_params.phy_mask = p_data->ble_set_per_ext_conn_params.phy_mask;
 
     APPL_TRACE_API("%s, phy_mask %d", __func__, p_data->ble_set_per_ext_conn_params.phy_mask);
@@ -6167,7 +6233,7 @@ void bta_dm_ble_gap_utp_send(tBTA_DM_MSG *p_data)
 #endif // #if (BLE_FEAT_LE_UTP == TRUE)
 
 #if (BLE_FEAT_ISO_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 void bta_dm_ble_big_create(tBTA_DM_MSG *p_data)
 {
     APPL_TRACE_API("%s", __func__);
@@ -6178,6 +6244,7 @@ void bta_dm_ble_big_create(tBTA_DM_MSG *p_data)
                     param.encryption, &param.broadcast_code[0]);
 }
 
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
 void bta_dm_ble_big_create_test(tBTA_DM_MSG *p_data)
 {
     APPL_TRACE_API("%s", __func__);
@@ -6188,6 +6255,7 @@ void bta_dm_ble_big_create_test(tBTA_DM_MSG *p_data)
                         param.packing, param.framing, param.bn, param.irc,
                         param.pto, param.encryption, &param.broadcast_code[0]);
 }
+#endif /* (BLE_FEAT_ISO_TEST_EN == TRUE) */
 
 void bta_dm_ble_big_terminate(tBTA_DM_MSG *p_data)
 {
@@ -6195,9 +6263,9 @@ void bta_dm_ble_big_terminate(tBTA_DM_MSG *p_data)
     tBTA_DM_BLE_BIG_TERMINATE_PARAMS param = p_data->big_terminate.big_terminate_param;
     BTM_BleBigTerminate(param.big_handle, param.reason);
 }
-#endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 void bta_dm_ble_big_sync_create(tBTA_DM_MSG *p_data)
 {
     APPL_TRACE_API("%s", __func__);
@@ -6214,7 +6282,7 @@ void bta_dm_ble_big_sync_terminate(tBTA_DM_MSG *p_data)
     tBTA_DM_BLE_BIG_SYNC_TERMINATE_PARAMS param = p_data->big_sync_terminate.big_sync_terminate_param;
     BTM_BleBigSyncTerminate(param.big_handle);
 }
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 
 void bta_dm_ble_iso_set_data_path(tBTA_DM_MSG *p_data)
 {
@@ -6244,7 +6312,7 @@ void bta_dm_ble_iso_read_link_quality(tBTA_DM_MSG *p_data)
     BTM_BleIsoReadLinkQuality(p_data->iso_read_link_quality.iso_hdl);
 }
 
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 void bta_dm_ble_set_cig_params(tBTA_DM_MSG *p_data)
 {
     APPL_TRACE_API("%s", __func__);
@@ -6252,6 +6320,7 @@ void bta_dm_ble_set_cig_params(tBTA_DM_MSG *p_data)
                         p_data->api_cig_params.framing, p_data->api_cig_params.mtl_c_to_p, p_data->api_cig_params.mtl_p_to_c, p_data->api_cig_params.cis_cnt, (uint8_t *)p_data->api_cig_params.cis_params);
 }
 
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
 void bta_dm_ble_set_cig_params_test(tBTA_DM_MSG *p_data)
 {
     APPL_TRACE_API("%s", __func__);
@@ -6260,6 +6329,7 @@ void bta_dm_ble_set_cig_params_test(tBTA_DM_MSG *p_data)
                             p_data->api_cig_params_test.worse_case_SCA, p_data->api_cig_params_test.packing, p_data->api_cig_params_test.framing,
                             p_data->api_cig_params_test.cis_cnt, (uint8_t *)p_data->api_cig_params_test.cis_params_test);
 }
+#endif /* (BLE_FEAT_ISO_TEST_EN == TRUE) */
 
 void bta_dm_ble_create_cis(tBTA_DM_MSG *p_data)
 {
@@ -6272,9 +6342,9 @@ void bta_dm_ble_remove_cig(tBTA_DM_MSG *p_data)
     APPL_TRACE_API("%s", __func__);
     BTM_BleRemoveCig(p_data->remove_cig.cig_id);
 }
-#endif // #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 void bta_dm_ble_accept_cis_req(tBTA_DM_MSG *p_data)
 {
     APPL_TRACE_API("%s", __func__);
@@ -6286,7 +6356,7 @@ void bta_dm_ble_reject_cis_req(tBTA_DM_MSG *p_data)
     APPL_TRACE_API("%s", __func__);
     BTM_BleRejectCisReq(p_data->reject_cis_req.cis_handle, p_data->reject_cis_req.reason);
 }
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 
 #if (BLE_FEAT_ISO_CIG_EN == TRUE)
 void bta_dm_ble_discon_cis(tBTA_DM_MSG *p_data)
@@ -6484,7 +6554,7 @@ void bta_dm_api_cs_set_channel_classification(tBTA_DM_MSG *p_data)
 void bta_dm_api_cs_set_procedure_params(tBTA_DM_MSG *p_data)
 {
     tBTA_DM_API_CS_SET_PROC_PARAMS *p = &p_data->set_proc_params;
-    BTM_BleGapCsSetProcPatams(p->conn_handle, p->config_id, p->max_procedure_len,
+    BTM_BleGapCsSetProcParams(p->conn_handle, p->config_id, p->max_procedure_len,
                                 p->min_procedure_interval, p->max_procedure_interval,
                                 p->max_procedure_count, p->min_subevent_len,
                                 p->max_subevent_len, p->tone_ant_config_selection,

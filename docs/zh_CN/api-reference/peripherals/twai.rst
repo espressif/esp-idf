@@ -13,15 +13,15 @@
 概述
 ====
 
-TWAI 是一种适用于汽车和工业应用的高可靠性的多主机实时串行异步通信协议。它兼容 ISO11898-1 标准定义的帧结构，可以支持 11 位 ID 的标准帧和 29 位 ID 的扩展帧。支持报文优先级和无损仲裁，支持自动重传和故障自动隔离机制。{IDF_TARGET_NAME} 包含 {IDF_TARGET_CONFIG_SOC_TWAI_CONTROLLER_NUM} 个 TWAI 控制器，可以创建 {IDF_TARGET_CONFIG_SOC_TWAI_CONTROLLER_NUM} 个驱动实例。
+TWAI 是一种兼容 ISO 11898-1 CAN 协议标准的通信协议，适用于汽车和工业应用。它可以支持 11 位 ID 的标准帧和 29 位 ID 的扩展帧。支持报文优先级和无损仲裁，支持自动重传和故障自动隔离机制。
 
 .. only:: SOC_TWAI_FD_SUPPORTED
 
-    {IDF_TARGET_NAME} TWAI 控制器兼容 ISO11898-1 FD (a.k.a. CAN FD) 格式帧，可以发送和接收经典格式和 FD 格式帧。
+    {IDF_TARGET_NAME} 集成 {IDF_TARGET_CONFIG_SOC_TWAI_CONTROLLER_NUM} 个 CAN FD 控制器（即兼容 CAN FD 协议的控制器；ESP-IDF 中对应的驱动名称为 TWAI），可以发送和接收经典格式和 ISO 11898-1 FD（也称 CAN FD）格式帧。
 
 .. only:: not SOC_TWAI_FD_SUPPORTED
 
-    {IDF_TARGET_NAME} TWAI 控制器 **不兼容 ISO11898-1 FD 格式帧，并会将这些帧解析为错误。**
+    {IDF_TARGET_NAME} 集成 {IDF_TARGET_CONFIG_SOC_TWAI_CONTROLLER_NUM} 个 TWAI 控制器，兼容 CAN 2.0 (Classic)， **不兼容 ISO 11898-1 FD 格式帧，并会将这些帧解析为错误。**
 
 基于硬件的高容错、多主机特性，该驱动的主要应用场景包括：
 
@@ -173,7 +173,7 @@ TWAI 报文有多种类型，由报头指定。一个典型的数据帧报文主
 报文时间戳
 ----------
 
-TWAI 驱动支持为每个成功接收的报文创建一个 64 位的时间戳，在创建节点时配置 :cpp:member:`twai_onchip_node_config_t::timestamp_resolution_hz` 字段即可启用该功能，时间戳保存在接收报文的 :cpp:member:`twai_frame_t::header::timestamp` 字段中。
+TWAI 驱动支持为每个成功接收的报文创建一个 64 位的时间戳，在创建节点时配置 :cpp:member:`twai_onchip_node_config_t::timestamp_resolution_hz` 字段即可启用该功能，时间戳保存在接收报文的 :cpp:member:`twai_frame_t::header::timestamp` 字段中。若注册了 :cpp:member:`twai_event_callbacks_t::on_tx_done` 或 :cpp:member:`twai_event_callbacks_t::on_state_change` 回调，驱动会在处理对应事件时读取同一时基，并分别通过 :cpp:member:`twai_tx_done_event_data_t::timestamp` 与 :cpp:member:`twai_state_change_event_data_t::timestamp` 上报。其中 TX 完成时间不会写回已提交的报文；TX 报文上 :cpp:member:`twai_frame_t::header::timestamp` 与 :cpp:member:`twai_frame_t::header::trigger_time` 是同一存储。
 
 节点时间继承自系统时间，即时间起点同为芯片上电启动时开始计时，期间不受驱动停止/启动/BUS_OFF 状态的影响。
 
@@ -459,7 +459,7 @@ TWAI控制器能够检测由于总线干扰产生的/损坏的不符合帧格式
     - :example:`peripherals/twai/twai_error_recovery` 演示了总线错误上报，节点状态变化等事件信息，以及如何从离线状态恢复节点并重新进行通信。
     - :example:`peripherals/twai/twai_network` 通过发送、监听， 2 个不同角色的节点，演示了如何使用驱动程序进行单次的和大量的数据发送，以及配置过滤器以接收这些数据。
     - :example:`peripherals/twai/cybergear` 演示了如何通过 TWAI 接口控制 XiaoMi CyberGear 电机。
-    - :example:`peripherals/twai/usb_twai_adapter` 演示了如何制作一个 USB-CAN 适配器并将其枚举为 SocketCAN 设备。
+    - :example:`peripherals/twai/usb_twai_adapter` 演示了如何制作一个 USB-CAN 适配器。将其枚举为 SocketCAN 设备还是 WebUSB 设备，取决于在 menuconfig 中配置的 USB VID/PID。
 
 API 参考
 ========

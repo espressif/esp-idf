@@ -22,10 +22,12 @@ SAVE_BIN_SIZE_TH = {
     },
     'disable_nan': {
         'esp32': 29600,
+        'esp32c3': 64750,
         'esp32c5': 31700,
         'esp32c61': 31600,
         'esp32s2': 28000,
-        # other chips does not support nan
+        'esp32s3': 62100,
+        # esp32c2 and esp32c6 do not support NAN
         'default': 0,
     },
 }

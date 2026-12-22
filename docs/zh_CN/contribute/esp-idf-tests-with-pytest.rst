@@ -715,7 +715,7 @@ Pytest 使用技巧
 
 某些测试用例基于以太网或 Wi-Fi。然而由于网络问题，测试可能会不稳定。此时，可以将某个测试用例标记为不稳定的测试用例。
 
-以下代码示例来自 :idf_file:`pytest_esp_eth.py <components/esp_eth/test_apps/test_app_driver/pytest_esp_eth.py>`。
+以下代码示例来自 :idf_file:`pytest_esp_eth.py <components/esp_eth/test_apps/test_app_eth/pytest_esp_eth.py>`。
 
 .. code-block:: python
 
@@ -778,13 +778,29 @@ Pytest 使用技巧
 标记在 CI 中暂时禁用的测试用例
 -----------------------------------------------
 
+.. warning::
+
+    ``temp_skip_ci`` 和 ``temp_skip`` marker 已弃用，请改用 ``idf-ci`` 提供的 ``disable_test`` marker。详情请参阅 `迁移指南 <https://docs.espressif.com/projects/idf-ci/en/latest/guides/pytest-markers.html#migrating-from-temp-skip-and-temp-skip-ci>`__。
+
 在缺少 runner 时，可以在 CI 中禁用一些本地能够通过测试的测试用例。
+
+已弃用的方式：
 
 .. code-block:: python
 
     @pytest.mark.temp_skip_ci(targets=['esp32', 'esp32s2'], reason='lack of runners')
 
 这一 marker 表明，此测试用例仍可以在本地用 ``pytest --target esp32`` 执行，但不会在 CI 中执行。
+
+推荐的方式：
+
+.. code-block:: python
+
+    @pytest.mark.disable_test(targets=['esp32', 'esp32s2'], reason='lack of runners')
+
+``disable_test`` marker 仅在 CI 中生效，在本地仍可用 ``pytest --target esp32`` 执行该测试用例。因此，``disable_test`` 可同时替代 ``temp_skip_ci`` 和 ``temp_skip``。
+
+除 target 外，``disable_test`` 还支持按 sdkconfig 名称（``configs``）以及由 `esp-bool-parser <https://github.com/espressif/esp-bool-parser>`_ 解析的布尔表达式进行过滤。注意，同一测试用例仅会应用距离最近的 ``disable_test`` marker，因此多个 ``temp_skip`` / ``temp_skip_ci`` marker 需合并为一个。更多信息请参阅 `disable_test 文档 <https://docs.espressif.com/projects/idf-ci/en/latest/guides/pytest-markers.html#disable-test>`__。
 
 添加新 marker
 -------------

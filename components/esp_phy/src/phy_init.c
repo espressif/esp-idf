@@ -13,6 +13,7 @@
 
 #include "soc/rtc.h"
 #include "esp_err.h"
+#include "esp_system.h"
 #include "esp_phy_init.h"
 #include "esp_mac.h"
 #include "esp_log.h"
@@ -490,7 +491,7 @@ void esp_phy_modem_init(uint8_t modem)
     }
 #endif // (SOC_PM_SUPPORT_PMU_MODEM_STATE && CONFIG_ESP_WIFI_ENHANCED_LIGHT_SLEEP) || CONFIG_ESP_PHY_HW_SWITCH_RF
     _lock_release(&s_phy_access_lock);
-#endif // SOC_PM_MODEM_RETENTION_BY_BACKUPDMA || CONFIG_ESP_WIFI_ENHANCED_LIGHT_SLEEP
+#endif // SOC_PM_MODEM_RETENTION_BY_BACKUPDMA || CONFIG_ESP_WIFI_ENHANCED_LIGHT_SLEEP || CONFIG_ESP_PHY_HW_SWITCH_RF
 }
 
 void esp_phy_modem_deinit(uint8_t modem)
@@ -525,7 +526,7 @@ void esp_phy_modem_deinit(uint8_t modem)
     }
 #endif // (SOC_PM_SUPPORT_PMU_MODEM_STATE && CONFIG_ESP_WIFI_ENHANCED_LIGHT_SLEEP) || CONFIG_ESP_PHY_HW_SWITCH_RF
     _lock_release(&s_phy_access_lock);
-#endif // SOC_PM_MODEM_RETENTION_BY_BACKUPDMA || CONFIG_ESP_WIFI_ENHANCED_LIGHT_SLEEP
+#endif // SOC_PM_MODEM_RETENTION_BY_BACKUPDMA || CONFIG_ESP_WIFI_ENHANCED_LIGHT_SLEEP || CONFIG_ESP_PHY_HW_SWITCH_RF
 }
 
 #if CONFIG_MAC_BB_PD
@@ -932,7 +933,8 @@ void esp_phy_load_cal_and_init(void)
     }
 
     memcpy(init_data, phy_init_data, sizeof(esp_phy_init_data_t));
-    if (esp_reset_reason() == ESP_RST_BROWNOUT) {
+    esp_reset_reason_t rst = esp_reset_reason();
+    if (rst == ESP_RST_BROWNOUT || rst == ESP_RST_PWR_GLITCH) {
         esp_phy_reduce_tx_power(init_data);
     }
 #else
@@ -949,6 +951,9 @@ void esp_phy_load_cal_and_init(void)
 
 #ifdef CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE
     esp_phy_calibration_mode_t calibration_mode = CONFIG_ESP_PHY_CALIBRATION_MODE;
+    if (calibration_mode == PHY_RF_CAL_NONE) {
+        ESP_LOGW(TAG, "RF calibration is disabled by configuration; skipping calibration on normal boot may cause RF performance issues");
+    }
     uint8_t sta_mac[6];
     if (esp_rom_get_reset_reason(0) == RESET_REASON_CORE_DEEP_SLEEP) {
         calibration_mode = PHY_RF_CAL_NONE;

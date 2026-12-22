@@ -66,7 +66,6 @@
 #define DR_REG_ECDSA_BASE                         0x2050E000
 #define DR_REG_RMA_BASE                           0x2050F000
 #define DR_REG_ICM_SYS_BASE                       0x20510000
-#define DR_REG_ICM_BASE                           0x20510400
 #define DR_REG_AXI_PERF_MON_BASE                  0x20511000
 #define DR_REG_TIMERG0_BASE                       0x20580000
 #define DR_REG_TIMERG1_BASE                       0x20581000
@@ -77,7 +76,7 @@
 #define DR_REG_INTR0_BASE                         0x20585000
 #define DR_REG_HP_SYS_BASE                        0x20586000
 #define DR_REG_HP_SYS_CLKRST_BASE                 0x20587000
-#define DR_REG_CNNT_PAD_CTRL_BASE                 0x20588000
+#define DR_REG_CNNT_IO_MUX_BASE                   0x20588000
 #define DR_REG_HP_ALIVE_SYS_BASE                  0x20589000
 #define DR_REG_HP_PERI1_PMS_BASE                  0x2058A000
 #define DR_REG_LP_SYS_BASE                        0x20700000

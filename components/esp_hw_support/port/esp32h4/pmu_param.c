@@ -60,7 +60,7 @@ ESP_HW_LOG_ATTR_TAG(TAG, "pmu_param");
         .mem_pd_en      = 0, \
         .wifi_pd_en     = 0, \
         .peri_pd_en     = 0, \
-        .cpu_pd_en      = 1, \
+        .cpu_pd_en      = 0, \
         .aon_pd_en      = 0, \
         .top_pd_en      = 0  \
     }, \
@@ -351,7 +351,7 @@ const pmu_hp_system_analog_param_t * pmu_hp_system_analog_param_default(pmu_hp_m
 
 #define PMU_HP_SLEEP_RETENTION_CONFIG_DEFAULT() {   \
     .retention = {                                  \
-        .hp_modem2sleep_backup_modem_clk_code  = 0, \
+        .hp_modem2sleep_backup_modem_clk_code  = 1, \
         .hp_active2sleep_backup_modem_clk_code = 2, \
         .hp_modem2sleep_backup_clk_sel  = PMU_CLK_SRC_VAL(SOC_MOD_CLK_XTAL_X2_F64M), \
         .hp_active2sleep_backup_clk_sel = PMU_CLK_SRC_VAL(SOC_MOD_CLK_XTAL_X2_F64M), \
@@ -376,13 +376,6 @@ const pmu_hp_system_retention_param_t * pmu_hp_system_retention_param_default(pm
 
 
 /** LP system default parameter */
-
-#if CONFIG_ESP_SYSTEM_RTC_EXT_XTAL
-# define PMU_SLOW_CLK_USE_EXT_XTAL  (1)
-#else
-# define PMU_SLOW_CLK_USE_EXT_XTAL  (0)
-#endif
-
 /*
   vdd_io_mode :
     0: normal mode;
@@ -401,7 +394,7 @@ const pmu_hp_system_retention_param_t * pmu_hp_system_retention_param_default(pm
     }, \
     .clk_power = {              \
         .xpd_lppll      = 0,    \
-        .xpd_xtal32k    = PMU_SLOW_CLK_USE_EXT_XTAL,    \
+        .xpd_xtal32k    = 1,    \
         .xpd_rc32k      = 0,    \
         .xpd_fosc       = 1,    \
         .pd_osc         = 0     \

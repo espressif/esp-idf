@@ -226,6 +226,14 @@ static esp_err_t esp_aes_isr_initialise( void )
 
     return ESP_OK;
 }
+
+static void esp_aes_isr_deinitialise(void)
+{
+#if !ESP_TEE_BUILD && defined(CONFIG_PM_ENABLE)
+    esp_pm_lock_release(s_pm_cpu_lock);
+    esp_pm_lock_release(s_pm_sleep_lock);
+#endif
+}
 #endif // CONFIG_MBEDTLS_AES_USE_INTERRUPT
 
 static inline void esp_aes_wait_dma_done(crypto_dma_desc_t *output)
@@ -249,10 +257,6 @@ static int esp_aes_dma_wait_complete(bool use_intr, crypto_dma_desc_t *output_de
             ESP_LOGE(TAG, "Timed out waiting for completion of AES Interrupt");
             return -1;
         }
-#ifdef CONFIG_PM_ENABLE
-        esp_pm_lock_release(s_pm_cpu_lock);
-        esp_pm_lock_release(s_pm_sleep_lock);
-#endif  // CONFIG_PM_ENABLE
 #else
     /* NOTE: ESP-TEE does not support multitasking - secure service calls are serialized.
      * When waiting for AES interrupt here, we simply busy-wait since there are no
@@ -725,12 +729,12 @@ int esp_aes_process_dma(esp_aes_context *ctx, const unsigned char *input, unsign
 #if defined (CONFIG_MBEDTLS_AES_USE_INTERRUPT)
     /* Only use interrupt for long AES operations */
     if (len > AES_DMA_INTR_TRIG_LEN) {
-        use_intr = true;
         if (esp_aes_isr_initialise() != ESP_OK) {
             ESP_LOGE(TAG, "ESP-AES ISR initialisation failed");
             ret = -1;
             goto cleanup;
         }
+        use_intr = true;
     } else
 #endif
     {
@@ -806,6 +810,11 @@ int esp_aes_process_dma(esp_aes_context *ctx, const unsigned char *input, unsign
     }
 
 cleanup:
+#if defined (CONFIG_MBEDTLS_AES_USE_INTERRUPT)
+    if (use_intr) {
+        esp_aes_isr_deinitialise();
+    }
+#endif
     if (ret != 0) {
         mbedtls_platform_zeroize(output, len);
     }
@@ -885,57 +894,61 @@ int esp_aes_process_dma_gcm(esp_aes_context *ctx, const unsigned char *input, un
     uint8_t *aad_end_stream_buffer = NULL;
     size_t aad_dma_desc_num = 0;
 
-    if (generate_descriptor_list(aad, aad_len, &aad_start_stream_buffer, &aad_end_stream_buffer, aad_alignment_buffer_size, aad_cache_line_size, NULL, NULL, &aad_desc, &aad_dma_desc_num, false) != ESP_OK) {
-        mbedtls_platform_zeroize(output, len);
-        ESP_LOGE(TAG, "Generating aad DMA descriptors failed");
-        return -1;
-    }
-
-    dma_desc_append(&in_desc_head, aad_desc);
-
+    /* Declare every cleanup-owned buffer before the first goto cleanup so that the
+       jumps do not cross an initialized declaration that the cleanup block uses. */
     size_t input_alignment_buffer_size = MAX(2 * input_cache_line_size, AES_BLOCK_BYTES);
 
     uint8_t *input_start_stream_buffer = NULL;
     uint8_t *input_end_stream_buffer = NULL;
-    size_t input_dma_desc_num = 0;
-
-    if (generate_descriptor_list(input, len, &input_start_stream_buffer, &input_end_stream_buffer, input_alignment_buffer_size, input_cache_line_size, NULL, NULL, &input_desc, &input_dma_desc_num, false) != ESP_OK) {
-        mbedtls_platform_zeroize(output, len);
-        ESP_LOGE(TAG, "Generating input DMA descriptors failed");
-        return -1;
-    }
-
-    dma_desc_append(&in_desc_head, input_desc);
 
     size_t output_alignment_buffer_size = MAX(2 * output_cache_line_size, AES_BLOCK_BYTES);
 
     uint8_t *output_start_stream_buffer = NULL;
     uint8_t *output_end_stream_buffer = NULL;
+    uint32_t *len_buf = NULL;
+
+    if (generate_descriptor_list(aad, aad_len, &aad_start_stream_buffer, &aad_end_stream_buffer, aad_alignment_buffer_size, aad_cache_line_size, NULL, NULL, &aad_desc, &aad_dma_desc_num, false) != ESP_OK) {
+        ESP_LOGE(TAG, "Generating aad DMA descriptors failed");
+        ret = -1;
+        goto cleanup;
+    }
+
+    dma_desc_append(&in_desc_head, aad_desc);
+
+    size_t input_dma_desc_num = 0;
+
+    if (generate_descriptor_list(input, len, &input_start_stream_buffer, &input_end_stream_buffer, input_alignment_buffer_size, input_cache_line_size, NULL, NULL, &input_desc, &input_dma_desc_num, false) != ESP_OK) {
+        ESP_LOGE(TAG, "Generating input DMA descriptors failed");
+        ret = -1;
+        goto cleanup;
+    }
+
+    dma_desc_append(&in_desc_head, input_desc);
 
     size_t output_start_alignment = 0;
     size_t output_end_alignment = 0;
     size_t output_dma_desc_num = 0;
 
     if (generate_descriptor_list(output, len, &output_start_stream_buffer, &output_end_stream_buffer, output_alignment_buffer_size, output_cache_line_size, &output_start_alignment, &output_end_alignment, &output_desc, &output_dma_desc_num, true) != ESP_OK) {
-        mbedtls_platform_zeroize(output, len);
         ESP_LOGE(TAG, "Generating output DMA descriptors failed");
-        return -1;
+        ret = -1;
+        goto cleanup;
     }
 
     out_desc_tail = &output_desc[output_dma_desc_num - 1];
 
     len_desc = aes_dma_calloc(DMA_DESC_MEM_ALIGN_SIZE, 1, sizeof(crypto_dma_desc_t), AES_DMA_ALLOC_CAPS, NULL);
     if (len_desc == NULL) {
-        mbedtls_platform_zeroize(output, len);
         ESP_LOGE(TAG, "Failed to allocate memory for len descriptor");
-        return -1;
+        ret = -1;
+        goto cleanup;
     }
 
-    uint32_t *len_buf = aes_dma_calloc(DMA_DESC_MEM_ALIGN_SIZE, 4, sizeof(uint32_t), AES_DMA_ALLOC_CAPS, NULL);
+    len_buf = aes_dma_calloc(DMA_DESC_MEM_ALIGN_SIZE, 4, sizeof(uint32_t), AES_DMA_ALLOC_CAPS, NULL);
     if (len_buf == NULL) {
-        mbedtls_platform_zeroize(output, len);
         ESP_LOGE(TAG, "Failed to allocate memory for len buffer");
-        return -1;
+        ret = -1;
+        goto cleanup;
     }
 
     len_buf[1] = __builtin_bswap32(aad_len * 8);
@@ -966,12 +979,12 @@ int esp_aes_process_dma_gcm(esp_aes_context *ctx, const unsigned char *input, un
 #if defined (CONFIG_MBEDTLS_AES_USE_INTERRUPT)
     /* Only use interrupt for long AES operations */
     if (len > AES_DMA_INTR_TRIG_LEN) {
-        use_intr = true;
         if (esp_aes_isr_initialise() != ESP_OK) {
             ESP_LOGE(TAG, "ESP-AES ISR initialisation failed");
             ret = -1;
             goto cleanup;
         }
+        use_intr = true;
     } else
 #endif
     {
@@ -1027,6 +1040,11 @@ int esp_aes_process_dma_gcm(esp_aes_context *ctx, const unsigned char *input, un
     }
 
 cleanup:
+#if defined (CONFIG_MBEDTLS_AES_USE_INTERRUPT)
+    if (use_intr) {
+        esp_aes_isr_deinitialise();
+    }
+#endif
     if (ret != 0) {
         mbedtls_platform_zeroize(output, len);
     }
@@ -1290,12 +1308,12 @@ int esp_aes_process_dma(esp_aes_context *ctx, const unsigned char *input, unsign
 #if defined (CONFIG_MBEDTLS_AES_USE_INTERRUPT)
     /* Only use interrupt for long AES operations */
     if (len > AES_DMA_INTR_TRIG_LEN) {
-        use_intr = true;
         if (esp_aes_isr_initialise() != ESP_OK) {
             ESP_LOGE(TAG, "ESP-AES ISR initialisation failed");
             ret = -1;
             goto cleanup;
         }
+        use_intr = true;
     } else
 #endif
     {
@@ -1328,6 +1346,11 @@ int esp_aes_process_dma(esp_aes_context *ctx, const unsigned char *input, unsign
     }
 
 cleanup:
+#if defined (CONFIG_MBEDTLS_AES_USE_INTERRUPT)
+    if (use_intr) {
+        esp_aes_isr_deinitialise();
+    }
+#endif
     if (ret != 0) {
         mbedtls_platform_zeroize(output, len);
     }
@@ -1547,12 +1570,12 @@ int esp_aes_process_dma_gcm(esp_aes_context *ctx, const unsigned char *input, un
 #if defined (CONFIG_MBEDTLS_AES_USE_INTERRUPT)
     /* Only use interrupt for long AES operations */
     if (len > AES_DMA_INTR_TRIG_LEN) {
-        use_intr = true;
         if (esp_aes_isr_initialise() != ESP_OK) {
             ESP_LOGE(TAG, "ESP-AES ISR initialisation failed");
             ret = -1;
             goto cleanup;
         }
+        use_intr = true;
     } else
 #endif
     {
@@ -1590,6 +1613,11 @@ int esp_aes_process_dma_gcm(esp_aes_context *ctx, const unsigned char *input, un
     }
 
 cleanup:
+#if defined (CONFIG_MBEDTLS_AES_USE_INTERRUPT)
+    if (use_intr) {
+        esp_aes_isr_deinitialise();
+    }
+#endif
     if (ret != 0) {
         mbedtls_platform_zeroize(output, len);
     }

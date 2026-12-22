@@ -44,6 +44,7 @@
 #include "adc_dma_internal.h"
 #if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE
 #include "esp_cache.h"
+#include "esp_macros.h"
 #include "hal/cache_hal.h"
 #include "hal/cache_ll.h"
 #include "esp_private/esp_cache_private.h"
@@ -79,7 +80,10 @@ static IRAM_ATTR bool adc_dma_intr(adc_continuous_ctx_t *adc_digi_ctx)
         }
 #if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE
         else {
-            esp_err_t msync_ret = esp_cache_msync((void *)finished_buffer, finished_size, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+            uintptr_t sync_start = ESP_ALIGN_DOWN((uintptr_t)finished_buffer, adc_digi_ctx->cache_line_size);
+            uintptr_t sync_end = ESP_ALIGN_UP((uintptr_t)finished_buffer + finished_size, adc_digi_ctx->cache_line_size);
+
+            esp_err_t msync_ret = esp_cache_msync((void *)sync_start, sync_end - sync_start, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
             assert(msync_ret == ESP_OK);
             (void)msync_ret;
         }
@@ -168,7 +172,19 @@ esp_err_t adc_continuous_new_handle(const adc_continuous_handle_cfg_t *hdl_confi
     esp_log_level_set(ADC_TAG, ESP_LOG_DEBUG);
 #endif
     esp_err_t ret = ESP_OK;
-    ESP_RETURN_ON_FALSE((hdl_config->conv_frame_size % SOC_ADC_DIGI_DATA_BYTES_PER_CONV == 0), ESP_ERR_INVALID_ARG, ADC_TAG, "conv_frame_size should be in multiples of `SOC_ADC_DIGI_DATA_BYTES_PER_CONV`");
+    ESP_RETURN_ON_FALSE(hdl_config && ret_handle, ESP_ERR_INVALID_ARG, ADC_TAG, "invalid argument");
+
+    ESP_RETURN_ON_FALSE(
+        hdl_config->conv_frame_size != 0 &&
+        hdl_config->conv_frame_size % SOC_ADC_DIGI_DATA_BYTES_PER_CONV == 0,
+        ESP_ERR_INVALID_ARG, ADC_TAG,
+        "conv_frame_size should be a non-zero multiple of SOC_ADC_DIGI_DATA_BYTES_PER_CONV");
+
+    ESP_RETURN_ON_FALSE(
+        hdl_config->max_store_buf_size != 0 &&
+        hdl_config->max_store_buf_size % SOC_ADC_DIGI_RESULT_BYTES == 0,
+        ESP_ERR_INVALID_ARG, ADC_TAG,
+        "max_store_buf_size should be a non-zero multiple of SOC_ADC_DIGI_RESULT_BYTES");
 
     adc_continuous_ctx_t *adc_ctx = heap_caps_calloc(1, sizeof(adc_continuous_ctx_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (adc_ctx == NULL) {
@@ -193,6 +209,12 @@ esp_err_t adc_continuous_new_handle(const adc_continuous_handle_cfg_t *hdl_confi
     }
 
     //malloc internal buffer used by DMA
+#if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE
+    uint32_t cache_line_size = cache_hal_get_cache_line_size(CACHE_LL_LEVEL_INT_MEM, CACHE_TYPE_DATA);
+    adc_ctx->cache_line_size = cache_line_size;
+    adc_ctx->rx_dma_buf_size = ESP_ALIGN_UP((size_t)INTERNAL_BUF_NUM * hdl_config->conv_frame_size, cache_line_size);
+#endif
+
     adc_ctx->rx_dma_buf = heap_caps_calloc(INTERNAL_BUF_NUM, hdl_config->conv_frame_size, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
     if (!adc_ctx->rx_dma_buf) {
         ret = ESP_ERR_NO_MEM;
@@ -205,9 +227,7 @@ esp_err_t adc_continuous_new_handle(const adc_continuous_handle_cfg_t *hdl_confi
     adc_ctx->hal.rx_desc = heap_caps_aligned_calloc(ADC_DMA_DESC_ALIGN, dma_desc_max_num, sizeof(dma_descriptor_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
 
 #if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE
-    //adc_desc_size should be aligned with cache line size
-    uint32_t cache_line_size = cache_hal_get_cache_line_size(CACHE_LL_LEVEL_INT_MEM, CACHE_TYPE_DATA);
-    adc_ctx->adc_desc_size = ((dma_desc_max_num * sizeof(dma_descriptor_t) + cache_line_size - 1) / cache_line_size) * cache_line_size;
+    adc_ctx->adc_desc_size = ESP_ALIGN_UP(dma_desc_max_num * sizeof(dma_descriptor_t), cache_line_size);
 #endif
 
     if (!adc_ctx->hal.rx_desc) {
@@ -355,6 +375,11 @@ esp_err_t adc_continuous_start(adc_continuous_handle_t handle)
     esp_err_t ret = esp_cache_msync(handle->hal.rx_desc, handle->adc_desc_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
     assert(ret == ESP_OK);
     (void)ret;
+
+    // Discard dirty cache lines left by calloc before DMA writes to the RX buffer.
+    ret = esp_cache_msync(handle->rx_dma_buf, handle->rx_dma_buf_size, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+    assert(ret == ESP_OK);
+    (void)ret;
 #endif
 
     adc_dma_start(handle->adc_dma, handle->hal.rx_desc);
@@ -443,7 +468,7 @@ esp_err_t adc_continuous_read(adc_continuous_handle_t handle, uint8_t *buf, uint
 
     memcpy(buf, data, size);
     vRingbufferReturnItem(handle->ringbuf_hdl, data);
-    assert((size % 4) == 0);
+    assert((size % SOC_ADC_DIGI_RESULT_BYTES) == 0);
     *out_length = size;
 
     return ret;
@@ -636,35 +661,41 @@ esp_err_t adc_continuous_parse_data(adc_continuous_handle_t handle,
     }
 
     // Calculate number of samples
-    uint32_t samples_to_parse = raw_data_size / SOC_ADC_DIGI_RESULT_BYTES;
+    const size_t samples_to_parse = raw_data_size / SOC_ADC_DIGI_RESULT_BYTES;
+#if CONFIG_IDF_TARGET_ESP32S2
+    // Avoid repeated reads within the loop.
+    const adc_digi_output_format_t format = handle->format;
+#endif
 
-    for (uint32_t i = 0; i < samples_to_parse; i++) {
-        adc_digi_output_data_t *p = (adc_digi_output_data_t*)&raw_data[i * SOC_ADC_DIGI_RESULT_BYTES];
+    for (size_t i = 0; i < samples_to_parse; i++) {
+        // Load the entire raw record before writing the potentially overlapping output.
+        adc_digi_output_data_t s;
+        __builtin_memcpy(&s, &raw_data[i * SOC_ADC_DIGI_RESULT_BYTES], sizeof(s));
 #if CONFIG_IDF_TARGET_ESP32
         parsed_data[i].unit = ADC_UNIT_1;
-        parsed_data[i].channel = p->type1.channel;
-        parsed_data[i].raw_data = p->type1.data;
+        parsed_data[i].channel = s.type1.channel;
+        parsed_data[i].raw_data = s.type1.data;
         parsed_data[i].valid = (parsed_data[i].channel < ADC_LL_CHANNEL_NUM(parsed_data[i].unit));
 #elif CONFIG_IDF_TARGET_ESP32S2
-        if (handle->format == ADC_DIGI_OUTPUT_FORMAT_TYPE2) {
-            parsed_data[i].unit = p->type2.unit ? ADC_UNIT_2 : ADC_UNIT_1;
-            parsed_data[i].channel = p->type2.channel;
-            parsed_data[i].raw_data = p->type2.data;
+        if (format == ADC_DIGI_OUTPUT_FORMAT_TYPE2) {
+            parsed_data[i].unit = s.type2.unit ? ADC_UNIT_2 : ADC_UNIT_1;
+            parsed_data[i].channel = s.type2.channel;
+            parsed_data[i].raw_data = s.type2.data;
             parsed_data[i].valid = (parsed_data[i].channel < ADC_LL_CHANNEL_NUM(parsed_data[i].unit));
-        } else if (handle->format == ADC_DIGI_OUTPUT_FORMAT_TYPE1) {
+        } else if (format == ADC_DIGI_OUTPUT_FORMAT_TYPE1) {
             parsed_data[i].unit = handle->use_adc1 ? ADC_UNIT_1 : ADC_UNIT_2;
-            parsed_data[i].channel = p->type1.channel;
-            parsed_data[i].raw_data = p->type1.data;
+            parsed_data[i].channel = s.type1.channel;
+            parsed_data[i].raw_data = s.type1.data;
             parsed_data[i].valid = (parsed_data[i].channel < ADC_LL_CHANNEL_NUM(parsed_data[i].unit));
         }
 #else
 #if CONFIG_SOC_ADC_PERIPH_NUM == 1
         parsed_data[i].unit = ADC_UNIT_1;
 #else
-        parsed_data[i].unit = p->type2.unit ? ADC_UNIT_2 : ADC_UNIT_1;
-#endif
-        parsed_data[i].channel = (parsed_data[i].unit == ADC_UNIT_2) ? p->type2.channel - ADC_LL_UNIT2_CHANNEL_SUBSTRATION : p->type2.channel;
-        parsed_data[i].raw_data = p->type2.data;
+        parsed_data[i].unit = s.type2.unit ? ADC_UNIT_2 : ADC_UNIT_1;
+#endif  // CONFIG_SOC_ADC_PERIPH_NUM == 1
+        parsed_data[i].channel = (parsed_data[i].unit == ADC_UNIT_2) ? s.type2.channel - ADC_LL_UNIT2_CHANNEL_SUBSTRATION : s.type2.channel;
+        parsed_data[i].raw_data = s.type2.data;
         parsed_data[i].valid = (parsed_data[i].channel < ADC_LL_CHANNEL_NUM(parsed_data[i].unit));
 #endif
     }
@@ -680,27 +711,20 @@ esp_err_t adc_continuous_read_parse(adc_continuous_handle_t handle,
                                     uint32_t timeout_ms)
 {
     // Parameter validation
-    ESP_RETURN_ON_FALSE(handle && parsed_data && num_samples, ESP_ERR_INVALID_ARG, ADC_TAG, "invalid argument");
+    ESP_RETURN_ON_FALSE(handle && parsed_data && max_samples && num_samples, ESP_ERR_INVALID_ARG, ADC_TAG, "invalid argument");
 
-    // Allocate raw data buffer based on max_samples
-    uint32_t raw_buffer_size = max_samples * SOC_ADC_DIGI_RESULT_BYTES;
-    uint8_t *raw_data = malloc(raw_buffer_size);
-    if (raw_data == NULL) {
-        *num_samples = 0;
-        return ESP_ERR_NO_MEM;
-    }
+    *num_samples = 0;
+
+    _Static_assert(SOC_ADC_DIGI_RESULT_BYTES <= sizeof(adc_continuous_data_t), "To reuse the buffer, the intermediate data must not be larger than the resulting data");
+    const size_t raw_buffer_size = max_samples * SOC_ADC_DIGI_RESULT_BYTES;
+    const size_t parsed_buffer_size = max_samples * sizeof(adc_continuous_data_t);
+    // Put raw records at the end so forward parsing cannot overwrite later records.
+    uint8_t *raw_data = (uint8_t *)parsed_data + (parsed_buffer_size - raw_buffer_size);
 
     uint32_t out_length = 0;
-    esp_err_t read_ret = adc_continuous_read(handle, raw_data, raw_buffer_size, &out_length, timeout_ms);
-    if (read_ret != ESP_OK) {
-        free(raw_data);
-        *num_samples = 0;
-        return read_ret;
+    esp_err_t ret = adc_continuous_read(handle, raw_data, raw_buffer_size, &out_length, timeout_ms);
+    if (ret != ESP_OK) {
+        return ret;
     }
-
-    esp_err_t parse_ret = adc_continuous_parse_data(handle, raw_data, out_length, parsed_data, num_samples);
-
-    free(raw_data);
-
-    return parse_ret;
+    return adc_continuous_parse_data(handle, raw_data, out_length, parsed_data, num_samples);
 }

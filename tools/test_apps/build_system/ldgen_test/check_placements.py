@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 #
-# SPDX-FileCopyrightText: 2020-2025 Espressif Systems (Shanghai) CO LTD
+# SPDX-FileCopyrightText: 2020-2026 Espressif Systems (Shanghai) CO LTD
 # SPDX-License-Identifier: Apache-2.0
 #
 # Check placements in this test app for main
@@ -22,6 +22,7 @@ argparser.add_argument('objdump')
 argparser.add_argument('elf')
 argparser.add_argument('--no-rtc', action='store_true')
 argparser.add_argument('--non-contiguous-sram', action='store_true')
+argparser.add_argument('--check-extram-bss', action='store_true')
 
 args = argparser.parse_args()
 
@@ -87,3 +88,6 @@ check_location('func4', '.iram0.text')
 check_location('const_array', '.dram0.data')
 
 check_location('prebuilt_func', '.iram0.text')
+
+if args.check_extram_bss:
+    check_location('extram_bss_probe', '.ext_ram.bss')

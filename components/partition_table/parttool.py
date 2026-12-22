@@ -25,6 +25,8 @@ COMPONENTS_PATH = os.path.expandvars(os.path.join('$IDF_PATH', 'components'))
 
 PARTITION_TABLE_OFFSET = 0x8000
 
+FLASH_SECTOR_SIZE = 0x1000
+
 
 class _StringListParamType(click.ParamType):
     """ParamType for `OptionEatAll` without ``multiple=True`` (argparse ``nargs='+'``)."""
@@ -171,9 +173,29 @@ class ParttoolTarget:
 
         return partition
 
-    def erase_partition(self, partition_id):
+    def erase_partition(self, partition_id, offset=0):
+        """Erase from offset (within the partition, rounded up to a flash sector) to the end of the partition."""
         partition = self.get_partition_info(partition_id)
-        self._call_esptool(['erase-region', str(partition.offset), str(partition.size)] + self.esptool_erase_args)
+        if offset < 0:
+            log.die('Offset must not be negative')
+
+        partition_end = partition.offset + partition.size
+        if partition_end % FLASH_SECTOR_SIZE:
+            log.die(
+                f'Partition "{partition.name}" (offset 0x{partition.offset:x}, size 0x{partition.size:x}) '
+                f'does not end on a 0x{FLASH_SECTOR_SIZE:x} flash sector boundary, so it cannot be erased or written'
+            )
+
+        erase_start = (partition.offset + offset + FLASH_SECTOR_SIZE - 1) // FLASH_SECTOR_SIZE * FLASH_SECTOR_SIZE
+
+        if erase_start > partition_end:
+            log.die(f'Offset 0x{offset:x} is outside partition "{partition.name}" (size 0x{partition.size:x})')
+
+        if erase_start == partition_end:
+            return
+
+        size = partition_end - erase_start
+        self._call_esptool(['erase-region', str(erase_start), str(size)] + self.esptool_erase_args)
 
     def read_partition(self, partition_id, output):
         partition = self.get_partition_info(partition_id)
@@ -185,14 +207,18 @@ class ParttoolTarget:
         if partition.readonly and not ignore_readonly:
             log.die(f'"{partition.name}" partition is read-only, (use the --ignore-readonly flag to skip it)')
 
-        self.erase_partition(partition_id)
+        if not os.path.isfile(input):
+            log.die(f"Input file '{input}' does not exist or is not a file")
 
-        with open(input, 'rb') as f:
-            content_len = len(f.read())
+        content_len = os.path.getsize(input)
+        if content_len == 0:
+            log.die(f"Input file '{input}' is empty")
+        if content_len > partition.size:
+            log.die(f'Input file size ({content_len}) exceeds partition "{partition.name}" size ({partition.size})')
 
-            if content_len > partition.size:
-                raise Exception('Input file size exceeds partition size')
-
+        # write-flash erases the sectors the data occupies, so only erase the rest of the
+        # partition, from the first sector boundary after content_len (rounded up in erase_partition)
+        self.erase_partition(partition_id, content_len)
         self._call_esptool(['write-flash', str(partition.offset), input] + self.esptool_write_args)
 
 

@@ -109,3 +109,93 @@ properties:
               type: integer
               title: "Bootloader Binary Size"
               description: "Size of bootloader.bin in bytes"
+
+  tee_size:
+    properties:
+      data:
+        type: array
+        title: "ESP-TEE Size Metrics"
+        description: "ESP-TEE image flash/DRAM/IRAM totals for tracked apps"
+        items:
+          properties:
+            app:
+              type: string
+              title: "App Path"
+              description: "App path relative to IDF_PATH"
+            target:
+              type: string
+              title: "Build Target"
+              description: "Build target (e.g. 'esp32c5')"
+            config:
+              type: string
+              title: "Build Config"
+              description: "Build configuration (e.g. 'default', 'pl3')"
+            flash_total:
+              type: integer
+              title: "ESP-TEE Flash Usage"
+              description: "ESP-TEE flash usage in bytes"
+            dram_total:
+              type: integer
+              title: "ESP-TEE DRAM Usage"
+              description: "ESP-TEE static DRAM usage in bytes (excludes the heap and stacks)"
+            iram_total:
+              type: integer
+              title: "ESP-TEE IRAM Usage"
+              description: "ESP-TEE IRAM usage in bytes"
+            free_iram:
+              type: integer
+              title: "ESP-TEE Free IRAM"
+              description: "CONFIG_SECURE_TEE_IRAM_SIZE minus the ESP-TEE IRAM usage (incl. vectors) in bytes; negative if IRAM spills into the DRAM budget"
+            free_dram:
+              type: integer
+              title: "ESP-TEE Free DRAM"
+              description: "CONFIG_SECURE_TEE_DRAM_SIZE minus the stacks, ESP-TEE DRAM usage and the minimum heap in bytes"
+
+  lp_core_size:
+    properties:
+      data:
+        type: array
+        title: "LP Core Size Metrics"
+        description: "Per-LP-core-binary size breakdown (from esp-idf-size) for tracked apps"
+        items:
+          properties:
+            app:
+              type: string
+              title: "App Path"
+              description: "App path relative to IDF_PATH"
+            target:
+              type: string
+              title: "Build Target"
+              description: "Build target (e.g. 'esp32c6')"
+            config:
+              type: string
+              title: "Build Config"
+              description: "Build configuration (e.g. 'default', 'release')"
+            binary:
+              type: string
+              title: "LP Core Binary Name"
+              description: "ULP binary name as passed to ulp_embed_binary() (e.g. 'ulp_main')"
+            text:
+              type: integer
+              title: "Code Size"
+              description: "Executable sections in bytes"
+            rodata:
+              type: integer
+              title: "Read-only Data Size"
+              description: "Read-only data sections in bytes"
+            data:
+              type: integer
+              title: "Initialized Data Size"
+              description: "Writable initialized sections in bytes (includes the shared memory)"
+            bss:
+              type: integer
+              title: "Zero-initialized Data Size"
+              description: "NOBITS sections in bytes"
+            total:
+              type: integer
+              title: "Total LP Core Size"
+              description: "Sum of all loaded sections in bytes"
+            reserved_mem:
+              type: integer
+              title: "Reserved LP Core Memory"
+              description: "Size of the LP core memory regions in bytes (the memory budget the binary must fit in, normally CONFIG_ULP_COPROC_RESERVE_MEM)"

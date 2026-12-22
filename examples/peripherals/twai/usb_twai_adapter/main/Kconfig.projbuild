@@ -1,0 +1,26 @@
+menu "USB TWAI Adapter"
+
+    config USB_TWAI_ADAPTER_VID
+        hex "USB vendor ID (VID)"
+        range 0x0001 0xFFFF
+        default 0x303A
+        help
+            Vendor ID in the USB device descriptor. The default, 0x303A, is
+            Espressif's VID.
+
+            The Linux gs_usb driver claims 1d50:606f, 1209:2323, 1cd2:606f,
+            16d0:10b8, 16d0:0f30 and 1209:ca01. Any other pair is left free
+            for WebUSB. Enter the same value in the WebGS-USB VID field.
+
+    config USB_TWAI_ADAPTER_PID
+        hex "USB product ID (PID)"
+        range 0x0001 0xFFFF
+        default 0x4020
+        help
+            Product ID in the USB device descriptor. The default, 0x4020, is
+            TinyUSB's vendor-class PID (0x4000 with the vendor-interface bit
+            set) and is not in the Linux gs_usb table.
+
+            Enter the same value in the WebGS-USB PID field.
+
+endmenu

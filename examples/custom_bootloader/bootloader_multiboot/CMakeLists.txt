@@ -22,7 +22,9 @@ file(REMOVE $ENV{IDF_PATH}/examples/get-started/hello_world/sdkconfig)
 set(hello_world_build_dir "${CMAKE_CURRENT_BINARY_DIR}/build_hello_world")
 externalproject_add(hello_world
     SOURCE_DIR $ENV{IDF_PATH}/examples/get-started/hello_world
-    CMAKE_ARGS -DIDF_PATH=${idf_path} -DIDF_TARGET=${idf_target} -DSDKCONFIG=${hello_world_build_dir}/sdkconfig
+    # <INSTALL_DIR> is the prefix ExternalProject reserves. The install step is empty.
+    CMAKE_ARGS -DCMAKE_INSTALL_PREFIX=<INSTALL_DIR>
+               -DIDF_PATH=${idf_path} -DIDF_TARGET=${idf_target} -DSDKCONFIG=${hello_world_build_dir}/sdkconfig
     BINARY_DIR "${hello_world_build_dir}"
     INSTALL_COMMAND ""
     BUILD_BYPRODUCTS "${hello_world_build_dir}/hello_world.bin"
@@ -42,7 +44,9 @@ file(REMOVE $ENV{IDF_PATH}/examples/system/console/basic/sdkconfig)
 set(console_build_dir "${CMAKE_CURRENT_BINARY_DIR}/build_console")
 externalproject_add(console
     SOURCE_DIR $ENV{IDF_PATH}/examples/system/console/basic
-    CMAKE_ARGS -DIDF_PATH=${idf_path} -DIDF_TARGET=${idf_target} -DSDKCONFIG=${console_build_dir}/sdkconfig
+    # <INSTALL_DIR> is the prefix ExternalProject reserves. The install step is empty.
+    CMAKE_ARGS -DCMAKE_INSTALL_PREFIX=<INSTALL_DIR>
+               -DIDF_PATH=${idf_path} -DIDF_TARGET=${idf_target} -DSDKCONFIG=${console_build_dir}/sdkconfig
     BINARY_DIR "${console_build_dir}"
     INSTALL_COMMAND ""
     BUILD_BYPRODUCTS "${console_build_dir}/console.bin"

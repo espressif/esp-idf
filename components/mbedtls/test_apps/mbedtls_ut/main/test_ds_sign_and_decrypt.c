@@ -51,6 +51,18 @@ void esp_secure_cert_free_ds_ctx(esp_ds_data_ctx_t *ds_key)
     }
 }
 
+/* Set during the DS key imports. The eFuse key purpose mock reports the DS purpose only while it is set. */
+static bool s_mock_ds_key_purpose;
+
+static psa_status_t import_ds_key(const psa_key_attributes_t *attributes, const uint8_t *data,
+                                  size_t data_length, psa_key_id_t *key_id)
+{
+    s_mock_ds_key_purpose = true;
+    psa_status_t status = psa_import_key(attributes, data, data_length, key_id);
+    s_mock_ds_key_purpose = false;
+    return status;
+}
+
 TEST_CASE("ds sign test pkcs1_v15 PSA validation", "[ds_rsa_psa]")
 {
     psa_key_id_t keyt_id;
@@ -69,27 +81,27 @@ TEST_CASE("ds sign test pkcs1_v15 PSA validation", "[ds_rsa_psa]")
     psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_SIGN_HASH);
     psa_set_key_algorithm(&attributes, alg);
     psa_set_key_lifetime(&attributes, PSA_KEY_LIFETIME_ESP_RSA_DS_VOLATILE);
-    status = psa_import_key(&attributes,
-                            (const uint8_t *)&rsa_ds_opaque_key,
-                            sizeof(rsa_ds_opaque_key),
-                            &keyt_id);
+    status = import_ds_key(&attributes,
+                           (const uint8_t *)&rsa_ds_opaque_key,
+                           sizeof(rsa_ds_opaque_key),
+                           &keyt_id);
     TEST_ASSERT_EQUAL(PSA_ERROR_INVALID_ARGUMENT, status);
 
     rsa_ds_opaque_key.ds_data_ctx->efuse_key_id = EFUSE_BLK_KEY0; // Reset to valid efuse block
     rsa_ds_opaque_key.ds_data_ctx->rsa_length_bits = 1000; // Invalid RSA length to trigger validation failure
-    status = psa_import_key(&attributes,
-                            (const uint8_t *)&rsa_ds_opaque_key,
-                            sizeof(rsa_ds_opaque_key),
-                            &keyt_id);
+    status = import_ds_key(&attributes,
+                           (const uint8_t *)&rsa_ds_opaque_key,
+                           sizeof(rsa_ds_opaque_key),
+                           &keyt_id);
     TEST_ASSERT_EQUAL(PSA_ERROR_INVALID_ARGUMENT, status);
 
     rsa_ds_opaque_key.ds_data_ctx->rsa_length_bits = 2048; // Reset to valid RSA length
     esp_ds_data_t *ds_data_backup = rsa_ds_opaque_key.ds_data_ctx->esp_ds_data;
     rsa_ds_opaque_key.ds_data_ctx->esp_ds_data = NULL; // NULL esp_ds_data to trigger validation failure
-    status = psa_import_key(&attributes,
-                            (const uint8_t *)&rsa_ds_opaque_key,
-                            sizeof(rsa_ds_opaque_key),
-                            &keyt_id);
+    status = import_ds_key(&attributes,
+                           (const uint8_t *)&rsa_ds_opaque_key,
+                           sizeof(rsa_ds_opaque_key),
+                           &keyt_id);
     TEST_ASSERT_EQUAL(PSA_ERROR_INVALID_ARGUMENT, status);
 
     rsa_ds_opaque_key.ds_data_ctx->esp_ds_data = ds_data_backup; // Restore esp_ds_data
@@ -113,10 +125,10 @@ TEST_CASE("ds sign test pkcs1_v15 PSA", "[ds_rsa_psa]")
     psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_SIGN_HASH);
     psa_set_key_algorithm(&attributes, alg);
     psa_set_key_lifetime(&attributes, PSA_KEY_LIFETIME_ESP_RSA_DS_VOLATILE);
-    status = psa_import_key(&attributes,
-                            (const uint8_t *)&rsa_ds_opaque_key,
-                            sizeof(rsa_ds_opaque_key),
-                            &keyt_id);
+    status = import_ds_key(&attributes,
+                           (const uint8_t *)&rsa_ds_opaque_key,
+                           sizeof(rsa_ds_opaque_key),
+                           &keyt_id);
     TEST_ASSERT_EQUAL(PSA_SUCCESS, status);
 
     unsigned char hash[32] = {0};
@@ -181,10 +193,10 @@ TEST_CASE("ds sign test pkcs1_v21 PSA", "[ds_rsa_psa]")
     psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_SIGN_HASH);
     psa_set_key_algorithm(&attributes, alg);
     psa_set_key_lifetime(&attributes, PSA_KEY_LIFETIME_ESP_RSA_DS_VOLATILE);
-    status = psa_import_key(&attributes,
-                            (const uint8_t *)&rsa_ds_opaque_key,
-                            sizeof(rsa_ds_opaque_key),
-                            &keyt_id);
+    status = import_ds_key(&attributes,
+                           (const uint8_t *)&rsa_ds_opaque_key,
+                           sizeof(rsa_ds_opaque_key),
+                           &keyt_id);
     TEST_ASSERT_EQUAL(PSA_SUCCESS, status);
 
     unsigned char hash[32] = {0};
@@ -247,10 +259,10 @@ TEST_CASE("ds decrypt test pkcs1_v21 PSA", "[ds_rsa]")
     psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_DECRYPT);
     psa_set_key_algorithm(&attributes, alg);
     psa_set_key_lifetime(&attributes, PSA_KEY_LIFETIME_ESP_RSA_DS_VOLATILE);
-    status = psa_import_key(&attributes,
-                            (const uint8_t *)&rsa_ds_opaque_key,
-                            sizeof(rsa_ds_opaque_key),
-                            &keyt_id);
+    status = import_ds_key(&attributes,
+                           (const uint8_t *)&rsa_ds_opaque_key,
+                           sizeof(rsa_ds_opaque_key),
+                           &keyt_id);
     TEST_ASSERT_EQUAL(PSA_SUCCESS, status);
 
     unsigned char decrypted[256] = {0};
@@ -310,10 +322,10 @@ TEST_CASE("ds decrypt test pkcs1_v15 PSA", "[ds_rsa]")
     psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_DECRYPT);
     psa_set_key_algorithm(&attributes, alg);
     psa_set_key_lifetime(&attributes, PSA_KEY_LIFETIME_ESP_RSA_DS_VOLATILE);
-    status = psa_import_key(&attributes,
-                            (const uint8_t *)&rsa_ds_opaque_key,
-                            sizeof(rsa_ds_opaque_key),
-                            &keyt_id);
+    status = import_ds_key(&attributes,
+                           (const uint8_t *)&rsa_ds_opaque_key,
+                           sizeof(rsa_ds_opaque_key),
+                           &keyt_id);
     TEST_ASSERT_EQUAL(PSA_SUCCESS, status);
 
     unsigned char decrypted[256] = {0};
@@ -370,7 +382,7 @@ extern esp_efuse_purpose_t __real_esp_efuse_get_key_purpose(esp_efuse_block_t bl
 esp_efuse_purpose_t __wrap_esp_efuse_get_key_purpose(esp_efuse_block_t block)
 {
 #if CONFIG_MBEDTLS_HARDWARE_RSA_DS_PERIPHERAL
-    if (block == EFUSE_BLK_KEY0 + 0) {
+    if (s_mock_ds_key_purpose && block == EFUSE_BLK_KEY0 + 0) {
         printf("Mocked esp_efuse_get_key_purpose called for block %d\n", block);
         return ESP_EFUSE_KEY_PURPOSE_HMAC_DOWN_DIGITAL_SIGNATURE;
     } else

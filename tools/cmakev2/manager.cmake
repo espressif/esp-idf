@@ -31,6 +31,14 @@ function(__init_component_manager)
                         OUTPUT cmgr_iface)
     idf_build_set_property(IDF_COMPONENT_MANAGER_INTERFACE_VERSION ${cmgr_iface})
 
+    # externalproject_add gives a subproject the main project's whole
+    # environment, where DEPENDENCIES_LOCK is the main project's lock file. A
+    # subproject that kept it would write its own dependencies into the main
+    # project's lock file.
+    if(IDF_SUBPROJECT)
+        unset(ENV{DEPENDENCIES_LOCK})
+    endif()
+
     # Set DEPENDENCIES_LOCK if provided via environment or CMake variable.
     __get_default_value(VARIABLE DEPENDENCIES_LOCK
                         DEFAULT ""
@@ -77,7 +85,7 @@ function(__fetch_components_from_registry)
         idf_msg("Component manager round ${__cmgr_round}...")
 
         # Run the component manager for all discovered components
-        __download_component_level_managed_components(RESULT cmgr_result)
+        __download_component_level_managed_components(RESULT cmgr_result ERROR cmgr_error)
 
         # Only the final (successful) iteration should emit kconfgen warnings.
         if(cmgr_result EQUAL 0)
@@ -94,7 +102,7 @@ function(__fetch_components_from_registry)
             # We can retry once if the manager fails with a missing kconfig option
             continue()
         elseif(cmgr_result EQUAL 10)
-            idf_die("Missing required kconfig option after retry.")
+            idf_die("Missing required kconfig option after retry.\n${cmgr_error}")
         else()
             idf_die("IDF Component Manager error: ${cmgr_result}")
         endif()
@@ -113,7 +121,8 @@ endfunction()
 #[[
     __download_managed_component(COMPONENTS_LIST_FILE <file>
                                  MANAGED_OUTPUT_FILE <file>
-                                 RESULT <variable>)
+                                 RESULT <variable>
+                                 ERROR <variable>)
 
     *COMPONENTS_LIST_FILE[in]*
 
@@ -127,12 +136,16 @@ endfunction()
 
         Exit code returned by the manager. 0 success, 10 re-run.
 
+    *ERROR[out]*
+
+        Error output of the manager.
+
     Utility function to run the component manager with a specific components
     list and generate managed components output.
 #]]
 function(__download_managed_component)
     set(options)
-    set(one_value COMPONENTS_LIST_FILE MANAGED_OUTPUT_FILE RESULT)
+    set(one_value COMPONENTS_LIST_FILE MANAGED_OUTPUT_FILE RESULT ERROR)
     set(multi_value)
     cmake_parse_arguments(ARG "${options}" "${one_value}" "${multi_value}" ${ARGN})
 
@@ -144,6 +157,9 @@ function(__download_managed_component)
     endif()
     if(NOT DEFINED ARG_RESULT)
         idf_die("RESULT option is required")
+    endif()
+    if(NOT DEFINED ARG_ERROR)
+        idf_die("ERROR option is required")
     endif()
 
     __component_manager_get_command(component_manager_cmd)
@@ -165,32 +181,42 @@ function(__download_managed_component)
 
     if(NOT result EQUAL 0)
         if(result EQUAL 10)
-            idf_warn("Component manager requested a re-run: ${error}")
+            idf_msg("Component manager requested a re-run to evaluate Kconfig options used in dependency rules")
+            idf_dbg("Component manager re-run reason: ${error}")
         else()
             idf_die("Component manager failed: ${error}")
         endif()
     endif()
 
     set(${ARG_RESULT} ${result} PARENT_SCOPE)
+    set(${ARG_ERROR} "${error}" PARENT_SCOPE)
 endfunction()
 
 #[[
-    __download_component_level_managed_components(RESULT <variable>)
+    __download_component_level_managed_components(RESULT <variable>
+                                                  ERROR <variable>)
 
     *RESULT[out]*
 
         Exit code returned by the manager. 0 success, 10 re-run.
 
+    *ERROR[out]*
+
+        Error output of the manager.
+
     Download component-level managed components
 #]]
 function(__download_component_level_managed_components)
     set(options)
-    set(one_value RESULT)
+    set(one_value RESULT ERROR)
     set(multi_value)
     cmake_parse_arguments(ARG "${options}" "${one_value}" "${multi_value}" ${ARGN})
 
     if(NOT DEFINED ARG_RESULT)
         idf_die("RESULT option is required")
+    endif()
+    if(NOT DEFINED ARG_ERROR)
+        idf_die("ERROR option is required")
     endif()
 
     # Set up temporary files for the manager
@@ -212,7 +238,8 @@ function(__download_component_level_managed_components)
     # Invoke the component manager
     __download_managed_component(COMPONENTS_LIST_FILE "${local_components_list_file}"
                                 MANAGED_OUTPUT_FILE "${managed_components_list_file}"
-                                RESULT result)
+                                RESULT result
+                                ERROR error)
 
     # Ensure the manager produced the list of managed components
     if(result EQUAL 0 AND NOT EXISTS ${managed_components_list_file})
@@ -234,6 +261,7 @@ function(__download_component_level_managed_components)
     endif()
 
     set(${ARG_RESULT} ${result} PARENT_SCOPE)
+    set(${ARG_ERROR} "${error}" PARENT_SCOPE)
 endfunction()
 
 #[[

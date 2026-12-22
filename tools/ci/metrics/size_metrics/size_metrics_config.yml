@@ -8,11 +8,14 @@
 #   - `library_size` (per-`.a`-archive breakdown) is published only when a
 #     `libs` key is present.
 #   - `bootloader_size` is published only when `bootloader: true` is present.
+#   - `tee_size` (ESP-TEE flash/DRAM/IRAM totals and free IRAM/DRAM) is published
+#     only when `tee: true` is present and the build has an ESP-TEE image.
+#   - `lp_core_size` (per LP core binary) is published only when `lp_core: true` is present.
 #
 # By default every built target/config of a listed app publishes metrics.
 # Use the optional `configs` and/or `targets` keys to restrict publishing to
 # specific build configs and/or targets. When omitted, all configs/targets of
-# the app are published. `libs`/`bootloader` apply to every matching build.
+# the app are published. `libs`/`bootloader`/`tee`/`lp_core` apply to every matching build.
 #
 # Format:
 #   <app_path>:           # Path relative to IDF_PATH. Bare entry = app_size only.
@@ -26,6 +29,8 @@
 #   <app_path2>:
 #     libs: all           #   - the literal `all` (or empty) -> every archive
 #     bootloader: true    # (optional) enables bootloader_size
+#     tee: true           # (optional) enables tee_size
+#     lp_core: true       # (optional) enables lp_core_size
 #
 # Examples:
 #
@@ -54,14 +59,25 @@ tools/test_apps/size_metrics/minimal_baseline:
   bootloader: true
   configs:
     - default
+    - pm
+    - pm_pd
 
 tools/test_apps/size_metrics/wifi_ota:
   libs: all
   configs:
     - default
+    - pm
+    - pm_pd
 
 components/esp_timer/test_apps/size_metrics:
   libs: all
   configs:
     - minimal
     - full
+
+components/esp_tee/test_apps/size_metrics:
+  bootloader: true
+  tee: true
+
+tools/test_apps/size_metrics/lp_core_baseline:
+  lp_core: true

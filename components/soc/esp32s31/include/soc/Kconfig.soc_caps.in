@@ -11,6 +11,10 @@ config SOC_ANA_CMPR_SUPPORTED
     bool
     default y
 
+config SOC_DAC_SUPPORTED
+    bool
+    default y
+
 config SOC_DEDICATED_GPIO_SUPPORTED
     bool
     default y
@@ -387,6 +391,14 @@ config SOC_EMAC_DEDICATED_GPIO_CTRL_SUPPORTED
     bool
     default y
 
+config SOC_EMAC_SUPPORT_SLEEP_RETENTION
+    bool
+    default y
+
+config SOC_PM_SUPPORT_EMAC_WAKEUP
+    bool
+    default y
+
 config SOC_ANA_CMPR_SUPPORT_ETM
     bool
     default y
@@ -507,7 +519,15 @@ config SOC_DAC_SUPPORT_BUFFER_CFG
     bool
     default y
 
+config SOC_DAC_SUPPORT_SAMPLE_HOLD
+    bool
+    default y
+
 config SOC_CACHE_WRITEBACK_SUPPORTED
+    bool
+    default y
+
+config SOC_CACHE_WRITEBACK_INVALIDATE_SUPPORTED
     bool
     default y
 
@@ -522,6 +542,10 @@ config SOC_CACHE_CNT_SUPPORTED
 config SOC_CACHE_CNT_UNITS_NUM
     int
     default 4
+
+config SOC_CACHE_HAS_ARBITER_LIVELOCK_BUG
+    bool
+    default y
 
 config SOC_CPU_CORES_NUM
     int
@@ -720,6 +744,10 @@ config SOC_RTCIO_HOLD_SUPPORTED
     default y
 
 config SOC_RTCIO_WAKE_SUPPORTED
+    bool
+    default y
+
+config SOC_RTC_GPIO_EDGE_WAKEUP_SUPPORTED
     bool
     default y
 
@@ -1339,6 +1367,10 @@ config SOC_PSRAM_ENCRYPTION_PAGE_CONFIGURABLE
     bool
     default y
 
+config SOC_CRYPTO_DPA_PROTECTION_SUPPORTED
+    bool
+    default y
+
 config SOC_RECOVERY_BOOTLOADER_SUPPORTED
     bool
     default y
@@ -1436,10 +1468,6 @@ config SOC_MODEM_CLOCK_WIFI_BB_80X1_AS_APB
     default y
 
 config SOC_RNG_CLOCK_IS_INDEPENDENT
-    bool
-    default y
-
-config SOC_CLK_RC_FAST_SUPPORT_CALIBRATION
     bool
     default y
 
@@ -1615,6 +1643,10 @@ config SOC_EXT_MEM_CACHE_TAG_IN_CPU_DOMAIN
     bool
     default y
 
+config SOC_PM_CNNT_RETENTION_BY_REGDMA
+    bool
+    default y
+
 config SOC_PM_PAU_LINK_NUM
     int
     default 5
@@ -1647,11 +1679,11 @@ config SOC_PM_SUPPORT_PMU_MODEM_STATE
     bool
     default y
 
-config SOC_PM_REGDMA_MODEM_LINK_PROTECT
+config SOC_PM_MODEM_STATE_USE_XTAL
     bool
     default y
 
-config SOC_PM_MODEM_STATE_USE_XTAL
+config SOC_PM_REGDMA_MODEM_LINK_PROTECT
     bool
     default y
 

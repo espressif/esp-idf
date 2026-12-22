@@ -8,9 +8,9 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "driver/dac_continuous.h"
 #include "esp_err.h"
 #include "soc/soc_caps.h"
-#include "soc/clk_tree_defs.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -38,19 +38,18 @@ typedef struct {
 /**
  * @brief Initialize DAC DMA peripheral
  *
- * @param[in]   clk_src         DAC digital controller clock source
- * @param[in]   freq_hz         Requested DAC data frequency per channel
- * @param[in]   is_alternate    Transmit data alternate between two channels or simultaneously
+ * @param[in]   cfg             Continuous DAC configuration with the clock source resolved
  * @param[in]   cbs             Group of event callback functions, must not be NULL
  * @param[in]   ctx             Driver context passed to the callback functions
  * @return
  *      - ESP_OK                Initialize DAC DMA peripheral success
- *      - ESP_ERR_INVALID_ARG   Invalid clock source, frequency, or `cbs` is NULL
+ *      - ESP_ERR_INVALID_ARG   Invalid clock source or frequency, or `cfg` or `cbs` is NULL
  *      - ESP_ERR_NOT_FOUND     The DMA peripheral has been occupied
  *      - ESP_ERR_NO_MEM        No memory for the DMA peripheral struct
+ *      - ESP_ERR_INVALID_STATE The shared DAC clock is in use with another source
+ *      - ESP_ERR_NOT_SUPPORTED Requested frequency is outside the DMA timer range
  */
-esp_err_t dac_priv_dma_init(soc_periph_dac_digi_clk_src_t clk_src, uint32_t freq_hz, bool is_alternate,
-                            const dac_dma_event_callbacks_t *cbs, void *ctx);
+esp_err_t dac_priv_dma_init(const dac_continuous_config_t *cfg, const dac_dma_event_callbacks_t *cbs, void *ctx);
 
 /**
  * @brief Deinitialize DAC DMA peripheral

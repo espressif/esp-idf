@@ -131,7 +131,7 @@ def test_esp_attr_xip_psram_esp32s3(dut: Dut) -> None:
     indirect=True,
 )
 @idf_parametrize('target', ['esp32c5', 'esp32c6', 'esp32h2', 'esp32h21', 'esp32p4'], indirect=['target'])
-@pytest.mark.temp_skip_ci(targets=['esp32h21'], reason='cannot pass')  # TODO: IDF-16196
+@pytest.mark.disable_test(targets=['esp32h21'], reason='cannot pass')  # TODO: IDF-16196
 def test_esp_pd_top_and_cpu_sleep(dut: Dut) -> None:
     dut.run_all_single_board_cases()
 
@@ -145,9 +145,13 @@ def test_esp_pd_top_and_cpu_sleep(dut: Dut) -> None:
     indirect=True,
 )
 @idf_parametrize('target', ['supported_targets'], indirect=['target'])
-@pytest.mark.temp_skip_ci(targets=['esp32', 'esp32s2'], reason='PM_TICKLESS_IDLE_WAITI requires systimer')
-@pytest.mark.temp_skip_ci(targets=['esp32h4'], reason='bringup on this module is not done')
-@pytest.mark.temp_skip_ci(targets=['esp32h21'], reason='cannot pass')  # TODO: IDF-16196
+@pytest.mark.disable_test(
+    targets=['esp32', 'esp32s2', 'esp32h4', 'esp32h21'],
+    reason=(
+        'esp32, esp32s2: PM_TICKLESS_IDLE_WAITI requires systimer; esp32h4: bringup on this module is not done; '
+        'esp32h21: cannot pass (IDF-16196)'
+    ),
+)
 def test_ticlkess_waiti(dut: Dut) -> None:
     _assert_strong_pm_hooks(dut)
     dut.run_all_single_board_cases()

@@ -6,9 +6,28 @@
 
 #pragma once
 
+#include <stdbool.h>
+#include <stdint.h>
 #include <errno.h>
 
+#include <zephyr/bluetooth/att.h>
+
 #include "host/ble_hs.h"
+
+/* True iff status carries a wire ATT error code (0x101..0x1FF).
+ * Strictly greater than BLE_HS_ERR_ATT_BASE so 0x100 cannot map to 0 (success). */
+static inline bool nimble_is_att_err(int status)
+{
+    return status > BLE_HS_ERR_ATT_BASE && status < BLE_HS_ERR_ATT_BASE + 0x100;
+}
+
+/* Extract wire ATT error code from a NimBLE status; non-ATT statuses
+ * (e.g. L2CAP 0x300+, SM 0x500+, host/link errors) map to UNLIKELY. */
+static inline uint8_t nimble_att_err(int status)
+{
+    return nimble_is_att_err(status) ?
+           (uint8_t)(status - BLE_HS_ERR_ATT_BASE) : BT_ATT_ERR_UNLIKELY;
+}
 
 /**
  * Translate a NimBLE host error code (positive BLE_HS_* value from

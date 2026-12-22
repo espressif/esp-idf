@@ -106,7 +106,7 @@ void bt_le_gatts_app_subscribe_event(struct bt_le_gatts_subscribe_event *param)
     bt_le_gatt_app_cb_evt(&event);
 }
 
-#if !CONFIG_BT_BLUEDROID_ENABLED
+#if CONFIG_BT_NIMBLE_ENABLED
 void bt_le_gatt_app_post_event(uint8_t type, void *param)
 {
     /* Currently type is not used */
@@ -114,7 +114,7 @@ void bt_le_gatt_app_post_event(uint8_t type, void *param)
 
     bt_le_nimble_gatt_post_event(param);
 }
-#endif /* !CONFIG_BT_BLUEDROID_ENABLED */
+#endif /* CONFIG_BT_NIMBLE_ENABLED */
 
 #if CONFIG_BT_BLUEDROID_ENABLED
 /* Bluedroid-only: GATTC open completion carries the BTA gattc_if, which has

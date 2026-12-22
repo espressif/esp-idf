@@ -32,6 +32,10 @@ entries:
 entries:
     .iram_single_sleep+
 
+[sections:sleep_text_cpu_offloaded]
+entries:
+    .iram_offload_mode+
+
 [scheme:bt_default]
 entries:
     bt_bss -> dram0_bss
@@ -68,6 +72,11 @@ entries:
         sleep_text_conn->iram0_text
     else:
         sleep_text_conn->flash_text
+
+    if BT_CTRL_LE_CPU_OFFLOADED_CODE_IN_IRAM = y:
+        sleep_text_cpu_offloaded->iram0_text
+    else:
+        sleep_text_cpu_offloaded->flash_text
 
     if BT_CTRL_SLEEP_RELATED_CODE_IN_IRAM = y || BT_CTRL_RUN_IN_FLASH_ONLY = n:
         sleep_single_sleep->iram0_text

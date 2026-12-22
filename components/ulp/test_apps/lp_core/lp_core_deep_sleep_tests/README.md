@@ -3,34 +3,46 @@
 
 # LP Core Deep Sleep Tests
 
-Multi-device tests for LP-I2C, LP-UART, and LP-GPIO while the HP core is in deep sleep.
+Tests for LP-ADC, LP-Touch, LP-I2C, LP-SPI, LP-UART, and LP-GPIO while the HP core is in deep sleep.
 
 The LP core is stalled across sleep entry, so each case arms an LP wakeup source and does the work in LP `main()` after HP is asleep:
 
-- **LP timer** (about 500 ms) for transfers that must happen during sleep: I2C read/write, UART TX/RX/print/FIFO, GPIO input/output, GPIO interrupt
+- **LP timer** (about 500 ms) for work that must happen during sleep: ADC multi-channel reads, touch readings and simulated threshold/wakeup triggers, I2C read/write, SPI full-duplex master and slave, UART TX/RX/print/FIFO, GPIO input/output, GPIO interrupt
 - **LP UART character sequence** (`he**o`, stimulus `hello`) to wake the LP core from deep sleep
 - **LP IO falling edge** to wake the LP core from deep sleep
 
-Each transfer case runs a second sleep cycle without calling `lp_core_i2c_master_init`, `lp_core_uart_init`, or `rtc_gpio_init` again, and checks that the programmed register value is unchanged.
+Each retained-state case runs a second sleep cycle without initializing its peripheral again and checks that the programmed configuration is unchanged.
 
-DUT 0 is the sleeper. DUT 1 is the peer. Both boards run this app.
+The LP-ADC and LP-Touch cases use one board with no external wiring. On ESP32-P4, ADC1 channels 0–7 (GPIO16–GPIO23) use internal pull-downs and pull-ups. One LP-ADC case verifies all eight channels and retained attenuation across two sleep cycles; another keeps the temperature sensor enabled while LP-ADC samples in both sleep cycles, checks its reading after each wakeup, and disables it after the final check. On ESP32-P4 and ESP32-S31, the LP-Touch cases simulate touch in hardware (internal test capacitor on ESP32-P4, charge-cycle adjustment on ESP32-S31) to verify LP-core touch readings, threshold detection, hardware touchpad deep-sleep wakeup, and retained configuration across two sleep cycles.
+
+The other cases use two boards. DUT 0 is the sleeper and DUT 1 is the peer. Both boards run this app.
 
 ## Hardware setup
 
 Connect the same GPIO number on both boards, plus a common ground. UART TX/RX is crossed in software, so the cable itself is straight (GPIO5 to GPIO5, not TX to RX).
 
-| Target | LP I2C SDA / SCL | LP UART (straight wires) | LP GPIO |
-| ------ | ---------------- | ------------------------ | ------- |
-| ESP32-C5 | GPIO2 / GPIO3 | GPIO4, GPIO5 | GPIO2 |
-| ESP32-C6 | GPIO6 / GPIO7 | GPIO4, GPIO5 | GPIO2 |
-| ESP32-P4 | GPIO5 / GPIO4 | GPIO14, GPIO15 | GPIO2 |
-| ESP32-S31 | GPIO6 / GPIO7 | GPIO6, GPIO7 | GPIO2 |
+| Target | LP I2C SDA / SCL | LP SPI MOSI / MISO / SCLK / CS | LP UART (straight wires) | LP GPIO |
+| ------ | ---------------- | ------------------------------ | ------------------------ | ------- |
+| ESP32-C5 | GPIO2 / GPIO3 | n/a | GPIO4, GPIO5 | GPIO2 |
+| ESP32-C6 | GPIO6 / GPIO7 | n/a | GPIO4, GPIO5 | GPIO2 |
+| ESP32-P4 | GPIO5 / GPIO4 | GPIO7 / GPIO6 / GPIO8 / GPIO4 | GPIO14, GPIO15 | GPIO2 |
+| ESP32-S31 | GPIO6 / GPIO7 | GPIO7 / GPIO6 / GPIO5 / GPIO4 | GPIO6, GPIO7 | GPIO2 |
 
-On ESP32-C5, GPIO2 is both LP I2C SDA and the GPIO test pin. The cases run one at a time, so all four jumpers can stay connected. ESP32-S31 has no LP GPIO edge wakeup, so that case is filtered out; the same GPIO6/GPIO7 pair serves I2C and UART.
+On ESP32-C5, GPIO2 is both LP I2C SDA and the GPIO test pin. The cases run one at a time, so all four jumpers can stay connected. ESP32-S31 has no LP GPIO edge wakeup, so that case is filtered out; the same GPIO6/GPIO7 pair serves I2C and UART. LP SPI is present on ESP32-P4 and ESP32-S31 only. On ESP32-S31 the SPI data pins are that same GPIO6/GPIO7 pair.
 
-Internal pull-ups are enabled on the I2C pins. LP I2C runs at 100 kHz.
+Internal pull-ups are enabled on the I2C pins. LP I2C runs at 100 kHz. LP SPI is mode 0 at 10 kHz, full duplex, 8 bytes. The peer uses the HP SPI driver on the same pins.
 
 ## Running locally
+
+LP-ADC or LP-Touch on a single board:
+
+```bash
+cd components/ulp/test_apps/lp_core/lp_core_deep_sleep_tests
+idf.py set-target esp32p4
+pytest --target esp32p4 -m generic -k "lp_adc or lp_touch"
+```
+
+Two-board cases:
 
 ```bash
 cd components/ulp/test_apps/lp_core/lp_core_deep_sleep_tests

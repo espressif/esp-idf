@@ -85,18 +85,28 @@ endif()
 __esp_tee_sdkconfig_set(content "CONFIG_APP_REPRODUCIBLE_BUILD" y)
 # NOTE: The REE app must not be able to rename the TEE image
 __esp_tee_sdkconfig_set(content "CONFIG_APP_PROJECT_VER_FROM_CONFIG" n)
+# NOTE: cm.push may re-enable interrupts in M-mode (mstatus.mie = 0), so only the REE uses Zcmp
+__esp_tee_sdkconfig_set(content "CONFIG_COMPILER_ENABLE_RISCV_ZCMP" n)
+# NOTE: TEE logs disabled - keep the assertions, but drop their file/line/expression strings
+if(content MATCHES "\nCONFIG_SECURE_TEE_LOG_LEVEL=0\n"
+   AND content MATCHES "\nCONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE=y")
+    __esp_tee_sdkconfig_set(content "CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE" n)
+    __esp_tee_sdkconfig_set(content "CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT" y)
+endif()
 
 file(WRITE "${esp_tee_sdkconfig}" "${content}")
 
 set(secure_service_headers_dir "${CMAKE_CURRENT_BINARY_DIR}/secure_service_headers")
-make_directory(${secure_service_headers_dir})
+file(MAKE_DIRECTORY "${secure_service_headers_dir}")
 idf_build_set_property(SECURE_SERVICE_HEADERS_DIR "${secure_service_headers_dir}")
 include_directories("${secure_service_headers_dir}")
 
 externalproject_add(esp_tee
     SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/subproject"
     BINARY_DIR "${TEE_BUILD_DIR}"
-    CMAKE_ARGS  -DSDKCONFIG=${esp_tee_sdkconfig} -DIDF_PATH=${idf_path} -DIDF_TARGET=${idf_target}
+    # <INSTALL_DIR> is the prefix ExternalProject reserves. The install step is empty.
+    CMAKE_ARGS  -DCMAKE_INSTALL_PREFIX=<INSTALL_DIR>
+                -DSDKCONFIG=${esp_tee_sdkconfig} -DIDF_PATH=${idf_path} -DIDF_TARGET=${idf_target}
                 -DCUSTOM_SECURE_SERVICE_COMPONENT=${custom_secure_service_component}
                 -DCUSTOM_SECURE_SERVICE_COMPONENT_DIR=${custom_secure_service_dir}
                 -DSECURE_SERVICE_HEADERS_DIR=${secure_service_headers_dir}

@@ -171,8 +171,6 @@ TEST_CASE("SPI Master clk_source and divider accuracy", "[spi]")
                 devcfg.clock_speed_hz /= 2; //rc_fast have bad accuracy, test at low speed
             }
             TEST_ESP_OK(spi_bus_add_device(TEST_SPI_HOST, &devcfg, &handle));
-            // one trans first to trigger lazy load
-            TEST_ESP_OK(spi_device_polling_transmit(handle, &trans));
 
             // test single tx/rx under full duplex mode, refer to `TEST_CASE_MULTIPLE_DEVICES("SPI Master: FD, DMA, Master Single Direction Test"...`
             if (!(devcfg.flags && SPI_DEVICE_HALFDUPLEX)) {
@@ -186,6 +184,9 @@ TEST_CASE("SPI Master clk_source and divider accuracy", "[spi]")
             spi_device_get_actual_freq(handle, &real_freq_khz);
             // (byte_len * 8 / real_freq_hz) * 1000 000, (unit)us
             int trans_cost_us_predict = (float)TEST_CLK_BYTE_LEN * 8 * 1000 / real_freq_khz;
+
+            // one trans first to trigger lazy load
+            TEST_ESP_OK(spi_device_polling_transmit(handle, &trans));
 
             // transaction and measure time
             start = esp_timer_get_time();
@@ -1002,8 +1003,14 @@ TEST_CASE("SPI Master DMA manually unaligned RX test", "[spi]")
     spi_device_interface_config_t devcfg = SPI_DEVICE_TEST_DEFAULT_CONFIG();
     TEST_ESP_OK(spi_bus_add_device(TEST_SPI_HOST, &devcfg, &dev0));
 
-    WORD_ALIGNED_ATTR uint8_t tx_data[8] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
-    WORD_ALIGNED_ATTR uint8_t rx_data[8] = {0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA};
+    // With SPI_TRANS_DMA_BUFFER_ALIGN_MANUAL the driver uses the buffers directly, so they must be DMA capable.
+    uint8_t *tx_data = heap_caps_malloc(8, MALLOC_CAP_DMA);
+    uint8_t *rx_data = heap_caps_malloc(8, MALLOC_CAP_DMA);
+    TEST_ASSERT_NOT_NULL(tx_data);
+    TEST_ASSERT_NOT_NULL(rx_data);
+    const uint8_t tx_pattern[8] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
+    memcpy(tx_data, tx_pattern, sizeof(tx_pattern));
+    memset(rx_data, 0xAA, 8);
     spi_transaction_t trans_cfg = {
         .tx_buffer        = tx_data,
         .rx_buffer        = rx_data,
@@ -1019,6 +1026,8 @@ TEST_CASE("SPI Master DMA manually unaligned RX test", "[spi]")
 
     TEST_ESP_OK(spi_bus_remove_device(dev0));
     TEST_ESP_OK(spi_bus_free(TEST_SPI_HOST));
+    free(tx_data);
+    free(rx_data);
 }
 #endif
 
@@ -2175,6 +2184,53 @@ TEST_CASE("test_spi_master_auto_sleep_retention", "[spi]")
 #endif  //CONFIG_PM_ENABLE
 #endif  //SOC_LIGHT_SLEEP_SUPPORTED
 
+#if CONFIG_SPIRAM
+TEST_CASE("SPI_Master: PSRAM buffer transaction without DMA", "[spi]")
+{
+    spi_bus_config_t buscfg = SPI_BUS_TEST_DEFAULT_CONFIG();
+    buscfg.miso_io_num = buscfg.mosi_io_num;    // set spi "self-loopback"
+    TEST_ESP_OK(spi_bus_initialize(TEST_SPI_HOST, &buscfg, SPI_DMA_DISABLED));
+
+    spi_device_handle_t dev_handle = NULL;
+    spi_device_interface_config_t devcfg = SPI_DEVICE_TEST_DEFAULT_CONFIG();
+    TEST_ESP_OK(spi_bus_add_device(TEST_SPI_HOST, &devcfg, &dev_handle));
+
+    const size_t max_len = SOC_SPI_MAXIMUM_BUFFER_SIZE;
+    uint8_t *tx_buf = heap_caps_calloc(1, max_len, MALLOC_CAP_SPIRAM);
+    uint8_t *rx_buf = heap_caps_calloc(1, max_len, MALLOC_CAP_SPIRAM);
+    TEST_ASSERT_NOT_NULL(tx_buf);
+    TEST_ASSERT_NOT_NULL(rx_buf);
+    TEST_ASSERT(esp_ptr_external_ram(tx_buf) && esp_ptr_external_ram(rx_buf));
+    test_fill_random_to_buffers_dualboard(1002, tx_buf, tx_buf, max_len);
+
+    // The data is copied by the CPU, so the PSRAM DMA error checks must not apply
+    const size_t test_len[] = {1, max_len};
+    for (int i = 0; i < sizeof(test_len) / sizeof(test_len[0]); i++) {
+        spi_transaction_t trans_cfg = {
+            .length = test_len[i] * 8,
+            .tx_buffer = tx_buf,
+            .rx_buffer = rx_buf,
+        };
+        printf("polling trans, len %d\n", (int)test_len[i]);
+        memset(rx_buf, 0, max_len);
+        TEST_ESP_OK(spi_device_polling_transmit(dev_handle, &trans_cfg));
+        TEST_ASSERT_BITS_LOW(SPI_TRANS_DMA_RX_FAIL | SPI_TRANS_DMA_TX_FAIL, trans_cfg.flags);
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(tx_buf, rx_buf, test_len[i]);
+
+        printf("interrupt trans, len %d\n", (int)test_len[i]);
+        memset(rx_buf, 0, max_len);
+        TEST_ESP_OK(spi_device_transmit(dev_handle, &trans_cfg));
+        TEST_ASSERT_BITS_LOW(SPI_TRANS_DMA_RX_FAIL | SPI_TRANS_DMA_TX_FAIL, trans_cfg.flags);
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(tx_buf, rx_buf, test_len[i]);
+    }
+
+    free(tx_buf);
+    free(rx_buf);
+    TEST_ESP_OK(spi_bus_remove_device(dev_handle));
+    TEST_ESP_OK(spi_bus_free(TEST_SPI_HOST));
+}
+#endif // CONFIG_SPIRAM
+
 #if CONFIG_SPIRAM && SOC_PSRAM_DMA_CAPABLE
 #define TEST_EDMA_PSRAM_TRANS_NUM    5
 #define TEST_EDMA_TRANS_LEN          20480
@@ -2305,6 +2361,7 @@ TEST_CASE("SPI Master DMA trans under concurrent PSRAM GDMA traffic", "[spi]")
     buscfg.miso_io_num = buscfg.mosi_io_num;
     spi_device_interface_config_t devcfg = SPI_DEVICE_TEST_DEFAULT_CONFIG();
     devcfg.clock_speed_hz = IDF_TARGET_MAX_SPI_CLK_FREQ;
+    devcfg.cs_ena_pretrans = 2;  // wait 2 clock for dma start
     TEST_ESP_OK(spi_bus_initialize(TEST_SPI_HOST, &buscfg, SPI_DMA_CH_AUTO));
     TEST_ESP_OK(spi_bus_add_device(TEST_SPI_HOST, &devcfg, &spi));
 
@@ -2328,10 +2385,17 @@ TEST_CASE("SPI Master DMA trans under concurrent PSRAM GDMA traffic", "[spi]")
     TEST_ASSERT(xTaskCreate(psram_dma_disturber_task, "psram_dma", 4096, &stop_mcp, uxTaskPriorityGet(NULL), NULL) == pdPASS);
 
     // start spi transaction with concurrent PSRAM GDMA task
-    uint32_t mismatched = 0;
+    // driver may report DMA FIFO overflow/underflow; it must not return ESP_OK with corrupted data
+    int mismatched = 0;
+    int reported = 0;
     for (int n = 0; n < TEST_PSRAM_DMA_XFER_CNT; n++) {
         memset(rx, 0, TEST_PSRAM_DMA_XFER_LEN);
-        TEST_ESP_OK(spi_device_transmit(spi, &trans));
+        esp_err_t ret = spi_device_transmit(spi, &trans);
+        if (ret == ESP_ERR_INVALID_STATE) {
+            reported++;
+            continue;
+        }
+        TEST_ESP_OK(ret);
         if (memcmp(tx, rx, TEST_PSRAM_DMA_XFER_LEN) != 0) {
             mismatched++;
         }
@@ -2343,8 +2407,8 @@ TEST_CASE("SPI Master DMA trans under concurrent PSRAM GDMA traffic", "[spi]")
     TEST_ESP_OK(spi_bus_remove_device(spi));
     TEST_ESP_OK(spi_bus_free(TEST_SPI_HOST));
 
-    printf("%" PRIu32 " of %d transfers mismatched\n", mismatched, TEST_PSRAM_DMA_XFER_CNT);
-    TEST_ASSERT_EQUAL_UINT32(0, mismatched);
+    printf("%d of %d transfers mismatched, %d reported as DMA error\n", mismatched, TEST_PSRAM_DMA_XFER_CNT, reported);
+    TEST_ASSERT_EQUAL(0, mismatched);
     vTaskDelay(10);
 }
 #endif // SOC_GDMA_SUPPORTED
@@ -2406,3 +2470,86 @@ TEST_CASE("Test master cmd/data DDR/SDR", "[spi]")
     TEST_ESP_OK(spi_bus_free(TEST_SPI_HOST));
 }
 #endif
+
+#if !CONFIG_SECURE_FLASH_ENC_ENABLED // encrypted flash does not support unaligned transfer
+/* Just over one DMA max segment; on S3/C3/... this is 32KB + 1. */
+#define TEST_TRANS_LARGE_LEN   65530
+#define TEST_TRANS_SMALL_LEN   32769
+
+static void s_spi_master_trans_once(spi_device_handle_t dev, const void *tx, void *rx, size_t len_bytes, bool check_loopback)
+{
+    spi_transaction_t trans = {
+        .length = tx || rx ? len_bytes * 8 : 0,
+        .tx_buffer = tx ? tx : NULL,
+        .rx_buffer = rx ? rx : NULL,
+        .flags = SPI_TRANS_DMA_USE_PSRAM,   // try using psram if possible
+    };
+
+    printf("test tx %p rx %p len %d\n", tx, rx, len_bytes);
+    TEST_ESP_OK(spi_device_transmit(dev, &trans));
+    if (tx) {
+        ESP_LOG_BUFFER_HEXDUMP("tx", tx, MIN(32, len_bytes), ESP_LOG_INFO);
+    }
+    if (rx) {
+        ESP_LOG_BUFFER_HEXDUMP("rx", rx, MIN(32, len_bytes), ESP_LOG_INFO);
+    }
+    if (check_loopback) {
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(tx, rx, len_bytes);
+    }
+}
+
+TEST_CASE("SPI Master: FD/HD small and oversize transfer", "[spi]")
+{
+    const size_t lens[] = {TEST_TRANS_SMALL_LEN, TEST_TRANS_LARGE_LEN};
+    uint8_t cs_pins[] = DUMMY_CS_PINS();
+
+    spi_bus_config_t buscfg = SPI_BUS_TEST_DEFAULT_CONFIG();
+    buscfg.miso_io_num = buscfg.mosi_io_num; // self-loopback for FD check
+    buscfg.max_transfer_sz = TEST_TRANS_LARGE_LEN;
+
+    uint32_t malloc_cap = MALLOC_CAP_DMA;
+#if CONFIG_SPIRAM && SOC_PSRAM_DMA_CAPABLE
+    malloc_cap |= MALLOC_CAP_SPIRAM;
+#endif
+    uint8_t *tx_buf = heap_caps_malloc(TEST_TRANS_LARGE_LEN, malloc_cap);
+    uint8_t *rx_buf = heap_caps_calloc(1, TEST_TRANS_LARGE_LEN, malloc_cap);
+    TEST_ASSERT_NOT_NULL(tx_buf);
+    TEST_ASSERT_NOT_NULL(rx_buf);
+    for (size_t i = 0; i < TEST_TRANS_LARGE_LEN; i++) {
+        tx_buf[i] = (uint8_t)((i * 2) + 1);
+    }
+
+    for (spi_host_device_t test_host = SPI2_HOST; test_host < SPI_HOST_MAX; test_host++) {
+        printf("Test host SPI%d\n", test_host + 1);
+        TEST_ESP_OK(spi_bus_initialize(test_host, &buscfg, SPI_DMA_CH_AUTO));
+
+        spi_device_handle_t fd_dev = NULL;
+        spi_device_handle_t hd_dev = NULL;
+        spi_device_interface_config_t fd_cfg = SPI_DEVICE_TEST_DEFAULT_CONFIG();
+        spi_device_interface_config_t hd_cfg = SPI_DEVICE_TEST_DEFAULT_CONFIG();
+        hd_cfg.spics_io_num = cs_pins[0];
+        hd_cfg.flags = SPI_DEVICE_HALFDUPLEX;
+        TEST_ESP_OK(spi_bus_add_device(test_host, &fd_cfg, &fd_dev));
+        TEST_ESP_OK(spi_bus_add_device(test_host, &hd_cfg, &hd_dev));
+
+        /* Cross FD/HD with small/large: classic path + autosplit + device switch. */
+        for (size_t i = 0; i < sizeof(lens) / sizeof(lens[0]); i++) {
+            size_t len = lens[i];
+            memset(rx_buf, 0, len);
+            s_spi_master_trans_once(hd_dev, tx_buf, NULL, len, false);
+
+            s_spi_master_trans_once(fd_dev, tx_buf, rx_buf, len, true);
+            // test FD with RX only
+            memset(rx_buf, 0, len);
+            s_spi_master_trans_once(fd_dev, NULL, rx_buf, len, false);
+        }
+
+        TEST_ESP_OK(spi_bus_remove_device(fd_dev));
+        TEST_ESP_OK(spi_bus_remove_device(hd_dev));
+        TEST_ESP_OK(spi_bus_free(test_host));
+    }
+
+    free(tx_buf);
+    free(rx_buf);
+}
+#endif // !CONFIG_SECURE_FLASH_ENC_ENABLED

@@ -401,6 +401,15 @@ config WIFI_RMT_FTM_ENABLE
     help
         Enable feature Fine Timing Measurement for calculating WiFi Round-Trip-Time (RTT).
 
+config WIFI_RMT_ENABLE_FTM_PTP_COMPAT_MODE
+    bool "FTM gPTP compatibility support"
+    default n
+    depends on WIFI_RMT_FTM_ENABLE
+    help
+        Enable the gPTP-compatible (IEEE 802.1AS-2020) FTM request extension
+        (wifi_ftm_initiator_cfg_t::ptp_compatible and log_sync_intvl).
+        The responder callback API is always available.
+
 config WIFI_RMT_FTM_INITIATOR_SUPPORT
     bool "FTM Initiator support"
     default y
@@ -612,6 +621,36 @@ config WIFI_RMT_NAN_PAIRING
         Enable NAN Pairing support. This allows devices to establish
         secure pairing using bootstrapping methods like PIN code.
         Requires PASN in wpa_supplicant (WIFI_RMT_PASN_SUPPORT)
+
+config WIFI_RMT_NAN_HANDSHAKE_FRAME_LOG
+    bool "Retain and dump NDP handshake frames on failure (debug only)"
+    depends on WIFI_RMT_NAN_SECURITY
+    default n
+    help
+        Retain the M1-M4 frame bodies of the current secured-NDP handshake
+        and print them, decoded by attribute plus a raw hex dump, when the
+        NDP fails. Lets a vendor-interop failure be cross-checked against
+        the Wi-Fi Aware spec from the DUT log alone, with no sniffer.
+
+        Costs a static buffer of four retained frames and copies each
+        handshake frame as it is sent or received. Enable only on debug
+        builds while triaging NAN interop issues; keep disabled in
+        production. The failure cause, NDL state and nonces are logged
+        either way.
+
+config WIFI_RMT_NAN_SECURITY_KEY_LOG
+    bool "Log NAN security keys on console (debug only)"
+    depends on WIFI_RMT_NAN_HANDSHAKE_FRAME_LOG
+    default n
+    help
+        Print NAN key material on the console: the PASN NM-TK when pairing
+        completes, and the NM-TK and ND-PTK (KCK/KEK/TK) in the secured-NDP
+        failure dump. The NM-TK can decrypt the protected NDP handshake in a
+        sniffer capture; the KCK allows recomputing handshake MICs offline.
+
+        This exposes secret keys in the log output. Enable only on debug
+        builds while triaging NAN interop issues; keep disabled in
+        production.
 
 config WIFI_RMT_MBEDTLS_CRYPTO
     bool "Use MbedTLS crypto APIs"
@@ -883,7 +922,7 @@ config WIFI_RMT_ENTERPRISE_SUPPORT
         Select this to enable/disable enterprise connection support.
 
         disabling this will reduce binary size.
-        disabling this will disable the use of any esp_wifi_sta_wpa2_ent_* (as APIs will be meaningless)
+        disabling this will disable esp_eap_client_* and esp_wifi_sta_enterprise_*
 
         Note that when using bigger certificates on low-power chips without crypto
         hardware acceleration, it is recommended to adjust the task watchdog timer (TWDT)

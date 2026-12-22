@@ -1,5 +1,6 @@
 config SPIRAM
     bool "Support for external, SPI-connected RAM"
+    depends on !SECURE_ENABLE_TEE
     default "n"
     help
         This enables support for an external SPI RAM chip, connected in parallel with the

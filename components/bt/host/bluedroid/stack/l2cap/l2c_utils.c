@@ -34,6 +34,9 @@
 #include "stack/btu.h"
 #include "stack/btm_api.h"
 #include "btm_int.h"
+#if (BLE_INCLUDED == TRUE)
+#include "btm_ble_int.h"
+#endif
 #include "stack/hcidefs.h"
 #include "bt_common.h"
 #include "osi/allocator.h"
@@ -43,9 +46,6 @@
 #include "stack/c2h_credit.h"
 #endif
 
-#if BT_SDP_BQB_INCLUDED
-extern BOOLEAN l2cap_bqb_ertm_mode_included_flag;
-#endif /* BT_SDP_BQB_INCLUDED */
 
 /*******************************************************************************
 **
@@ -208,19 +208,40 @@ void l2cu_return_tx_credits (tL2C_LCB *p_lcb)
 ** Returns          void
 **
 *******************************************************************************/
-void l2cu_flush_link_xmit_data_q (tL2C_LCB *p_lcb)
+static void l2cu_flush_link_xmit_data_q_locked (tL2C_LCB *p_lcb)
 {
     BT_HDR *p_buf;
+    list_t *q = p_lcb->link_xmit_data_q;
 
-    if (p_lcb->link_xmit_data_q == NULL) {
+    if (q == NULL) {
         return;
     }
-    while (!list_is_empty(p_lcb->link_xmit_data_q)) {
-        p_buf = list_front(p_lcb->link_xmit_data_q);
-        list_remove(p_lcb->link_xmit_data_q, p_buf);
+    while (!list_is_empty(q)) {
+        /* BTC and BTU both edit this list. A torn update leaves length != 0
+         * and head == NULL; list_front would then load address 0x4. */
+        if (list_begin(q) == NULL) {
+            L2CAP_TRACE_ERROR("link xmit queue corrupt len=%u, reset", (unsigned)list_length(q));
+            list_clear(q);
+            break;
+        }
+        p_buf = (BT_HDR *)list_front(q);
+        if (!list_remove(q, p_buf)) {
+            list_clear(q);
+            break;
+        }
         p_buf->event = 0;
         osi_free(p_buf);
     }
+}
+
+void l2cu_flush_link_xmit_data_q (tL2C_LCB *p_lcb)
+{
+    if (p_lcb == NULL) {
+        return;
+    }
+    l2c_link_xmit_lock();
+    l2cu_flush_link_xmit_data_q_locked(p_lcb);
+    l2c_link_xmit_unlock();
 }
 
 /*******************************************************************************
@@ -261,6 +282,7 @@ void l2cu_release_lcb (tL2C_LCB *p_lcb)
     p_lcb->in_use     = FALSE;
     p_lcb->is_bonding = FALSE;
 #if (BLE_INCLUDED == TRUE)
+    btm_ble_remove_direct_conn_req(p_lcb);
     p_lcb->retry_create_con = 0;
     p_lcb->start_time_s = 0;
 #endif // #if (BLE_INCLUDED == TRUE)
@@ -326,12 +348,15 @@ void l2cu_release_lcb (tL2C_LCB *p_lcb)
 #endif
     }
 
+    /* Flush and free under the same lock so a BTC enqueue cannot land on
+     * the list between list_free and the NULL store. */
+    l2c_link_xmit_lock();
     if (p_lcb->link_xmit_data_q) {
-        /* Release any held buffers */
-        l2cu_flush_link_xmit_data_q(p_lcb);
+        l2cu_flush_link_xmit_data_q_locked(p_lcb);
         list_free(p_lcb->link_xmit_data_q);
         p_lcb->link_xmit_data_q = NULL;
     }
+    l2c_link_xmit_unlock();
 
 #if (L2CAP_UCD_INCLUDED == TRUE)
     /* clean up any security pending UCD */
@@ -803,6 +828,8 @@ void l2cu_send_peer_config_req (tL2C_CCB *p_ccb, tL2CAP_CFG_INFO *p_cfg)
         L2CAP_PKT_OVERHEAD + L2CAP_CMD_OVERHEAD;
 
     UINT16_TO_STREAM (p, p_ccb->remote_cid);
+    /* Extended Flow Spec is not in L2CAP_EXTFEA_SUPPORTED_MASK, so the
+     * Continuation flag is sent as requested. */
     UINT16_TO_STREAM (p, p_cfg->flags);                    /* Flags (continuation) */
 
     /* Now, put the options */
@@ -900,7 +927,8 @@ void l2cu_send_peer_config_rsp (tL2C_CCB *p_ccb, tL2CAP_CFG_INFO *p_cfg)
     p = (UINT8 *)(p_buf + 1) + L2CAP_SEND_CMD_OFFSET + HCI_DATA_PREAMBLE_SIZE + L2CAP_PKT_OVERHEAD + L2CAP_CMD_OVERHEAD;
 
     UINT16_TO_STREAM (p, p_ccb->remote_cid);
-    UINT16_TO_STREAM (p, p_cfg->flags);           /* Flags (continuation) Must match request */
+    /* Extended Flow Spec is not supported. Flags (continuation) match the request. */
+    UINT16_TO_STREAM (p, p_cfg->flags);
     UINT16_TO_STREAM (p, p_cfg->result);
 
     /* Now, put the options */
@@ -960,7 +988,7 @@ void l2cu_send_peer_config_rsp (tL2C_CCB *p_ccb, tL2CAP_CFG_INFO *p_cfg)
 ** Returns          void
 **
 *******************************************************************************/
-void l2cu_send_peer_config_rej (tL2C_CCB *p_ccb, UINT8 *p_data, UINT16 data_len, UINT16 rej_len)
+void l2cu_send_peer_config_rej (tL2C_CCB *p_ccb, UINT8 *p_data, UINT16 data_len, UINT16 rej_len, UINT16 flags)
 {
     BT_HDR  *p_buf;
     UINT16  len, cfg_len, buf_space, len1, opt_len;
@@ -1012,7 +1040,10 @@ void l2cu_send_peer_config_rej (tL2C_CCB *p_ccb, UINT8 *p_data, UINT16 data_len,
     UINT16_TO_STREAM (p, L2CAP_CONFIG_RSP_LEN + rej_len);
 
     UINT16_TO_STREAM (p, p_ccb->remote_cid);
-    UINT16_TO_STREAM (p, 0);                    /* Flags = 0 (no continuation) */
+    /* Extended Flow Spec is not supported. Echo the request Continuation flag.
+     * Core Spec Vol 3 Part A 4.5. */
+    flags &= L2CAP_CFG_FLAGS_MASK_CONT;
+    UINT16_TO_STREAM (p, flags);
     UINT16_TO_STREAM (p, L2CAP_CFG_UNKNOWN_OPTIONS);
 
     buf_space = rej_len;
@@ -1042,9 +1073,13 @@ void l2cu_send_peer_config_rej (tL2C_CCB *p_ccb, UINT8 *p_data, UINT16 data_len,
             p_data += opt_len;
             break;
 
-        /* unknown options; copy into rsp if not hints */
+        /* unknown options; hints stay out of Result 0x0003 unless the BQB flag is on */
         default:
-            if ((cfg_code & 0x80) == 0) {
+            if ((cfg_code & 0x80) == 0
+#if BT_CLASSIC_BQB_INCLUDED
+                    || l2cap_bqb_cfg_hint_rej_get()
+#endif
+               ) {
                 if (buf_space >= opt_len) {
                     memcpy(p, p_data, opt_len);
                     p += opt_len;
@@ -1108,7 +1143,13 @@ void l2cu_send_peer_disc_req (tL2C_CCB *p_ccb)
 
     /* Move all queued data packets to the LCB. In FCR mode, assume the higher
        layer checks that all buffers are sent before disconnecting.
+       LE CoC SDUs in this queue are fragmented by l2c_ble_le_coc_try_xmit.
+       Draining them here races with that sender and would put an unfragmented
+       SDU on the ACL. Leave them for CCB cleanup to free.
     */
+#if (BLE_L2CAP_COC_INCLUDED == TRUE)
+    if (!p_ccb->le_coc_active)
+#endif
     if (p_ccb->xmit_hold_q && (p_ccb->peer_cfg.fcr.mode == L2CAP_FCR_BASIC_MODE)) {
         while ((p_buf2 = (BT_HDR *)fixed_queue_dequeue(p_ccb->xmit_hold_q, 0)) != NULL) {
             l2cu_set_acl_hci_header (p_buf2, p_ccb);
@@ -1345,11 +1386,20 @@ void l2cu_send_peer_info_rsp (tL2C_LCB *p_lcb, UINT8 remote_id, UINT16 info_type
 #if L2CAP_CONFORMANCE_TESTING == TRUE
             UINT32_TO_STREAM (p, l2cb.test_info_resp);
 #else
+            {
+                UINT32 ext_fea = L2CAP_EXTFEA_SUPPORTED_MASK;
 #if (L2CAP_NUM_FIXED_CHNLS > 0)
-            UINT32_TO_STREAM (p, L2CAP_EXTFEA_SUPPORTED_MASK | L2CAP_EXTFEA_FIXED_CHNLS);
-#else
-            UINT32_TO_STREAM (p, L2CAP_EXTFEA_SUPPORTED_MASK);
+                ext_fea |= L2CAP_EXTFEA_FIXED_CHNLS;
 #endif
+#if BT_CLASSIC_BQB_INCLUDED
+                /* EXF/BV-08-C expects the mask PTS derives from the ICS,
+                 * which is Enhanced Retransmission Mode only. */
+                if (l2cap_bqb_hide_fixed_chnl_get()) {
+                    ext_fea = L2CAP_EXTFEA_ENH_RETRANS;
+                }
+#endif
+                UINT32_TO_STREAM (p, ext_fea);
+            }
 #endif
         }
     } else if (info_type == L2CAP_FIXED_CHANNELS_INFO_TYPE) {
@@ -1361,8 +1411,11 @@ void l2cu_send_peer_info_rsp (tL2C_LCB *p_lcb, UINT8 remote_id, UINT16 info_type
         if ( L2CAP_EXTFEA_SUPPORTED_MASK & L2CAP_EXTFEA_UCD_RECEPTION ) {
             p[0] |= L2CAP_FIXED_CHNL_CNCTLESS_BIT;
         }
-
 #if (L2CAP_NUM_FIXED_CHNLS > 0)
+#if BT_CLASSIC_BQB_INCLUDED
+        /* FIX/BV-03-C omits optional fixed channels, including BR/EDR SMP CID 0x0007. */
+        if (!l2cap_bqb_hide_fixed_chnl_get())
+#endif
         {
             int xx;
 
@@ -1688,7 +1741,10 @@ tL2C_CCB *l2cu_allocate_ccb (tL2C_LCB *p_lcb, UINT16 cid)
 #endif  ///CLASSIC_BT_INCLUDED == TRUE
 
 #if BT_SDP_BQB_INCLUDED
-    if (l2cap_bqb_ertm_mode_included_flag) {
+    /* The BQB precondition covers BR/EDR dynamic channels only. LE CCBs (COC,
+     * ECFC) and fixed channels, which are allocated with a NULL LCB, cannot
+     * negotiate ERTM and must keep the basic-mode defaults. */
+    if (l2cap_bqb_ertm_mode_included_get() && p_lcb && p_lcb->transport != BT_TRANSPORT_LE) {
         p_ccb->ertm_info.preferred_mode = L2CAP_FCR_ERTM_MODE;
         p_ccb->ertm_info.allowed_modes = L2CAP_FCR_CHAN_OPT_ERTM;
     } else
@@ -1829,11 +1885,6 @@ void l2cu_release_ccb (tL2C_CCB *p_ccb)
         l2ble_update_att_acl_pkt_num(L2CA_BUFF_FREE, NULL);
     }
 #endif
-#if (SDP_INCLUDED == TRUE)
-    if (p_rcb && (p_rcb->psm != p_rcb->real_psm)) {
-        btm_sec_clr_service_by_psm(p_rcb->psm);
-    }
-#endif  ///SMP_INCLUDED == TRUE
     if (p_ccb->should_free_rcb) {
         osi_free(p_rcb);
         p_ccb->p_rcb = NULL;
@@ -1996,6 +2047,10 @@ tL2C_RCB *l2cu_allocate_ble_rcb (UINT16 psm)
 *******************************************************************************/
 void l2cu_release_rcb (tL2C_RCB *p_rcb)
 {
+#if (SDP_INCLUDED == TRUE)
+    /* Security records follow the registration, not the channel. */
+    btm_sec_clr_service_by_psm(p_rcb->psm);
+#endif
     p_rcb->in_use = FALSE;
     p_rcb->psm    = 0;
 }
@@ -3898,6 +3953,14 @@ BT_HDR *l2cu_get_next_buffer_to_send (tL2C_LCB *p_lcb)
         return (NULL);
     }
 
+#if (BLE_L2CAP_COC_INCLUDED == TRUE)
+    /* LE CoC owns xmit_hold_q. The basic-mode dequeue below would steal an SDU
+     * out from under l2c_ble_le_coc_try_xmit. */
+    if (p_ccb->le_coc_active) {
+        return (NULL);
+    }
+#endif
+
     if (p_ccb->peer_cfg.fcr.mode != L2CAP_FCR_BASIC_MODE) {
 
         if ((p_buf = l2c_fcr_get_next_xmit_sdu_seg(p_ccb, 0)) == NULL) {
@@ -4048,8 +4111,17 @@ void l2cu_check_channel_congestion (tL2C_CCB *p_ccb)
             }
         } else {
             tL2C_LCB *p_lcb = p_ccb->p_lcb;
+            size_t link_q_len = 0;
+            if (p_lcb != NULL) {
+                l2c_link_xmit_lock();
+                if (p_lcb->link_xmit_data_q != NULL) {
+                    link_q_len = list_length(p_lcb->link_xmit_data_q);
+                }
+                l2c_link_xmit_unlock();
+            }
             /* If this channel was not congested but it is congested now, tell the app */
-            if (q_count > p_ccb->buff_quota || (p_lcb && (p_lcb->link_xmit_data_q) && (list_length(p_lcb->link_xmit_data_q) + q_count) > p_ccb->buff_quota)
+            if (q_count > p_ccb->buff_quota ||
+                    (p_lcb != NULL && ((link_q_len + q_count) > p_ccb->buff_quota))
 #if (CLASSIC_BT_INCLUDED == TRUE)
                     || (p_ccb->peer_cfg.fcr.mode != L2CAP_FCR_BASIC_MODE && q_waiting_ack_count >= p_ccb->our_cfg.fcr.tx_win_sz)
 #endif

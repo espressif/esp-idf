@@ -25,7 +25,7 @@
  * +---------------------------------------+
  *
  * Steps performed:
- *   1. Obtain a "whole-disk" BDL from either a SPI flash data partition or an
+ *   1. Get a "whole-disk" BDL from either a SPI flash data partition or an
  *      SD/eMMC card accessed over SDMMC or SDSPI (selectable in menuconfig).
  *   2. Lay out and write an MBR partition table onto the whole disk using the
  *      `esp_ext_part_tables` managed component (fetched via idf_component.yml).
@@ -86,7 +86,7 @@ enum {
 
 #if CONFIG_EXAMPLE_STORAGE_MEDIA_SPIFLASH
 
-static esp_err_t obtain_whole_disk_bdl(esp_blockdev_handle_t *out)
+static esp_err_t get_whole_disk_bdl(esp_blockdev_handle_t *out)
 {
     ESP_LOGI(TAG, "Whole disk: SPI flash data partition '%s'", WHOLE_DISK_PARTITION_LABEL);
     return esp_partition_get_blockdev(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY,
@@ -100,7 +100,7 @@ static esp_err_t release_whole_disk_bdl(esp_blockdev_handle_t disk)
 
 #else /* CONFIG_EXAMPLE_STORAGE_MEDIA_SDCARD */
 
-static esp_err_t obtain_whole_disk_bdl(esp_blockdev_handle_t *out)
+static esp_err_t get_whole_disk_bdl(esp_blockdev_handle_t *out)
 {
     /* Card setup (SDMMC or SDSPI, selectable in menuconfig) lives in sd_card_bdl.c. */
     return example_sd_card_bdl_create(out);
@@ -233,9 +233,9 @@ static esp_err_t mount_littlefs(esp_blockdev_handle_t part)
 
 void app_main(void)
 {
-    /* Step 1: obtain the whole-disk block device. */
+    /* Step 1: get the whole-disk block device. */
     esp_blockdev_handle_t disk = NULL;
-    ESP_ERROR_CHECK(obtain_whole_disk_bdl(&disk));
+    ESP_ERROR_CHECK(get_whole_disk_bdl(&disk));
     ESP_LOGI(TAG, "Whole disk BDL: disk_size=%" PRIu64 ", read_size=%zu, write_size=%zu, erase_size=%zu",
         disk->geometry.disk_size, disk->geometry.read_size, disk->geometry.write_size, disk->geometry.erase_size);
 

@@ -41,13 +41,9 @@ Root clocks generate reliable clock signals. These clock signals then pass throu
 
                 The exact frequency of ``RC_FAST_CLK`` can be computed in runtime through calibration on the ``RC_FAST_D256_CLK``.
 
-            .. only:: not SOC_CLK_RC_FAST_D256_SUPPORTED and SOC_CLK_RC_FAST_SUPPORT_CALIBRATION
+            .. only:: not SOC_CLK_RC_FAST_D256_SUPPORTED
 
                 The exact frequency of ``RC_FAST_CLK`` can be computed in runtime through calibration.
-
-            .. only:: not SOC_CLK_RC_FAST_SUPPORT_CALIBRATION
-
-                The exact frequency of ``RC_FAST_CLK`` cannot be computed in runtime through calibration, but it is still possible to get its frequency through an oscilloscope or a logic analyzer by routing the clock signal to a GPIO pin.
 
         - External {IDF_TARGET_XTAL_FREQ} MHz Crystal (XTAL)
 

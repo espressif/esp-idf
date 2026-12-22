@@ -995,3 +995,49 @@
 #ifndef OPENTHREAD_CONFIG_THREAD_VERSION
 #define OPENTHREAD_CONFIG_THREAD_VERSION OT_THREAD_VERSION_1_4
 #endif
+
+#if CONFIG_OPENTHREAD_BORDER_ROUTER || CONFIG_OPENTHREAD_RADIO_TREL
+/**
+ * @def OPENTHREAD_CONFIG_PLATFORM_DNSSD_ENABLE
+ *
+ * Define as 1 to enable DNSSD (mDNS) platform module.
+ */
+#ifndef OPENTHREAD_CONFIG_PLATFORM_DNSSD_ENABLE
+#define OPENTHREAD_CONFIG_PLATFORM_DNSSD_ENABLE 1
+#endif
+#endif // CONFIG_OPENTHREAD_BORDER_ROUTER || CONFIG_OPENTHREAD_RADIO_TREL
+
+#if CONFIG_OPENTHREAD_BORDER_ROUTER
+/**
+ * @def OPENTHREAD_CONFIG_SRP_SERVER_ADVERTISING_PROXY_ENABLE
+ *
+ * Define to 1 to enable Advertising Proxy for SRP Server.
+ */
+#ifndef OPENTHREAD_CONFIG_SRP_SERVER_ADVERTISING_PROXY_ENABLE
+#define OPENTHREAD_CONFIG_SRP_SERVER_ADVERTISING_PROXY_ENABLE 1
+#endif
+
+/**
+ * @def OPENTHREAD_CONFIG_DNSSD_DISCOVERY_PROXY_ENABLE
+ *
+ * Define to 1 to enable DNS-SD Discovery Proxy support.
+ */
+#ifndef OPENTHREAD_CONFIG_DNSSD_DISCOVERY_PROXY_ENABLE
+#define OPENTHREAD_CONFIG_DNSSD_DISCOVERY_PROXY_ENABLE 1
+#endif
+#endif // CONFIG_OPENTHREAD_BORDER_ROUTER
+
+#if CONFIG_OPENTHREAD_RADIO_TREL
+/**
+ * @def OPENTHREAD_CONFIG_TREL_MANAGE_DNSSD_ENABLE
+ *
+ * Define as 1 to have the OpenThread core TREL implementation directly manage mDNS (DNS-SD) service registration
+ * and peer discovery (browse and service/address resolution of TREL service for TREL peer discovery).
+ *
+ * When this feature is disabled, the mDNS (DNS-SD) functions are delegated to the platform layer. More details are
+ * provided in the `platform/trel.h` API documentation.
+ */
+#ifndef OPENTHREAD_CONFIG_TREL_MANAGE_DNSSD_ENABLE
+#define OPENTHREAD_CONFIG_TREL_MANAGE_DNSSD_ENABLE 1
+#endif
+#endif // CONFIG_OPENTHREAD_RADIO_TREL

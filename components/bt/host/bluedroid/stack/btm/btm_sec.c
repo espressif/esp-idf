@@ -48,6 +48,19 @@
 
 #define BTM_SEC_MAX_COLLISION_DELAY     (5000)
 
+#if BT_CLASSIC_BQB_INCLUDED
+/* GAP/DM/BON/BV-01-C only. Default off.
+ * Flag on keeps the bond and the LE ACL for either Kconfig value.
+ * Flag off: =n keeps the bond and drops the LE ACL; =y, as Central,
+ * drops the local LE keys and keeps the link. */
+static BOOLEAN s_btm_bqb_keep_acl_on_key_missing_flag = FALSE;
+
+void btm_bqb_keep_acl_on_key_missing_ctrl(BOOLEAN enable)
+{
+    s_btm_bqb_keep_acl_on_key_missing_flag = enable;
+}
+#endif /* BT_CLASSIC_BQB_INCLUDED */
+
 #ifdef APPL_AUTH_WRITE_EXCEPTION
 BOOLEAN (APPL_AUTH_WRITE_EXCEPTION)(BD_ADDR bd_addr);
 #endif
@@ -62,7 +75,9 @@ static tBTM_SEC_SERV_REC *btm_sec_find_mx_serv (UINT8 is_originator, UINT16 psm,
         UINT32 mx_proto_id,
         UINT32 mx_chan_id);
 static tBTM_STATUS btm_sec_execute_procedure (tBTM_SEC_DEV_REC *p_dev_rec);
+#if (CLASSIC_BT_INCLUDED == TRUE)
 static BOOLEAN  btm_sec_start_get_name (tBTM_SEC_DEV_REC *p_dev_rec);
+#endif
 static BOOLEAN  btm_sec_start_authentication (tBTM_SEC_DEV_REC *p_dev_rec);
 static BOOLEAN  btm_sec_start_encryption (tBTM_SEC_DEV_REC *p_dev_rec);
 static void     btm_sec_collision_timeout (TIMER_LIST_ENT *p_tle);
@@ -75,7 +90,6 @@ static void     btm_sec_change_pairing_state (tBTM_PAIRING_STATE new_state);
 static char     *btm_pair_state_descr (tBTM_PAIRING_STATE state);
 #endif
 #if (SMP_INCLUDED == TRUE)
-static void     btm_sec_check_pending_reqs(void);
 static BOOLEAN  btm_sec_queue_mx_request (BD_ADDR bd_addr,  UINT16 psm,  BOOLEAN is_orig,
         UINT32 mx_proto_id, UINT32 mx_chan_id,
         tBTM_SEC_CALLBACK *p_callback, void *p_ref_data);
@@ -473,7 +487,12 @@ void BTM_SetSecureConnectionsOnly (BOOLEAN secure_connections_only_mode)
                   secure_connections_only_mode);
 
     btm_cb.devcb.secure_connections_only = secure_connections_only_mode;
+#if BT_CLASSIC_BQB_INCLUDED
+    /* GAP/SEC/SEM/BV-30-C and BV-25-C must be able to leave SC Only. */
+    btm_cb.security_mode = secure_connections_only_mode ? BTM_SEC_MODE_SC : BTM_SEC_MODE_SP;
+#else
     btm_cb.security_mode = BTM_SEC_MODE_SC;
+#endif
 }
 #endif // #if (CLASSIC_BT_INCLUDED == TRUE)
 
@@ -1063,7 +1082,11 @@ tBTM_STATUS btm_sec_bond_by_transport (BD_ADDR bd_addr, tBT_TRANSPORT transport,
 
 #if BLE_INCLUDED == TRUE && SMP_INCLUDED == TRUE
     if (transport == BT_TRANSPORT_LE) {
-        btm_ble_init_pseudo_addr (p_dev_rec, bd_addr);
+        tBLE_ADDR_TYPE init_type = p_dev_rec->ble.ble_addr_type;
+        if (p != NULL) {
+            init_type = p->active_remote_addr_type;
+        }
+        btm_ble_init_pseudo_addr (p_dev_rec, bd_addr, init_type);
         p_dev_rec->sec_flags &= ~ BTM_SEC_LE_MASK;
 
         if (SMP_Pair(bd_addr) == SMP_STARTED) {
@@ -1144,7 +1167,9 @@ tBTM_STATUS btm_sec_bond_by_transport (BD_ADDR bd_addr, tBT_TRANSPORT transport,
              * -> RNR (to learn if peer is 2.1)
              * RNR when no ACL causes HCI_RMT_HOST_SUP_FEAT_NOTIFY_EVT */
             btm_sec_change_pairing_state (BTM_PAIR_STATE_GET_REM_NAME);
+#if (CLASSIC_BT_INCLUDED == TRUE)
             BTM_ReadRemoteDeviceName(bd_addr, NULL, BT_TRANSPORT_BR_EDR);
+#endif
         } else {
             /* We are accepting connection request from peer */
             btm_sec_change_pairing_state (BTM_PAIR_STATE_WAIT_PIN_REQ);
@@ -1299,7 +1324,9 @@ tBTM_STATUS BTM_SecBondCancel (BD_ADDR bd_addr)
                 return BTM_NO_RESOURCES;
             }
             if (btm_cb.pairing_state == BTM_PAIR_STATE_GET_REM_NAME) {
+#if (CLASSIC_BT_INCLUDED == TRUE)
                 BTM_CancelRemoteDeviceName();
+#endif
                 btm_cb.pairing_flags |= BTM_PAIR_FLAGS_WE_CANCEL_DD;
                 return BTM_CMD_STARTED;
             }
@@ -3059,7 +3086,7 @@ static tBTM_STATUS btm_sec_dd_create_conn (tBTM_SEC_DEV_REC *p_dev_rec)
 ** Returns          void
 **
 *******************************************************************************/
-#if (SMP_INCLUDED == TRUE)
+#if (SMP_INCLUDED == TRUE) && (CLASSIC_BT_INCLUDED == TRUE)
 void btm_sec_rmt_name_request_complete (UINT8 *p_bd_addr, UINT8 *p_bd_name, UINT8 status)
 {
     tBTM_SEC_DEV_REC *p_dev_rec = NULL;
@@ -3297,7 +3324,7 @@ void btm_sec_rmt_name_request_complete (UINT8 *p_bd_addr, UINT8 *p_bd_name, UINT
     /* There is no next procedure or start of procedure failed, notify the waiting layer */
     btm_sec_dev_rec_cback_event  (p_dev_rec, status, FALSE);
 }
-#endif  ///SMP_INCLUDED == TRUE
+#endif  ///SMP_INCLUDED == TRUE && CLASSIC_BT_INCLUDED == TRUE
 
 
 /*******************************************************************************
@@ -4221,6 +4248,23 @@ void btm_sec_encrypt_change (UINT16 handle, UINT8 status, UINT8 encr_enable)
             }
         } else {
             p_dev_rec->sec_flags |= BTM_SEC_LE_ENCRYPTED;
+#if (BLE_INCLUDED == TRUE)
+            /* Re-encryption of an existing MITM bond. Skip this while SMP is
+             * pairing the same device: the stored key is still the old one,
+             * and a pending MITM request must not succeed before the new keys
+             * are saved. */
+            if (encr_enable && (p_dev_rec->sec_flags & BTM_SEC_LE_LINK_KEY_AUTHED) &&
+                    (p_dev_rec->ble.key_type & (BTM_LE_KEY_PENC | BTM_LE_KEY_LENC)) &&
+                    !((btm_cb.pairing_flags & BTM_PAIR_FLAGS_LE_ACTIVE) &&
+                      (memcmp(btm_cb.pairing_bda, p_dev_rec->bd_addr, BD_ADDR_LEN) == 0 ||
+                       memcmp(btm_cb.pairing_bda, p_dev_rec->ble.pseudo_addr, BD_ADDR_LEN) == 0))) {
+                p_dev_rec->sec_flags |= BTM_SEC_LE_AUTHENTICATED;
+            }
+#else
+            if (encr_enable && (p_dev_rec->sec_flags & BTM_SEC_LE_LINK_KEY_AUTHED)) {
+                p_dev_rec->sec_flags |= BTM_SEC_LE_AUTHENTICATED;
+            }
+#endif
         }
     }
 
@@ -4262,14 +4306,33 @@ void btm_sec_encrypt_change (UINT16 handle, UINT8 status, UINT8 encr_enable)
         /* The peer answered our LL_ENC_REQ saying it no longer holds the LTK. Forget our
            copy and keep the link up so the application can pair again right away. This is
            unauthenticated, an impersonator can report the same error to strip the stored
-           security level, which is why the option defaults to disabled. */
-        if (disconnect && status == HCI_ERR_KEY_MISSING && p_acl->link_role == BTM_ROLE_MASTER) {
+           security level, which is why the option defaults to disabled.
+           The BQB flag below keeps the bond for GAP/DM/BON/BV-01-C, so skip this. */
+        if (disconnect && status == HCI_ERR_KEY_MISSING && p_acl->link_role == BTM_ROLE_MASTER
+#if BT_CLASSIC_BQB_INCLUDED
+                && !s_btm_bqb_keep_acl_on_key_missing_flag
+#endif
+                ) {
             BTM_TRACE_WARNING("%s peer reports no LTK, dropping the local LE keys\n", __func__);
             p_dev_rec->sec_flags &= ~(BTM_SEC_LE_LINK_KEY_KNOWN);
             p_dev_rec->ble.key_type = BTM_LE_KEY_NONE;
             disconnect = FALSE;
         }
 #endif  ///BLE_SMP_UNBOND_ON_KEY_MISSING == TRUE
+
+#if BT_CLASSIC_BQB_INCLUDED
+        /* GAP/DM/BON/BV-01-C: the upper tester still disconnects this LE ACL,
+         * and the stored bond stays. This overrides both Kconfig values:
+         * =n would drop the link and keep the keys; =y, as Central, would
+         * drop the local LE keys and keep the link. Flag off follows the
+         * Kconfig. Other encryption failures still disconnect. */
+        if (disconnect && status == HCI_ERR_KEY_MISSING
+                && s_btm_bqb_keep_acl_on_key_missing_flag) {
+            BTM_TRACE_WARNING("%s peer reports no LTK, keeping the bond and the link\n",
+                              __func__);
+            disconnect = FALSE;
+        }
+#endif /* BT_CLASSIC_BQB_INCLUDED */
 
         btm_ble_link_encrypted(pseudo_addr, encr_enable);
 
@@ -4488,7 +4551,9 @@ void btm_sec_connected (UINT8 *bda, UINT16 handle, UINT8 status, UINT8 enc_mode)
                         btu_start_timer (&btm_cb.sec_collision_tle, BTU_TTYPE_USER_FUNC, 0);
                     } else {
                         btm_sec_change_pairing_state (BTM_PAIR_STATE_GET_REM_NAME);
+#if (CLASSIC_BT_INCLUDED == TRUE)
                         BTM_ReadRemoteDeviceName(p_dev_rec->bd_addr, NULL, BT_TRANSPORT_BR_EDR);
+#endif
                     }
 #if BTM_DISC_DURING_RS == TRUE
                     p_dev_rec->rs_disc_pending   = BTM_SEC_RS_NOT_PENDING;     /* reset flag */
@@ -4523,7 +4588,9 @@ void btm_sec_connected (UINT8 *bda, UINT16 handle, UINT8 status, UINT8 enc_mode)
             if (BTM_SEC_IS_SM4_UNKNOWN(p_dev_rec->sm4)) {
                 /* Try again: RNR when no ACL causes HCI_RMT_HOST_SUP_FEAT_NOTIFY_EVT */
                 btm_sec_change_pairing_state (BTM_PAIR_STATE_GET_REM_NAME);
+#if (CLASSIC_BT_INCLUDED == TRUE)
                 BTM_ReadRemoteDeviceName(bda, NULL, BT_TRANSPORT_BR_EDR);
+#endif
                 return;
             }
 
@@ -4924,6 +4991,14 @@ void btm_sec_link_key_notification (UINT8 *p_bda, UINT8 *p_link_key, UINT8 key_t
 
     /* save LTK derived LK no matter what */
     if (ltk_derived_lk) {
+#if (BLE_INCLUDED == TRUE)
+        /* The key came from the LE LTK, so no BR/EDR ACL has been up yet and
+        ** btm_sec_connected() never tagged the record. Without this the record
+        ** stays LE only, and BTA routes the next BR/EDR operation (e.g. the
+        ** remote name request of a service discovery) to the LE transport.
+        */
+        p_dev_rec->device_type |= BT_DEVICE_TYPE_BREDR;
+#endif
         if (btm_cb.api.p_link_key_callback) {
             BTM_TRACE_DEBUG ("%s() Save LTK derived LK (key_type = %d)\n",
                              __FUNCTION__, p_dev_rec->link_key_type);
@@ -4954,9 +5029,11 @@ void btm_sec_link_key_notification (UINT8 *p_bda, UINT8 *p_link_key, UINT8 key_t
 
         /* If it is for bonding nothing else will follow, so we need to start name resolution */
         if (we_are_bonding) {
+#if (CLASSIC_BT_INCLUDED == TRUE)
             if (!(btsnd_hcic_rmt_name_req (p_bda, HCI_PAGE_SCAN_REP_MODE_R1, HCI_MANDATARY_PAGE_SCAN_MODE, 0))) {
                 btm_inq_rmt_name_failed();
             }
+#endif
         }
 
         BTM_TRACE_EVENT ("rmt_io_caps:%d, sec_flags:x%x, dev_class[1]:x%02x\n", p_dev_rec->rmt_io_caps, p_dev_rec->sec_flags, p_dev_rec->dev_class[1])
@@ -5386,6 +5463,7 @@ static tBTM_STATUS btm_sec_execute_procedure (tBTM_SEC_DEV_REC *p_dev_rec)
         return (BTM_CMD_STARTED);
     }
 
+#if (CLASSIC_BT_INCLUDED == TRUE)
     /* If any security is required, get the name first */
     if (!(p_dev_rec->sec_flags & BTM_SEC_NAME_KNOWN)
             && (p_dev_rec->hci_handle != BTM_SEC_INVALID_HANDLE)) {
@@ -5395,6 +5473,7 @@ static tBTM_STATUS btm_sec_execute_procedure (tBTM_SEC_DEV_REC *p_dev_rec)
         }
         return (BTM_CMD_STARTED);
     }
+#endif
 
 #if (CLASSIC_BT_INCLUDED == TRUE)
     tACL_CONN *p_acl_cb = btm_handle_to_acl(p_dev_rec->hci_handle);
@@ -5521,6 +5600,7 @@ static tBTM_STATUS btm_sec_execute_procedure (tBTM_SEC_DEV_REC *p_dev_rec)
     return (BTM_SUCCESS);
 }
 
+#if (CLASSIC_BT_INCLUDED == TRUE)
 /*******************************************************************************
 **
 ** Function         btm_sec_start_get_name
@@ -5546,6 +5626,7 @@ static BOOLEAN btm_sec_start_get_name (tBTM_SEC_DEV_REC *p_dev_rec)
 
     return (TRUE);
 }
+#endif /* CLASSIC_BT_INCLUDED == TRUE */
 
 /*******************************************************************************
 **
@@ -5648,10 +5729,14 @@ static UINT8 btm_sec_start_authorization (tBTM_SEC_DEV_REC *p_dev_rec)
         }
         return (result);
     }
+#if (CLASSIC_BT_INCLUDED == TRUE)
     if (!btm_sec_start_get_name (p_dev_rec)) {
         return BTM_NO_RESOURCES;
     }
     return (BTM_CMD_STARTED);
+#else
+    return (BTM_MODE_UNSUPPORTED);
+#endif
 }
 #endif  ///SMP_INCLUDED == TRUE
 

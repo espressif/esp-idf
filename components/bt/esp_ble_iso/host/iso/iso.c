@@ -90,8 +90,14 @@ static void bt_iso_sent_cb(struct bt_conn *iso, void *user_data, int err)
 
     ops = chan->ops;
 
-    if (!err && ops != NULL && ops->sent != NULL) {
-        ops->sent(chan, user_data);
+    if (ops != NULL) {
+        if (err == 0 && ops->sent != NULL) {
+            ops->sent(chan, user_data);
+        } else if (err != 0 && ops->send_failed != NULL) {
+            ops->send_failed(chan, err);
+        } else {
+            /* no op */
+        }
     }
 #endif /* CONFIG_BT_ISO_TX */
 }
@@ -122,13 +128,15 @@ void hci_iso(struct net_buf *buf)
     }
 
     iso = bt_conn_lookup_handle(iso(buf)->handle, BT_CONN_TYPE_ISO);
-    if (iso == NULL) {
+    if (iso == NULL ||
+            (iso->state != BT_CONN_CONNECTED &&
+             iso->state != BT_CONN_DISCONNECTING)) {
         /* Expected during BIG/CIG teardown: the bt_conn is unref'd
          * synchronously when the host initiates termination, but ISO packets
          * already queued for the iso task may still arrive here. Drop them
          * silently.
          */
-        LOG_INF("IsoRxConnGone[%u]", iso(buf)->handle);
+        LOG_DBG("IsoRxConnGone[%u]", iso(buf)->handle);
         return;
     }
 
@@ -452,8 +460,16 @@ static void bt_iso_chan_disconnected(struct bt_iso_chan *chan, uint8_t reason)
 
     LOG_INF("IsoChanDisconnected[%02x]", reason);
 
+    /* Both states are set before the TX queue is emptied below: send_failed
+     * must not be able to queue an SDU again.
+     */
     bt_iso_chan_set_state(chan, BT_ISO_STATE_DISCONNECTED);
     bt_conn_set_state(chan->iso, BT_CONN_DISCONNECT_COMPLETE);
+
+#if defined(CONFIG_BT_ISO_TX)
+    /* What is still queued has not been sent */
+    bt_le_iso_tx_sdu_flush(chan);
+#endif /* CONFIG_BT_ISO_TX */
 
     /* Calling disconnected before final cleanup allows users to use bt_iso_chan_get_info in
      * the callback and to be more similar to the ACL disconnected callback. This also means
@@ -529,8 +545,7 @@ void bt_iso_disconnected(struct bt_conn *iso)
     bt_iso_chan_disconnected(chan, iso->err);
 }
 
-#if defined(CONFIG_BT_ISO_LOG_LEVEL_DBG)
-const char *bt_iso_chan_state_str(uint8_t state)
+const char *bt_iso_chan_state_str(enum bt_iso_state state)
 {
     switch (state) {
     case BT_ISO_STATE_DISCONNECTED:
@@ -546,6 +561,7 @@ const char *bt_iso_chan_state_str(uint8_t state)
     }
 }
 
+#if defined(CONFIG_BT_ISO_LOG_LEVEL_DBG)
 void bt_iso_chan_set_state_debug(struct bt_iso_chan *chan, enum bt_iso_state state,
                                  const char *func, int line)
 {
@@ -663,6 +679,13 @@ void bt_iso_recv(struct bt_conn *iso, struct net_buf *buf, uint8_t flags)
         len = sys_le16_to_cpu(hdr->slen);
         flags = bt_iso_pkt_flags(len);
         len = bt_iso_pkt_len(len);
+
+        /* For single fragments the packet length shall match the `buf->len` */
+        if (len != buf->len) {
+            LOG_ERR("UnexpIsoSingleLen[%u][%u]", len, buf->len);
+            return;
+        }
+
         pkt_seq_no = sys_le16_to_cpu(hdr->sn);
         iso_info.seq_num = pkt_seq_no;
         if (flags == BT_ISO_DATA_VALID) {
@@ -685,6 +708,9 @@ void bt_iso_recv(struct bt_conn *iso, struct net_buf *buf, uint8_t flags)
     chan = iso_chan(iso);
     if (chan == NULL) {
         LOG_ERR("NoChanForIsoRecv");
+    } else if (chan->state != BT_ISO_STATE_CONNECTED &&
+               chan->state != BT_ISO_STATE_DISCONNECTING) {
+        LOG_DBG("IsoRxChanNotConn[%u]", chan->state);
     } else if (chan->ops && chan->ops->recv) {
         chan->ops->recv(chan, &iso_info, buf->data, buf->len);
     }
@@ -873,9 +899,36 @@ void bt_iso_cleanup_acl(struct bt_conn *iso)
 #if CONFIG_BT_ISO_UNICAST
     /* Finalize deferred ACL wipe once no CIS still points at it. */
     if (acl->state == BT_CONN_DISCONNECTED) {
-        (void)bt_le_acl_conn_delete(acl->handle);
+        (void)bt_le_acl_conn_delete_with_conn(acl);
     }
 #endif /* CONFIG_BT_ISO_UNICAST */
+}
+
+static void log_cis_info(const struct bt_conn_iso *iso_conn)
+{
+    /* No locals: LOG_INF compiles to nothing below the info level */
+    LOG_INF("CisInfo[%p][%p][%p][%04x][%02x][%02x][%02x][%06x][%06x][%08x]",
+            iso_conn->chan,
+            (iso_conn->chan && iso_conn->chan->qos) ? iso_conn->chan->qos->tx : NULL,
+            (iso_conn->chan && iso_conn->chan->qos) ? iso_conn->chan->qos->rx : NULL,
+            iso_conn->info.iso_interval, iso_conn->info.max_subevent,
+            iso_conn->info.unicast.cig_id, iso_conn->info.unicast.cis_id,
+            iso_conn->info.unicast.cig_sync_delay, iso_conn->info.unicast.cis_sync_delay,
+            iso_conn->info.unicast.subinterval);
+
+    LOG_INF("CisInfoC2P[%06x][%06x][%04x][%02x][%02x][%04x][%06x]",
+            iso_conn->info.unicast.central.latency,
+            iso_conn->info.unicast.central.flush_timeout,
+            iso_conn->info.unicast.central.max_pdu, iso_conn->info.unicast.central.phy,
+            iso_conn->info.unicast.central.bn, iso_conn->info.unicast.central.max_sdu,
+            iso_conn->info.unicast.central.sdu_interval);
+
+    LOG_INF("CisInfoP2C[%06x][%06x][%04x][%02x][%02x][%04x][%06x]",
+            iso_conn->info.unicast.peripheral.latency,
+            iso_conn->info.unicast.peripheral.flush_timeout,
+            iso_conn->info.unicast.peripheral.max_pdu, iso_conn->info.unicast.peripheral.phy,
+            iso_conn->info.unicast.peripheral.bn, iso_conn->info.unicast.peripheral.max_sdu,
+            iso_conn->info.unicast.peripheral.sdu_interval);
 }
 
 static void store_cis_info(const struct bt_hci_evt_le_cis_established *evt, struct bt_conn *iso)
@@ -900,8 +953,6 @@ static void store_cis_info(const struct bt_hci_evt_le_cis_established *evt, stru
 
     rx = chan->qos->rx;
     tx = chan->qos->tx;
-
-    LOG_DBG("StoreCisInfo[%p][%p][%p]", chan, tx, rx);
 
     if (iso->role == BT_HCI_ROLE_PERIPHERAL) {
         /* As of BT Core 6.0, we can only get the SDU size if the controller
@@ -1097,8 +1148,24 @@ void hci_le_cis_established(struct net_buf *buf)
         return;
     }
 
+    /* Only a CIS being set up or cancelled. Otherwise it is a duplicate, or late:
+     *   1. central cancels the pending CIS (HCI_Disconnect)
+     *   2. Disconnection_Complete tears it down, disconnected() called
+     *   3. CIS_Established arrives: handling it would call disconnected() again */
+    if (iso->state != BT_CONN_INITIATING &&
+            iso->state != BT_CONN_DISCONNECTING) {
+        /* 0x44 after Disconnection_Complete is the normal end of a cancel. */
+        if (evt->status == BT_HCI_ERR_OP_CANCELLED_BY_HOST) {
+            LOG_DBG("CisEstabCancelled[%u][%u]", handle, iso->state);
+        } else {
+            LOG_WRN("CisEstabInvState[%u][%u]", handle, iso->state);
+        }
+        return;
+    }
+
     if (evt->status == BT_HCI_ERR_SUCCESS) {
         store_cis_info(evt, iso);
+        log_cis_info(&iso->iso);
         bt_conn_set_state(iso, BT_CONN_CONNECTED);
     } else if (iso->role == BT_HCI_ROLE_PERIPHERAL ||
                evt->status != BT_HCI_ERR_OP_CANCELLED_BY_HOST) {
@@ -1137,8 +1204,24 @@ void hci_le_cis_established_v2(struct net_buf *buf)
         return;
     }
 
+    /* Only a CIS being set up or cancelled. Otherwise it is a duplicate, or late:
+     *   1. central cancels the pending CIS (HCI_Disconnect)
+     *   2. Disconnection_Complete tears it down, disconnected() called
+     *   3. CIS_Established arrives: handling it would call disconnected() again */
+    if (iso->state != BT_CONN_INITIATING &&
+            iso->state != BT_CONN_DISCONNECTING) {
+        /* 0x44 after Disconnection_Complete is the normal end of a cancel. */
+        if (evt->status == BT_HCI_ERR_OP_CANCELLED_BY_HOST) {
+            LOG_DBG("CisEstabCancelled[%u][%u]", handle, iso->state);
+        } else {
+            LOG_WRN("CisEstabInvState[%u][%u]", handle, iso->state);
+        }
+        return;
+    }
+
     if (evt->status == BT_HCI_ERR_SUCCESS) {
         store_cis_info_v2(evt, iso);
+        log_cis_info(&iso->iso);
         bt_conn_set_state(iso, BT_CONN_CONNECTED);
     } else if (iso->role == BT_HCI_ROLE_PERIPHERAL ||
                evt->status != BT_HCI_ERR_OP_CANCELLED_BY_HOST) {
@@ -1307,7 +1390,7 @@ void hci_le_cis_req(struct net_buf *buf)
 
     /* Lookup ACL connection to attach */
     acl = bt_conn_lookup_handle(acl_handle, BT_CONN_TYPE_LE);
-    if (!acl) {
+    if (!acl || acl->state != BT_CONN_CONNECTED) {
         LOG_ERR("InvAclHdl[%u]", acl_handle);
         hci_le_reject_cis(cis_handle, BT_HCI_ERR_UNKNOWN_CONN_ID);
         return;
@@ -2252,6 +2335,11 @@ int bt_iso_chan_connect(const struct bt_iso_connect_param *param, size_t count)
             return -EINVAL;
         }
 
+        if (param[i].acl->state != BT_CONN_CONNECTED) {
+            LOG_ERR("AclNotConn[%zu][%u]", i, param[i].acl->state);
+            return -ENOTCONN;
+        }
+
         if (param[i].iso_chan->iso == NULL) {
             LOG_ERR("IsoNotInit[%zu]", i);
             return -EINVAL;
@@ -2379,9 +2467,9 @@ static void big_disconnect(struct bt_iso_big *big, uint8_t reason)
     cleanup_big(big);
 
     if (!sys_slist_is_empty(&iso_big_cbs)) {
-        struct bt_iso_big_cb *listener;
+        struct bt_iso_big_cb *listener, *tmp;
 
-        SYS_SLIST_FOR_EACH_CONTAINER(&iso_big_cbs, listener, _node) {
+        SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&iso_big_cbs, listener, tmp, _node) {
             if (listener->stopped != NULL) {
                 listener->stopped(big, reason);
             }
@@ -2801,6 +2889,7 @@ int bt_iso_big_create(struct bt_le_ext_adv *padv, struct bt_iso_big_create_param
     }
 
     big->num_bis = param->num_bis;
+    atomic_set_bit(big->flags, BT_BIG_PENDING);
 
     if (!advanced) {
         err = hci_le_create_big(padv, big, param);
@@ -2847,7 +2936,11 @@ static void store_bis_broadcaster_info(const struct bt_hci_evt_le_big_complete *
     info->can_send = true;
     info->can_recv = false;
 
-    LOG_INF("StoreBisInfo[%u]", broadcaster_info->pto);
+    LOG_INF("StoreBisInfo[%02x][%02x][%04x][%02x][%06x][%06x][%02x][%02x][%02x][%06x][%04x]",
+            broadcaster_info->big_handle, broadcaster_info->bis_number, info->iso_interval,
+            info->max_subevent, broadcaster_info->sync_delay, broadcaster_info->latency,
+            broadcaster_info->phy, broadcaster_info->bn, broadcaster_info->irc,
+            broadcaster_info->pto, broadcaster_info->max_pdu);
 }
 
 void hci_le_big_complete(struct net_buf *buf)
@@ -2876,6 +2969,12 @@ void hci_le_big_complete(struct net_buf *buf)
     }
 
     big = lookup_big_by_handle(evt->big_handle);
+
+    if (!atomic_test_bit(big->flags, BT_BIG_INITIALIZED)) {
+        LOG_ERR("BigNotInit[%u]", evt->big_handle);
+        return;
+    }
+
     atomic_clear_bit(big->flags, BT_BIG_PENDING);
 
     LOG_DBG("BigComp[%u][%p][%02x][%s]", big->handle, big, evt->status,
@@ -2905,9 +3004,9 @@ void hci_le_big_complete(struct net_buf *buf)
     atomic_clear_bit(big->flags, BT_BIG_BUSY);
 
     if (!sys_slist_is_empty(&iso_big_cbs)) {
-        struct bt_iso_big_cb *listener;
+        struct bt_iso_big_cb *listener, *tmp;
 
-        SYS_SLIST_FOR_EACH_CONTAINER(&iso_big_cbs, listener, _node) {
+        SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&iso_big_cbs, listener, tmp, _node) {
             if (listener->started != NULL) {
                 listener->started(big);
             }
@@ -3027,6 +3126,11 @@ int bt_iso_big_terminate(struct bt_iso_big *big)
     bis = SYS_SLIST_PEEK_HEAD_CONTAINER(&big->bis_channels, bis, node);
     BT_LE_ASSERT(bis != NULL && "BisNull");
 
+    if (bis->state == BT_ISO_STATE_DISCONNECTING) {
+        LOG_WRN("BigAlreadyDisconnecting[%u]", big->handle);
+        return -EALREADY;
+    }
+
     if (IS_ENABLED(CONFIG_BT_ISO_BROADCASTER) &&
             bis->iso->iso.info.type == BT_ISO_CHAN_TYPE_BROADCASTER) {
         err = hci_le_terminate_big(big);
@@ -3041,10 +3145,22 @@ int bt_iso_big_terminate(struct bt_iso_big *big)
         }
     } else if (IS_ENABLED(CONFIG_BT_ISO_SYNC_RECEIVER) &&
                bis->iso->iso.info.type == BT_ISO_CHAN_TYPE_SYNC_RECEIVER) {
+        const bool is_syncing = atomic_test_bit(big->flags, BT_BIG_SYNCING) ||
+                                (bis->state == BT_ISO_STATE_CONNECTING);
+
         err = hci_le_big_sync_term(big);
 
         if (!err) {
-            big_disconnect(big, BT_HCI_ERR_LOCALHOST_TERM_CONN);
+            if (is_syncing) {
+                /* Clean up on Sync_Established (0x44), not now:
+                 *   1. BIG freed here, a new sync takes the slot
+                 *   2. the late 0x44 tears that new BIG down */
+                SYS_SLIST_FOR_EACH_CONTAINER(&big->bis_channels, bis, node) {
+                    bt_iso_chan_set_state(bis, BT_ISO_STATE_DISCONNECTING);
+                }
+            } else {
+                big_disconnect(big, BT_HCI_ERR_LOCALHOST_TERM_CONN);
+            }
         }
     } else {
         err = -EINVAL;
@@ -3080,7 +3196,10 @@ static void store_bis_sync_receiver_info(const struct bt_hci_evt_le_big_sync_est
     info->can_send = false;
     info->can_recv = true;
 
-    LOG_DBG("StoreBisInfo[%u]", receiver_info->pto);
+    LOG_INF("StoreBisInfo[%02x][%02x][%04x][%02x][%06x][%02x][%02x][%06x][%04x]",
+            receiver_info->big_handle, receiver_info->bis_number, info->iso_interval,
+            info->max_subevent, receiver_info->latency, receiver_info->bn, receiver_info->irc,
+            receiver_info->pto, receiver_info->max_pdu);
 }
 
 void hci_le_big_sync_established(struct net_buf *buf)
@@ -3108,10 +3227,22 @@ void hci_le_big_sync_established(struct net_buf *buf)
     }
 
     big = lookup_big_by_handle(evt->big_handle);
+
+    if (!atomic_test_bit(big->flags, BT_BIG_INITIALIZED)) {
+        LOG_ERR("BigNotInit[%u]", evt->big_handle);
+        return;
+    }
+
     atomic_clear_bit(big->flags, BT_BIG_SYNCING);
 
     LOG_DBG("BigSyncEstab[%u][%p][%02x][%s]", big->handle, big, evt->status,
             bt_hci_err_to_str(evt->status));
+
+    bis = SYS_SLIST_PEEK_HEAD_CONTAINER(&big->bis_channels, bis, node);
+    if (bis != NULL && bis->state == BT_ISO_STATE_DISCONNECTING) {
+        big_disconnect(big, evt->status ? evt->status : BT_HCI_ERR_LOCALHOST_TERM_CONN);
+        return;
+    }
 
     if (evt->status || evt->num_bis != big->num_bis) {
         if (evt->status == BT_HCI_ERR_SUCCESS && evt->num_bis != big->num_bis) {
@@ -3137,9 +3268,9 @@ void hci_le_big_sync_established(struct net_buf *buf)
     atomic_clear_bit(big->flags, BT_BIG_BUSY);
 
     if (!sys_slist_is_empty(&iso_big_cbs)) {
-        struct bt_iso_big_cb *listener;
+        struct bt_iso_big_cb *listener, *tmp;
 
-        SYS_SLIST_FOR_EACH_CONTAINER(&iso_big_cbs, listener, _node) {
+        SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&iso_big_cbs, listener, tmp, _node) {
             if (listener->started != NULL) {
                 listener->started(big);
             }
@@ -3160,6 +3291,11 @@ void hci_le_big_sync_lost(struct net_buf *buf)
     }
 
     big = lookup_big_by_handle(evt->big_handle);
+
+    if (!atomic_test_bit(big->flags, BT_BIG_INITIALIZED)) {
+        LOG_ERR("BigNotInit[%u]", evt->big_handle);
+        return;
+    }
 
     LOG_DBG("BigSyncLost[%u][%p]", big->handle, big);
 
@@ -3333,6 +3469,7 @@ int bt_iso_big_sync(struct bt_le_per_adv_sync *sync, struct bt_iso_big_sync_para
     }
 
     big->num_bis = param->num_bis;
+    atomic_set_bit(big->flags, BT_BIG_SYNCING);
 
     err = hci_le_big_create_sync(sync, big, param);
     if (err) {
@@ -3391,29 +3528,7 @@ void bt_iso_reset(void)
 #endif /* CONFIG_BT_ISO_BROADCAST */
 }
 
-void bt_le_iso_state_reset(void)
-{
-    /* Clear the CIG/BIG pools, the registered server and the BIG callback list.
-     * Not bt_iso_reset(), which is the HCI-reset path and tears down live
-     * channels. Call from init, before anything registers. */
-
-    LOG_DBG("IsoStateReset");
-
-#if CONFIG_BT_ISO_CENTRAL
-    memset(cigs, 0, sizeof(cigs));
-#endif /* CONFIG_BT_ISO_CENTRAL */
-
-#if CONFIG_BT_ISO_PERIPHERAL
-    iso_server = NULL;
-#endif /* CONFIG_BT_ISO_PERIPHERAL */
-
-#if CONFIG_BT_ISO_BROADCAST
-    memset(bigs, 0, sizeof(bigs));
-    sys_slist_init(&iso_big_cbs);
-#endif /* CONFIG_BT_ISO_BROADCAST */
-}
-
-size_t bt_le_iso_report_busy(void)
+size_t bt_iso_report_busy(void)
 {
     size_t busy = 0;
 
@@ -3440,4 +3555,26 @@ size_t bt_le_iso_report_busy(void)
 #endif /* CONFIG_BT_ISO_BROADCAST */
 
     return busy;
+}
+
+void bt_iso_state_init(void)
+{
+    /* Clear the CIG/BIG pools, the registered server and the BIG callback list.
+     * Not bt_iso_reset(), which is the HCI-reset path and tears down live
+     * channels. Call from init, before anything registers. */
+
+    LOG_DBG("IsoStateInit");
+
+#if CONFIG_BT_ISO_CENTRAL
+    memset(cigs, 0, sizeof(cigs));
+#endif /* CONFIG_BT_ISO_CENTRAL */
+
+#if CONFIG_BT_ISO_PERIPHERAL
+    iso_server = NULL;
+#endif /* CONFIG_BT_ISO_PERIPHERAL */
+
+#if CONFIG_BT_ISO_BROADCAST
+    memset(bigs, 0, sizeof(bigs));
+    sys_slist_init(&iso_big_cbs);
+#endif /* CONFIG_BT_ISO_BROADCAST */
 }

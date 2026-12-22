@@ -12,6 +12,10 @@ Examples:
 
 * TCP Client - The application creates a TCP socket and tries to connect to the server with predefined IP address and port number. When a connection is successfully established, the application sends message and waits for the answer. After the server's reply, application prints received reply as ASCII text, waits for 2 seconds and sends another message.
 
+* lwIP Output Hooks - Same TCP client flow, with `LWIP_HOOK_IP4_OUTPUT` / `LWIP_HOOK_IP6_OUTPUT` logging (and optionally dropping) outbound IP packets via `ESP_IDF_LWIP_HOOK_FILENAME`.
+
+* lwIP Filtered Host - Uses output hooks to drop TCP RST and ICMP unreachable replies so closed ports look "filtered" to nmap; one demo TCP port stays open for contrast.
+
 * TCP Server - The application creates a TCP socket with the specified port number and waits for a connection request from the client. After accepting a request from the client, connection between server and client is established and the application waits for some data to be received from the client. Received data are printed as ASCII text and retransmitted back to the client.
 
 * UDP Multicast - The application shows how to use the IPV4 & IPV6 UDP multicast features via the BSD-style sockets interface.

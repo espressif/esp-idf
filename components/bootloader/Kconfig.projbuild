@@ -90,7 +90,7 @@ menu "Bootloader config"
 
                 DON'T DISABLE THIS UNLESS YOU KNOW WHAT YOU ARE DOING.
 
-                comment "Features below require specific hardware (READ DOCS FIRST!)"
+        comment "Features below require specific hardware (READ DOCS FIRST!)"
 
         config BOOTLOADER_FLASH_32BIT_ADDR
             bool
@@ -384,7 +384,7 @@ menu "Bootloader config"
         hex
         depends on SOC_RTC_FAST_MEM_SUPPORTED
         default 0x10 if BOOTLOADER_RESERVE_RTC_MEM
-        default 0
+        default 0x0
         help
             Reserve RTC FAST memory for Skip image validation. This option in bytes.
             This option reserves an area in the RTC FAST memory (access only PRO_CPU).
@@ -422,7 +422,7 @@ menu "Bootloader config"
 
     config BOOTLOADER_CUSTOM_RESERVE_RTC_SIZE
         hex "Size in bytes for custom purposes"
-        default 0
+        default 0x0
         depends on BOOTLOADER_CUSTOM_RESERVE_RTC
         help
             This option reserves in RTC FAST memory the area for custom purposes.
@@ -1052,7 +1052,14 @@ menu "Security features"
 
                 List of eFuses with the same write protection bit:
 
-                ESP32-C5: XTS_DPA_PSEUDO_LEVEL and ECC_FORCE_CONST_TIME
+                ESP32-C5: SEC_DPA_LEVEL, XTS_DPA_PSEUDO_LEVEL, XTS_DPA_CLK_ENABLE, ECC_FORCE_CONST_TIME
+                and SECURE_BOOT_SHA384_EN
+
+                ESP32-H4: SEC_DPA_LEVEL, XTS_DPA_PSEUDO_LEVEL, XTS_DPA_CLK_ENABLE, ECC_FORCE_CONST_TIME
+                and SECURE_BOOT_SHA384_EN
+
+                ESP32-H4 has no register to set the crypto anti-DPA level (SEC_DPA_LEVEL) at runtime, so burn
+                SEC_DPA_LEVEL before enabling Secure Boot if it is needed.
 
         config SECURE_FLASH_UART_BOOTLOADER_ALLOW_ENC
             bool "Leave UART bootloader encryption enabled"
@@ -1141,9 +1148,13 @@ menu "Security features"
                 DIS_USB_SERIAL_JTAG, DIS_FORCE_DOWNLOAD, DIS_TWAI, JTAG_SEL_ENABLE,
                 DIS_PAD_JTAG, DIS_DOWNLOAD_MANUAL_ENCRYPT.
 
-                ESP32-H2 & ESP32H21: DIS_ICACHE, DIS_ICACHE, DIS_USB_JTAG, POWERGLITCH_EN, DIS_FORCE_DOWNLOAD,
+                ESP32-H2: DIS_ICACHE, DIS_USB_JTAG, POWERGLITCH_EN, DIS_FORCE_DOWNLOAD,
                 SPI_DOWNLOAD_MSPI_DIS, DIS_TWAI, JTAG_SEL_ENABLE, DIS_PAD_JTAG, DIS_DOWNLOAD_MANUAL_ENCRYPT,
-                DIS_USB_SERIAL_JTAG
+                POWERGLITCH_EN1.
+
+                ESP32-H21: PVT_GLITCH_EN, DIS_ICACHE, DIS_USB_JTAG, POWERGLITCH_EN, DIS_FORCE_DOWNLOAD,
+                SPI_DOWNLOAD_MSPI_DIS, DIS_TWAI, JTAG_SEL_ENABLE, DIS_PAD_JTAG, DIS_DOWNLOAD_MANUAL_ENCRYPT,
+                POWERGLITCH_EN1.
 
                 ESP32-S2: DIS_ICACHE, DIS_DCACHE, DIS_DOWNLOAD_ICACHE, DIS_DOWNLOAD_DCACHE,
                 DIS_FORCE_DOWNLOAD, DIS_USB, DIS_TWAI, DIS_BOOT_REMAP, SOFT_DIS_JTAG,

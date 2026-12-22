@@ -23,9 +23,6 @@
     .equ INTR_CONTEXT_SIZE, CONTEXT_SIZE
 #endif /* CONFIG_RISCV_USER_MODE_TRAPS */
     .equ EXC_ILLEGAL_INSTRUCTION, 0x2
-#if CONFIG_RISCV_USER_MODE_TRAPS
-    .equ EXC_ECALL_FROM_U_MODE, 0x8
-#endif /* CONFIG_RISCV_USER_MODE_TRAPS */
     .equ panic_from_exception, xt_unhandled_exception
     .equ panic_from_isr, panicHandler
     .equ CSR_UINTSTATUS, 0xCB1
@@ -193,7 +190,7 @@
 .endm
 
 .macro mintthresh_csr_disable reg
-#if __riscv_zcmp && SOC_CPU_ZCMP_WORKAROUND
+#if __riscv_zcmp && SOC_CPU_ZCMP_WORKAROUND && !CONFIG_SECURE_ENABLE_TEE
     /* Workaround for triggering an interrupt even when mstatus.mie is 0, when cm.push is called. */
     li \reg, 0xff
     csrrw \reg, MINTTHRESH_CSR, \reg
@@ -201,7 +198,7 @@
 .endm
 
 .macro mintthresh_csr_restore reg
-#if __riscv_zcmp && SOC_CPU_ZCMP_WORKAROUND
+#if __riscv_zcmp && SOC_CPU_ZCMP_WORKAROUND && !CONFIG_SECURE_ENABLE_TEE
     csrw MINTTHRESH_CSR, \reg
 #endif
 .endm
@@ -269,6 +266,10 @@ _panic_handler:
 #endif
     li    t1, VECTORS_MCAUSE_INTBIT_MASK | VECTORS_MCAUSE_REASON_MASK
     and   s0, s0, t1
+
+#if CONFIG_RISCV_USER_MODE_TRAPS
+    rv_user_branch_if_user t1, _privilege_user_exception
+#endif /* CONFIG_RISCV_USER_MODE_TRAPS */
 
 #if ( SOC_CPU_COPROC_NUM > 0 )
     /* Check if the exception was cause by a coprocessor instruction. If this is the case, we have
@@ -369,6 +370,10 @@ _panic_handler_not_coproc:
 
 #endif /* ( SOC_CPU_COPROC_NUM > 0 ) */
 
+#if CONFIG_RISCV_USER_MODE_TRAPS
+    /* An interrupt from U-mode that the panic handler takes continues here */
+.Lprivilege_interrupt_to_panic:
+#endif /* CONFIG_RISCV_USER_MODE_TRAPS */
     /* Call panic_from_exception(sp) or panic_from_isr(sp)
      * depending on whether we have a pseudo excause or not.
      * If mcause's highest bit is 1, then an interrupt called this routine,
@@ -386,13 +391,6 @@ _panic_handler_not_coproc:
     li    t0, 3
     beq   a1, t0, _call_gdbstub_handler
 #endif
-#if CONFIG_RISCV_USER_MODE_TRAPS
-    li    t0, EXC_ECALL_FROM_U_MODE
-    beq   a1, t0, _call_privilege_ecall_handler
-_privilege_ecall_not_handled:
-    mv    a0, sp
-    lw    a1, RV_STK_MCAUSE(sp)
-#endif /* CONFIG_RISCV_USER_MODE_TRAPS */
     call  panic_from_exception
     /* We arrive here if the exception handler has returned. */
     j     _return_from_exception
@@ -404,12 +402,18 @@ _call_gdbstub_handler:
 #endif
 
 #if CONFIG_RISCV_USER_MODE_TRAPS
-_call_privilege_ecall_handler:
-    /* Set with rv_user_trap_set_handlers() */
-    lw    t0, rv_user_trap_ecall_handler
-    beqz  t0, _privilege_ecall_not_handled
+_privilege_user_exception:
+    /* Go to the panic handler for an interrupt, which has the sign bit of mcause set */
+    bltz  s0, .Lprivilege_interrupt_to_panic
+    /* Call the handler that esp_privilege sets with rv_user_trap_set_handler() at startup, without a NULL check */
+    lw    t0, rv_user_trap_exception_handler
+    mv    a0, sp
+    mv    a1, s0
     jalr  t0
-    beqz  a0, _privilege_ecall_not_handled
+#if ( SOC_CPU_COPROC_NUM > 0 )
+    /* Clear the reason of the illegal instruction of the U-mode code in EXT_ILL */
+    csrw  EXT_ILL_CSR, zero
+#endif /* ( SOC_CPU_COPROC_NUM > 0 ) */
     j     _return_from_exception
 #endif /* CONFIG_RISCV_USER_MODE_TRAPS */
 

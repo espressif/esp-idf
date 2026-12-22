@@ -2,8 +2,10 @@ idf_build_get_property(esp_tee_build ESP_TEE_BUILD)
 
 set(BOOTLOADER_OFFSET ${CONFIG_BOOTLOADER_OFFSET_IN_FLASH})
 
-# Do not generate flash file when building bootloader
-if(BOOTLOADER_BUILD OR esp_tee_build OR NOT CONFIG_APP_BUILD_BOOTLOADER)
+# Do not generate flash file when building bootloader. A subproject added with
+# idf_subproject_add() does not build one either, the project that builds it
+# does.
+if(BOOTLOADER_BUILD OR esp_tee_build OR IDF_SUBPROJECT OR NOT CONFIG_APP_BUILD_BOOTLOADER)
     return()
 endif()
 
@@ -162,7 +164,9 @@ externalproject_add(bootloader
     # Modiying the list separator for the arguments, as such, we won't need to manually
     # replace the new separator by the default ';' in the subproject
     LIST_SEPARATOR |
-    CMAKE_ARGS  -DSDKCONFIG=${sdkconfig} -DIDF_PATH=${idf_path} -DIDF_TARGET=${idf_target}
+    # <INSTALL_DIR> is the prefix ExternalProject reserves. The install step is empty.
+    CMAKE_ARGS  -DCMAKE_INSTALL_PREFIX=<INSTALL_DIR>
+                -DSDKCONFIG=${sdkconfig} -DIDF_PATH=${idf_path} -DIDF_TARGET=${idf_target}
                 -DPYTHON_DEPS_CHECKED=1 -DPYTHON=${python}
                 -DEXTRA_COMPONENT_DIRS=${bootloader_extra_component_dirs}
                 -DPROJECT_SOURCE_DIR=${PROJECT_SOURCE_DIR}

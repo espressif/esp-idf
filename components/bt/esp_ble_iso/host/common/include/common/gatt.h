@@ -20,6 +20,32 @@
 #include "nimble/gatt.h"
 #endif
 
+/* Send the notifications of VCS, VOCS, AICS, MICS, MCS, the TBS Signal Strength and the
+ * ASCS Control Point to every connected client, whether or not the client has enabled them
+ * in the CCC descriptor. This is how these services behaved before the Zephyr v4.5.0
+ * update, so it is enabled.
+ *
+ * It also covers bonded clients after a restart: the CCC values of the LE Audio services
+ * are lost on restart with Bluedroid, which keeps them in RAM only, and with NimBLE when
+ * BT_NIMBLE_NVS_PERSIST is disabled. A bonded client that does not write the CCC
+ * descriptors again would then receive no notifications.
+ *
+ * Sending notifications to a client that has not enabled them does not conform to the
+ * Bluetooth Core Specification. To notify only the clients that enabled notifications
+ * (e.g. for qualification), define it to 0 for the whole build, e.g. in the project
+ * CMakeLists.txt before project():
+ *     idf_build_set_property(COMPILE_DEFINITIONS "BT_LE_GATT_NOTIFY_IGNORE_CCC=0" APPEND)
+ * The other services (PACS, ASCS ASE, BASS, CSIP, HAS and the other TBS characteristics)
+ * always check the CCC and are not affected. The lib's MCS follows this value through
+ * config_audio_notify_ignore_ccc in idf_ext_cfgs.
+ *
+ * Note: Indications always honor the CCC. A value that needs encryption or authentication
+ * to be read is sent only over a link that meets that security, whatever this macro says.
+ */
+#ifndef BT_LE_GATT_NOTIFY_IGNORE_CCC
+#define BT_LE_GATT_NOTIFY_IGNORE_CCC    1
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -60,6 +86,8 @@ struct bt_le_gatts_subscribe_event {
     uint8_t  cur_notify : 1;
     uint8_t  prev_indicate : 1;
     uint8_t  cur_indicate : 1;
+    uint8_t  applied : 1;       /* NimBLE: CCC cfg already updated at post time */
+    uint8_t  queued : 1;        /* NimBLE: counted in gatts_sub_queued_cnt */
     uint8_t  reason;
 };
 
@@ -184,6 +212,7 @@ struct bt_le_gatts_read_event {
     uint16_t offset;
     bool     is_long;
     bool     need_rsp;
+    uint8_t  sec_level;     /* BTU BTM snapshot for read-security gate only */
 };
 
 struct bt_le_gatts_write_event {
@@ -195,6 +224,7 @@ struct bt_le_gatts_write_event {
     uint16_t offset;
     bool     is_prep;
     bool     need_rsp;
+    uint8_t  sec_level;     /* BTU BTM snapshot for read-security gate only */
     uint16_t len;
     uint8_t  *value;
 };
@@ -204,6 +234,12 @@ struct bt_le_gatts_exec_write_event {
     uint16_t conn_id;
     uint32_t trans_id;
     bool     exec;          /* true = execute the queued long write, false = cancel */
+    uint8_t  sec_level;     /* BTU BTM snapshot for read-security gate only */
+};
+
+struct bt_le_gatts_enc_cmpl_event {
+    uint8_t  peer[6];
+    uint8_t  sec_level;     /* BTU BTM snapshot for read-security gate only */
 };
 
 struct bt_le_gatt_event_param {
@@ -230,6 +266,7 @@ struct bt_le_gatt_event_param {
         struct bt_le_gatts_read_event       gatts_read;
         struct bt_le_gatts_write_event      gatts_write;
         struct bt_le_gatts_exec_write_event gatts_exec_write;
+        struct bt_le_gatts_enc_cmpl_event   gatts_enc_cmpl;
     };
 };
 
@@ -254,6 +291,7 @@ enum {
     BT_LE_GATTS_READ_EVENT,
     BT_LE_GATTS_WRITE_EVENT,
     BT_LE_GATTS_EXEC_WRITE_EVENT,
+    BT_LE_GATTS_ENC_CMPL_EVENT,
 
     BT_LE_GATT_EVENT_MAX,
 };
@@ -310,13 +348,21 @@ int bt_gattc_disc_start(uint16_t conn_handle);
 
 struct gattc_sub *bt_gattc_sub_find(struct bt_conn *conn);
 
-void bt_le_acl_conn_disconnected_gatt_listener(uint16_t conn_handle);
+void bt_le_acl_conn_connected_gatt_listener(struct bt_conn *conn);
+
+void bt_le_acl_conn_security_changed_gatt_listener(struct bt_conn *conn);
+
+void bt_le_acl_conn_disconnected_gatt_listener(struct bt_conn *conn);
 
 void bt_le_acl_conn_bond_deleted_gatt_listener(uint8_t id, const bt_addr_le_t *peer);
 
 void bt_le_gatt_handle_event(uint8_t *data, size_t data_len);
 
 void bt_le_gatt_event_free(void *data);
+
+void bt_le_gatt_init(void);
+
+void bt_le_gatt_deinit(void);
 
 #ifdef __cplusplus
 }

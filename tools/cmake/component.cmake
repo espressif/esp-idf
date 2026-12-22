@@ -485,6 +485,20 @@ function(idf_component_register)
 
     if(common_reqs) # check whether common_reqs exists, this may be the case in minimalistic host unit test builds
         list(REMOVE_ITEM common_reqs ${component_lib})
+        # link_libraries() adds the common requirements to LINK_LIBRARIES and
+        # INTERFACE_LINK_LIBRARIES of the targets created after this call, in this directory and its
+        # subdirectories. This includes targets of a third-party project added with
+        # add_subdirectory(). export() and install(EXPORT) of such a target fail, because the common
+        # requirements are not in any export set. To hide them from export, wrap them in a generator
+        # expression. export() drops $<BUILD_LOCAL_INTERFACE:...>, which needs CMake 3.26. Older
+        # CMake does not check target names inside $<TARGET_NAME_IF_EXISTS:...>. Inside the build,
+        # both expand to the target names.
+        if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.26)
+            list(TRANSFORM common_reqs PREPEND "$<BUILD_LOCAL_INTERFACE:")
+        else()
+            list(TRANSFORM common_reqs PREPEND "$<TARGET_NAME_IF_EXISTS:")
+        endif()
+        list(TRANSFORM common_reqs APPEND ">")
     endif()
     link_libraries(${common_reqs})
 

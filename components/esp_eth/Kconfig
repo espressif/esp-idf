@@ -288,6 +288,20 @@ menu "Ethernet"
                 values increase stack usage but allow hooks to add more frame
                 segments without allocating a new descriptor array.
 
+        config ETH_SUBLAYER_IRAM_OPTIMIZATION
+            bool "Place sublayer RX/TX functions in IRAM"
+            default y if ETH_IRAM_OPTIMIZATION
+            default n
+            help
+                If enabled, Ethernet sublayer receive and transmit functions are placed
+                into IRAM. This can improve throughput by avoiding flash cache misses
+                on the per-packet path (VLAN tag insert/strip, switch mux/demux, and
+                the sublayer TX/RX wrappers).
+
+                If disabled, these functions are placed into flash.
+
+                This option is independent of ETH_IRAM_OPTIMIZATION (EMAC driver RX/TX).
+
     endif # ETH_SUBLAYER_SUPPORT
 
 endmenu

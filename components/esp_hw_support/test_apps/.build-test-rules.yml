@@ -1,6 +1,8 @@
 # Documentation: .gitlab/ci/README.md#manifest-file-to-control-the-buildtest-apps
 
 components/esp_hw_support/test_apps/cpu:
+  disable:
+    - if: CONFIG_NAME == "psram" and IDF_TARGET not in ["esp32s3", "esp32p4"]
   depends_components:
     - esp_hw_support
     - riscv
@@ -10,10 +12,6 @@ components/esp_hw_support/test_apps/cpu:
 components/esp_hw_support/test_apps/esp_hw_support_unity_tests:
   disable:
     - if: CONFIG_NAME == "pvt" and SOC_PMU_PVT_SUPPORTED != 1
-  disable_test:
-    - if: IDF_TARGET == "esp32h21" # TODO: IDF-16199
-      temporary: true
-      reason: cannot pass
   depends_components:
     - esp_driver_gpio
     - esp_hal_gpio
@@ -39,7 +37,9 @@ components/esp_hw_support/test_apps/mspi_psram_with_dfs:
     - esp_pm
     - soc
   disable:
-    - if: IDF_TARGET != "esp32s3"
+    - if: IDF_TARGET not in ["esp32s3", "esp32p4"]
+    - if: IDF_TARGET == "esp32p4" and CONFIG_NAME != "cache_sync_esp32p4"
+    - if: IDF_TARGET == "esp32s3" and CONFIG_NAME == "cache_sync_esp32p4"
 
 components/esp_hw_support/test_apps/rtc_8md256:
   depends_components:

@@ -5,7 +5,11 @@
 
 This example demonstrates how to use the Parallel IO lcd driver to simulate an I80 interface or SPI interface LCD.
 
-The whole code is located in [parlio_simulate_example_main.c](main/parlio_simulate_example_main.c), and the UI demo code is located in [lvgl_demo_ui.c](main/lvgl_demo_ui.c).
+The source files are split by responsibility:
+
+* [parlio_simulate_example_main.c](main/parlio_simulate_example_main.c): Parallel IO bus, ST7789 panel and backlight.
+* [lvgl_port.c](main/lvgl_port.c): LVGL porting layer, including the display, flush callback, tick timer, LVGL task and LittleFS mount.
+* [lvgl_demo_ui.c](main/lvgl_demo_ui.c): demo UI and its animation.
 
 The Parallel IO peripheral is designed for high-speed parallel communication, making it particularly well-suited for scenarios that demand rapid data transfers. A typical application is LCD Display Driving. The data width can be adjusted, allowing for flexibility and optimization of data transfer efficiency based on application requirements. Currently, the driver supports setting 1-bit data width to drive the SPI interfaced screen and setting 8-bit data width to drive the I80 interfaced screen.
 
@@ -109,6 +113,30 @@ I (1742) example: Starting LVGL task
 I (1752) example: Display LVGL animation
 I (1762) main_task: Returned from app_main()
 ```
+
+## Image Resource
+
+The demo images are real PNG files in [main/images](main/images). The build converts them into LZ4-compressed LVGL binary images and stores those binaries on a [LittleFS](https://github.com/joltwallet/esp_littlefs) partition, instead of compiling the pixels into C arrays.
+
+[LVGLImage.py](https://docs.lvgl.io/master/others/image_converter.html) from the LVGL component does the conversion:
+
+```bash
+python3 <lvgl>/scripts/LVGLImage.py --ofmt BIN --cf RGB565A8 --compress LZ4 -o build/main/images/binary esp_logo.png
+```
+
+The build system will:
+
+1. Use a custom [partition table](partitions.csv) that includes a `storage` partition for LittleFS.
+2. Convert each PNG in [main/images](main/images) into an LZ4-compressed LVGL binary image under the `build` directory (see `main/CMakeLists.txt`).
+3. Generate a LittleFS image from those `.bin` files and flash it to the `storage` partition.
+
+At runtime the application mounts the partition at `/littlefs`, and LVGL loads the images through its POSIX file system:
+
+```c
+lv_image_set_src(img, "S:/littlefs/esp_logo.bin");
+```
+
+`S` is the LVGL POSIX drive letter. The CMake configure step installs `pypng` and `lz4` into the IDF Python environment when they are missing. Those packages are only needed to run `LVGLImage.py`.
 
 ## Troubleshooting
 

@@ -15,10 +15,6 @@ examples/system/ulp/lp_core/build_system:
 examples/system/ulp/lp_core/debugging:
   enable:
     - if: SOC_LP_CORE_SUPPORTED == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32c5", "esp32c6", "esp32p4", "esp32s31"]
-      temporary: true
-      reason: unstable test
   <<: *ulp_default_depends
 
 examples/system/ulp/lp_core/gpio:
@@ -39,7 +35,7 @@ examples/system/ulp/lp_core/gpio_intr_pulse_counter:
 
 examples/system/ulp/lp_core/gpio_wakeup:
   enable:
-    - if: (SOC_LP_CORE_SUPPORTED == 1) and (SOC_RTCIO_PIN_COUNT > 0) and (SOC_DEEP_SLEEP_SUPPORTED == 1) and (SOC_RTC_GPIO_EDGE_WAKEUP_SUPPORTED == 1) # TODO: [ESP32S31] IDF-15884 SOC_RTC_GPIO_EDGE_WAKEUP_SUPPORTED not declared yet
+    - if: (SOC_LP_CORE_SUPPORTED == 1) and (SOC_RTCIO_PIN_COUNT > 0) and (SOC_DEEP_SLEEP_SUPPORTED == 1) and (SOC_RTC_GPIO_EDGE_WAKEUP_SUPPORTED == 1)
   <<: *ulp_default_depends
   depends_components+:
     - esp_driver_gpio

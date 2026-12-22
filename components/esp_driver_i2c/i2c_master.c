@@ -458,7 +458,7 @@ static void s_i2c_start_end_command(i2c_master_bus_handle_t i2c_master, i2c_oper
 
         if (next_transaction.hw_cmd.op_code == I2C_LL_CMD_READ) {
 #if SOC_I2C_SUPPORT_10BIT_ADDR
-            if (i2c_master->addr_10bits_bus == I2C_ADDR_BIT_LEN_10) {
+            if (i2c_master->addr_10bits_bus == I2C_ADDR_BIT_LEN_10 && i2c_master->trans_idx == 0 && addr_byte != 0) {
                 i2c_ll_hw_cmd_t hw_write_cmd = {
                     .ack_en = false,
                     .op_code = I2C_LL_CMD_WRITE,
@@ -485,7 +485,7 @@ static void s_i2c_start_end_command(i2c_master_bus_handle_t i2c_master, i2c_oper
                 .byte_num = 1,
             };
             portENTER_CRITICAL_SAFE(&i2c_master->base->spinlock);
-            i2c_ll_write_txfifo(hal->dev, addr_read, sizeof(addr_read));
+            i2c_ll_write_txfifo(hal->dev, addr_read, addr_byte ? 1 : 0);
             i2c_ll_master_write_cmd_reg(hal->dev, hw_write_cmd, i2c_master->cmd_idx);
             i2c_master->cmd_idx++;
             portEXIT_CRITICAL_SAFE(&i2c_master->base->spinlock);
@@ -886,7 +886,7 @@ static esp_err_t i2c_param_master_config(i2c_bus_handle_t handle, const i2c_mast
 {
     i2c_hal_context_t *hal = &handle->hal;
 
-    ESP_RETURN_ON_ERROR(i2c_common_set_pins(handle), TAG, "i2c master set pin failed");
+    ESP_RETURN_ON_ERROR(i2c_common_init_pins(handle), TAG, "i2c master init pin failed");
     soc_module_clk_t clk_source = i2c_conf->clk_source;
     ESP_RETURN_ON_ERROR(i2c_select_periph_clock(handle, clk_source), TAG, "i2c select clock failed");
     handle->clk_src = i2c_conf->clk_source;
@@ -904,6 +904,10 @@ static esp_err_t i2c_master_bus_destroy(i2c_master_bus_handle_t bus_handle)
     esp_err_t err = ESP_OK;
 
     if (i2c_master->base) {
+        i2c_port_num_t port_num = i2c_master->base->port_num;
+        if (port_num >= 0 && port_num < SOC_I2C_NUM && s_platform.handle[port_num] == i2c_master) {
+            s_platform.handle[port_num] = NULL;
+        }
         err = i2c_common_deinit_pins(i2c_master->base);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "failed to deinit i2c pins: %s", esp_err_to_name(err));
@@ -1066,7 +1070,7 @@ esp_err_t i2c_new_master_bus(const i2c_master_bus_config_t *bus_config, i2c_mast
 #endif // SOC_I2C_SUPPORT_SLEEP_RETENTION
 
     // always allocate memory from internal memory because the driver object contains atomic variables
-    i2c_master = heap_caps_calloc(1, sizeof(i2c_master_bus_t) + 20 * sizeof(i2c_transaction_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    i2c_master = heap_caps_calloc(1, sizeof(i2c_master_bus_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 
     ESP_GOTO_ON_FALSE(i2c_master, ESP_ERR_NO_MEM, err, TAG, "no memory for i2c master bus");
 
@@ -1146,9 +1150,10 @@ esp_err_t i2c_new_master_bus(const i2c_master_bus_config_t *bus_config, i2c_mast
             // sanity check
             assert(i2c_master->trans_queues[i]);
         }
+        // Fill the ready queue with empty transactions. The content doesn't matter,
+        // a transaction is always filled in before it's moved to the progress queue.
         i2c_transaction_t trans_pre = {};
         for (int i = 0; i < bus_config->trans_queue_depth ; i++) {
-            trans_pre = i2c_master->i2c_trans_pool[i];
             ESP_GOTO_ON_FALSE(xQueueSend(i2c_master->trans_queues[I2C_TRANS_QUEUE_READY], &trans_pre, 0) == pdTRUE,
                               ESP_ERR_INVALID_STATE, err, TAG, "ready queue full");
         }
@@ -1268,9 +1273,13 @@ esp_err_t i2c_master_bus_reset(i2c_master_bus_handle_t bus_handle)
 
 esp_err_t i2c_master_get_bus_handle(i2c_port_num_t port_num, i2c_master_bus_handle_t *ret_handle)
 {
-    ESP_RETURN_ON_FALSE((port_num < SOC_I2C_NUM), ESP_ERR_INVALID_ARG, TAG, "invalid i2c port number");
+    ESP_RETURN_ON_FALSE((port_num >= 0 && port_num < SOC_I2C_NUM), ESP_ERR_INVALID_ARG, TAG, "invalid i2c port number");
+    ESP_RETURN_ON_FALSE(ret_handle, ESP_ERR_INVALID_ARG, TAG, "invalid argument");
     if (i2c_bus_occupied(port_num) == false) {
-        ESP_LOGE(TAG, "this port has not been initialized, please initialize it first");
+        ESP_LOGD(TAG, "this port has not been initialized, please initialize it first");
+        return ESP_ERR_INVALID_STATE;
+    } else if (s_platform.handle[port_num] == NULL) {
+        ESP_LOGD(TAG, "this port has not been initialized as master");
         return ESP_ERR_INVALID_STATE;
     } else {
         *ret_handle = s_platform.handle[port_num];
@@ -1485,6 +1494,8 @@ esp_err_t i2c_master_execute_defined_operations(i2c_master_dev_handle_t i2c_dev,
 #if CONFIG_I2C_ISR_IRAM_SAFE
             ESP_RETURN_ON_FALSE(esp_ptr_internal(i2c_operation[i].read.data), ESP_ERR_INVALID_ARG, TAG, "read buffer not in internal RAM");
 #endif
+            ESP_RETURN_ON_FALSE(i2c_operation[i].read.ack_value != I2C_NACK_VAL || i2c_operation[i].read.total_bytes == 1,
+                                ESP_ERR_INVALID_ARG, TAG, "NACK read must contain exactly one byte");
             i2c_ops[i].hw_cmd.op_code = I2C_LL_CMD_READ;
             i2c_ops[i].hw_cmd.ack_val = i2c_operation[i].read.ack_value;
             i2c_ops[i].data = i2c_operation[i].read.data;

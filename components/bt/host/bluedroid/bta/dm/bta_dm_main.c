@@ -83,6 +83,7 @@ const tBTA_DM_ACTION bta_dm_action[BTA_DM_MAX_EVT] = {
     bta_dm_get_page_timeout,                /* BTA_DM_API_PAGE_TO_GET_EVT */
     bta_dm_set_acl_pkt_types,               /* BTA_DM_API_SET_ACL_PKT_TYPES_EVT */
     bta_dm_set_min_enc_key_size,            /* BTA_DM_API_SET_MIN_ENC_KEY_SIZE_EVT */
+    bta_dm_set_sniff_allowed,               /* BTA_DM_API_SET_SNIFF_ALLOWED_EVT */
 
     bta_dm_set_afh_channels,                /* BTA_DM_API_SET_AFH_CHANNELS_EVT */
 #if (SDP_INCLUDED == TRUE)
@@ -252,29 +253,33 @@ const tBTA_DM_ACTION bta_dm_action[BTA_DM_MAX_EVT] = {
     bta_dm_read_ble_channel_map,        /* BTA_DM_API_BLE_READ_CH_MAP_EVT */
 #endif
 #if (BLE_FEAT_ISO_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
     bta_dm_ble_big_create,             /* BTA_DM_API_ISO_BIG_CREATE_EVT */
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
     bta_dm_ble_big_create_test,        /* BTA_DM_API_ISO_BIG_CREATE_TEST_EVT */
+#endif // #if (BLE_FEAT_ISO_TEST_EN == TRUE)
     bta_dm_ble_big_terminate,          /* BTA_DM_API_ISO_BIG_TERMINATE_EVT */
-#endif// #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif// #if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
     bta_dm_ble_big_sync_create,        /* BTA_DM_API_ISO_BIG_SYNC_CREATE_EVT */
     bta_dm_ble_big_sync_terminate,     /* BTA_DM_API_ISO_BIG_SYNC_TERMINATE_EVT */
-#endif// #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif// #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
     bta_dm_ble_iso_set_data_path,      /* BTA_DM_API_ISO_SET_DATA_PATH_EVT */
     bta_dm_ble_iso_remove_data_path,   /* BTA_DM_API_ISO_REMOVE_DATA_PATH_EVT */
     bta_dm_ble_iso_read_tx_sync,       /* BTA_DM_API_ISO_READ_TX_SYNC_EVT */
     bta_dm_ble_iso_read_link_quality,  /* BTA_DM_API_ISO_READ_LINK_QUALITY_EVT */
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
     bta_dm_ble_set_cig_params,         /* BTA_DM_API_SET_CIG_PARAMS_EVT */
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
     bta_dm_ble_set_cig_params_test,    /* BTA_DM_API_SET_CIG_PARAMS_TEST_EVT */
+#endif // #if (BLE_FEAT_ISO_TEST_EN == TRUE)
     bta_dm_ble_create_cis,             /* BTA_DM_API_CREATE_CIS_EVT */
     bta_dm_ble_remove_cig,             /* BTA_DM_API_REMOVE_CIG_PARAMS_EVT*/
-#endif // #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
     bta_dm_ble_accept_cis_req,         /* BTA_DM_API_ACCEPT_CIS_REQ_PARAMS_EVT */
     bta_dm_ble_reject_cis_req,         /* BTA_DM_API_REJECT_CIS_REQ_PARAMS_EVT */
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 #if (BLE_FEAT_ISO_CIG_EN == TRUE)
     bta_dm_ble_discon_cis,            /* BTA_DM_API_DISCON_CIS_EVT */
 #endif // #if (BLE_FEAT_ISO_CIG_EN == TRUE)
@@ -574,7 +579,10 @@ const tBTA_DM_ST_TBL bta_dm_search_st_tbl[] = {
 *******************************************************************************/
 void bta_dm_sm_disable(void)
 {
-    bta_sys_deregister( BTA_ID_DM );
+    /* Keep BTA DM registered while disabling. bta_dm_acl_change() must still
+     * receive the link-down event so it can arm the conn-down timer and finish
+     * the BTA SYS HW disable. DM is deregistered in bta_dm_sys_hw_cback() once
+     * BTA_SYS_HW_OFF_EVT is delivered. */
 }
 
 void bta_dm_sm_deinit(void)

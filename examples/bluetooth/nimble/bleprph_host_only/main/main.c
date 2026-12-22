@@ -12,7 +12,6 @@
 #include "host/util/util.h"
 #include "services/gap/ble_svc_gap.h"
 #include "bleprph.h"
-#include "uart_driver.h"
 
 #if CONFIG_EXAMPLE_EXTENDED_ADV
 static uint8_t ext_adv_pattern_1[] = {
@@ -207,6 +206,27 @@ static void bleprph_power_control(uint16_t conn_handle)
 }
 #endif
 
+#if CONFIG_EXAMPLE_EXTENDED_ADV
+static int
+bleprph_count_conn(uint16_t conn_handle, void *arg)
+{
+    (*(int *)arg)++;
+    return 0;
+}
+
+/**
+ * Returns the number of connections currently held by the host.
+ */
+static int
+bleprph_active_conn_count(void)
+{
+    int count = 0;
+
+    ble_gap_conn_foreach_handle(bleprph_count_conn, &count);
+    return count;
+}
+#endif
+
 /**
  * The nimble host executes this callback when a GAP event occurs.  The
  * application associates a GAP event callback with each connection that forms.
@@ -284,6 +304,11 @@ bleprph_gap_event(struct ble_gap_event *event, void *arg)
         MODLOG_DFLT(INFO, "advertise complete; reason=%d",
                     event->adv_complete.reason);
 #if CONFIG_EXAMPLE_EXTENDED_ADV
+        if (bleprph_active_conn_count() >= MYNEWT_VAL(BLE_MAX_CONNECTIONS)) {
+            /* All connections are in use; advertising is resumed on disconnect. */
+            MODLOG_DFLT(INFO, "max connections reached; advertising not started\n");
+            return 0;
+        }
         ext_bleprph_advertise();
 #else
         bleprph_advertise();
@@ -507,11 +532,9 @@ app_main(void)
     }
     ESP_ERROR_CHECK(ret);
 
-    hci_uart_open();
     ret = nimble_port_init();
     if (ret != ESP_OK) {
         ESP_LOGE(tag, "Failed to init nimble %d ", ret);
-        hci_uart_close();
         return;
     }
     /* Initialize the NimBLE host configuration. */

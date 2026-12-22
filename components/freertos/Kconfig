@@ -142,6 +142,8 @@ menu "FreeRTOS"
 
                 - The application must provide the hook function ``void vApplicationTickHook( void );``
                 - ``vApplicationTickHook()`` is called from FreeRTOS's tick handling function ``xTaskIncrementTick()``
+                - ``vApplicationTickHook()`` must be placed in IRAM (``IRAM_ATTR``), as it runs from the tick interrupt
+                  which keeps running while the flash cache is disabled.
                 - The FreeRTOS tick hook is NOT the same as the ESP-IDF Tick Interrupt Hook, but both can be enabled
                   simultaneously.
 
@@ -359,6 +361,29 @@ menu "FreeRTOS"
             help
                 Enables task tagging functionality and its associated API (see configUSE_APPLICATION_TASK_TAG
                 documentation for more details).
+
+        config FREERTOS_IDLE_SHOULD_YIELD
+            bool "Idle task yields to other tasks at the idle priority"
+            depends on !FREERTOS_SMP && !IDF_TARGET_LINUX
+            default n
+            help
+                If disabled, the idle task keeps its whole time slice and waits for an interrupt in it, so a task at
+                the idle priority gets only half of the CPU time of its core even when no other task wants to run.
+
+                If enabled, the idle task of a core checks on each of its turns whether another task at the idle
+                priority is ready to run on that core. If so, it yields to it instead of waiting for an interrupt.
+                Such a task then gets almost all of the CPU time that higher priority tasks leave over.
+
+                The idle task keeps its turn in the round-robin scheduling of the idle priority, so the idle hooks,
+                the task watchdog and the cleanup of deleted tasks keep working. With one such task ready on a core,
+                the idle task of that core runs on every tick. With several such tasks, it runs once per round, after
+                each of them has had its time slice.
+
+                This is similar to configIDLE_SHOULD_YIELD, but is done in the ESP-IDF idle hook, so that the check
+                is per core and the idle task does not wait for an interrupt after yielding.
+
+                With this option, the core waits for interrupts less often while a task at the idle priority is ready,
+                so power consumption can be higher.
 
     endmenu # Kernel
 
@@ -601,6 +626,7 @@ menu "FreeRTOS"
         config FREERTOS_PORT_THREAD_SAFE_CLAIM
             bool "Enable xPortThreadSafeClaim/xPortThreadSafeDisclaim APIs"
             default y if SOC_BRANCH_PREDICTOR_SUPPORTED
+            default y if ESP_SLEEP_ENABLE && !FREERTOS_UNICORE
             default n
             help
                 Enables the xPortThreadSafeClaim() and xPortThreadSafeDisclaim() APIs, which allow a caller to
@@ -611,7 +637,13 @@ menu "FreeRTOS"
                 This feature adds a branch check to every port-layer critical-section enter/exit path. On chips
                 with a hardware branch predictor (SOC_BRANCH_PREDICTOR_SUPPORTED) the branch is predicted-not-taken
                 and has negligible overhead. On older chips without a branch predictor the branch has a measurable
-                per-critical-section cost, so this option defaults to disabled.
+                per-critical-section cost.
+
+                On multicore targets this option is enabled by default, because the sleep implementation
+                (esp_sleep) relies on it to stall the other CPU before entering sleep. If it is disabled,
+                light sleep requests may be rejected when the other CPU is in an ISR or critical section.
+                It can be disabled to save the per-critical-section overhead if the application does not use
+                sleep, or tolerates rejected light sleep requests.
 
     endmenu # Port
 

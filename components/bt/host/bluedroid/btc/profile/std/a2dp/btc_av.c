@@ -16,8 +16,10 @@
 #include "common/bt_trace.h"
 #include "common/bt_defs.h"
 #include "osi/allocator.h"
+#include "osi/mutex.h"
 #include "stack/btu.h"
 #include "stack/a2d_m24.h"
+#include "stack/a2d_vendor.h"
 #include "bta/bta_av_api.h"
 #include "btc/btc_dm.h"
 #include "btc/btc_common.h"
@@ -189,6 +191,78 @@ static btc_av_common_t btc_av_common = {
  * and the application can still push events in. Dereferencing it is only safe once
  * both the block itself and its state machine are there. */
 #define btc_av_is_alive()   (btc_av_cb_allocated() && (btc_av_cb_first()->sm_handle != NULL))
+
+#if (BTC_AV_EXT_CODEC == TRUE)
+/* Configuration of the source stream, for the audio data path. Application tasks read it under
+ * its own lock: the stack's global lock may be held while vendor codec callbacks run. */
+static osi_mutex_t btc_av_src_cfg_lock;             /* created once, kept */
+static tBTC_AV_CODEC_INFO btc_av_src_cfg;           /* id BTC_AV_CODEC_NONE: no stream */
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+static BOOLEAN btc_av_src_no_rtp_hdr;               /* the started stream goes without the RTP header */
+#endif
+
+/* p_codec NULL: the stream is gone */
+static void btc_av_src_cfg_set(const UINT8 *p_codec)
+{
+    if (btc_av_src_cfg_lock == NULL) {
+        return;
+    }
+    osi_mutex_lock(&btc_av_src_cfg_lock, OSI_MUTEX_MAX_TIMEOUT);
+    if (p_codec != NULL) {
+        btc_av_src_cfg.id = p_codec[BTA_AV_CODEC_TYPE_IDX];
+        memcpy(btc_av_src_cfg.info, p_codec, AVDT_CODEC_SIZE);
+    } else {
+        btc_av_src_cfg.id = BTC_AV_CODEC_NONE;
+    }
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    /* set again when this configuration's stream starts */
+    btc_av_src_no_rtp_hdr = FALSE;
+#endif
+    osi_mutex_unlock(&btc_av_src_cfg_lock);
+}
+
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+void btc_av_src_cfg_set_no_rtp_hdr(BOOLEAN no_rtp_hdr)
+{
+    if (btc_av_src_cfg_lock == NULL) {
+        return;
+    }
+    osi_mutex_lock(&btc_av_src_cfg_lock, OSI_MUTEX_MAX_TIMEOUT);
+    btc_av_src_no_rtp_hdr = no_rtp_hdr;
+    osi_mutex_unlock(&btc_av_src_cfg_lock);
+}
+
+static BOOLEAN btc_av_src_cfg_no_rtp_hdr(void)
+{
+    BOOLEAN no_rtp_hdr = FALSE;
+
+    if (btc_av_src_cfg_lock != NULL) {
+        osi_mutex_lock(&btc_av_src_cfg_lock, OSI_MUTEX_MAX_TIMEOUT);
+        no_rtp_hdr = btc_av_src_no_rtp_hdr;
+        osi_mutex_unlock(&btc_av_src_cfg_lock);
+    }
+    return no_rtp_hdr;
+}
+#endif
+
+/* The codec the audio data path uses: the source stream's; id BTC_AV_CODEC_NONE without a stream,
+ * so that a buffer is never sent with another codec's layout */
+static void btc_av_src_cfg_get(tBTC_AV_CODEC_INFO *p_info)
+{
+    if (btc_av_src_cfg_lock == NULL) {
+        /* A2DP source never initialized */
+        p_info->id = BTC_AV_CODEC_NONE;
+        return;
+    }
+    osi_mutex_lock(&btc_av_src_cfg_lock, OSI_MUTEX_MAX_TIMEOUT);
+    *p_info = btc_av_src_cfg;
+    osi_mutex_unlock(&btc_av_src_cfg_lock);
+}
+#endif
+
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+static const esp_a2d_vendor_codec_ops_t *btc_av_vendor_ops;
+#endif
 
 /* both interface and media task needs to be ready to alloc incoming request */
 #define CHECK_BTAV_INIT() do \
@@ -662,6 +736,12 @@ static void btc_av_set_active(btc_av_cb_t *p_cb, BOOLEAN force)
             btc_a2dp_sink_reset_decoder(p_cb->codec_info);
         }
 #endif
+#if (BTC_AV_EXT_CODEC == TRUE)
+        if (p_cb->sm_handle != NULL &&
+                btc_sm_get_state(p_cb->sm_handle) == BTC_AV_STATE_STARTED) {
+            btc_a2dp_control_set_datachnl_stat(TRUE);
+        }
+#endif
         btc_a2dp_sink_set_rx_flush(FALSE);
         BTC_TRACE_DEBUG("active a2dp sink stream is h:0x%x", p_cb->bta_handle);
     }
@@ -906,14 +986,15 @@ static BOOLEAN btc_av_state_idle_handler(btc_sm_event_t event, void *p_data, voi
         p_cb->codec_info_valid = FALSE;
         p_cb->displace_ms = 0;
 #endif
-        /* Deinit posts BTA_AvClose before BTA_AvDisable, so CLOSE lands here
-         * while BTA is still deregistering and may read bta_av_co_cb.
-         * btc_a2dp_on_idle() reinitializes that block. The media path is
-         * shared: only tear it down when this connection owned it. */
+        /* The media path is shared: only tear it down when this connection
+         * owned it. Skip that during deinit; clean_up releases the path. */
         if (!btc_a2d_is_deinit_ongoing() &&
                 (btc_av_common.active_idx == BTC_AV_IDX_INVALID ||
                  btc_av_common.active_idx == (int)p_cb->idx)) {
             btc_a2dp_on_idle();
+#if (BTC_AV_EXT_CODEC == TRUE)
+            btc_av_src_cfg_set(NULL);
+#endif
         }
         break;
 
@@ -1006,13 +1087,17 @@ static BOOLEAN btc_av_state_idle_handler(btc_sm_event_t event, void *p_data, voi
          * TODO: We may need to do this only on an AVRCP Play. FixMe
          */
 #if BTC_AV_SRC_INCLUDED
-        BTC_TRACE_DEBUG("BTA_AV_RC_OPEN_EVT received w/o AV");
-        if (p_cb->tle_av_open_on_rc) {
-            osi_alarm_free(p_cb->tle_av_open_on_rc);
-            p_cb->tle_av_open_on_rc = NULL;
+        /* Source-only IOP. Sink init leaves service_id as sink; starting this
+         * timer there opens AVDTP as Audio Source and rejects a phone's SEPs. */
+       if (btc_av_common.service_id == BTA_A2DP_SOURCE_SERVICE_ID) {
+            BTC_TRACE_DEBUG("BTA_AV_RC_OPEN_EVT received w/o AV");
+            if (p_cb->tle_av_open_on_rc) {
+                osi_alarm_free(p_cb->tle_av_open_on_rc);
+                p_cb->tle_av_open_on_rc = NULL;
+            }
+            p_cb->tle_av_open_on_rc = osi_alarm_new("AVconn", btc_initiate_av_open_tmr_hdlr, NULL, NULL);
+            osi_alarm_set(p_cb->tle_av_open_on_rc, BTC_TIMEOUT_AV_OPEN_ON_RC_SECS * 1000);
         }
-        p_cb->tle_av_open_on_rc = osi_alarm_new("AVconn", btc_initiate_av_open_tmr_hdlr, NULL, BTC_TIMEOUT_AV_OPEN_ON_RC_SECS * 1000);
-        osi_alarm_set(p_cb->tle_av_open_on_rc, BTC_TIMEOUT_AV_OPEN_ON_RC_SECS * 1000);
 #endif /* BTC_AV_SRC_INCLUDED */
         btc_rc_handler(event, p_data);
         break;
@@ -1102,6 +1187,9 @@ static BOOLEAN btc_av_state_opening_handler(btc_sm_event_t event, void *p_data, 
     case BTA_AV_REJECT_EVT:
         BTC_TRACE_WARNING(" Received  BTA_AV_REJECT_EVT \n");
         btc_report_connection_state(p_cb, ESP_A2D_CONNECTION_STATE_DISCONNECTED, &(p_cb->peer_bda), 0, 0);
+        /* Only the outgoing connect for this peer and profile owns the busy
+         * queue head. An incoming setconfig reject does not match it. */
+        btc_a2d_advance_queued_connect(p_cb);
         btc_sm_change_state(p_cb->sm_handle, BTC_AV_STATE_IDLE);
         break;
 
@@ -1173,6 +1261,14 @@ static BOOLEAN btc_av_state_opening_handler(btc_sm_event_t event, void *p_data, 
                             param.a2d_report_snk_codec_caps_stat.conn_hdl = p_cb->bta_handle;
                             param.a2d_report_snk_codec_caps_stat.mcc.type = ESP_A2D_MCT_M24;
                             memcpy(&param.a2d_report_snk_codec_caps_stat.mcc.cie, (uint8_t *)codec_caps + BTC_AV_M24_CIE_OFFSET, BTC_AV_M24_CIE_LEN);
+                            btc_a2d_cb_to_app(ESP_A2D_REPORT_SNK_CODEC_CAPS_EVT, &param);
+                            break;
+                        }
+#endif
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+                        case BTA_AV_CODEC_NON_A2DP: {
+                            param.a2d_report_snk_codec_caps_stat.conn_hdl = p_cb->bta_handle;
+                            btc_av_vendor_info_to_mcc(codec_caps, &param.a2d_report_snk_codec_caps_stat.mcc);
                             btc_a2d_cb_to_app(ESP_A2D_REPORT_SNK_CODEC_CAPS_EVT, &param);
                             break;
                         }
@@ -1375,6 +1471,13 @@ static BOOLEAN btc_av_state_closing_handler(btc_sm_event_t event, void *p_data, 
         param.a2d_get_delay_value_stat.delay_value = ((tBTA_AV *)p_data)->delay.delay_value;
         btc_a2d_cb_to_app(ESP_A2D_SNK_GET_DELAY_VALUE_EVT, &param);
 #endif /* BTC_AV_SINK_INCLUDED */
+        break;
+
+    case BTC_AV_CONNECT_REQ_EVT:
+        /* Closing cannot take another open. The close is still in progress,
+         * so the disconnect is reported once by BTA_AV_CLOSE_EVT. Only release
+         * the busy queue head here. */
+        btc_a2d_advance_queued_connect(p_cb);
         break;
 
     default:
@@ -1592,7 +1695,7 @@ static BOOLEAN btc_av_state_opened_handler(btc_sm_event_t event, void *p_data, v
             break;
         }
         BTC_TRACE_DEBUG("Ignore BTC_AVCONNECT_REQ_EVT for same device\n");
-        btc_queue_advance();
+        btc_a2d_advance_queued_connect(p_cb);
         break;
     }
 
@@ -1838,6 +1941,12 @@ static BOOLEAN btc_av_state_started_handler(btc_sm_event_t event, void *p_data, 
 #endif /* BTC_AV_SINK_INCLUDED */
         break;
 
+    case BTC_AV_CONNECT_REQ_EVT:
+        /* Streaming cannot take another open. The link stays up, so do not
+         * report it disconnected. Only release the busy queue head. */
+        btc_a2d_advance_queued_connect(p_cb);
+        break;
+
     default:
         BTC_TRACE_WARNING("%s : unhandled event:%s\n", __FUNCTION__,
                  dump_av_sm_event_name(event));
@@ -1976,6 +2085,17 @@ static bt_status_t btc_av_init(int service_id)
             }
         }
     }
+    if (btc_av_src_cfg_lock == NULL && osi_mutex_new(&btc_av_src_cfg_lock) != 0) {
+        BTC_TRACE_ERROR("%s: no mutex for the stream config", __func__);
+#if A2D_DYNAMIC_MEMORY == TRUE
+        osi_free(btc_av_common.codec_caps);
+        btc_av_common.codec_caps = NULL;
+        osi_free(btc_av_cb_ptr);
+        btc_av_cb_ptr = NULL;
+#endif
+        return BT_STATUS_NOMEM;
+    }
+    btc_av_src_cfg.id = BTC_AV_CODEC_NONE;
 #endif
 
     if (btc_av_cb_first()->sm_handle == NULL) {
@@ -2018,6 +2138,10 @@ static bt_status_t btc_av_init(int service_id)
                             btc_av_cb_idx(i));
         }
 
+        /* Init co CB before BTA_AvRegister: Register can run on BTA first, and a
+         * zeroed pref cfg (id 0) is mistaken for SBC → "unsupported pref cfg". */
+        btc_a2dp_on_init();
+
         if (service_id == BTA_A2DP_SINK_SERVICE_ID) {
             btc_dm_enable_service(BTA_A2DP_SINK_SERVICE_ID);
         } else {
@@ -2025,7 +2149,6 @@ static bt_status_t btc_av_init(int service_id)
         }
 
         btc_a2dp_audio_stats_init();
-        btc_a2dp_on_init();
         g_a2dp_on_init = true;
         g_a2dp_on_deinit = false;
         g_a2dp_source_ongoing_deinit = false;
@@ -2061,7 +2184,8 @@ static bt_status_t connect_int(bt_bdaddr_t *bd_addr, uint16_t uuid)
     if (p_cb == NULL) {
         BTC_TRACE_WARNING("all a2dp connections are in use");
         btc_report_connection_state(NULL, ESP_A2D_CONNECTION_STATE_DISCONNECTED, bd_addr, 0, 0);
-        btc_queue_advance();
+        /* This function is the queued connect callback. A non-success return
+         * makes the queue retire this head once. Do not also advance here. */
         return BT_STATUS_BUSY;
     }
 
@@ -2094,6 +2218,17 @@ static void btc_a2d_advance_queued_connect(btc_av_cb_t *p_cb)
 }
 
 #if BTC_AV_SINK_INCLUDED || BTC_AV_SRC_INCLUDED
+/* A connect this stack cannot attempt is reported the way the other A2DP
+ * refusal paths do, but stay quiet for a peer that already has a link or an
+ * open attempt: a DISCONNECTED there would look like a dropped link. */
+static void btc_a2d_report_rejected_connect(bt_bdaddr_t *bd_addr)
+{
+    if (btc_a2d_is_deinit_ongoing() || btc_av_find_cb_by_addr(bd_addr) != NULL) {
+        return;
+    }
+    btc_report_connection_state(NULL, ESP_A2D_CONNECTION_STATE_DISCONNECTED, bd_addr, 0, 0);
+}
+
 /* Abort any in-progress AVDT/AVCTP link and ask BTA to disable immediately.
  * Do not wait for IDLE: BTA_AvDisable already closes remaining streams, and
  * waiting for CLOSE_EVT can stall deinit if the peer never answers. Nothing is
@@ -2159,6 +2294,11 @@ static void clean_up(void)
                 btc_av_cb_idx(i)->tle_av_open_on_rc = NULL;
             }
         }
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+        osi_mutex_global_lock();
+        btc_av_vendor_ops = NULL;   /* the application may free them once ESP_A2D_DEINIT_SUCCESS is reported */
+        osi_mutex_global_unlock();
+#endif
 #endif /* BTC_AV_SRC_INCLUDED */
     }
 
@@ -2173,6 +2313,10 @@ static void clean_up(void)
             btc_av_common.service_id == BTA_A2DP_SOURCE_SERVICE_ID) {
         btc_a2d_drop_queued_connect();
     }
+
+    /* Disable closes every RC channel. If that close is dropped after the
+     * AV callback is detached, rc_connected would stay set. Clear it here. */
+    btc_rc_drop_connection();
 
     /* Also shut down the AV state machines */
     for (UINT8 i = 0; i < BTC_AV_MAX_CONN; i++) {
@@ -2193,6 +2337,7 @@ static void clean_up(void)
 #else
     memset(btc_av_common.codec_caps, 0, sizeof(btc_av_common.codec_caps));
 #endif
+    btc_av_src_cfg_set(NULL);
 #endif
 #if BTC_AV_SRC_INCLUDED
     memset(&btc_av_common.pref_mcc, 0, sizeof(btc_av_common.pref_mcc));
@@ -2415,11 +2560,6 @@ static void bte_av_media_sink_cback_impl(UINT8 idx, tBTA_AV_EVT event, tBTA_AV_M
         btc_msg_t msg;
         btc_av_args_t arg;
 
-        /* remember the codec of this connection, it is needed again when this
-         * connection takes over the shared decoder */
-        memcpy(p_cb->codec_info, p_codec, AVDT_CODEC_SIZE);
-        p_cb->codec_info_valid = TRUE;
-
 #if (BTC_AV_EXT_CODEC == FALSE)
         /* re-configuring the decoder would cut off the connection that is being
          * rendered, it is done on hand over instead */
@@ -2434,6 +2574,10 @@ static void bte_av_media_sink_cback_impl(UINT8 idx, tBTA_AV_EVT event, tBTA_AV_M
         msg.act = BTC_AV_CONFIG_EVT;
         memset(&arg, 0, sizeof(btc_av_args_t));
         arg.config.hndl = p_cb->bta_handle;
+        /* Published on the BTC task. A CLOSE already in that queue clears the
+         * snapshot, and this event, queued after it, stores the new one. */
+        arg.config.has_codec = TRUE;
+        memcpy(arg.config.codec_info, p_codec, AVDT_CODEC_SIZE);
 
         if (p_codec[BTA_AV_CODEC_TYPE_IDX] == A2D_MEDIA_CT_SBC) {
             tA2D_SBC_CIE sbc_cie;
@@ -2514,52 +2658,49 @@ static void bte_av_media_source_callback(tBTA_AV_EVT event, tBTA_AV_MEDIA *p_dat
 
     if (event == BTA_AV_MEDIA_CFG_EVT) {
         UINT8 *p_codec = (UINT8 *)p_data;
+        btc_msg_t msg = {0};
+        btc_av_args_t arg = {0};
 
         if (p_codec[BTA_AV_CODEC_TYPE_IDX] == A2D_MEDIA_CT_SBC) {
             tA2D_SBC_CIE sbc_cie;
             a2d_status = A2D_ParsSbcInfo(&sbc_cie, p_codec, FALSE);
-            if (a2d_status == A2D_SUCCESS) {
-                btc_msg_t msg;
-                btc_av_args_t arg;
-
-                msg.sig = BTC_SIG_API_CB;
-                msg.pid = BTC_PID_A2DP;
-                msg.act = BTC_AV_CONFIG_EVT;
-
-                memset(&arg, 0, sizeof(btc_av_args_t));
-                arg.config.hndl = btc_av_cb.bta_handle;
-                arg.config.mcc.type = ESP_A2D_MCT_SBC;
-                memcpy(&arg.config.mcc.cie.sbc_info, p_codec + BTC_AV_SBC_CIE_OFFSET, BTC_AV_SBC_CIE_LEN);
-                btc_transfer_context(&msg, &arg, sizeof(btc_av_args_t), NULL, NULL);
-            } else {
+            if (a2d_status != A2D_SUCCESS) {
                 BTC_TRACE_ERROR("A2D_ParsSbcInfo fail:%d", a2d_status);
+                return;
             }
+            arg.config.mcc.type = ESP_A2D_MCT_SBC;
+            memcpy(&arg.config.mcc.cie.sbc_info, p_codec + BTC_AV_SBC_CIE_OFFSET, BTC_AV_SBC_CIE_LEN);
         }
 #if (BTC_AV_CODEC_AAC_INCLUDED == TRUE)
         else if (p_codec[BTA_AV_CODEC_TYPE_IDX] == A2D_MEDIA_CT_M24) {
             tA2D_M24_CIE m24_cie;
             a2d_status = A2D_ParsM24Info(&m24_cie, p_codec, FALSE);
-            if (a2d_status == A2D_SUCCESS) {
-                btc_msg_t msg;
-                btc_av_args_t arg;
-
-                msg.sig = BTC_SIG_API_CB;
-                msg.pid = BTC_PID_A2DP;
-                msg.act = BTC_AV_CONFIG_EVT;
-
-                memset(&arg, 0, sizeof(btc_av_args_t));
-                arg.config.hndl = btc_av_cb.bta_handle;
-                arg.config.mcc.type = ESP_A2D_MCT_M24;
-                memcpy(&arg.config.mcc.cie.m24_info, p_codec + BTC_AV_M24_CIE_OFFSET, BTC_AV_M24_CIE_LEN);
-                btc_transfer_context(&msg, &arg, sizeof(btc_av_args_t), NULL, NULL);
-            } else {
+            if (a2d_status != A2D_SUCCESS) {
                 BTC_TRACE_ERROR("A2D_ParsM24Info fail:%d", a2d_status);
+                return;
             }
+            arg.config.mcc.type = ESP_A2D_MCT_M24;
+            memcpy(&arg.config.mcc.cie.m24_info, p_codec + BTC_AV_M24_CIE_OFFSET, BTC_AV_M24_CIE_LEN);
+        }
+#endif
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+        else if (p_codec[BTA_AV_CODEC_TYPE_IDX] == A2D_MEDIA_CT_NON_A2DP) {
+            btc_av_vendor_info_to_mcc(p_codec, &arg.config.mcc);
         }
 #endif
         else {
             BTC_TRACE_WARNING("bte_av_media_source_callback: unsup_codec 0x%02x", p_codec[BTA_AV_CODEC_TYPE_IDX]);
+            return;
         }
+
+#if (BTC_AV_EXT_CODEC == TRUE)
+        btc_av_src_cfg_set(p_codec);
+#endif
+        msg.sig = BTC_SIG_API_CB;
+        msg.pid = BTC_PID_A2DP;
+        msg.act = BTC_AV_CONFIG_EVT;
+        arg.config.hndl = btc_av_cb.bta_handle;
+        btc_transfer_context(&msg, &arg, sizeof(btc_av_args_t), NULL, NULL);
     }
 }
 #else
@@ -2647,8 +2788,179 @@ static BOOLEAN btc_av_sep_mcc_caps_valid(BOOLEAN is_sink, const esp_a2d_mcc_t *m
                (m24->ch & BTC_AV_M24_CH_1_2);
     }
 #endif
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    if (mcc->type == ESP_A2D_MCT_NON_A2DP) {
+        /* Source only; the application checks its own value octets. */
+        return !is_sink && mcc->cie.vendor_info.value_len <= ESP_A2D_CIE_VENDOR_VALUE_LEN_MAX;
+    }
+#endif
     return FALSE;
 }
+
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+/* In BTC. The ops are read and called under the global lock (btc_av_vendor_*()), so a new pointer
+ * applies from the next call on. */
+static void btc_a2d_src_reg_vendor_codec_ops(const esp_a2d_vendor_codec_ops_t *ops)
+{
+    if (!btc_av_is_alive() || btc_av_common.service_id != BTA_A2DP_SOURCE_SERVICE_ID) {
+        BTC_TRACE_WARNING("%s: A2DP source is not initialized", __func__);
+        return;
+    }
+    osi_mutex_global_lock();
+    btc_av_vendor_ops = ops;
+    osi_mutex_global_unlock();
+}
+
+_Static_assert(ESP_A2D_CIE_VENDOR_VALUE_LEN_MAX == A2D_VENDOR_VALUE_LEN_MAX,
+               "ESP_A2D_CIE_VENDOR_VALUE_LEN_MAX must match A2D_VENDOR_VALUE_LEN_MAX");
+
+BOOLEAN btc_av_vendor_mcc_to_info(const esp_a2d_mcc_t *mcc, UINT8 *info)
+{
+    const esp_a2d_cie_vendor_t *v = &mcc->cie.vendor_info;
+    tA2D_VENDOR_CIE cie;
+
+    if (mcc->type != ESP_A2D_MCT_NON_A2DP || v->value_len > ESP_A2D_CIE_VENDOR_VALUE_LEN_MAX) {
+        return FALSE;
+    }
+    const UINT8 *p = v->vendor_id;
+    STREAM_TO_UINT32(cie.vendor_id, p);
+    p = v->codec_id;
+    STREAM_TO_UINT16(cie.codec_id, p);
+    cie.value_len = v->value_len;
+    memcpy(cie.value, v->value, v->value_len);
+    /* zero-padded, so that equal configurations compare equal over AVDT_CODEC_SIZE */
+    memset(info, 0, AVDT_CODEC_SIZE);
+    return A2D_BldVendorInfo(AVDT_MEDIA_AUDIO, &cie, info) == A2D_SUCCESS;
+}
+
+void btc_av_vendor_info_to_mcc(const UINT8 *info, esp_a2d_mcc_t *mcc)
+{
+    esp_a2d_cie_vendor_t *v = &mcc->cie.vendor_info;
+    tA2D_VENDOR_CIE cie;
+
+    memset(mcc, 0, sizeof(*mcc));
+    mcc->type = ESP_A2D_MCT_NON_A2DP;
+    if (A2D_ParsVendorInfo(&cie, info) != A2D_SUCCESS) {
+        return;
+    }
+    UINT8 *p = v->vendor_id;
+    UINT32_TO_STREAM(p, cie.vendor_id);
+    p = v->codec_id;
+    UINT16_TO_STREAM(p, cie.codec_id);
+    v->value_len = cie.value_len;
+    memcpy(v->value, cie.value, cie.value_len);
+}
+
+BOOLEAN btc_av_vendor_info_len_ok(const UINT8 *info)
+{
+    return info[0] >= A2D_VENDOR_VALUE_IDX - 1 && info[0] + 1 <= AVDT_CODEC_SIZE;
+}
+
+BOOLEAN btc_av_vendor_same_codec(const UINT8 *a, const UINT8 *b)
+{
+    return a[BTA_AV_CODEC_TYPE_IDX] == A2D_MEDIA_CT_NON_A2DP && b[BTA_AV_CODEC_TYPE_IDX] == A2D_MEDIA_CT_NON_A2DP &&
+           btc_av_vendor_info_len_ok(a) && btc_av_vendor_info_len_ok(b) &&
+           memcmp(a + A2D_VENDOR_ID_IDX, b + A2D_VENDOR_ID_IDX, A2D_VENDOR_IDS_LEN) == 0;
+}
+
+/* Default check: every value octet is a bit mask. The config has as many value octets as the
+ * capability and sets no bit the capability lacks. */
+static BOOLEAN btc_av_vendor_bits_in_caps(const UINT8 *p_caps, const UINT8 *p_cfg)
+{
+    if (p_cfg[0] != p_caps[0]) {
+        return FALSE;
+    }
+    for (UINT8 i = A2D_VENDOR_VALUE_IDX; i <= p_cfg[0]; i++) {
+        if (p_cfg[i] & ~p_caps[i]) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+BOOLEAN btc_av_vendor_cfg_in_caps(const UINT8 *p_local_caps, const UINT8 *p_cfg)
+{
+    if (!btc_av_vendor_same_codec(p_local_caps, p_cfg)) {
+        return FALSE;
+    }
+    /* The ops stay valid until ESP_A2D_DEINIT_SUCCESS: copy the callback and its arguments under
+     * the lock, and call it after unlocking */
+    bool (*cfg_in_caps)(const esp_a2d_mcc_t *local_caps, const esp_a2d_mcc_t *cfg) = NULL;
+    esp_a2d_mcc_t local_caps, cfg;
+    BOOLEAN fits = FALSE;
+
+    osi_mutex_global_lock();
+    if (btc_av_vendor_ops != NULL && btc_av_vendor_ops->cfg_in_caps != NULL) {
+        cfg_in_caps = btc_av_vendor_ops->cfg_in_caps;
+        btc_av_vendor_info_to_mcc(p_local_caps, &local_caps);
+        btc_av_vendor_info_to_mcc(p_cfg, &cfg);
+    } else {
+        fits = btc_av_vendor_bits_in_caps(p_local_caps, p_cfg);
+    }
+    osi_mutex_global_unlock();
+
+    if (cfg_in_caps != NULL) {
+        fits = cfg_in_caps(&local_caps, &cfg);
+    }
+    return fits;
+}
+
+BOOLEAN btc_av_vendor_select_cfg(const UINT8 *p_local_caps, const UINT8 *p_peer_caps, UINT8 *p_cfg)
+{
+    if (!btc_av_vendor_same_codec(p_local_caps, p_peer_caps) || !btc_av_vendor_same_codec(p_local_caps, p_cfg)) {
+        return FALSE;
+    }
+    /* as in btc_av_vendor_cfg_in_caps(): the callback runs after unlocking */
+    bool (*select_cfg)(const esp_a2d_mcc_t *local_caps, const esp_a2d_mcc_t *peer_caps, esp_a2d_mcc_t *cfg) = NULL;
+    esp_a2d_mcc_t local_caps, peer_caps, cfg;
+    BOOLEAN selected = FALSE;
+
+    osi_mutex_global_lock();
+    if (btc_av_vendor_ops != NULL && btc_av_vendor_ops->select_cfg != NULL) {
+        select_cfg = btc_av_vendor_ops->select_cfg;
+        btc_av_vendor_info_to_mcc(p_local_caps, &local_caps);
+        btc_av_vendor_info_to_mcc(p_peer_caps, &peer_caps);
+        btc_av_vendor_info_to_mcc(p_cfg, &cfg);
+    } else {
+        selected = btc_av_vendor_bits_in_caps(p_peer_caps, p_cfg);
+    }
+    osi_mutex_global_unlock();
+
+    if (select_cfg != NULL) {
+        UINT8 info[AVDT_CODEC_SIZE];
+
+        selected = select_cfg(&local_caps, &peer_caps, &cfg) && btc_av_vendor_mcc_to_info(&cfg, info) &&
+                   btc_av_vendor_same_codec(p_local_caps, info);
+        if (selected) {
+            memcpy(p_cfg, info, AVDT_CODEC_SIZE);
+        }
+    }
+    return selected;
+}
+
+BOOLEAN btc_av_vendor_no_rtp_hdr(const UINT8 *p_cfg)
+{
+    BOOLEAN no_rtp_hdr = FALSE;
+    if (!btc_av_vendor_info_len_ok(p_cfg)) {
+        return FALSE;
+    }
+    /* as in btc_av_vendor_cfg_in_caps(): the callback runs after unlocking */
+    bool (*no_rtp_hdr_cb)(const esp_a2d_mcc_t *cfg) = NULL;
+    esp_a2d_mcc_t cfg;
+
+    osi_mutex_global_lock();
+    if (btc_av_vendor_ops != NULL && btc_av_vendor_ops->no_rtp_hdr != NULL) {
+        no_rtp_hdr_cb = btc_av_vendor_ops->no_rtp_hdr;
+        btc_av_vendor_info_to_mcc(p_cfg, &cfg);
+    }
+    osi_mutex_global_unlock();
+
+    if (no_rtp_hdr_cb != NULL) {
+        no_rtp_hdr = no_rtp_hdr_cb(&cfg);
+    }
+    return no_rtp_hdr;
+}
+#endif
 
 static void btc_av_reg_sep(uint8_t tsep, uint8_t seid, esp_a2d_mcc_t *mcc)
 {
@@ -2724,6 +3036,14 @@ static void btc_av_reg_sep(uint8_t tsep, uint8_t seid, esp_a2d_mcc_t *mcc)
             break;
         }
 #endif
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+        case ESP_A2D_MCT_NON_A2DP:
+            /* btc_av_sep_mcc_caps_valid() already checked what this needs */
+            (void)btc_av_vendor_mcc_to_info(mcc, codec_caps[seid].info);
+            codec_type = BTA_AV_CODEC_NON_A2DP;
+            codec_caps[seid].id = BTC_AV_CODEC_NON_A2DP;
+            break;
+#endif
         default: {
             param.a2d_sep_reg_stat.reg_state = ESP_A2D_SEP_REG_UNSUPPORTED;
             btc_a2d_cb_to_app(ESP_A2D_SEP_REG_STATE_EVT, &param);
@@ -2766,11 +3086,14 @@ bt_status_t btc_av_execute_service(BOOLEAN b_enable, UINT8 tsep)
          * auto-suspend av streaming on AG events(SCO or Call). The suspend shall
          * be initiated by the app/audioflinger layers */
         if (g_av_with_rc) {
+            tBTA_AV_FEAT av_feat = BTA_AV_FEAT_NO_SCO_SSPD |
+                                   BTA_AV_FEAT_RCTG | BTA_AV_FEAT_METADATA | BTA_AV_FEAT_VENDOR |
+                                   BTA_AV_FEAT_RCCT | BTA_AV_FEAT_ADV_CTRL | BTA_AV_FEAT_DELAY_RPT;
+            if (btc_avrc_tg_app_settings_enabled()) {
+                av_feat |= BTA_AV_FEAT_APP_SETTING;
+            }
             BTC_TRACE_WARNING("A2DP Enable with AVRC")
-            BTA_AvEnable(BTA_SEC_AUTHENTICATE, BTA_AV_FEAT_NO_SCO_SSPD |
-                        BTA_AV_FEAT_RCTG | BTA_AV_FEAT_METADATA | BTA_AV_FEAT_VENDOR |
-                        BTA_AV_FEAT_RCCT | BTA_AV_FEAT_ADV_CTRL | BTA_AV_FEAT_DELAY_RPT,
-                        bte_av_callback);
+            BTA_AvEnable(BTA_SEC_AUTHENTICATE, av_feat, bte_av_callback);
         } else {
             BTC_TRACE_WARNING("A2DP Enable without AVRC")
             BTA_AvEnable(BTA_SEC_AUTHENTICATE, BTA_AV_FEAT_NO_SCO_SSPD | BTA_AV_FEAT_DELAY_RPT, bte_av_callback);
@@ -2829,20 +3152,6 @@ bt_status_t btc_av_sink_execute_service(BOOLEAN b_enable)
     BTA_AvEnable_Sink(b_enable);
 #endif
     return BT_STATUS_SUCCESS;
-}
-
-/*******************************************************************************
-**
-** Function         btc_av_is_connected
-**
-** Description      Checks if av has a connected sink
-**
-** Returns          BOOLEAN
-**
-*******************************************************************************/
-BOOLEAN btc_av_is_connected(void)
-{
-    return (btc_av_any_connected_cb() != NULL);
 }
 
 BOOLEAN btc_av_is_started(void)
@@ -2942,7 +3251,9 @@ static void btc_a2d_sink_get_active_device(void)
 ** Description      Choose which connected peer gets rendered. The peer only
 **                  needs to be connected (OPENED or STARTED). A started peer
 **                  on the other connection is paused/suspended. An idle
-**                  (OPENED) target is sent AVRCP Play so it can start.
+**                  (OPENED) target is sent AVRCP Play so it can start. If a
+**                  stack Play/Pause pair for either peer is still outstanding,
+**                  the request is rejected and the selection stays as it is.
 **
 ** Returns          TRUE when the peer became the active one
 **
@@ -2951,6 +3262,7 @@ BOOLEAN btc_av_set_active_peer(esp_a2d_conn_hdl_t conn_hdl)
 {
 #if BTC_AV_SINK_INCLUDED
     btc_av_cb_t *p_cb = NULL;
+    btc_av_cb_t *p_prev = NULL;
     btc_sm_state_t state;
     esp_bt_status_t status;
 
@@ -2977,7 +3289,26 @@ BOOLEAN btc_av_set_active_peer(esp_a2d_conn_hdl_t conn_hdl)
         status =  ESP_BT_STATUS_FAIL;
         goto _error;
     }
+    /* Do not change the selection while a stack Play/Pause pair is still
+     * outstanding. A failure status leaves the current device rendered, and
+     * the caller can retry. No AVRCP session is not busy: those commands
+     * stay a silent skip. */
+    if (state != BTC_AV_STATE_STARTED &&
+            btc_rc_stack_pt_busy_peer(p_cb->peer_bda.address)) {
+        BTC_TRACE_WARNING("stack Play/Pause still outstanding, reject set-active");
+        status = ESP_BT_STATUS_BUSY;
+        goto _error;
+    }
     if (btc_av_common.active_idx != (int)p_cb->idx) {
+        p_prev = btc_av_active_cb();
+
+        if (p_prev != NULL && p_prev->sm_handle != NULL &&
+                btc_sm_get_state(p_prev->sm_handle) == BTC_AV_STATE_STARTED &&
+                btc_rc_stack_pt_busy_peer(p_prev->peer_bda.address)) {
+            BTC_TRACE_WARNING("stack Play/Pause still outstanding, reject set-active");
+            status = ESP_BT_STATUS_BUSY;
+            goto _error;
+        }
         btc_av_take_over_active(p_cb, TRUE);
     } else {
         /* already the rendered peer; still ack the set-active request */
@@ -3177,6 +3508,12 @@ void btc_a2dp_call_handler(btc_msg_t *msg)
         btc_a2d_src_set_pref_mcc(arg->set_pref_mcc.conn_hdl, &arg->set_pref_mcc.pref_mcc);
         break;
     }
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    case BTC_AV_SRC_API_REG_VENDOR_OPS_EVT: {
+        btc_a2d_src_reg_vendor_codec_ops(arg->vendor_ops);
+        break;
+    }
+#endif
 #if (BTC_AV_EXT_CODEC == TRUE)
     case BTC_AV_SRC_API_REG_SEP_EVT: {
         btc_av_reg_sep(AVDT_TSEP_SRC, arg->reg_sep.seid, &arg->reg_sep.mcc);
@@ -3248,7 +3585,7 @@ void btc_a2dp_call_handler(btc_msg_t *msg)
             BTC_TRACE_WARNING("all a2dp connections are in use");
             btc_report_connection_state(NULL, ESP_A2D_CONNECTION_STATE_DISCONNECTED,
                                         &connect_req->target_bda, 0, 0);
-            btc_queue_advance();
+            /* This request was not placed on the shared connect queue. */
             break;
         }
         btc_sm_dispatch(p_cb->sm_handle, msg->act, (char *)msg->arg);
@@ -3381,8 +3718,11 @@ static btc_av_cb_t *btc_av_route_cb_event(uint8_t act, tBTA_AV *p_data)
     case BTA_AV_VENDOR_RSP_EVT:
     case BTA_AV_META_MSG_EVT:
     case BTA_AV_RC_FEAT_EVT:
-        /* AVRCP messages only carry the AVRCP handle, ask the AVRCP layer which
-         * peer it belongs to so the matching A2DP state machine sees it */
+    case BTA_AV_CA_STATUS_EVT:
+    case BTA_AV_CA_DATA_EVT:
+        /* AVRCP / Cover Art messages only carry the AVRCP handle, ask the
+         * AVRCP layer which peer it belongs to so the matching A2DP state
+         * machine sees it. rc_handle is the first field of these structs. */
         if (btc_rc_get_peer_by_handle(p_data->remote_cmd.rc_handle, bd_addr.address)) {
             p_cb = btc_av_find_cb_by_addr(&bd_addr);
         }
@@ -3408,6 +3748,18 @@ void btc_a2dp_cb_handler(btc_msg_t *msg)
     btc_av_cb_t *p_cb = btc_av_route_cb_event(msg->act, (tBTA_AV *)msg->arg);
 
     if (p_cb != NULL) {
+#if BTC_AV_SINK_INCLUDED
+        if (msg->act == BTC_AV_CONFIG_EVT) {
+            btc_av_args_t *arg = (btc_av_args_t *)msg->arg;
+
+            /* Before the state machine: IDLE entered by an earlier CLOSE must
+             * not be the last writer of this connection's codec snapshot. */
+            if (arg->config.has_codec) {
+                memcpy(p_cb->codec_info, arg->config.codec_info, AVDT_CODEC_SIZE);
+                p_cb->codec_info_valid = TRUE;
+            }
+        }
+#endif
         btc_sm_dispatch(p_cb->sm_handle, msg->act, (void *)(msg->arg));
     } else {
         BTC_TRACE_WARNING("dropped event %d, no matching connection", msg->act);
@@ -3473,6 +3825,15 @@ static bt_status_t btc_a2d_sink_connect(bt_bdaddr_t *remote_bda)
 {
     BTC_TRACE_DEBUG("%s\n", __FUNCTION__);
     CHECK_BTAV_INIT_STATUS();
+
+    /* Only the role this stack was initialized for can be opened. A request for
+     * the other UUID would be queued but never retired: the OPENED, REJECT and
+     * CLOSE paths all retire the head by the initialized role's UUID. */
+    if (btc_av_common.service_id != BTA_A2DP_SINK_SERVICE_ID) {
+        BTC_TRACE_WARNING("%s: A2DP sink is not initialized\n", __FUNCTION__);
+        btc_a2d_report_rejected_connect(remote_bda);
+        return BT_STATUS_FAIL;
+    }
 
     return btc_queue_connect(UUID_SERVCLASS_AUDIO_SINK, remote_bda, connect_int);
 }
@@ -3596,6 +3957,19 @@ static void btc_a2d_src_set_pref_mcc(esp_a2d_conn_hdl_t conn_hdl, esp_a2d_mcc_t 
                 break;
             }
 #endif
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+            case ESP_A2D_MCT_NON_A2DP: {
+                btc_av_common.pref_mcc.id = BTC_AV_CODEC_NON_A2DP;
+                if (btc_av_vendor_mcc_to_info(pref_mcc, btc_av_common.pref_mcc.info)) {
+                    goto set_pref_mcc;
+                }
+                param.a2d_set_pref_mcc_stat.set_status = ESP_BT_STATUS_FAIL;
+                param.a2d_set_pref_mcc_stat.conn_hdl = btc_av_cb.bta_handle;
+                BTC_TRACE_DEBUG("btc_a2d_src_set_pref_mcc build vendor info failed");
+                btc_a2d_cb_to_app(ESP_A2D_SRC_SET_PREF_MCC_EVT, &param);
+                break;
+            }
+#endif
 
             default: {
                 param.a2d_set_pref_mcc_stat.set_status = ESP_BT_STATUS_UNSUPPORTED;
@@ -3635,12 +4009,37 @@ static bt_status_t btc_a2d_src_connect(bt_bdaddr_t *remote_bda)
     BTC_TRACE_DEBUG("%s\n", __FUNCTION__);
     CHECK_BTAV_INIT_STATUS();
 
+    /* See btc_a2d_sink_connect(). */
+    if (btc_av_common.service_id != BTA_A2DP_SOURCE_SERVICE_ID) {
+        BTC_TRACE_WARNING("%s: A2DP source is not initialized\n", __FUNCTION__);
+        btc_a2d_report_rejected_connect(remote_bda);
+        return BT_STATUS_FAIL;
+    }
+
     return btc_queue_connect(UUID_SERVCLASS_AUDIO_SOURCE, remote_bda, connect_int);
 }
 
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+/* A vendor codec payload already carries any codec-specific header, so it may also use the octet
+ * btc_av_cb.mtu keeps for the SBC header, and the RTP header's octets when the stream goes without
+ * it. The SCMS-T octet goes in front of it. */
+static uint16_t btc_av_vendor_payload_max(void)
+{
+    return btc_av_cb.mtu + BTC_AV_AUDIO_MTU_RESERVE + (btc_av_src_cfg_no_rtp_hdr() ? AVDT_MEDIA_HDR_SIZE : 0) -
+           (bta_av_co_cp_is_active() ? 1 : 0);
+}
+#endif
+
 BOOLEAN btc_a2d_src_audio_mtu_check(uint16_t data_len)
 {
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+    tBTC_AV_CODEC_INFO cur_codec_info;
 
+    btc_av_src_cfg_get(&cur_codec_info);
+    if (cur_codec_info.id == BTC_AV_CODEC_NON_A2DP) {
+        return (data_len <= btc_av_vendor_payload_max());
+    }
+#endif
     return (data_len <= btc_av_cb.mtu);
 }
 
@@ -3655,7 +4054,11 @@ bt_status_t btc_a2d_src_audio_data_send(esp_a2d_conn_hdl_t conn_hdl, esp_a2d_aud
     uint16_t data_len = 0;
     tBTC_AV_CODEC_INFO cur_codec_info;
 
-    bta_av_co_get_cur_codec_info(&cur_codec_info);
+    btc_av_src_cfg_get(&cur_codec_info);
+    if (cur_codec_info.id == BTC_AV_CODEC_NONE) {
+        /* the stream is gone: drop the buffer rather than send it with another codec's layout */
+        return BT_STATUS_NOT_READY;
+    }
 
     switch (cur_codec_info.id) {
         case BTC_AV_CODEC_SBC:
@@ -3665,11 +4068,17 @@ bt_status_t btc_a2d_src_audio_data_send(esp_a2d_conn_hdl_t conn_hdl, esp_a2d_aud
 #if (BTC_AV_CODEC_AAC_INCLUDED == TRUE)
         case BTC_AV_CODEC_M24: {
             uint8_t *p_latm_buf = (uint8_t *)(p_buf + 1) + buf_offset;
-            uint16_t latm_hdr_cap = (uint16_t)(audio_buf->data - p_latm_buf);
+            uintptr_t data_addr = (uintptr_t)audio_buf->data;
+            uintptr_t latm_addr = (uintptr_t)p_latm_buf;
+            uint16_t latm_hdr_cap;
+
+            if (data_addr <= latm_addr || (data_addr - latm_addr) > UINT16_MAX) {
+                return BT_STATUS_FAIL;
+            }
+            latm_hdr_cap = (uint16_t)(data_addr - latm_addr);
 
             data_len = audio_buf->data_len;
-
-            if (latm_hdr_cap == 0U || data_len + latm_hdr_cap > btc_av_cb.mtu) {
+            if (data_len + latm_hdr_cap > btc_av_cb.mtu) {
                 return BT_STATUS_FAIL;
             }
             if (!btc_a2dp_latm_build_hdr(cur_codec_info.info, data_len, p_latm_buf, latm_hdr_cap)) {
@@ -3679,12 +4088,18 @@ bt_status_t btc_a2d_src_audio_data_send(esp_a2d_conn_hdl_t conn_hdl, esp_a2d_aud
             break;
         }
 #endif
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+        case BTC_AV_CODEC_NON_A2DP:
+            /* the payload carries its codec header; btc_a2d_src_audio_mtu_check() checked its size */
+            data_len = audio_buf->data_len;
+            break;
+#endif
 
         default:
             return BT_STATUS_UNSUPPORTED;
     }
 
-    assert(audio_buf->data - (UINT8 *)(p_buf + 1) >= buf_offset);
+    assert((uintptr_t)audio_buf->data >= (uintptr_t)(p_buf + 1) + buf_offset);
     /* since p_buf and audio_buf point to the same memory, backup those value before modify p_buf */
     uint16_t saved_number_frame = audio_buf->number_frame;
     uint32_t saved_timestamp = audio_buf->timestamp;
@@ -3804,7 +4219,12 @@ void btc_av_audio_buff_alloc(uint16_t size, uint8_t **pp_buff, uint8_t **pp_data
 #if (BTC_AV_EXT_CODEC == TRUE)
     tBTC_AV_CODEC_INFO cur_codec_info;
 
-    bta_av_co_get_cur_codec_info(&cur_codec_info);
+    if (btc_av_common.service_id == BTA_A2DP_SOURCE_SERVICE_ID) {
+        /* the started stream's layout; none (no buffer) without a stream */
+        btc_av_src_cfg_get(&cur_codec_info);
+    } else {
+        bta_av_co_get_cur_codec_info(&cur_codec_info);
+    }
 
     switch (cur_codec_info.id) {
         case BTC_AV_CODEC_SBC:
@@ -3820,6 +4240,10 @@ void btc_av_audio_buff_alloc(uint16_t size, uint8_t **pp_buff, uint8_t **pp_data
             buf_offset += latm_hdr;
             break;
         }
+#endif
+#if (BTC_AV_CODEC_VENDOR_INCLUDED == TRUE)
+        case BTC_AV_CODEC_NON_A2DP:
+            break;
 #endif
 
         default:

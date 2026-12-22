@@ -226,13 +226,7 @@ LED PWM 控制器可在无需 CPU 干预的情况下自动改变占空比，实�
 
 .. note::
 
-    .. only:: SOC_CLK_RC_FAST_SUPPORT_CALIBRATION
-
-        1. 如果 {IDF_TARGET_NAME} 的定时器选用了 ``RC_FAST_CLK`` 作为其时钟源，驱动会通过内部校准来得知这个时钟源的实际频率。这样确保了输出 PWM 信号频率的精准性。
-
-    .. only:: not SOC_CLK_RC_FAST_SUPPORT_CALIBRATION
-
-        1. 如果 {IDF_TARGET_NAME} 的定时器选用了 ``RC_FAST_CLK`` 作为其时钟源，LEDC 的输出 PWM 信号频率可能会与设定值有一定偏差。由于 {IDF_TARGET_NAME} 的硬件限制，驱动无法通过内部校准得知这个时钟源的实际频率。因此驱动默认使用其理论频率进行计算。
+    1. 如果 {IDF_TARGET_NAME} 的定时器选用了 ``RC_FAST_CLK`` 作为其时钟源，驱动会通过内部校准来得知这个时钟源的实际频率。这样确保了输出 PWM 信号频率的精准性。
 
     .. only:: not SOC_LEDC_HAS_TIMER_SPECIFIC_MUX
 

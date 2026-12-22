@@ -713,6 +713,9 @@ void test_fatfs_link_rename(const char* filename_prefix)
 
     FILE* f = fopen(name_src, "w+");
     TEST_ASSERT_NOT_NULL(f);
+#if CONFIG_FATFS_VFS_FSTAT_BLKSIZE > 0
+    TEST_ASSERT_EQUAL(0, setvbuf(f, NULL, _IOFBF, CONFIG_FATFS_VFS_FSTAT_BLKSIZE));
+#endif
     const char* str = "0123456789";
     for (int i = 0; i < 4000; ++i) {
         TEST_ASSERT_NOT_EQUAL(EOF, fputs(str, f));
@@ -1281,21 +1284,29 @@ static void read_write_task(void* param)
         goto done;
     }
 
+#if CONFIG_FATFS_VFS_FSTAT_BLKSIZE > 0
+    if (setvbuf(f, NULL, _IOFBF, CONFIG_FATFS_VFS_FSTAT_BLKSIZE) != 0) {
+        args->result = ESP_ERR_NO_MEM;
+        goto close;
+    }
+#endif
+
     srand(args->seed);
     for (size_t i = 0; i < args->word_count; ++i) {
         unsigned val = rand();
         if (args->write) {
             int cnt = fwrite(&val, sizeof(val), 1, f);
             if (cnt != 1) {
-                printf("E(w): i=%d, cnt=%d val=0x08%x\n", i, cnt, val);
+                printf("E(w): i=%zu, cnt=%d val=0x%08x errno=%d ferror=%d\n", i, cnt, val, errno, ferror(f));
                 args->result = ESP_FAIL;
                 goto close;
             }
         } else {
-            unsigned rval;
+            unsigned rval = 0;
             int cnt = fread(&rval, sizeof(rval), 1, f);
             if (cnt != 1 || rval != val) {
-                printf("E(r): i=%d, cnt=%d rval=0x08%x val=0x08%x\n", i, cnt, rval, val);
+                printf("E(r): i=%zu, cnt=%d rval=0x%08x val=0x%08x errno=%d ferror=%d feof=%d\n",
+                       i, cnt, rval, val, errno, ferror(f), feof(f));
                 args->result = ESP_FAIL;
                 goto close;
             }
@@ -1304,7 +1315,10 @@ static void read_write_task(void* param)
     args->result = ESP_OK;
 
 close:
-    fclose(f);
+    if (fclose(f) != 0 && args->result == ESP_OK) {
+        printf("E(close): errno=%d\n", errno);
+        args->result = ESP_FAIL;
+    }
 
 done:
     xSemaphoreGive(args->done);
@@ -1333,10 +1347,14 @@ void test_fatfs_concurrent(const char* filename_prefix)
 
     xSemaphoreTake(args1.done, portMAX_DELAY);
     printf("f1 done\n");
-    TEST_ASSERT_EQUAL(ESP_OK, args1.result);
     xSemaphoreTake(args2.done, portMAX_DELAY);
     printf("f2 done\n");
-    TEST_ASSERT_EQUAL(ESP_OK, args2.result);
+    if (args1.result != ESP_OK || args2.result != ESP_OK) {
+        vSemaphoreDelete(args1.done);
+        vSemaphoreDelete(args2.done);
+        TEST_ASSERT_EQUAL(ESP_OK, args1.result);
+        TEST_ASSERT_EQUAL(ESP_OK, args2.result);
+    }
 
     args1.write = false;
     args2.write = false;
@@ -1352,21 +1370,22 @@ void test_fatfs_concurrent(const char* filename_prefix)
 
     xSemaphoreTake(args1.done, portMAX_DELAY);
     printf("f1 done\n");
-    TEST_ASSERT_EQUAL(ESP_OK, args1.result);
     xSemaphoreTake(args2.done, portMAX_DELAY);
     printf("f2 done\n");
-    TEST_ASSERT_EQUAL(ESP_OK, args2.result);
     xSemaphoreTake(args3.done, portMAX_DELAY);
     printf("f3 done\n");
-    TEST_ASSERT_EQUAL(ESP_OK, args3.result);
     xSemaphoreTake(args4.done, portMAX_DELAY);
     printf("f4 done\n");
-    TEST_ASSERT_EQUAL(ESP_OK, args4.result);
 
     vSemaphoreDelete(args1.done);
     vSemaphoreDelete(args2.done);
     vSemaphoreDelete(args3.done);
     vSemaphoreDelete(args4.done);
+
+    TEST_ASSERT_EQUAL(ESP_OK, args1.result);
+    TEST_ASSERT_EQUAL(ESP_OK, args2.result);
+    TEST_ASSERT_EQUAL(ESP_OK, args3.result);
+    TEST_ASSERT_EQUAL(ESP_OK, args4.result);
 }
 
 void test_leading_spaces(void){

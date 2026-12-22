@@ -18,8 +18,6 @@
 #include "esp_timer.h"
 #include "linenoise/linenoise.h"
 #include "esp_console.h"
-#include "driver/uart.h"
-#include "esp_vfs_dev.h"
 #include "argtable3/argtable3.h"
 #include "cmd_system.h"
 #include "../src/ble_hs_hci_priv.h"
@@ -1441,10 +1439,9 @@ app_main(void)
     /* Before starting with blecent host task, let us get CLI task up and
      * running */
     esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
-    esp_console_dev_uart_config_t uart_config = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
     esp_console_repl_t *repl = NULL;
     repl_config.prompt = "Throughput : ";
-    ESP_ERROR_CHECK(esp_console_new_repl_uart(&uart_config, &repl_config, &repl));
+    ESP_ERROR_CHECK(esp_console_new_repl_stdio(&repl_config, &repl));
     register_system();
     esp_console_register_help_command();
     /* Register commands */
@@ -1461,7 +1458,7 @@ app_main(void)
     printf("\n ===============================================================================================\n");
 
     /* Start the REPL task that was created (but left blocked) by
-     * esp_console_new_repl_uart. Without this call the task would wait
+     * esp_console_new_repl_stdio. Without this call the task would wait
      * forever, leaking its 4 KB stack and TCB. */
     ESP_ERROR_CHECK(esp_console_start_repl(repl));
     /* app_main can now return; the REPL task handles console I/O from here. */

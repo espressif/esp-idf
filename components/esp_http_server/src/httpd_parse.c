@@ -838,6 +838,7 @@ esp_err_t httpd_req_new(struct httpd_data *hd, struct sock_db *sd)
     /* Associate the request to the socket */
     struct httpd_req_aux *ra = r->aux;
     ra->sd = sd;
+    ra->sess_id = sd->sess_id;
 
     /* Set defaults */
     ra->status = (char *)HTTPD_200;
@@ -954,7 +955,7 @@ bool httpd_validate_req_ptr(httpd_req_t *r)
         if (hd) {
             /* Check if this function is running in the context of
              * the correct httpd server thread */
-            if (httpd_os_thread_handle() == hd->hd_td.handle) {
+            if (httpd_is_server_task(hd)) {
                 return true;
             }
         }

@@ -70,7 +70,7 @@ You can switch between apps without rebuilding - just select which one to flash.
 
 ### Configuration (menuconfig)
 
-When invoking a custom menuconfig target via `idf.py`, you must pass `--no-hints`. For example, use `idf.py app1-menuconfig --no-hints` (plain `idf.py app1-menuconfig` may not work because `idf.py` redirects stdout by default, which breaks the curses-based menu).
+Open the configuration with `idf.py app1-menuconfig`.
 
 > **Note:** Although multiple binaries can be produced from a single project, each component is evaluated only once using the current configuration. If a different configuration is needed for a component, a new project must be created. You cannot use the same component with different configurations within a single project.
 

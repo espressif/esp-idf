@@ -1,0 +1,14 @@
+# Cross-component IRAM for BT module.
+# These symbols live outside libbt*.a
+
+[mapping:bt_etm_rf_esp_phy]
+archive: libesp_phy.a
+entries:
+    if BT_CTRL_SLEEP_ETM_TRIGGERED_RF = y:
+        phy_common:phy_get_modem_flag (noflash)
+
+[mapping:bt_etm_rf_esp_hw_support]
+archive: libesp_hw_support.a
+entries:
+    if BT_CTRL_SLEEP_ETM_TRIGGERED_RF = y:
+        esp_etm:esp_etm_channel_enable (noflash)

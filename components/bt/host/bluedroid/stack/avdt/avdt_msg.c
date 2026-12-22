@@ -738,7 +738,9 @@ static UINT8 avdt_msg_prs_cfg(tAVDT_CFG *p_cfg, UINT8 *p, UINT16 len, UINT8 *p_e
                 tmp = AVDT_CODEC_SIZE - 1;
             }
             p_cfg->num_codec++;
-            p_cfg->codec_info[0] = elem_len;
+            /* An element cut to fit would read as another, shorter one: LOSC 0 marks it
+             * unusable, and the octets kept still carry its media and codec type */
+            p_cfg->codec_info[0] = (tmp == elem_len) ? tmp : 0;
             memcpy(&p_cfg->codec_info[1], p, tmp);
             p += elem_len;
             break;
@@ -1341,6 +1343,11 @@ BT_HDR *avdt_msg_asmbl(tAVDT_CCB *p_ccb, BT_HDR *p_buf)
             return NULL;
         }
         p_ccb->p_rx_msg = (BT_HDR *)osi_malloc(BT_DEFAULT_BUFFER_SIZE);
+        if (p_ccb->p_rx_msg == NULL) {
+            AVDT_TRACE_ERROR("Cannot alloc buffer for reassembly !!");
+            osi_free(p_buf);
+            return NULL;
+        }
         memcpy(p_ccb->p_rx_msg, p_buf,
                sizeof(BT_HDR) + p_buf->offset + p_buf->len);
 
@@ -1712,6 +1719,16 @@ void avdt_msg_ind(tAVDT_CCB *p_ccb, BT_HDR *p_buf)
             if (msg_type == AVDT_MSG_TYPE_CMD) {
                 avdt_msg_send_grej(p_ccb, sig, &msg);
             }
+        }
+    }
+
+    /* match rsp or rej to the in-flight command before choosing the parse buffer */
+    if (ok && !gen_rej && ((msg_type == AVDT_MSG_TYPE_RSP) || (msg_type == AVDT_MSG_TYPE_REJ))) {
+        if ((p_ccb->p_curr_cmd == NULL) ||
+                (p_ccb->p_curr_cmd->event != sig) ||
+                (AVDT_LAYERSPEC_LABEL(p_ccb->p_curr_cmd->layer_specific) != label)) {
+            ok = FALSE;
+            AVDT_TRACE_WARNING("Cmd not found for rsp sig=%d label=%d\n", sig, label);
         }
     }
 

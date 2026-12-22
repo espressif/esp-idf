@@ -1,11 +1,14 @@
 idf_build_get_property(target IDF_TARGET)
 
 set(srcs)
-set(includes "include")
+set(includes)
 
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/${target}/include")
     list(APPEND includes "${target}/include")
 endif()
+# NOTE: this needs to be added after target includes because the target headers
+# use '#include_next' which depends on include path order
+list(APPEND includes "include")
 
 # TODO(IDF-15986): potentially remove __ULP_BUILDV2 handling from esp_hal_gpspi
 if(__ULP_BUILDV2)
@@ -26,7 +29,7 @@ if(CONFIG_SOC_GPSPI_SUPPORTED)
     )
 
     if(CONFIG_SOC_SPI_SUPPORT_SLAVE_HD_VER2)
-        list(APPEND srcs "spi_slave_hd_hal.c")
+        list(APPEND srcs "spi_slave_hd_hal.c" "spi_slave_hd_hal_iram.c")
     endif()
 endif()
 

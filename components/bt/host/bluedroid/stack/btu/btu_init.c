@@ -77,6 +77,10 @@ extern void btu_task_thread_handler(void *arg);
 void btu_task_start_up(void * param);
 void btu_task_shut_down(void);
 
+#if (BLE_50_FEATURE_SUPPORT == TRUE)
+extern void btm_ble_extendadvcb_deinit(void);
+#endif
+
 /*****************************************************************************
 **                          V A R I A B L E S                                *
 ******************************************************************************/
@@ -149,6 +153,9 @@ void btu_free_core(void)
     SMP_Free();
 #endif
     btm_ble_free();
+#if (BLE_50_FEATURE_SUPPORT == TRUE)
+    btm_ble_extendadvcb_deinit();
+#endif
 #endif
     btm_free();
 }
@@ -174,7 +181,7 @@ bool BTU_StartUp(void)
     btu_cb.trace_level = HCI_INITIAL_TRACE_LEVEL;
 
     btu_general_alarm_hash_map = hash_map_new(BTU_GENERAL_ALARM_HASH_MAP_SIZE,
-                                 hash_function_pointer, NULL, (data_free_fn)osi_alarm_free, NULL);
+                                 hash_function_pointer, NULL, osi_alarm_free_cb, NULL);
     if (btu_general_alarm_hash_map == NULL) {
         goto error_exit;
     }
@@ -182,7 +189,7 @@ bool BTU_StartUp(void)
     osi_mutex_new(&btu_general_alarm_lock);
 
     btu_oneshot_alarm_hash_map = hash_map_new(BTU_ONESHOT_ALARM_HASH_MAP_SIZE,
-                                 hash_function_pointer, NULL, (data_free_fn)osi_alarm_free, NULL);
+                                 hash_function_pointer, NULL, osi_alarm_free_cb, NULL);
     if (btu_oneshot_alarm_hash_map == NULL) {
         goto error_exit;
     }
@@ -190,7 +197,7 @@ bool BTU_StartUp(void)
     osi_mutex_new(&btu_oneshot_alarm_lock);
 
     btu_l2cap_alarm_hash_map = hash_map_new(BTU_L2CAP_ALARM_HASH_MAP_SIZE,
-                                            hash_function_pointer, NULL, (data_free_fn)osi_alarm_free, NULL);
+                                            hash_function_pointer, NULL, osi_alarm_free_cb, NULL);
     if (btu_l2cap_alarm_hash_map == NULL) {
         goto error_exit;
     }
@@ -249,6 +256,9 @@ void BTU_ShutDown(void)
 #endif
     btu_acl_queue_close();
 
+    /* Stop the BTU worker before tearing down stack modules: BTE_DeinitStack()
+     * must run after the BTU task is gone, and btm_ble_lock_free() must not
+     * run while btu_thread may still handle GAP/HCI events. */
     if (btu_thread) {
         osi_thread_free(btu_thread);
         btu_thread = NULL;

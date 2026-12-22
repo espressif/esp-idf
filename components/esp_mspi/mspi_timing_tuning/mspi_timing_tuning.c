@@ -560,11 +560,15 @@ void mspi_timing_enter_high_speed_mode(bool control_spi1)
 
 void mspi_timing_change_speed_mode_cache_safe(bool switch_down)
 {
-#if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE && !CONFIG_FREERTOS_UNICORE
+#if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE && !CONFIG_FREERTOS_UNICORE && !ESP_TEE_BUILD
     // For esp chips with two levels of Cache, if another core attempts to access SPI Flash or PSRAM after the
     // cache is freeze, the access will fail and will keep retrying. This will completely block the L1 Cache,
     // causing the current core to be unable to access the stack and data in the L2 RAM, which will causes a
     // deadlock, so we need to stall another core at first.
+    //
+    // The cache sync registers are shared by both cores. Take the msync lock before the stall, so the other core is
+    // never stopped inside esp_cache_msync() while the L1 D-Cache writeback below overwrites them.
+    esp_cache_sync_ops_enter_critical_section();
     esp_ipc_isr_stall_other_cpu();
 #endif
     /**
@@ -579,6 +583,9 @@ void mspi_timing_change_speed_mode_cache_safe(bool switch_down)
     esp_cache_freeze_ext_mem_cache();
 #else
     /* NOTE: [ESP-TEE] Check implementation when SoCs with 2-level cache are supported */
+#if SOC_BRANCH_PREDICTOR_SUPPORTED
+    esp_cpu_branch_prediction_disable();
+#endif
     cache_hal_freeze(CACHE_LL_LEVEL_EXT_MEM, CACHE_TYPE_ALL);
 #endif
 #endif  //#if SOC_CACHE_FREEZE_SUPPORTED
@@ -610,11 +617,15 @@ void mspi_timing_change_speed_mode_cache_safe(bool switch_down)
     esp_cache_unfreeze_ext_mem_cache();
 #else
     cache_hal_unfreeze(CACHE_LL_LEVEL_EXT_MEM, CACHE_TYPE_ALL);
+#if SOC_BRANCH_PREDICTOR_SUPPORTED
+    esp_cpu_branch_prediction_enable();
+#endif
 #endif
 #endif  //#if SOC_CACHE_FREEZE_SUPPORTED
 
-#if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE && !CONFIG_FREERTOS_UNICORE
+#if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE && !CONFIG_FREERTOS_UNICORE && !ESP_TEE_BUILD
     esp_ipc_isr_release_other_cpu();
+    esp_cache_sync_ops_exit_critical_section();
 #endif
 }
 

@@ -9,12 +9,12 @@ entries:
         esp_riscv_trace:esp_riscv_trace_snapshot_finalize (noflash)
         esp_riscv_trace:esp_riscv_trace_panic (noflash)
         esp_riscv_trace_snapshot:esp_riscv_trace_snapshot_panic_write (noflash)
-    if ESP_PANIC_HANDLER_IRAM = y && ESP_RISCV_TRACE_OPENOCD = y:
-        esp_riscv_trace:esp_riscv_trace_panic_early_break (noflash)
-
-[mapping:esp_riscv_trace_coredump]
-archive: libesp_riscv_trace.a
-entries:
-    # The coredump provider runs from the panic path.
-    if ESP_PANIC_HANDLER_IRAM = y && ESP_COREDUMP_ENABLE = y:
-        esp_riscv_trace_coredump (noflash)
+        if ESP_RISCV_TRACE_OPENOCD = y:
+            esp_riscv_trace:esp_riscv_trace_panic_early_break (noflash)
+        if ESP_RISCV_TRACE_OPENOCD_CONTROL = y:
+            esp_riscv_trace_ocd:esp_riscv_trace_ocd_panic_finalize (noflash)
+            esp_riscv_trace_ocd:esp_riscv_trace_ocd_panic_publish_stopped (noflash)
+            esp_riscv_trace_ocd:stop_error (noflash)
+            esp_riscv_trace_ocd:publish_ocd_stopped (noflash)
+        if ESP_COREDUMP_ENABLE = y:
+            esp_riscv_trace_coredump (noflash)

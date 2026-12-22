@@ -78,6 +78,14 @@ static size_t compute_fs_sector_size(esp_blockdev_handle_t dev)
     return result;
 }
 
+size_t ff_diskio_bdl_get_sector_size(esp_blockdev_handle_t bdl_handle)
+{
+    if (bdl_handle == ESP_BLOCKDEV_HANDLE_INVALID) {
+        return 0;
+    }
+    return compute_fs_sector_size(bdl_handle);
+}
+
 /* ------------------------------------------------------------------ */
 
 typedef struct {
@@ -147,6 +155,11 @@ static DRESULT ff_bdl_write(BYTE pdrv, const BYTE *buff, DWORD sector, UINT coun
                 ESP_LOGE(TAG, "BDL erase failed (0x%x)", err);
                 return RES_ERROR;
             }
+        } else {
+            /* An unaligned write cannot be erased first, so it would leave stale bits. */
+            ESP_LOGE(TAG, "write (addr=0x%llx, len=%u) does not cover whole erase blocks (%u)",
+                     (unsigned long long)addr, (unsigned)len, (unsigned)erase_sz);
+            return RES_ERROR;
         }
     }
 

@@ -464,7 +464,6 @@ components/sdmmc/sdmmc_sd.c
 components/soc/esp32/include/soc/fe_reg.h
 components/soc/esp32/include/soc/flash_encryption_reg.h
 components/soc/esp32/include/soc/gpio_sig_map.h
-components/soc/esp32/include/soc/reset_reasons.h
 components/soc/esp32/include/soc/soc_ulp.h
 components/soc/esp32s2/include/soc/fe_reg.h
 components/soc/esp32s2/include/soc/memprot_defs.h
@@ -729,7 +728,6 @@ examples/bluetooth/esp_ble_mesh/aligenie_demo/components/vendor_model/include/ge
 examples/bluetooth/esp_ble_mesh/aligenie_demo/components/vendor_model/include/genie_timer.h
 examples/bluetooth/esp_ble_mesh/aligenie_demo/components/vendor_model/include/genie_util.h
 examples/bluetooth/nimble/ble_ancs/main/main.c
-examples/bluetooth/nimble/ble_chan_sound_initiator/main/gatt_svr.c
 examples/bluetooth/nimble/ble_chan_sound_reflector/main/ble_chan_reflector.h
 examples/bluetooth/nimble/ble_chan_sound_reflector/main/gatt_svr.c
 examples/bluetooth/nimble/ble_chan_sound_reflector/main/main.c

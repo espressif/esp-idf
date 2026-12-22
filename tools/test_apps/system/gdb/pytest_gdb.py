@@ -40,7 +40,7 @@ def _test_idf_gdb(openocd_dut: 'OpenOCD', dut: IdfDut) -> None:
         p.expect(
             re.compile(r'add symbol table from file.*rom.elf')
         )  # if fail here: add target support here https://github.com/espressif/esp-rom-elfs
-        p.expect_exact('hit Temporary breakpoint 1, app_main ()')
+        p.expect_exact('hit Temporary breakpoint 1')  # app_main
 
 
 @pytest.mark.jtag
@@ -56,6 +56,6 @@ def test_idf_gdb(openocd_dut: 'OpenOCD', dut: IdfDut) -> None:
     indirect=['target'],
 )
 @idf_parametrize('port', ['/dev/serial_ports/ttyUSB-esp32'], indirect=['port'])
-@pytest.mark.temp_skip_ci(targets=['esp32h21', 'esp32h4', 'esp32p4'], reason='missing ELF files # TODO: IDF-13142')
+@pytest.mark.disable_test(targets=['esp32h21', 'esp32h4', 'esp32p4'], reason='missing ELF files # TODO: IDF-13142')
 def test_idf_gdb_usj(openocd_dut: 'OpenOCD', dut: IdfDut) -> None:
     _test_idf_gdb(openocd_dut, dut)

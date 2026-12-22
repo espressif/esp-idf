@@ -1,5 +1,14 @@
 # Documentation: .gitlab/ci/README.md#manifest-file-to-control-the-buildtest-apps
 
+components/esp_system/test_apps/cache_arbiter_livelock:
+  enable:
+    - if: SOC_CACHE_HAS_ARBITER_LIVELOCK_BUG == 1
+  depends_components:
+    - esp_system
+    - esp_hal_cache
+    - esp_hal_debug_assist
+    - riscv
+
 components/esp_system/test_apps/cache_panic:
   disable:
     - if: (CONFIG_NAME == "panic_iram" and IDF_TARGET not in ["esp32p4", "esp32s31"])
@@ -16,6 +25,7 @@ components/esp_system/test_apps/esp_system_unity_tests:
     - if: (CONFIG_NAME == "psram" and SOC_SPIRAM_SUPPORTED != 1)
     - if: (CONFIG_NAME == "psram_with_pd_top" and (SOC_SPIRAM_SUPPORTED != 1 or SOC_PM_SUPPORT_TOP_PD != 1))
     - if: (CONFIG_NAME == "pd_vddsdio" and (SOC_LIGHT_SLEEP_SUPPORTED != 1))
+    - if: (CONFIG_NAME == "auto_lightsleep" and IDF_TARGET != "esp32")
 
 components/esp_system/test_apps/linux_apis:
   enable:

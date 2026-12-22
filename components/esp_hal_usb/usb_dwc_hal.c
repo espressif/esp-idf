@@ -442,6 +442,7 @@ bool usb_dwc_hal_chan_alloc(usb_dwc_hal_context_t *hal, usb_dwc_hal_chan_t *chan
     //Initialize channel object
     memset(chan_obj, 0, sizeof(usb_dwc_hal_chan_t));
     chan_obj->flags.chan_idx = chan_idx;
+    chan_obj->flags.dma_mode = hal->constant_config.dma_mode;
     chan_obj->regs = usb_dwc_ll_chan_get_regs(hal->dev, chan_idx);
     chan_obj->chan_ctx = chan_ctx;
     //Note: EP characteristics configured separately
@@ -464,7 +465,7 @@ bool usb_dwc_hal_chan_alloc(usb_dwc_hal_context_t *hal, usb_dwc_hal_chan_t *chan
 void usb_dwc_hal_chan_free(usb_dwc_hal_context_t *hal, usb_dwc_hal_chan_t *chan_obj)
 {
     HAL_ASSERT(hal->channels.hdls);
-    if (chan_obj->type == USB_DWC_XFER_TYPE_INTR || chan_obj->type == USB_DWC_XFER_TYPE_ISOCHRONOUS) {
+    if (chan_obj->flags.is_periodic) {
         //Unschedule this channel
         for (int i = 0; i < hal->frame_list_len; i++) {
             hal->periodic_frame_list[i] &= ~(1 << chan_obj->flags.chan_idx);
@@ -496,27 +497,42 @@ void usb_dwc_hal_chan_set_ep_char(usb_dwc_hal_context_t *hal, usb_dwc_hal_chan_t
                            ep_char->bEndpointAddress & BENDPOINTADDRESS_DIR_MSK,
                            ep_char->ls_via_fs_hub);
     /*
-     * TODO: For periodic (isochronous/interrupt) endpoints, MC/EC is the number of transactions per
-     * microframe (1..3 for high-bandwidth endpoints), and the DWC_otg programming guide (§6.5.1,
-     * §6.5.2) states that leaving it at 0 yields undefined behaviour. This applies to BOTH DMA modes:
-     *   - Buffer DMA: add MC/EC programming here once interrupt/isochronous Buffer DMA support is added.
-     *   - Scatter/Gather (descriptor) DMA: periodic channels also require a non-zero MC/EC, but it is
-     *     currently never programmed on the SG path, so periodic SG channels run with MC/EC = 0.
+     * MC/EC is the number of transactions per microframe (1..3 for high-bandwidth periodic endpoints),
+     * and the DWC_otg programming guide (§6.5.1, §6.5.2) states that leaving it at 0 yields undefined
+     * behaviour, so it must always be programmed to a non-zero value before the channel is enabled.
+     * High-bandwidth periodic transfers (MC/EC > 1) are not currently supported, so periodic channels
+     * are always programmed with MC/EC = 1 (one transaction per (micro)frame).
+     *
+     * TODO: Scatter/Gather (descriptor) DMA periodic channels also require a non-zero MC/EC, but it is
+     * currently never programmed on the SG path, so periodic SG channels run with MC/EC = 0.
      * Note that SG asynchronous (bulk/control) transfers do not use MC/EC at all (guide §6.3, §6.4):
-     * they are driven entirely by the qTD descriptor list, which is why only Buffer DMA bulk/control
-     * is handled below.
+     * they are driven entirely by the qTD descriptor list, which is why only Buffer DMA is handled below.
      */
     // Program Multi-count/Error-count
     if (hal->constant_config.dma_mode == USB_DWC_HAL_DMA_MODE_BUFFER &&
-            (ep_char->type == USB_DWC_XFER_TYPE_CTRL || ep_char->type == USB_DWC_XFER_TYPE_BULK)) {
+            (ep_char->type == USB_DWC_XFER_TYPE_CTRL || ep_char->type == USB_DWC_XFER_TYPE_BULK || ep_char->type == USB_DWC_XFER_TYPE_INTR)) {
         usb_dwc_ll_hcchar_set_multi_count(chan_obj->regs, 1);
     }
     //Save channel type, MPS, and direction
     chan_obj->type = ep_char->type;
     chan_obj->mps = ep_char->mps;
     chan_obj->flags.is_in = (ep_char->bEndpointAddress & BENDPOINTADDRESS_DIR_MSK) ? 1 : 0;
+    chan_obj->flags.is_periodic = (ep_char->type == USB_DWC_XFER_TYPE_INTR || ep_char->type == USB_DWC_XFER_TYPE_ISOCHRONOUS) ? 1 : 0;
+    /*
+     * Cache the HCINT error mask used by usb_dwc_hal_chan_decode_intr_buffer_dma(), bound to this channel's type and direction
+     * Irrelevant (left at 0) in Scatter/Gather DMA mode, which decodes channel interrupts differently and never reads this field.
+     */
+    if (hal->constant_config.dma_mode == USB_DWC_HAL_DMA_MODE_BUFFER) {
+        chan_obj->err_msk = CHAN_INTRS_ERROR_MSK_BUFFER;
+        if (ep_char->type == USB_DWC_XFER_TYPE_INTR) {
+            chan_obj->err_msk |= USB_DWC_LL_INTR_CHAN_NAK | USB_DWC_LL_INTR_CHAN_FRMOVRUN;
+            if (chan_obj->flags.is_in) {
+                chan_obj->err_msk |= USB_DWC_LL_INTR_CHAN_DATATGLERR;
+            }
+        }
+    }
     //If this is a periodic endpoint/channel, set its schedule in the frame list
-    if (ep_char->type == USB_DWC_XFER_TYPE_ISOCHRONOUS || ep_char->type == USB_DWC_XFER_TYPE_INTR) {
+    if (chan_obj->flags.is_periodic) {
         unsigned int interval_frame_list = ep_char->periodic.interval;
         unsigned int offset_frame_list = ep_char->periodic.offset;
         // Periodic Frame List works with USB frames. For HS endpoints we must divide interval[microframes] by 8 to get interval[frames]
@@ -633,9 +649,10 @@ void usb_dwc_hal_chan_activate_buffer(usb_dwc_hal_context_t *hal, usb_dwc_hal_ch
     HAL_ASSERT(pkt_cnt <= hal->constant_config.max_size_packet_limit);      // OTG_PACKET_COUNT_WIDTH
 
     const bool set_doping = false;
-    const uint32_t hctsiz_pid = usb_dwc_ll_pid_to_reg(xfer->pid);
     usb_dwc_ll_hcdma_set_buff_addr(chan_obj->regs, xfer->buf);
-    usb_dwc_ll_hctsiz_set_buffer_xfer(chan_obj->regs, (uint32_t)xfer_len, (uint32_t)pkt_cnt, hctsiz_pid, set_doping);
+    // HCTSIZ.Pid is preserved by the LL setter: the core maintains the data toggle across transfers.
+    // Callers that need a specific starting PID set it beforehand via usb_dwc_hal_chan_set_pid().
+    usb_dwc_ll_hctsiz_set_buffer_xfer(chan_obj->regs, (uint32_t)xfer_len, (uint32_t)pkt_cnt, set_doping);
 
     chan_obj->buffer_dma.xfer_len = xfer_len;       // Save the transfer length to calculate buffer result's actual_len
     chan_obj->buffer_dma.xfer_addr = xfer_addr;     // Save the buffer address to rewind HCDMA to the start of the failed packet on a XactErr retry
@@ -643,8 +660,8 @@ void usb_dwc_hal_chan_activate_buffer(usb_dwc_hal_context_t *hal, usb_dwc_hal_ch
     usb_dwc_ll_hcchar_enable_chan(chan_obj->regs);  // Enable the channel
     chan_obj->flags.active = 1;
 
-    HAL_EARLY_LOGV(USB_HAL_TAG, "Channel %d activated (buffer DMA): len=%d xfersize=%d pkt=%d pid=%d buff=%p",
-                   chan_obj->flags.chan_idx, xfer->len, xfer_len, pkt_cnt, xfer->pid, xfer->buf);
+    HAL_EARLY_LOGV(USB_HAL_TAG, "Channel %d activated (buffer DMA): len=%d xfersize=%d pkt=%d buff=%p",
+                   chan_obj->flags.chan_idx, xfer->len, xfer_len, pkt_cnt, xfer->buf);
 }
 
 void usb_dwc_hal_chan_get_buffer_result(usb_dwc_hal_chan_t *chan_obj, int *actual_len)
@@ -694,10 +711,9 @@ void usb_dwc_hal_chan_retry_buffer(usb_dwc_hal_context_t *hal, usb_dwc_hal_chan_
     HAL_ASSERT(done_bytes <= (uint32_t)chan_obj->buffer_dma.xfer_len);
     const uint32_t rem_bytes = (uint32_t)chan_obj->buffer_dma.xfer_len - done_bytes;
 
-    // Re-initialize the channel: reprogram HCTSIZ (remaining size, count) preserving the core's next-expected PID,
-    // arm PING for HS OUT, rewind HCDMA to the failed packet, then re-enable.
-    const uint32_t pid_reg = usb_dwc_ll_hctsiz_get_pid_reg(chan_obj->regs);              // Preserve the next expected PID across re-init
-    usb_dwc_ll_hctsiz_set_buffer_xfer(chan_obj->regs, rem_bytes, rem_pkt_cnt, pid_reg, false);
+    // Re-initialize the channel: reprogram HCTSIZ (remaining size, count; the LL setter preserves the core's
+    // next-expected PID), arm PING for HS OUT, rewind HCDMA to the failed packet, then re-enable.
+    usb_dwc_ll_hctsiz_set_buffer_xfer(chan_obj->regs, rem_bytes, rem_pkt_cnt, false);
 
     // PING only for High-Speed OUT after XactErr; §5.1.2.3. On HS-capable targets the LL setter also gates to OUT;
     // on FS-only targets the setter is a no-op stub (PING does not exist there).
@@ -728,14 +744,36 @@ bool usb_dwc_hal_chan_request_halt(usb_dwc_hal_chan_t *chan_obj)
     if (chan_obj->flags.active) {
         /*
         Request a halt so long as the channel's active flag is set.
+        ChEna and ChDis (R/W1S): Their combination determines how the core interprets a write to HCCHARn (DWC_otg Programming Guide, section 3.5 "Halting a Channel"):
+        ChEna | ChDis | Meaning
+        ------+-------+------------------------------------------------------------------
+          1   |   0   | Normal - channel running
+          1   |   1   | Halt request: flush posted requests, finish the in-flight USB transaction, raise ChHltd, core clears both bits
+          0   |   1   | Request queue flush, NOT a halt. The core processes a disable on the channel's turn during arbitration, so a channel that is not enabled never gets it processed: no ChHltd
+          0   |   0   | Channel idle/disabled
+
         - If the underlying hardware channel is already halted but the channel is pending interrupt handling,
-        disabling the channel will have no effect (i.e., no channel interrupt is generated).
-        - If the underlying channel is currently active, disabling the channel will trigger a channel interrupt.
+        disabling the channel will have no effect (i.e., no channel interrupt is generated). Moreover, CHDIS must
+        NOT be written in this case:
+            - The documented halt sequence is ChDis and ChEna written together; writing ChDis alone to a channel
+            whose ChEna is already 0 is a request queue flush, not a halt (DWC_otg Programming Guide, section 3.5
+            "Halting a Channel").
+            - The core processes a disable request on the channel's turn during arbitration, so a channel that is
+            already halted never gets its disable processed: no ChHltd interrupt is generated and CHDIS is never
+            cleared (DWC_otg Programming Guide section 3.5, DWC_otg Databook, section 5.4.37 HCCHARn).
+        - Non-periodic and Scatter/Gather DMA periodic channels use the generic disable request below.
+        - For non-split periodic Buffer DMA channels, the DWC_otg Programming Guide §3.5 prohibits
+          programming ChDis. The core halts automatically at the end of the next frame/microframe, so only
+          halt_requested is recorded and the decoder reports HALT_REQ when that natural ChHltd arrives.
 
         Regardless, setting the "halt_requested" should cause "usb_dwc_hal_chan_decode_intr()" to report the
         USB_DWC_HAL_CHAN_EVENT_HALT_REQ event when channel interrupt is handled (pending or triggered).
         */
-        usb_dwc_ll_hcchar_disable_chan(chan_obj->regs);
+        const bool periodic_buffer_dma = (chan_obj->flags.dma_mode == USB_DWC_HAL_DMA_MODE_BUFFER)
+                                         && chan_obj->flags.is_periodic;
+        if (!periodic_buffer_dma && usb_dwc_ll_hcchar_chan_is_enabled(chan_obj->regs)) {
+            usb_dwc_ll_hcchar_disable_chan(chan_obj->regs);
+        }
         chan_obj->flags.halt_requested = 1;
         return false;
     } else {
@@ -807,7 +845,7 @@ usb_dwc_hal_chan_t *usb_dwc_hal_get_chan_pending_intr(usb_dwc_hal_context_t *hal
     }
 }
 
-usb_dwc_hal_chan_event_t usb_dwc_hal_chan_decode_intr_desc_dma(usb_dwc_hal_chan_t *chan_obj)
+usb_dwc_hal_chan_event_t usb_dwc_hal_chan_decode_intr(usb_dwc_hal_chan_t *chan_obj)
 {
     uint32_t chan_intrs = usb_dwc_ll_hcint_read_and_clear_intrs(chan_obj->regs);
     usb_dwc_hal_chan_event_t chan_event;
@@ -870,19 +908,47 @@ usb_dwc_hal_chan_event_t usb_dwc_hal_chan_decode_intr_buffer_dma(usb_dwc_hal_cha
     uint32_t chan_intrs = usb_dwc_ll_hcint_read_and_clear_intrs(chan_obj->regs);
     usb_dwc_hal_chan_event_t chan_event;
     //Note: We don't assert on (chan_obj->flags.active) here as it could have been already cleared by usb_dwc_hal_chan_request_halt()
+    /*
+     * Periodic channels get one transaction attempt per scheduled (micro)frame and are not retried by hardware within
+     * that (micro)frame (programming guide §5.2, §3.5: "Channel disable must not be programmed for non-split periodic
+     * channels. At the end of the next uframe/frame... the core generates a channel halted... automatically").
+     * For periodic channels, NAK/FrmOvrun/DataTglErr additionally halt the channel and must be inspected here,
+     * even though they don't indicate a failed transfer the HCD always retries these at the endpoint's next scheduled (micro)frame.
+     */
+    const bool is_periodic = chan_obj->flags.is_periodic;
+    const bool is_in = chan_obj->regs->hcchar_reg.epdir;
+    // err_msk is bound to the channel's type/direction and cached when allocating/updating channel
+    const uint32_t error_msk = chan_obj->err_msk;
 
     /*
     Note: Do not change order of checks as some events take precedence over others.
-    Errors > Channel Halt Request > Transfer completed
+    Channel Halt Request > Errors > Transfer completed
+
+    An explicit halt request (usb_dwc_hal_chan_request_halt()) must take precedence over the error bits: in Buffer DMA
+    mode those bits latch in HCINTn alongside CHHLTD (e.g. NAK on a periodic channel whose endpoint has no data to send),
+    so checking the error mask first would reschedule the transfer and never report USB_DWC_HAL_CHAN_EVENT_HALT_REQ.
     */
-    //The transaction-error bit differs by DMA mode (XCS_XACT_ERR for Scatter/Gather, XactErr for Buffer DMA)
-    if (chan_intrs & CHAN_INTRS_ERROR_MSK_BUFFER) {    //Note: Errors are uncommon, so we check against the entire interrupt mask to reduce frequency of entering this call path
+    if ((chan_intrs & USB_DWC_LL_INTR_CHAN_CHHLTD) && chan_obj->flags.halt_requested) {
+        chan_obj->flags.halt_requested = 0;
+        chan_obj->flags.active = 0;
+        chan_event = USB_DWC_HAL_CHAN_EVENT_HALT_REQ;
+    } else if (chan_intrs & error_msk) {    //Note: Errors are uncommon, so we check against the entire interrupt mask to reduce frequency of entering this call path
+        //The transaction-error bit differs by DMA mode (XCS_XACT_ERR for Scatter/Gather, XactErr for Buffer DMA)
         //Store the error in hal context
         usb_dwc_hal_chan_error_t error;
         if (chan_intrs & USB_DWC_LL_INTR_CHAN_STALL) {
             error = USB_DWC_HAL_CHAN_ERROR_STALL;
         } else if (chan_intrs & USB_DWC_LL_INTR_CHAN_BBLEER) {
             error = USB_DWC_HAL_CHAN_ERROR_PKT_BBL;
+        } else if (is_periodic && (chan_intrs & USB_DWC_LL_INTR_CHAN_NAK)) {
+            // Guide §5.2.1.2/§5.2.2.2: NAK is not a failure, just "no data this interval". Always retried.
+            error = USB_DWC_HAL_CHAN_ERROR_NAK;
+        } else if (is_periodic && is_in && (chan_intrs & USB_DWC_LL_INTR_CHAN_DATATGLERR)) {
+            // Guide §5.2.1.2: DataTglErr on a periodic IN channel is retried, just like NAK
+            error = USB_DWC_HAL_CHAN_ERROR_DATA_TGL;
+        } else if (is_periodic && (chan_intrs & USB_DWC_LL_INTR_CHAN_FRMOVRUN)) {
+            // Guide §5.2.1.2/§5.2.2.2: the host could not service this (micro)frame's transaction in time
+            error = USB_DWC_HAL_CHAN_ERROR_FRM_OVERRUN;
         } else {    // USB_DWC_LL_INTR_CHAN_XACTERR
             // The last unmasked error is XactErr, the error bits and the error handling for the XACT error differs
             // between the DMA modes, we propagate different error codes to the HCD depending on the DMA mode.
@@ -896,18 +962,20 @@ usb_dwc_hal_chan_event_t usb_dwc_hal_chan_decode_intr_buffer_dma(usb_dwc_hal_cha
              * - Bulk/control IN  (§5.1.1.2): ACK/NAK/DataTglErr
              *
              * These bits can accumulate while only CHHLTD is unmasked, so record them here when the halted
-             * channel is finally serviced.
+             * channel is finally serviced. This streak-reset signal is specific to non-periodic transfers;
+             * the programming guide's periodic XactErr handling (§5.2.1.2/§5.2.2.2) always increments the
+             * error count unconditionally, with no equivalent reset condition.
              */
             bool xact_err_rst_seen = false;
-            const bool is_in = chan_obj->regs->hcchar_reg.epdir;
-            xact_err_rst_seen = (chan_intrs & (USB_DWC_LL_INTR_CHAN_ACK | USB_DWC_LL_INTR_CHAN_NAK)) != 0;
-            if (is_in) {
-                const bool non_periodic = (chan_obj->type == USB_DWC_XFER_TYPE_CTRL || chan_obj->type == USB_DWC_XFER_TYPE_BULK);
-                if (non_periodic && (chan_intrs & USB_DWC_LL_INTR_CHAN_DATATGLERR)) {
+            if (!is_periodic) {
+                xact_err_rst_seen = (chan_intrs & (USB_DWC_LL_INTR_CHAN_ACK | USB_DWC_LL_INTR_CHAN_NAK)) != 0;
+                if (is_in) {
+                    if (chan_intrs & USB_DWC_LL_INTR_CHAN_DATATGLERR) {
+                        xact_err_rst_seen = true;
+                    }
+                } else if (chan_intrs & USB_DWC_LL_INTR_CHAN_NYET) {
                     xact_err_rst_seen = true;
                 }
-            } else if (chan_intrs & USB_DWC_LL_INTR_CHAN_NYET) {
-                xact_err_rst_seen = true;
             }
             chan_obj->flags.xact_err_rst_seen = xact_err_rst_seen;
         }
@@ -917,18 +985,15 @@ usb_dwc_hal_chan_event_t usb_dwc_hal_chan_decode_intr_buffer_dma(usb_dwc_hal_cha
         //Save the error to be handled later
         chan_event = USB_DWC_HAL_CHAN_EVENT_ERROR;
     } else if (chan_intrs & USB_DWC_LL_INTR_CHAN_CHHLTD) {
-        if (chan_obj->flags.halt_requested) {
-            chan_obj->flags.halt_requested = 0;
-            chan_event = USB_DWC_HAL_CHAN_EVENT_HALT_REQ;
-        } else {
-            /*
-             * Halted with no error bit and no halt request: the transfer has completed. In Buffer DMA
-             * mode, confirm completion against the XferCompl status bit - per the guide's ISR model
-             * (§5.1.1.2 / §5.1.2.3), a bulk/control channel never halts without either XferCompl or an error bit
-             */
-            HAL_ASSERT(chan_intrs & USB_DWC_LL_INTR_CHAN_XFERCOMPL);
-            chan_event = USB_DWC_HAL_CHAN_EVENT_CPLT;
-        }
+        /*
+         * Halted with no error bit and no halt request (handled above): the transfer has completed. In Buffer DMA mode,
+         * confirm completion against the XferCompl status bit - per the guide's ISR model (§5.1.1.2 / §5.1.2.3 for bulk/control,
+         * §5.2.1.2 / §5.2.2.2 for interrupt), a channel never halts without either XferCompl or an error bit. This holds
+         * for periodic channels too, as long as each activation is programmed for exactly one (micro)frame's worth
+         * of packets (HCTSIZ.PktCnt reaches 0 on success), which is how the HCD drives interrupt transfers.
+         */
+        HAL_ASSERT(chan_intrs & USB_DWC_LL_INTR_CHAN_XFERCOMPL);
+        chan_event = USB_DWC_HAL_CHAN_EVENT_CPLT;
         chan_obj->flags.active = 0;
     } else if (chan_intrs & USB_DWC_LL_INTR_CHAN_XFERCOMPL) {
         // Not expected in Buffer DMA: XferCompl is masked so it never raises an interrupt on its own, and

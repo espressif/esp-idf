@@ -82,6 +82,20 @@ FORCE_INLINE_ATTR void pmu_ll_hp_set_cpu_stall(pmu_dev_t *hw, pmu_hp_mode_t mode
 }
 
 /**
+ * @brief Set the CPU power domain power down flag of an HP mode
+ *
+ * Only the cpu_pd_en bit is modified, other digital power domain bits are preserved.
+ *
+ * @param hw    PMU hardware instance
+ * @param mode  The pmu mode
+ * @param pd_en True to power down the CPU power domain in this mode
+ */
+FORCE_INLINE_ATTR void pmu_ll_hp_set_cpu_pd_en(pmu_dev_t *hw, pmu_hp_mode_t mode, bool pd_en)
+{
+    hw->hp_sys[mode].dig_power.cpu_pd_en = pd_en;
+}
+
+/**
  * @brief Set the power domain that needs to be powered down in the clock power
  *
  * @param hw Beginning address of the peripheral registers.
@@ -183,23 +197,18 @@ FORCE_INLINE_ATTR void pmu_ll_hp_set_discnnt_dig_rtc(pmu_dev_t *hw, pmu_hp_mode_
     hw->hp_sys[mode].bias.discnnt_dig_rtc = discnnt;
 }
 
-FORCE_INLINE_ATTR void pmu_ll_hp_set_current_power_off(pmu_dev_t *hw, pmu_hp_mode_t mode, bool off)
-{
-    hw->hp_sys[mode].bias.pd_cur = off;
-}
-
-FORCE_INLINE_ATTR void pmu_ll_hp_set_bias_sleep_enable(pmu_dev_t *hw, pmu_hp_mode_t mode, bool en)
-{
-    hw->hp_sys[mode].bias.bias_sleep = en;
-}
-
 /**
  * Update pd_cur and bias_sleep in one register write.
  * Hardware must not observe pd_cur=1 with bias_sleep=0.
  */
 FORCE_INLINE_ATTR void pmu_ll_hp_set_pd_cur_bias_sleep(pmu_dev_t *hw, pmu_hp_mode_t mode, bool pd_cur, bool bias_sleep)
 {
-    HAL_ASSERT(!pd_cur || bias_sleep);
+    if (!(mode == PMU_MODE_HP_ACTIVE || mode == PMU_MODE_HP_MODEM || mode == PMU_MODE_HP_SLEEP)) {
+        abort();
+    }
+    if (pd_cur && !bias_sleep) {
+        abort();
+    }
     pmu_hp_bias_reg_t bias = {.val = hw->hp_sys[mode].bias.val};
     bias.pd_cur = pd_cur;
     bias.bias_sleep = bias_sleep;
@@ -461,26 +470,18 @@ FORCE_INLINE_ATTR void pmu_ll_lp_set_discnnt_dig_rtc(pmu_dev_t *hw, pmu_lp_mode_
     hw->lp_sys[mode].bias.discnnt_dig_rtc = discnnt;
 }
 
-FORCE_INLINE_ATTR void pmu_ll_lp_set_current_power_off(pmu_dev_t *hw, pmu_lp_mode_t mode, bool off)
-{
-    HAL_ASSERT(mode == PMU_MODE_LP_SLEEP);
-    hw->lp_sys[mode].bias.pd_cur = off;
-}
-
-FORCE_INLINE_ATTR void pmu_ll_lp_set_bias_sleep_enable(pmu_dev_t *hw, pmu_lp_mode_t mode, bool en)
-{
-    HAL_ASSERT(mode == PMU_MODE_LP_SLEEP);
-    hw->lp_sys[mode].bias.bias_sleep = en;
-}
-
 /**
  * Update pd_cur and bias_sleep in one register write.
  * Hardware must not observe pd_cur=1 with bias_sleep=0.
  */
 FORCE_INLINE_ATTR void pmu_ll_lp_set_pd_cur_bias_sleep(pmu_dev_t *hw, pmu_lp_mode_t mode, bool pd_cur, bool bias_sleep)
 {
-    HAL_ASSERT(mode == PMU_MODE_LP_SLEEP);
-    HAL_ASSERT(!pd_cur || bias_sleep);
+    if (mode != PMU_MODE_LP_SLEEP) {
+        abort();
+    }
+    if (pd_cur && !bias_sleep) {
+        abort();
+    }
     pmu_lp_bias_reg_t bias = {.val = hw->lp_sys[mode].bias.val};
     bias.pd_cur = pd_cur;
     bias.bias_sleep = bias_sleep;

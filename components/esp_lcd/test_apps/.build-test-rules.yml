@@ -6,10 +6,6 @@ components/esp_lcd/test_apps/i2c_lcd:
   depends_components:
     - esp_lcd
     - esp_driver_i2c
-  disable_test:
-    - if: IDF_TARGET not in ["esp32c3"]
-      temporary: true
-      reason: insufficient runners
 
 components/esp_lcd/test_apps/i80_lcd:
   depends_components:
@@ -41,6 +37,15 @@ components/esp_lcd/test_apps/parlio_lcd:
     - if: SOC_PARLIO_LCD_SUPPORTED != 1
 
 components/esp_lcd/test_apps/rgb_lcd:
+  depends_components:
+    - esp_lcd
+    - esp_hal_lcd
+    - esp_hw_support
+    - soc
+  disable:
+    - if: SOC_LCD_RGB_SUPPORTED != 1
+
+components/esp_lcd/test_apps/serial_rgb_lcd:
   depends_components:
     - esp_lcd
     - esp_hal_lcd

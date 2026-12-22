@@ -76,6 +76,7 @@ def test_esp_system_stdio_secondary_serial_jtag(dut: Dut) -> None:
 @pytest.mark.generic
 @idf_parametrize('config', ['simple'], indirect=['config'])
 @idf_parametrize('target', ['supported_targets'], indirect=['target'])
+@pytest.mark.disable_test('IDF_TARGET != "esp32"', reason='only one target needed')
 def test_esp_system_stdio_correct_open_and_close(dut: Dut) -> None:
     dut.expect('2nd stage bootloader')
     _expect_app_main_banner(dut)

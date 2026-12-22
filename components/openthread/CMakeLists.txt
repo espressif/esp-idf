@@ -104,10 +104,6 @@ else()
                                          ieee802154 mbedtls nvs_flash esp_psram)
 endif()
 
-if(CONFIG_OPENTHREAD_RADIO_TREL)
-    idf_component_optional_requires(PRIVATE espressif__mdns)
-endif()
-
 if(CONFIG_OPENTHREAD_ENABLED OR CONFIG_OPENTHREAD_SPINEL_ONLY)
     if(CONFIG_OPENTHREAD_RADIO)
         set(CONFIG_FILE_TYPE "radio")
@@ -135,7 +131,16 @@ if(CONFIG_OPENTHREAD_ENABLED OR CONFIG_OPENTHREAD_SPINEL_ONLY)
         file(WRITE ${CMAKE_BINARY_DIR}/rcp_version ${OT_FULL_VERSION_STRING})
     endif()
 
-    if(CONFIG_OPENTHREAD_BORDER_ROUTER)
+    if(CONFIG_OPENTHREAD_BORDER_ROUTER OR CONFIG_OPENTHREAD_RADIO_TREL)
+        foreach(required_config
+                CONFIG_MDNS_ENABLE_BROWSE
+                CONFIG_LWIP_IPV4
+                CONFIG_LWIP_IPV6)
+            if(NOT ${required_config})
+                message(FATAL_ERROR
+                    "OpenThread BR/TREL prebuilt library requires ${required_config}=y")
+            endif()
+        endforeach()
         if($ENV{OPENTHREAD_ESP_BR_LIB_FROM_INTERNAL_SRC})
             idf_component_get_property(openthread_br_lib openthread_br COMPONENT_LIB)
             target_link_libraries(${COMPONENT_LIB} PUBLIC $<TARGET_FILE:${openthread_br_lib}>)

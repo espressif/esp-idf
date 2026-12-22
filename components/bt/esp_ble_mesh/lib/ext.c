@@ -1317,7 +1317,28 @@ void bt_mesh_ext_prov_buf_init(struct net_buf_simple *buf, uint8_t type)
 
 bool bt_mesh_ext_prov_pdu_check(uint8_t type, uint16_t length, uint8_t *reason)
 {
-    return bt_mesh_prov_pdu_check(type, length, reason);
+    bool checked = bt_mesh_prov_pdu_check(type, length, reason);
+
+#if CONFIG_BLE_MESH_NODE && CONFIG_BLE_MESH_RPR_SRV
+    struct bt_mesh_prov_link *link = bt_mesh_prov_node_get_link();
+
+    if (checked && link && bt_mesh_atomic_test_bit(link->flags, PB_NPPI) &&
+        (type == PROV_CONFIRM || type == PROV_RANDOM)) {
+        /* Hand the checked length to the NPPI receive path instead of applying
+         * this link's algorithm here. The shim cannot tell which link its
+         * caller validates: it is used for this node's own NPPI PDUs (the
+         * caller then enters bt_mesh_rpr_srv_nppi_pdu_recv()) and as a
+         * pre-check for a *different* link's PDU by the RPR client, whose
+         * authoritative per-link check is bt_mesh_rpr_cli_pdu_recv(). A
+         * per-link decision here can therefore reject a valid client PDU.
+         * The NPPI path owns the link and applies PROV_CONF_SIZE()/
+         * PROV_RAND_SIZE() there.
+         */
+        bt_mesh_prov_node_nppi_pdu_len_set(type, length);
+    }
+#endif /* CONFIG_BLE_MESH_NODE && CONFIG_BLE_MESH_RPR_SRV */
+
+    return checked;
 }
 
 int bt_mesh_ext_prov_send(void *link, struct net_buf_simple *buf)

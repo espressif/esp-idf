@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2015-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2015-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -1097,6 +1097,56 @@ void * pvTaskGetCurrentTCBForCore( BaseType_t xCoreID )
     #endif /* CONFIG_FREERTOS_SMP */
     return pvRet;
 }
+
+#if CONFIG_FREERTOS_IDLE_SHOULD_YIELD
+
+BaseType_t xTaskIdlePriorityTaskReady( void )
+{
+    const List_t * const pxList = &( pxReadyTasksLists[ tskIDLE_PRIORITY ] );
+    BaseType_t xReady = pdFALSE;
+
+    /* The idle task of each core is always in the list. Reading the length without a lock can give an out of date
+     * value, which costs one turn of the idle task at most. */
+    if( listCURRENT_LIST_LENGTH( pxList ) > ( UBaseType_t ) configNUMBER_OF_CORES )
+    {
+        #if ( configNUMBER_OF_CORES > 1 )
+        {
+            taskENTER_CRITICAL( &xKernelLock );
+            {
+                const BaseType_t xCurCoreID = portGET_CORE_ID();
+                const ListItem_t * pxItem;
+
+                for( pxItem = listGET_HEAD_ENTRY( pxList ); ( pxItem != listGET_END_MARKER( pxList ) ) && ( xReady == pdFALSE ); pxItem = listGET_NEXT( pxItem ) )
+                {
+                    const TCB_t * const pxTCB = listGET_LIST_ITEM_OWNER( pxItem );
+                    BaseType_t xCanRun = taskIS_AFFINITY_COMPATIBLE( xCurCoreID, pxTCB );
+
+                    for( BaseType_t x = 0; ( x < ( BaseType_t ) configNUMBER_OF_CORES ) && ( xCanRun == pdTRUE ); x++ )
+                    {
+                        /* Not an idle task, and not running on another core */
+                        if( ( pxTCB == xIdleTaskHandle[ x ] ) || ( ( x != xCurCoreID ) && ( pxTCB == pxCurrentTCBs[ x ] ) ) )
+                        {
+                            xCanRun = pdFALSE;
+                        }
+                    }
+
+                    xReady = xCanRun;
+                }
+            }
+            taskEXIT_CRITICAL( &xKernelLock );
+        }
+        #else /* configNUMBER_OF_CORES > 1 */
+        {
+            xReady = pdTRUE;
+        }
+        #endif /* configNUMBER_OF_CORES > 1 */
+    }
+
+    return xReady;
+}
+/*----------------------------------------------------------*/
+
+#endif /* CONFIG_FREERTOS_IDLE_SHOULD_YIELD */
 
 /* ----------------------------------------------------- OpenOCD ---------------------------------------------------- */
 

@@ -213,6 +213,7 @@ list(APPEND bluedroid_host_srcs
     "${CMAKE_CURRENT_LIST_DIR}/stack/a2dp/a2d_api.c"
     "${CMAKE_CURRENT_LIST_DIR}/stack/a2dp/a2d_sbc.c"
     "${CMAKE_CURRENT_LIST_DIR}/stack/a2dp/a2d_m24.c"
+    "${CMAKE_CURRENT_LIST_DIR}/stack/a2dp/a2d_vendor.c"
     "${CMAKE_CURRENT_LIST_DIR}/stack/avct/avct_api.c"
     "${CMAKE_CURRENT_LIST_DIR}/stack/avct/avct_ccb.c"
     "${CMAKE_CURRENT_LIST_DIR}/stack/avct/avct_l2c.c"

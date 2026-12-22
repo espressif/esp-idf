@@ -17,6 +17,7 @@ Demonstrate the wear levelling library together with FATFS on an internal SPI fl
 Use a different example when you need:
 
 - the shortest first FATFS demo → [fatfs/getting_started](../fatfs/getting_started/)
+- the same on-chip FAT + WL stack assembled through BDL → [bdl/basic](../bdl/basic/) (`fatfs_wl_bdl`)
 - FATFS on an external SPI flash chip → [fatfs/ext_flash](../fatfs/ext_flash/)
 - broader FATFS file operations → [fatfs/fs_operations](../fatfs/fs_operations/)
 

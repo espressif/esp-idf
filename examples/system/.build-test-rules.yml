@@ -10,9 +10,6 @@ examples/system/cache_counters:
     - if: SOC_CACHE_CNT_SUPPORTED == 1
   disable:
     - if: CONFIG_NAME == "psram" and SOC_SPIRAM_SUPPORTED != 1
-  disable_test:
-    - if: CONFIG_NAME == "default" and SOC_SPIRAM_SUPPORTED == 1
-      reason: the psram config subsumes the default config
   depends_components:
     - esp_hw_support
     - hal
@@ -44,10 +41,6 @@ examples/system/efuse:
     - if: IDF_TARGET in ["esp32s31", "esp32h4"]
       temporary: true
       reason: not support yet # TODO: [ESP32S31] IDF-14442 [ESP32H4] IDF-12262
-  disable_test:
-    - if: IDF_TARGET == "esp32h21" # TODO: IDF-16192
-      temporary: true
-      reason: cannot pass
   depends_components:
     - *common_components
     - efuse
@@ -125,11 +118,6 @@ examples/system/light_sleep:
   disable:
     - if: SOC_LIGHT_SLEEP_SUPPORTED != 1
 
-examples/system/log/log_handler:
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: no target specific functionality, testing on a single target is sufficient
-
 examples/system/nmi_isr:
   enable:
     - if: IDF_TARGET in ["esp32", "esp32s2", "esp32s3"]
@@ -143,10 +131,6 @@ examples/system/ota/advanced_https_ota:
     - if: IDF_TARGET in ["esp32h21", "esp32h4", "esp32s31"]
       temporary: true
       reason: not supported yet # TODO: [ESP32S31,ESP32H4,ESP32H21] IDF-14944
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3", "esp32s3"]
-      temporary: true
-      reason: lack of runners
   depends_components:
     - app_update
     - esp_https_ota
@@ -164,9 +148,6 @@ examples/system/ota/native_ota_example:
     - if: IDF_TARGET in ["esp32h21", "esp32h4", "esp32s31"]
       temporary: true
       reason: not supported yet # TODO: [ESP32S31,ESP32H4,ESP32H21] IDF-14944
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: Only esp32 has ethernet runners
   depends_components:
     - app_update
     - esp_https_ota
@@ -191,13 +172,6 @@ examples/system/ota/partitions_ota:
       reason: disabled for targets that do not support recovery bootloader
     - if: CONFIG_NAME == "on_update_no_sb_rsa" and SOC_SECURE_BOOT_V2_RSA != 1
       reason: Secure Boot V2 with RSA signatures is not supported.
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3", "esp32s3"]
-      temporary: true
-      reason: lack of runners
-    - if: CONFIG_NAME == "recovery_bootloader" and SOC_RECOVERY_BOOTLOADER_SUPPORTED == 1
-      temporary: true
-      reason: lack of runners with recovery_bootloader lablel
   depends_components:
     - app_update
     - esp_https_ota
@@ -225,10 +199,6 @@ examples/system/ota/simple_ota_example:
       reason: Secure Boot V1 is not supported.
     - if: CONFIG_NAME == "on_update_no_sb_rsa" and SOC_SECURE_BOOT_V2_RSA != 1
       reason: Secure Boot V2 with RSA signatures is not supported.
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3", "esp32s3", "esp32c5"]
-      temporary: true
-      reason: lack of runners
   depends_components:
     - app_update
     - esp_https_ota

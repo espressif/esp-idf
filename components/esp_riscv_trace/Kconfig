@@ -3,6 +3,7 @@ menu "RISC-V Trace Encoder Configurations"
 
     config ESP_RISCV_TRACE_ENABLE
         bool "Enable ESP RISC-V trace encoder"
+        depends on !SECURE_ENABLE_TEE
         default n
         help
             Build the ESP RISC-V trace encoder driver and expose its runtime API.

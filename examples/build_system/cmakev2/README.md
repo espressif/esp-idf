@@ -138,6 +138,12 @@ This is useful for creating firmware variants with different features, manufactu
 
 Demonstrates a cmakev2-specific capability of importing external CMake libraries directly at the project level using `FetchContent` without wrapping them as IDF components. The example downloads [lwjson](https://github.com/MaJerle/lwjson), a lightweight JSON parser, and links it directly to the main component using standard CMake `target_link_libraries()`. This pattern works well for pure C libraries and simplifies third-party library integration.
 
+### idf_export
+
+[features/idf_export/](./features/idf_export/)
+
+Demonstrates using ESP-IDF from another build system. The project builds ESP-IDF as a library and exports it with `idf_export_library()`: compile flags and the link line as GCC response files, a pkg-config file, a CMake package and a Meson machine file. A second, standalone export also copies the headers, the archives and the linker scripts, so it can be used without ESP-IDF. An application in `app/` is compiled and linked with GNU Make, CMake or Meson.
+
 ---
 
 ## Further Reading

@@ -246,6 +246,10 @@ hci_driver_vhci_host_tx(hci_driver_data_type_t data_type, uint8_t *data, uint32_
         data_source = HCI_DRIVER_LE_ISO;
         break;
     default:
+        ESP_LOGE(TAG, "hci: unsupported h2c data type %d, len %u", (int)data_type, (unsigned)length);
+        ESP_LOG_BUFFER_HEX_LEVEL(TAG, data, (uint16_t)length, ESP_LOG_ERROR);
+        pkt_len = 0;
+        rc = -1;
         assert(0);
         break;
     }
@@ -310,6 +314,10 @@ void
 esp_vhci_host_send_packet(uint8_t *data, uint16_t len)
 {
     if (esp_bt_controller_get_status() != ESP_BT_CONTROLLER_STATUS_ENABLED) {
+        return;
+    }
+
+    if (data == NULL || len == 0) {
         return;
     }
 

@@ -43,6 +43,11 @@
   - "tools/ci/test_build_system*.py"
   - "tools/test_build_system/**/*"
 
+.patterns-soc_component: &patterns-soc_component
+  - ".gitlab/ci/pre_check.yml"
+  - "components/soc/**/*"
+  - "tools/ci/soc_header_check/**/*"
+
 .patterns-host_test_ldgen: &patterns-host_test_ldgen
   - ".gitlab/ci/host-test.yml"
 
@@ -117,6 +122,7 @@
   - "tools/idf.py"
   - "tools/idf_py_actions/**/*"
   - "tools/test_idf_py/**/*"
+  - "tools/tools.json"
 
   - "tools/idf_size.py"
   - "tools/test_idf_size/**/*"
@@ -146,9 +152,6 @@
   - "tools/split_paths_by_spaces.py"
 
   - "tools/ci/test_soc_headers_load_in_idf_build_apps.py"
-
-  - "tools/ci/dynamic_pipelines/scripts/patch_buildv2_child_pipeline.py"
-  - "tools/ci/dynamic_pipelines/tests/**/*"
 
 .patterns-docker: &patterns-docker
   - "tools/docker/**/*"
@@ -346,11 +349,35 @@
     - <<: *if-label-macos
     - <<: *if-label-macos_test
 
+.rules:labels:build_check_win:
+  rules:
+    - <<: *if-revert-branch
+      when: never
+    - <<: *if-schedule-test-build-system-windows
+    - <<: *if-label-build
+    - <<: *if-label-windows
+    - <<: *if-dev-push
+      changes: *patterns-build_check
+    - <<: *if-dev-push
+      changes: *patterns-build_system
+    - <<: *if-dev-push
+      changes: *patterns-downloadable-tools
+
 .rules:labels:buildv2:
   rules:
     - <<: *if-revert-branch
       when: never
     - <<: *if-label-buildv2
+
+.rules:labels:host_test_tools_win:
+  rules:
+    - <<: *if-revert-branch
+      when: never
+    - <<: *if-schedule-test-build-system-windows
+    - <<: *if-label-host_test
+    - <<: *if-label-windows
+    - <<: *if-dev-push
+      changes: *patterns-host_test_tools
 
 .rules:labels:nvs_coverage:
   rules:
@@ -366,6 +393,15 @@
     - <<: *if-label-windows
     - <<: *if-dev-push
       changes: *patterns-build_system_win
+
+.rules:soc_component:
+  rules:
+    - <<: *if-revert-branch
+      when: never
+    - <<: *if-protected-check
+    - <<: *if-label-build
+    - <<: *if-dev-push
+      changes: *patterns-soc_component
 
 .rules:test:host_test:
   rules:

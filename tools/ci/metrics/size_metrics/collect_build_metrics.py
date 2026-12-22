@@ -18,7 +18,9 @@ Design:
   raw artifacts, every other built app is ignored
 - For a listed app: the artifact carries esp-idf-size --archives JSON generated
   here from the app map file, plus best-effort bootloader esp-idf-size JSON and
-  binary size when explicitly enabled and present. The size_*.json written by
+  binary size when explicitly enabled and present (ESP-TEE: esp-idf-size JSON and
+  free IRAM/DRAM, as esp_tee.bin is padded), plus esp-idf-size JSON of every
+  LP core binary when `lp_core` is enabled. The size_*.json written by
   idf-build-apps is left untouched (other CI consumers depend on its default format).
   The downstream aggregator decides which schema entries to emit.
 - No upload / esp-metrics-cli / DB credentials needed here
@@ -41,6 +43,8 @@ except ImportError:
 class SizeMetricsConfig(TypedDict):
     libs: list[str] | bool
     bootloader: bool
+    tee: bool
+    lp_core: bool
     configs: list[str] | None
     targets: list[str] | None
 
@@ -60,6 +64,8 @@ def load_size_metrics_config(config_file: Path) -> dict[str, SizeMetricsConfig]:
         libs=True         -> app_size + every library
         libs=list[str]    -> app_size + only the named archives
         bootloader=True   -> include bootloader_size when available
+        tee=True          -> include tee_size when available
+        lp_core=True      -> include lp_core_size for every LP core binary
         configs=None      -> every built config of the app
         configs=list[str] -> only builds whose config matches one of these
         targets=None      -> every built target of the app
@@ -86,6 +92,8 @@ def load_size_metrics_config(config_file: Path) -> dict[str, SizeMetricsConfig]:
     for app_path, entry in data.items():
         libs: list[str] | bool = False
         bootloader = False
+        tee = False
+        lp_core = False
         configs: list[str] | None = None
         targets: list[str] | None = None
         if isinstance(entry, dict):
@@ -97,11 +105,15 @@ def load_size_metrics_config(config_file: Path) -> dict[str, SizeMetricsConfig]:
                     # null, the literal `all`, or any truthy scalar -> all libraries
                     libs = True
             bootloader = bool(entry.get('bootloader', False))
+            tee = bool(entry.get('tee', False))
+            lp_core = bool(entry.get('lp_core', False))
             configs = _opt_str_list(entry.get('configs'))
             targets = _opt_str_list(entry.get('targets'))
         result[str(app_path)] = {
             'libs': libs,
             'bootloader': bootloader,
+            'tee': tee,
+            'lp_core': lp_core,
             'configs': configs,
             'targets': targets,
         }
@@ -132,8 +144,8 @@ def is_build_selected(
     return True
 
 
-def run_size_json(map_file: Path) -> dict[str, Any] | None:
-    """Run esp-idf-size for a map file and return json2 archive output."""
+def run_size_json(map_file: Path, archives: bool = True) -> dict[str, Any] | None:
+    """Run esp-idf-size for a map file and return its json2 output (per archive by default)."""
     output_file = map_file.with_suffix('.size_metrics.json')
     try:
         result = subprocess.run(
@@ -141,7 +153,7 @@ def run_size_json(map_file: Path) -> dict[str, Any] | None:
                 sys.executable,
                 '-m',
                 'esp_idf_size',
-                '--archives',
+                *(['--archives'] if archives else []),
                 '--format',
                 'json2',
                 '--output-file',
@@ -285,6 +297,78 @@ def extract_total_sizes(size_data: dict[str, Any]) -> dict[str, int]:
     }
 
 
+def read_tee_free_sram(build_dir: Path) -> dict[str, int]:
+    """
+    Return the free ESP-TEE IRAM/DRAM against CONFIG_SECURE_TEE_IRAM_SIZE/DRAM_SIZE.
+
+    Mirrors the TEE IRAM/DRAM overflow checks in esp_tee_common.ld.in: IRAM counts from
+    the vector table, DRAM excludes both stacks and reserves the minimum heap.
+    """
+    from elftools.elf.elffile import ELFFile
+
+    with open(build_dir / 'config' / 'sdkconfig.json') as f:
+        sdkconfig = json.load(f)
+    with open(build_dir / 'esp_tee' / 'esp_tee.elf', 'rb') as f:
+        symtab = ELFFile(f).get_section_by_name('.symtab')
+        sym = {
+            name: symtab.get_symbol_by_name(name)[0]['st_value']
+            for name in ('_tee_vec_start', '_tee_iram_end', '_tee_dram_start', '_tee_heap_start', '_tee_heap_min_size')
+        }
+
+    dram_size = (
+        sdkconfig['SECURE_TEE_DRAM_SIZE'] - sdkconfig['SECURE_TEE_STACK_SIZE'] - sdkconfig['SECURE_TEE_INTR_STACK_SIZE']
+    )
+    return {
+        'free_iram': sdkconfig['SECURE_TEE_IRAM_SIZE'] - (sym['_tee_iram_end'] - sym['_tee_vec_start']),
+        'free_dram': dram_size - (sym['_tee_heap_start'] + sym['_tee_heap_min_size'] - sym['_tee_dram_start']),
+    }
+
+
+def extract_lp_core_sizes(size_data: dict[str, Any]) -> dict[str, int]:
+    """
+    Extract text/rodata/data/bss sizes from esp_idf_size --format json2 output of an LP core binary.
+
+    The LP core is linked from object files, not archives, so the summary
+    output is used instead of --archives. Its layout lists the LP core memory
+    regions; the region total is the memory the binary may use
+    (normally CONFIG_ULP_COPROC_RESERVE_MEM).
+    """
+    sizes = {'text': 0, 'rodata': 0, 'data': 0, 'bss': 0}
+    used = 0
+    reserved_mem = 0
+    for memory_type in size_data.get('layout', []):
+        used += memory_type.get('used', 0)
+        reserved_mem += memory_type.get('total', 0)
+        for section_name, section_data in memory_type.get('parts', {}).items():
+            if 'text' in section_name:
+                category = 'text'
+            elif section_name.startswith('.rodata'):
+                category = 'rodata'
+            elif section_name.startswith(('.bss', '.noinit')):
+                category = 'bss'
+            else:
+                # .data and .shared_mem
+                category = 'data'
+            sizes[category] += section_data.get('size', 0)
+
+    return {**sizes, 'total': used, 'reserved_mem': reserved_mem}
+
+
+def find_lp_core_maps(build_dir: Path) -> list[Path]:
+    """
+    Return the map files of every LP core binary in an app build.
+
+    ulp_embed_binary() writes the map file next to the binary's .elf/.bin/.ld/.h
+    files, under esp-idf/<component>/<name>/ (build system v1) or
+    subprojects/<name>/ (v2). The app and bootloader maps have no .ld/.h next to them.
+    """
+    return [
+        map_file
+        for map_file in sorted(build_dir.rglob('*.map'))
+        if map_file.with_suffix('.ld').is_file() and map_file.with_suffix('.h').is_file()
+    ]
+
+
 def build_raw_metrics_for_build_dir(
     build_dir: Path,
     app_path: str,
@@ -300,9 +384,9 @@ def build_raw_metrics_for_build_dir(
     dir name. The artifact intentionally keeps the build job dumb: it runs
     esp-idf-size --archives on the app map file (the size_*.json written by
     idf-build-apps keeps its default format for other CI consumers) and adds
-    best-effort bootloader esp-idf-size JSON when explicitly enabled. The
-    downstream aggregator applies the schema-specific extraction and library
-    filtering.
+    best-effort bootloader and LP core esp-idf-size JSON when explicitly
+    enabled. The downstream aggregator applies the schema-specific extraction
+    and library filtering.
     """
     if not is_build_selected(app_path, target, config, size_config):
         return None
@@ -349,6 +433,26 @@ def build_raw_metrics_for_build_dir(
         if boot_bin.is_file():
             boot_entry['bin_size'] = boot_bin.stat().st_size
         artifact['binaries'].append(boot_entry)
+
+    tee_map = build_dir / 'esp_tee' / 'esp_tee.map'
+    if size_config[app_path]['tee'] and tee_map.is_file():
+        tee_entry: dict[str, Any] = {
+            'kind': 'tee',
+            'name': 'esp_tee',
+            'size_json': run_size_json(tee_map),
+            **read_tee_free_sram(build_dir),
+        }
+        artifact['binaries'].append(tee_entry)
+
+    if size_config[app_path]['lp_core']:
+        for lp_map in find_lp_core_maps(build_dir):
+            artifact['binaries'].append(
+                {
+                    'kind': 'lp_core',
+                    'name': lp_map.stem,
+                    'size_json': run_size_json(lp_map, archives=False),
+                }
+            )
 
     return artifact
 

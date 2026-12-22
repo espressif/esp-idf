@@ -542,14 +542,30 @@ static WCHAR LfnBuf[FF_MAX_LFN + 1];		/* LFN working buffer */
 #define LEAVE_MKFS(res)	return res
 
 #elif FF_USE_LFN == 3 	/* LFN enabled with dynamic working buffer on the heap */
+#if FF_LFN_WORK_SIZE != (FF_MAX_LFN + 1) * 2 + (FF_FS_EXFAT ? MAXDIRB(FF_MAX_LFN) : 0)
+#error FF_LFN_WORK_SIZE in ff.h does not match the LFN working buffer layout
+#endif
 #if FF_FS_EXFAT
-#define DEF_NAMEBUFF		WCHAR *lfn;	/* Pointer to LFN working buffer and directory entry block scratchpad buffer */
-#define INIT_NAMEBUFF(fs)	{ lfn = ff_memalloc((FF_MAX_LFN+1)*2 + MAXDIRB(FF_MAX_LFN)); if (!lfn) LEAVE_FF(fs, FR_NOT_ENOUGH_CORE); (fs)->lfnbuf = lfn; (fs)->dirbuf = (BYTE*)(lfn+FF_MAX_LFN+1); }
-#define FREE_NAMEBUFF()	ff_memfree(lfn)
+#define DEF_NAMEBUFF		WCHAR *lfn; BYTE lfn_heap;	/* Pointer to LFN working buffer and directory entry block scratchpad buffer */
+#define INIT_NAMEBUFF(fs)	{ \
+		lfn = (fs)->lfnwork; \
+		lfn_heap = !lfn; \
+		if (lfn_heap) lfn = ff_memalloc(FF_LFN_WORK_SIZE); \
+		if (!lfn) LEAVE_FF(fs, FR_NOT_ENOUGH_CORE); \
+		(fs)->lfnbuf = lfn; \
+		(fs)->dirbuf = (BYTE*)(lfn+FF_MAX_LFN+1); \
+	}
+#define FREE_NAMEBUFF()	{ if (lfn_heap) ff_memfree(lfn); }
 #else
-#define DEF_NAMEBUFF		WCHAR *lfn;	/* Pointer to LFN working buffer */
-#define INIT_NAMEBUFF(fs)	{ lfn = ff_memalloc((FF_MAX_LFN+1)*2); if (!lfn) LEAVE_FF(fs, FR_NOT_ENOUGH_CORE); (fs)->lfnbuf = lfn; }
-#define FREE_NAMEBUFF()	ff_memfree(lfn)
+#define DEF_NAMEBUFF		WCHAR *lfn; BYTE lfn_heap;	/* Pointer to LFN working buffer */
+#define INIT_NAMEBUFF(fs)	{ \
+		lfn = (fs)->lfnwork; \
+		lfn_heap = !lfn; \
+		if (lfn_heap) lfn = ff_memalloc(FF_LFN_WORK_SIZE); \
+		if (!lfn) LEAVE_FF(fs, FR_NOT_ENOUGH_CORE); \
+		(fs)->lfnbuf = lfn; \
+	}
+#define FREE_NAMEBUFF()	{ if (lfn_heap) ff_memfree(lfn); }
 #endif
 #define LEAVE_MKFS(res)	{ if (!work) ff_memfree(buf); return res; }
 #define MAX_MALLOC	0x8000	/* Must be >=FF_MAX_SS */
@@ -3403,6 +3419,56 @@ static UINT check_fs (	/* 0:FAT/FAT32 VBR, 1:exFAT VBR, 2:Not FAT and valid BS, 
 }
 
 
+/* Check for an MBR when sector zero also looks like a FAT VBR. */
+/* Returns 0:not an MBR (or capacity unknown), 1:valid MBR. */
+
+static UINT check_mbr (
+	FATFS* fs	/* Filesystem object with sector zero already in the window */
+)
+{
+	const BYTE *pte, *other;
+	DWORD start, size, other_start, other_size;
+	LBA_t sectors;
+	UINT i, j, occupied = 0;
+
+
+	if (ld_16(fs->win + BS_55AA) != 0xAA55) return 0;
+	for (i = 0; i < 4; i++) {
+		pte = fs->win + MBR_Table + i * SZ_PTE;
+		start = ld_32(pte + PTE_StLba);
+		size = ld_32(pte + PTE_SizLba);
+		if (pte[PTE_System] == 0) {
+			if (pte[PTE_Boot] != 0 || start != 0 || size != 0) return 0;
+			continue;
+		}
+		if ((pte[PTE_Boot] != 0 && pte[PTE_Boot] != 0x80) || start == 0 || size == 0) return 0;
+		if (size - 1 > 0xFFFFFFFF - start) return 0;	/* Last LBA must fit an MBR entry. */
+		for (j = 0; j < i; j++) {
+			other = fs->win + MBR_Table + j * SZ_PTE;
+			if (other[PTE_System] == 0) continue;
+			other_start = ld_32(other + PTE_StLba);
+			other_size = ld_32(other + PTE_SizLba);
+			if (start >= other_start ? start - other_start < other_size : other_start - start < size) return 0;
+		}
+		occupied++;
+	}
+	if (occupied == 0) return 0;
+
+	/* Boot code in an unpartitioned volume can occupy the same bytes. Only
+	 * prefer the partition table if all its allocations fit the device.
+	 * Drivers without GET_SECTOR_COUNT keep the legacy sector-zero VBR behavior. */
+	if (disk_ioctl(fs->pdrv, GET_SECTOR_COUNT, &sectors) != RES_OK) return 0;
+	for (i = 0; i < 4; i++) {
+		pte = fs->win + MBR_Table + i * SZ_PTE;
+		if (pte[PTE_System] == 0) continue;
+		start = ld_32(pte + PTE_StLba);
+		size = ld_32(pte + PTE_SizLba);
+		if (start >= sectors || size > sectors - start) return 0;
+	}
+	return 1;
+}
+
+
 /* Find an FAT volume */
 /* (It supports only generic partitioning rules, MBR, GPT and SFD) */
 
@@ -3415,10 +3481,15 @@ static UINT find_volume (	/* Returns BS status found in the hosting drive */
 	DWORD mbr_pt[4];
 
 
-	fmt = check_fs(fs, 0);				/* Load sector 0 and check if it is an FAT VBR as SFD format */
-	if (fmt != 2 && (fmt >= 3 || part == 0)) return fmt;	/* Returns if it is an FAT VBR as auto scan, not a BS or disk error */
+	fmt = check_fs(fs, 0);				/* Load sector 0 and check for a FAT VBR. */
+	if (fmt >= 3) return fmt;				/* Invalid boot sector or disk error */
+	if (fmt <= 1 && part == 0) {
+		if (!check_mbr(fs)) return fmt;
+		/* A valid partition table takes precedence over a stale sector-zero
+		 * VBR. Do not fall back to that VBR if no partition can be mounted. */
+	}
 
-	/* Sector 0 is not an FAT VBR or forced partition number wants a partitioned drive */
+	/* Search the partitioned drive, or the explicitly selected partition. */
 
 #if FF_LBA64
 	if (fs->win[MBR_Table + PTE_System] == 0xEE) {	/* GPT protective MBR? */
@@ -3447,9 +3518,12 @@ static UINT find_volume (	/* Returns BS status found in the hosting drive */
 		mbr_pt[i] = ld_32(fs->win + MBR_Table + i * SZ_PTE + PTE_StLba);
 	}
 	i = part ? part - 1 : 0;		/* Table index to find first */
+	/* A disk error on any partition stops the auto search instead of moving on
+	 * to the next partition, so a transient read failure cannot cause a
+	 * different volume to be mounted. */
 	do {							/* Find an FAT volume */
 		fmt = mbr_pt[i] ? check_fs(fs, mbr_pt[i]) : 3;	/* Check if the partition is FAT */
-	} while (part == 0 && fmt >= 2 && ++i < 4);
+	} while (part == 0 && fmt >= 2 && fmt < 4 && ++i < 4);
 	return fmt;
 }
 
@@ -3513,10 +3587,7 @@ static FRESULT mount_volume (	/* FR_OK(0): successful, !=0: an error occurred */
 	if (SS(fs) > FF_MAX_SS || SS(fs) < FF_MIN_SS || (SS(fs) & (SS(fs) - 1))) return FR_DISK_ERR;
 #endif
 #if FF_USE_DYN_BUFFER
-    if (!fs->win) {
-        fs->win = ff_memalloc(SS(fs));		/* Allocate memory for sector buffer */
-        if (!fs->win) return FR_NOT_ENOUGH_CORE;
-    }
+    if (!fs->win) return FR_NOT_ENOUGH_CORE;
 #endif
 
 	/* Find an FAT volume on the hosting drive */
@@ -3772,12 +3843,6 @@ FRESULT f_mount (
 #if FF_FS_REENTRANT				/* Discard mutex of the current volume */
 		ff_mutex_delete(vol);
 #endif
-#if FF_USE_DYN_BUFFER
-        if (cfs->win) {           /* Check if the buffer was ever allocated */
-            ff_memfree(cfs->win);   /* Deallocate buffer allocated for the filesystem object */
-            cfs->win = NULL;
-        }
-#endif
 		cfs->fs_type = 0;		/* Invalidate the filesystem object to be unregistered */
 	}
 
@@ -3826,6 +3891,9 @@ FRESULT f_open (
 
 
 	if (!fp) return FR_INVALID_OBJECT;	/* Reject null pointer */
+#if !FF_FS_TINY && FF_USE_DYN_BUFFER
+	if (!fp->buf) return FR_NOT_ENOUGH_CORE;
+#endif
 
 	/* Get logical drive number and mount the volume if needed */
 	mode &= FF_FS_READONLY ? FA_READ : FA_READ | FA_WRITE | FA_CREATE_ALWAYS | FA_CREATE_NEW | FA_OPEN_ALWAYS | FA_OPEN_APPEND;
@@ -3961,15 +4029,6 @@ FRESULT f_open (
 			fp->fptr = 0;		/* Set file pointer top of the file */
 #if !FF_FS_READONLY
 #if !FF_FS_TINY
-#if FF_USE_DYN_BUFFER
-            if (!fp->buf) {
-                fp->buf = ff_memalloc(SS(fs));
-                if (!fp->buf) {
-                    res = FR_NOT_ENOUGH_CORE;	/* Not enough memory */
-                    goto fail;
-                }
-            }
-#endif
             memset(fp->buf, 0, SS(fs));    /* Clear sector buffer */
 #endif
 			if ((mode & FA_SEEKEND) && fp->obj.objsize > 0) {	/* Seek to end of file if FA_OPEN_APPEND is specified */
@@ -4009,17 +4068,7 @@ FRESULT f_open (
 
 	if (res != FR_OK) {
         fp->obj.fs = 0;	/* Invalidate file object on error */
-#if !FF_FS_TINY && FF_USE_DYN_BUFFER
-        if (fp->buf) {
-            ff_memfree(fp->buf);
-            fp->buf = NULL;
-        }
-#endif
     }
-
-#if !FF_FS_TINY && FF_USE_DYN_BUFFER
-fail:
-#endif
 
 	LEAVE_FF(fs, res);
 }
@@ -4359,12 +4408,6 @@ FRESULT f_close (
 #endif
 		}
 	}
-#if !FF_FS_TINY && FF_USE_DYN_BUFFER
-    if (fp->buf) {
-        ff_memfree(fp->buf);
-        fp->buf = NULL;
-    }
-#endif
 	return res;
 }
 

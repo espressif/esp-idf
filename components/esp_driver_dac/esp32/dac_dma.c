@@ -132,9 +132,10 @@ static esp_err_t s_dac_priv_dma_set_clock(soc_periph_dac_digi_clk_src_t clk_src,
     return ESP_OK;
 }
 
-esp_err_t dac_priv_dma_init(soc_periph_dac_digi_clk_src_t clk_src, uint32_t freq_hz, bool is_alternate,
-                            const dac_dma_event_callbacks_t *cbs, void *ctx)
+esp_err_t dac_priv_dma_init(const dac_continuous_config_t *cfg, const dac_dma_event_callbacks_t *cbs, void *ctx)
 {
+    DAC_NULL_POINTER_CHECK(cfg);
+    const dac_continuous_digi_clk_src_t clk_src = cfg->clk_src;
     ESP_RETURN_ON_FALSE(clk_src == DAC_DIGI_CLK_SRC_PLL_160M || clk_src == DAC_DIGI_CLK_SRC_APLL, ESP_ERR_INVALID_ARG, TAG, "invalid DAC digital clock source");
     DAC_NULL_POINTER_CHECK(cbs);
 
@@ -151,14 +152,15 @@ esp_err_t dac_priv_dma_init(soc_periph_dac_digi_clk_src_t clk_src, uint32_t freq
     ESP_GOTO_ON_ERROR(esp_clk_tree_acquire_src((soc_module_clk_t)clk_src, NULL), err, TAG, "enable DAC digital clock source failed");
     s_ddp->clk_src = clk_src;
     dac_ll_dma_clk_inv(true);
-    ESP_GOTO_ON_ERROR(s_dac_priv_dma_set_clock(clk_src, freq_hz), err, TAG, "Failed to set clock of DMA peripheral");
+    ESP_GOTO_ON_ERROR(s_dac_priv_dma_set_clock(clk_src, cfg->freq_hz), err, TAG, "Failed to set clock of DMA peripheral");
 
     i2s_ll_enable_builtin_adc_dac(s_ddp->periph_dev, true);
     i2s_ll_tx_reset(s_ddp->periph_dev);
     i2s_ll_tx_set_slave_mod(s_ddp->periph_dev, false);
     i2s_ll_tx_set_sample_bit(s_ddp->periph_dev, DAC_DMA_PERIPH_I2S_BIT_WIDTH, DAC_DMA_PERIPH_I2S_BIT_WIDTH);
-    i2s_ll_tx_enable_mono_mode(s_ddp->periph_dev, !is_alternate);
-    i2s_ll_tx_select_std_slot(s_ddp->periph_dev, I2S_STD_SLOT_BOTH, !is_alternate);
+    const bool is_mono = cfg->chan_mode == DAC_CHANNEL_MODE_SIMUL;
+    i2s_ll_tx_enable_mono_mode(s_ddp->periph_dev, is_mono);
+    i2s_ll_tx_select_std_slot(s_ddp->periph_dev, I2S_STD_SLOT_BOTH, is_mono);
     i2s_ll_tx_enable_msb_shift(s_ddp->periph_dev, false);
     i2s_ll_tx_set_ws_width(s_ddp->periph_dev, DAC_DMA_PERIPH_I2S_BIT_WIDTH);
     i2s_ll_tx_enable_msb_right(s_ddp->periph_dev, false);

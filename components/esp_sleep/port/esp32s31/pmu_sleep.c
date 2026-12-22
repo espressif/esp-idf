@@ -14,11 +14,13 @@
 #include "soc/soc.h"
 #include "soc/rtc.h"
 #include "soc/pmu_struct.h"
+#include "hal/pmu_ll.h"
 #include "esp_private/esp_pmu.h"
 #include "esp_private/esp_clk_tree_common.h"
 #include "esp_private/sleep_clock_icg.h"
 #include "pmu_param.h"
 #include "hal/clk_gate_ll.h"
+#include "hal/modem_clock_ll.h"
 #include "hal/clk_tree_hal.h"
 #include "hal/clk_tree_ll.h"
 #include "hal/ldo_ll.h"
@@ -250,6 +252,11 @@ const pmu_sleep_config_t* pmu_sleep_config_default(pmu_sleep_config_t *config, p
         config->analog.hp_sys.analog.pd_cur = PMU_PD_CUR_SLEEP_ON;
     }
 
+    if (!dslp && (sleep_flags & RTC_SLEEP_CNNT_ACTIVE) && !(sleep_flags & PMU_SLEEP_PD_CNNT)) {
+        // CNNT logic keeps operating in sleep, the default HP **sleep** voltage only retains its state
+        config->analog.hp_sys.analog.dbias = HP_CALI_DBIAS_DEFAULT;
+    }
+
     config->power = power_default;
     pmu_sleep_param_config_t param_default = PMU_SLEEP_PARAM_CONFIG_DEFAULT(sleep_flags);
     config->param = *pmu_sleep_param_config_default(&param_default, &power_default, args);
@@ -260,6 +267,11 @@ const pmu_sleep_config_t* pmu_sleep_config_default(pmu_sleep_config_t *config, p
 static void pmu_sleep_power_init(pmu_context_t *ctx, const pmu_sleep_power_config_t *power, bool dslp)
 {
     pmu_ll_hp_set_dig_power(ctx->hal->dev, HP(SLEEP), power->hp_sys.dig_power.val);
+    if (!dslp) {
+        /* HP_MODEM is entered autonomously by the modem, keep its CPU power domain
+         * setting consistent with HP_SLEEP. */
+        pmu_ll_hp_set_cpu_pd_en(ctx->hal->dev, HP(MODEM), power->hp_sys.dig_power.pd_hp_cpu_pd_en);
+    }
     pmu_ll_hp_set_clk_power(ctx->hal->dev, HP(SLEEP), power->hp_sys.clk_power.val);
     pmu_ll_hp_set_xtal_xpd (ctx->hal->dev, HP(SLEEP), power->hp_sys.xtal.xpd_xtal);
 
@@ -340,6 +352,11 @@ static void pmu_sleep_param_init(pmu_context_t *ctx, const pmu_sleep_param_confi
     pmu_ll_set_modem_wait_target_cycle(ctx->hal->dev, param->hp_sys.modem_wakeup_wait_cycle);
     pmu_ll_set_xtal_stable_wait_cycle(ctx->hal->dev, param->hp_lp.xtal_stable_wait_slow_clk_cycle);
     pmu_ll_set_pll_stable_wait_cycle(ctx->hal->dev, param->hp_sys.pll_stable_wait_cycle);
+}
+
+bool pmu_sleep_pll_already_enabled(void)
+{
+    return (pmu_ll_get_sysclk_sleep_select_state(PMU_instance()->hal->dev) != 0);
 }
 
 void pmu_sleep_init(const pmu_sleep_config_t *config, bool dslp)
@@ -446,8 +463,8 @@ bool pmu_sleep_finish(bool dslp)
         esp_psram_impl_exit_halfsleep_mode();
 #endif
 #endif
-        const bool modem_pll_clk_enabled = clk_gate_ll_modem_pll_clk_is_enabled();
-        assert(modem_pll_clk_enabled == clk_gate_ll_modem_clk_source_is_pll());
+        const bool modem_pll_clk_enabled = modem_clock_ll_pll_clk_is_enabled();
+        assert(modem_pll_clk_enabled == modem_clock_ll_source_is_pll());
         if (!modem_pll_clk_enabled) { // wake up from non-modem clock retention
             /* Workaround for issue WIFI-7620
              * The BA bitmap and start sequence number are updated in the read-only
@@ -456,8 +473,8 @@ bool pmu_sleep_finish(bool dslp)
             if (!ref_160_enabled) {
                 _clk_gate_ll_ref_160m_clk_en(true);
             }
-            _clk_gate_ll_modem_pll_source_cg_en(true);
-            _clk_gate_ll_modem_pll_source_cg_en(false);
+            _modem_clock_ll_select_clock_source(SOC_MOD_CLK_PLL_F160M);
+            _modem_clock_ll_select_clock_source(SOC_MOD_CLK_XTAL);
             if (!ref_160_enabled) {
                 _clk_gate_ll_ref_160m_clk_en(false);
             }

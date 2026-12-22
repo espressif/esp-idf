@@ -12,6 +12,15 @@
 #include "sdkconfig.h"
 #include "esp_event_base.h"
 
+#if defined(__has_attribute)
+#if __has_attribute(nonstring)
+#define WIFI_NONSTRING_ATTR __attribute__((nonstring))
+#endif
+#endif
+#ifndef WIFI_NONSTRING_ATTR
+#define WIFI_NONSTRING_ATTR
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -247,7 +256,7 @@ typedef struct {
   * @brief Parameters for an SSID scan
   */
 typedef struct {
-    uint8_t *ssid;                                     /**< SSID of AP */
+    uint8_t *ssid;                                     /**< SSID of AP. Must be a NUL-terminated string of at most 32 characters (buffer of up to 33 bytes); returns ESP_ERR_WIFI_ARG otherwise. */
     uint8_t *bssid;                                    /**< MAC address of AP */
     uint8_t channel;                                   /**< Channel, scan the specific channel */
     bool show_hidden;                                  /**< Enable it to scan AP whose SSID is hidden */
@@ -536,26 +545,26 @@ typedef struct {
   * @brief Soft-AP configuration settings for the device
   */
 typedef struct {
-    uint8_t ssid[32];                         /**< SSID of soft-AP. If ssid_len field is 0, this must be a Null terminated string. Otherwise, length is set according to ssid_len. */
-    uint8_t password[64];                     /**< Password of soft-AP. */
-    uint8_t ssid_len;                         /**< Optional length of SSID field. */
-    uint8_t channel;                          /**< Channel of soft-AP. Set to 0 for auto selection (min channel: typically 1 for 2.4G, 36 for 5G). Other invalid values return ESP_ERR_INVALID_ARG. */
-    wifi_auth_mode_t authmode;                /**< Auth mode of soft-AP. Do not support AUTH_WEP and AUTH_WAPI_PSK in soft-AP mode. When the auth mode is set to WPA2_PSK, WPA2_WPA3_PSK, WPA3_PSK or AUTH_OWE, the pairwise cipher will be overwritten with WIFI_CIPHER_TYPE_CCMP by default, unless explicitly set.  */
-    uint8_t ssid_hidden;                      /**< Broadcast SSID or not, default 0, broadcast the SSID */
-    uint8_t max_connection;                   /**< Max number of stations allowed to connect in. Please note that soft-AP and ESP-NOW share the same encryption hardware keys, so the max_connection parameter will be affected by CONFIG_WIFI_RMT_ESPNOW_MAX_ENCRYPT_NUM. */
-    uint16_t beacon_interval;                 /**< Beacon interval which should be multiples of 100. Unit: TU(time unit, 1 TU = 1024 us). Range: 100 ~ 60000. Default value: 100 */
-    uint8_t csa_count;                        /**< Channel Switch Announcement Count. Notify the station that the channel will switch after the csa_count beacon intervals. Default value: 3 */
-    uint8_t dtim_period;                      /**< Dtim period of soft-AP. Range: 1 ~ 10. Default value: 1 */
-    wifi_cipher_type_t pairwise_cipher;       /**< Pairwise cipher of SoftAP, group cipher will be derived using this. Cipher values are valid starting from WIFI_CIPHER_TYPE_TKIP, enum values before that will be considered as invalid and default cipher suites(TKIP+CCMP) will be used. Valid cipher suites in softAP mode are WIFI_CIPHER_TYPE_TKIP, WIFI_CIPHER_TYPE_CCMP, WIFI_CIPHER_TYPE_TKIP_CCMP, WIFI_CIPHER_TYPE_GCMP and WIFI_CIPHER_TYPE_GCMP256. */
-    bool ftm_responder;                       /**< Enable FTM Responder mode */
-    wifi_pmf_config_t pmf_cfg;                /**< Configuration for Protected Management Frame */
-    wifi_sae_pwe_method_t sae_pwe_h2e;        /**< Configuration for SAE PWE derivation method. Default value :2 (WPA3_SAE_PWE_BOTH) */
-    uint8_t transition_disable: 1;            /**< Whether to enable transition disable feature */
-    uint8_t sae_ext: 1;                       /**< Enable SAE EXT feature. SOC_GCMP_SUPPORT is required for this feature. */
-    uint8_t wpa3_compatible_mode: 1;          /**< Enable WPA3 compatible authmode feature. Note: Enabling this will override the AP configuration's authmode and pairwise_cipher. The AP will operate as a WPA2 access point for all stations except for those that support WPA3 compatible mode. Only WPA3 compatibility mode stations will be able to use WPA3-SAE */
-    uint8_t reserved: 5;                      /**< Reserved for future feature set */
+    WIFI_NONSTRING_ATTR uint8_t ssid[32];         /**< SSID of soft-AP. If ssid_len field is 0, this must be a Null terminated string. Otherwise, length is set according to ssid_len. */
+    WIFI_NONSTRING_ATTR uint8_t password[64];     /**< Password of soft-AP. */
+    uint8_t ssid_len;                             /**< Optional length of SSID field. */
+    uint8_t channel;                              /**< Channel of soft-AP. Set to 0 for auto selection (min channel: typically 1 for 2.4G, 36 for 5G). Other invalid values return ESP_ERR_INVALID_ARG. */
+    wifi_auth_mode_t authmode;                    /**< Auth mode of soft-AP. Do not support AUTH_WEP and AUTH_WAPI_PSK in soft-AP mode. When the auth mode is set to WPA2_PSK, WPA2_WPA3_PSK, WPA3_PSK or AUTH_OWE, the pairwise cipher will be overwritten with WIFI_CIPHER_TYPE_CCMP by default, unless explicitly set.  */
+    uint8_t ssid_hidden;                          /**< Broadcast SSID or not, default 0, broadcast the SSID */
+    uint8_t max_connection;                       /**< Max number of stations allowed to connect in. Please note that soft-AP and ESP-NOW share the same encryption hardware keys, so the max_connection parameter will be affected by CONFIG_WIFI_RMT_ESPNOW_MAX_ENCRYPT_NUM. */
+    uint16_t beacon_interval;                     /**< Beacon interval which should be multiples of 100. Unit: TU(time unit, 1 TU = 1024 us). Range: 100 ~ 60000. Default value: 100 */
+    uint8_t csa_count;                            /**< Channel Switch Announcement Count. Notify the station that the channel will switch after the csa_count beacon intervals. Default value: 3 */
+    uint8_t dtim_period;                          /**< Dtim period of soft-AP. Range: 1 ~ 10. Default value: 1 */
+    wifi_cipher_type_t pairwise_cipher;           /**< Pairwise cipher of SoftAP, group cipher will be derived using this. Cipher values are valid starting from WIFI_CIPHER_TYPE_TKIP, enum values before that will be considered as invalid and default cipher suites(TKIP+CCMP) will be used. Valid cipher suites in softAP mode are WIFI_CIPHER_TYPE_TKIP, WIFI_CIPHER_TYPE_CCMP, WIFI_CIPHER_TYPE_TKIP_CCMP, WIFI_CIPHER_TYPE_GCMP and WIFI_CIPHER_TYPE_GCMP256. */
+    bool ftm_responder;                           /**< Enable FTM Responder mode */
+    wifi_pmf_config_t pmf_cfg;                    /**< Configuration for Protected Management Frame */
+    wifi_sae_pwe_method_t sae_pwe_h2e;            /**< Configuration for SAE PWE derivation method. Default value :2 (WPA3_SAE_PWE_BOTH) */
+    uint8_t transition_disable: 1;                /**< Whether to enable transition disable feature */
+    uint8_t sae_ext: 1;                           /**< Enable SAE EXT feature. SOC_GCMP_SUPPORT is required for this feature. */
+    uint8_t wpa3_compatible_mode: 1;              /**< Enable WPA3 compatible authmode feature. Note: Enabling this will override the AP configuration's authmode and pairwise_cipher. The AP will operate as a WPA2 access point for all stations except for those that support WPA3 compatible mode. Only WPA3 compatibility mode stations will be able to use WPA3-SAE */
+    uint8_t reserved: 5;                          /**< Reserved for future feature set */
     wifi_bss_max_idle_config_t bss_max_idle_cfg;  /**< Configuration for bss max idle, effective if CONFIG_WIFI_BSS_MAX_IDLE_SUPPORT is enabled */
-    uint16_t gtk_rekey_interval;              /**< GTK rekeying interval in seconds. If set to 0, GTK rekeying is disabled. Range: 60 ~ 65535 including 0. */
+    uint16_t gtk_rekey_interval;                  /**< GTK rekeying interval in seconds. If set to 0, GTK rekeying is disabled. Range: 60 ~ 65535 including 0. */
 } wifi_ap_config_t;
 
 #define SAE_H2E_IDENTIFIER_LEN 32    /**< Length of the password identifier for H2E */
@@ -564,28 +573,28 @@ typedef struct {
   * @brief STA configuration settings for the device
   */
 typedef struct {
-    uint8_t ssid[32];                         /**< SSID of target AP. */
-    uint8_t password[64];                     /**< Password of target AP. */
-    wifi_scan_method_t scan_method;           /**< Do all channel scan or fast scan */
-    bool bssid_set;                           /**< Whether set MAC address of target AP or not. Generally, station_config.bssid_set needs to be 0; and it needs to be 1 only when users need to check the MAC address of the AP.*/
-    uint8_t bssid[6];                         /**< MAC address of target AP*/
-    uint8_t channel;                          /**< Channel hint for target AP. For 2.4G AP, set to 1~13 to scan starting from the specified channel before connecting to AP. For 5G AP, set to 36~177 (36, 40, 44 ... 177) to scan starting from the specified channel before connecting to AP. Set to 0 for no preference */
-    uint16_t listen_interval;                 /**< Listen interval for ESP32 station to receive beacon when WIFI_PS_MAX_MODEM is set. Units: AP beacon intervals. Defaults to 3 if set to 0. */
-    wifi_sort_method_t sort_method;           /**< Sort the connect AP in the list by rssi or security mode */
-    wifi_scan_threshold_t  threshold;         /**< When scan_threshold is set, only APs which have an auth mode that is more secure than the selected auth mode and a signal stronger than the minimum RSSI will be used. */
-    wifi_pmf_config_t pmf_cfg;                /**< Configuration for Protected Management Frame. Will be advertised in RSN Capabilities in RSN IE. */
-    uint32_t rm_enabled: 1;                   /**< Whether Radio Measurements are enabled for the connection */
-    uint32_t btm_enabled: 1;                  /**< Whether BSS Transition Management is enabled for the connection. Note that when btm is enabled, the application itself should not set specific bssid (i.e using bssid_set and bssid in this config)or channel to connect to. This defeats the purpose of a BTM supported network, and hence if btm is supported and a specific bssid or channel is set in this config, it will be cleared from the config at the first disconnection or connection so that the device can roam to other BSS. It is recommended not to set BSSID when BTM is enabled.  */
-    uint32_t mbo_enabled: 1;                  /**< Whether MBO is enabled for the connection. Note that when mbo is enabled, the application itself should not set specific bssid (i.e using bssid_set and bssid in this config)or channel to connect to. This defeats the purpose of a MBO supported network, and hence if btm is supported and a specific bssid or channel is set in this config, it will be cleared from the config at the first disconnection or connection so that the device can roam to other BSS. It is recommended not to set BSSID when MBO is enabled. Enabling mbo here, automatically enables btm and rm above.*/
-    uint32_t ft_enabled: 1;                   /**< Whether FT is enabled for the connection */
-    uint32_t owe_enabled: 1;                  /**< Whether OWE is enabled for the connection */
-    uint32_t transition_disable: 1;           /**< Whether to enable transition disable feature */
-    uint32_t disable_wpa3_compatible_mode: 1; /**< Whether to disable wpa3 compatible authmode feature. Disabling this prevents connecting to WPA3-Personal RSN override (compatibility mode) APs; connection falls back to WPA2 only. */
-    uint32_t reserved1: 25;                   /**< Reserved for future feature set */
-    wifi_sae_pwe_method_t sae_pwe_h2e;        /**< Configuration for SAE PWE derivation method. Default value :2 (WPA3_SAE_PWE_BOTH) */
-    wifi_sae_pk_mode_t sae_pk_mode;           /**< Configuration for SAE-PK (Public Key) Authentication method */
-    uint8_t failure_retry_cnt;                /**< Number of connection retries station will do before moving to next AP. scan_method should be set as WIFI_ALL_CHANNEL_SCAN to use this config.
-                                                   Note: Enabling this may cause connection time to increase in case best AP doesn't behave properly. */
+    WIFI_NONSTRING_ATTR uint8_t ssid[32];          /**< SSID of target AP. */
+    WIFI_NONSTRING_ATTR uint8_t password[64];      /**< Password of target AP. */
+    wifi_scan_method_t scan_method;                /**< Do all channel scan or fast scan */
+    bool bssid_set;                                /**< Whether set MAC address of target AP or not. Generally, station_config.bssid_set needs to be 0; and it needs to be 1 only when users need to check the MAC address of the AP.*/
+    uint8_t bssid[6];                              /**< MAC address of target AP*/
+    uint8_t channel;                               /**< Channel hint for target AP. For 2.4G AP, set to 1~13 to scan starting from the specified channel before connecting to AP. For 5G AP, set to 36~177 (36, 40, 44 ... 177) to scan starting from the specified channel before connecting to AP. Set to 0 for no preference */
+    uint16_t listen_interval;                      /**< Listen interval for ESP32 station to receive beacon when WIFI_PS_MAX_MODEM is set. Units: AP beacon intervals. Defaults to 3 if set to 0. */
+    wifi_sort_method_t sort_method;                /**< Sort the connect AP in the list by rssi or security mode */
+    wifi_scan_threshold_t  threshold;              /**< When scan_threshold is set, only APs which have an auth mode that is more secure than the selected auth mode and a signal stronger than the minimum RSSI will be used. */
+    wifi_pmf_config_t pmf_cfg;                     /**< Configuration for Protected Management Frame. Will be advertised in RSN Capabilities in RSN IE. */
+    uint32_t rm_enabled: 1;                        /**< Whether Radio Measurements are enabled for the connection */
+    uint32_t btm_enabled: 1;                       /**< Whether BSS Transition Management is enabled for the connection. Note that when btm is enabled, the application itself should not set specific bssid (i.e using bssid_set and bssid in this config)or channel to connect to. This defeats the purpose of a BTM supported network, and hence if btm is supported and a specific bssid or channel is set in this config, it will be cleared from the config at the first disconnection or connection so that the device can roam to other BSS. It is recommended not to set BSSID when BTM is enabled.  */
+    uint32_t mbo_enabled: 1;                       /**< Whether MBO is enabled for the connection. Note that when mbo is enabled, the application itself should not set specific bssid (i.e using bssid_set and bssid in this config)or channel to connect to. This defeats the purpose of a MBO supported network, and hence if btm is supported and a specific bssid or channel is set in this config, it will be cleared from the config at the first disconnection or connection so that the device can roam to other BSS. It is recommended not to set BSSID when MBO is enabled. Enabling mbo here, automatically enables btm and rm above.*/
+    uint32_t ft_enabled: 1;                        /**< Whether FT is enabled for the connection */
+    uint32_t owe_enabled: 1;                       /**< Whether OWE is enabled for the connection */
+    uint32_t transition_disable: 1;                /**< Whether to enable transition disable feature */
+    uint32_t disable_wpa3_compatible_mode: 1;      /**< Whether to disable wpa3 compatible authmode feature. Disabling this prevents connecting to WPA3-Personal RSN override (compatibility mode) APs; connection falls back to WPA2 only. */
+    uint32_t reserved1: 25;                        /**< Reserved for future feature set */
+    wifi_sae_pwe_method_t sae_pwe_h2e;             /**< Configuration for SAE PWE derivation method. Default value :2 (WPA3_SAE_PWE_BOTH) */
+    wifi_sae_pk_mode_t sae_pk_mode;                /**< Configuration for SAE-PK (Public Key) Authentication method */
+    uint8_t failure_retry_cnt;                     /**< Number of connection retries station will do before moving to next AP. scan_method should be set as WIFI_ALL_CHANNEL_SCAN to use this config.
+                                                        Note: Enabling this may cause connection time to increase in case best AP doesn't behave properly. */
     uint32_t he_dcm_set: 1;                                       /**< Whether DCM max.constellation for transmission and reception is set. */
     uint32_t he_dcm_max_constellation_tx: 2;                      /**< Indicate the max.constellation for DCM in TB PPDU the STA supported. 0: not supported. 1: BPSK, 2: QPSK, 3: 16-QAM. The default value is 3. */
     uint32_t he_dcm_max_constellation_rx: 2;                      /**< Indicate the max.constellation for DCM in both Data field and HE-SIG-B field the STA supported. 0: not supported. 1: BPSK, 2: QPSK, 3: 16-QAM. The default value is 3. */
@@ -662,7 +671,8 @@ typedef struct {
     uint32_t phy_11ac: 1;    /**< Bit: 5 flag to identify if 11ax mode is enabled or not */
     uint32_t phy_11ax: 1;    /**< Bit: 6 flag to identify if 11ax mode is enabled or not */
     uint32_t is_mesh_child: 1; /**< Bit: 7 flag to identify mesh child */
-    uint32_t reserved: 24;   /**< Bit: 8..31 reserved */
+    uint32_t ftm_initiator: 1; /**< Bit: 8 flag to identify if the station advertised FTM Initiator support */
+    uint32_t reserved: 23;   /**< Bit: 9..31 reserved */
 } wifi_sta_info_t;
 
 /**
@@ -889,13 +899,25 @@ typedef struct {
 typedef struct {
     uint8_t resp_mac[6];        /**< MAC address of the FTM Responder */
     uint8_t channel;            /**< Primary channel of the FTM Responder */
-    uint8_t frm_count;          /**< No. of FTM frames requested in terms of 4 or 8 bursts (allowed values - 0(No pref), 16, 24, 32, 64) */
+    uint8_t frm_count;          /**< No. of FTM frames requested in terms of 4 or 8 bursts (allowed values - 0(No pref), 8, 16, 24, 32, 64).
+                                      3 is additionally allowed when ptp_compatible is set. */
     uint16_t burst_period;      /**< Requested period between FTM bursts in 100's of milliseconds (allowed values 0(No pref) - 100) */
     uint8_t secondary_chan;     /**< Secondary channel of the FTM Responder.
-                                     0: no preference (auto-selected when the Initiator is in 40 MHz); 1: above; 2: below.
-                                     Ignored if the Initiator bandwidth is 20MHz OR when the Responder is the connected AP (its own secondary is used).
-                                     If it differs from the home channel's secondary while connected or in APSTA
-                                     on the same channel, the session falls back to 20 MHz. */
+                                      0: no preference (auto-selected when the Initiator is in 40 MHz); 1: above; 2: below.
+                                      Ignored if the Initiator bandwidth is 20MHz OR when the Responder is the connected AP (its own secondary is used).
+
+                                      If it differs from the home channel's secondary while connected or in APSTA
+                                      on the same channel, the session falls back to 20 MHz. */
+    bool report_vendor_ie;      /**< If true, collect the Vendor Specific IEs received during the session; fetch
+                                      them with esp_wifi_ftm_get_vendor_data(). Zero-initialize the struct before use. */
+    bool ptp_compatible;        /**< If true, request a PTP compatible burst, with the burst duration and Min
+                                      Delta FTM selected by log_sync_intvl. The burst layout follows
+                                      IEEE 802.1AS-2020 (a single ASAP burst of 3 FTM frames). */
+    int8_t log_sync_intvl;      /**< PTP sync interval as a power of two seconds. Only used when ptp_compatible
+                                      is set, ignored otherwise. Selects the burst duration and Min Delta FTM:
+                                      -5 gives 16 ms / 2.5 ms, -4 gives 32 ms / 5 ms, -3 gives 64 ms / 10 ms,
+                                      -2 and above gives 128 ms / 20 ms. Values below -5 are treated as -5.
+                                      The values are derived from IEEE 802.1AS-2020 §12.6, Table 12-3. */
 } wifi_ftm_initiator_cfg_t;
 
 #define ESP_WIFI_NAN_MAX_SVC_SUPPORTED  2      /**< Maximum number of NAN or NAN-USD services supported */
@@ -1340,6 +1362,7 @@ typedef enum {
     WIFI_EVENT_NAN_PAIRING_INDICATION,   /**< Received NAN Pairing indication (reserved) */
     WIFI_EVENT_NAN_PAIRING_CONFIRM,      /**< NAN pairing completed after NIK follow-up exchange */
     WIFI_EVENT_NAN_CLUSTER_JOIN,         /**< Posted when the device joins, starts, or merges into a NAN cluster */
+    WIFI_EVENT_STA_TBTT,                 /**< Station TBTT */
     WIFI_EVENT_MAX,                      /**< Invalid Wi-Fi event ID */
 } wifi_event_t;
 
@@ -1476,23 +1499,46 @@ typedef enum {
     FTM_STATUS_USER_TERM,       /**< User triggered termination */
 } wifi_ftm_status_t;
 
+#define WIFI_FTM_VENDOR_IE_MIN_LEN  5    /**< Smallest complete Vendor Specific IE (Element ID + Length + 3 octet OUI) */
+#define WIFI_FTM_VENDOR_IE_MAX_LEN  100  /**< Max complete Vendor Specific IE size in octets (Element ID + Length + body) */
+
+#define WIFI_FTM_MAX_COMEBACK_TIME_SEC  3  /**< Longest comeback time, in seconds, this Initiator accepts from an FTM Responder */
+
 /**
-  * @brief Structure representing a report entry for Fine Timing Measurement (FTM) in Wi-Fi.
-  *
-  * This structure holds the information related to the FTM process between a Wi-Fi FTM Initiator
-  * and a Wi-Fi FTM Responder. FTM is used for precise distance measurement by timing the exchange
-  * of frames between devices.
-  */
+ * @brief Structure representing a report entry for Fine Timing Measurement (FTM) in Wi-Fi.
+ *
+ * This structure holds the information related to the FTM process between a Wi-Fi FTM Initiator
+ * and a Wi-Fi FTM Responder. FTM is used for precise distance measurement by timing the exchange
+ * of frames between devices.
+ */
 typedef struct {
     uint8_t dlog_token;     /**< Dialog Token of the FTM frame */
     int8_t rssi;            /**< RSSI of the FTM frame received */
-    uint32_t rtt;           /**< Round Trip Time in pSec with a peer */
-    uint64_t t1;            /**< Time of departure of FTM frame from FTM Responder in pSec */
-    uint64_t t2;            /**< Time of arrival of FTM frame at FTM Initiator in pSec */
-    uint64_t t3;            /**< Time of departure of ACK from FTM Initiator in pSec */
-    uint64_t t4;            /**< Time of arrival of ACK at FTM Responder in pSec */
+    uint32_t rtt;           /**< Round Trip Time in pSec with a peer. A value of UINT32_MAX marks a
+                                discarded/invalid per-entry measurement. */
+    uint64_t t1;            /**< Time of departure of FTM frame from FTM Responder in pSec. The low 48 bits are
+                                 the TOD carried on air, placed in the 2^48 pSec window nearest the Responder's
+                                 TSF Sync Info. Consistent within a session, but not an absolute TSF: the TOD
+                                 time base is the Responder's choice, an ESP Responder uses its MAC time. Rolls
+                                 over with the TSF Sync Info, every 2^32 uSec (71.6 min). Without a TSF Sync Info
+                                 it is the 48-bit TOD alone, rolling over modulo 2^48 pSec */
+    uint64_t t2;            /**< Time of arrival of FTM frame at FTM Initiator in pSec, continuous 64-bit local time */
+    uint64_t t3;            /**< Time of departure of ACK from FTM Initiator in pSec, continuous 64-bit local time */
+    uint64_t t4;            /**< Time of arrival of ACK at FTM Responder in pSec, on the same base as t1 */
     int16_t ppm;            /**< Clock frequency offset in parts per million (PPM) between local and peer device */
 } wifi_ftm_report_entry_t;
+
+/**
+  * @brief Vendor Specific IE captured from one FTM measurement frame
+  */
+typedef struct {
+    uint8_t dialog_token;       /**< Dialog Token of the measurement this IE describes. Match it against
+                                     wifi_ftm_report_entry_t::dlog_token. It is the Follow Up Dialog Token of the
+                                     frame the IE arrived in. 0 marks an IE from a frame that reports no measurement
+                                     (the initial FTM Response, and in a non-ASAP session the first frame after it). */
+    uint8_t vendor_ie_len;      /**< Valid octets in vendor_ie */
+    uint8_t vendor_ie[WIFI_FTM_VENDOR_IE_MAX_LEN]; /**< Complete Vendor Specific IE (Element ID + Length + body) */
+} wifi_ftm_vendor_data_t;
 
 /**
   * @brief Argument structure for WIFI_EVENT_FTM_REPORT event
@@ -1504,7 +1550,42 @@ typedef struct {
     uint32_t rtt_est;                           /**< Estimated Round-Trip-Time with peer in Nano-Seconds */
     uint32_t dist_est;                          /**< Estimated one-way distance in Centi-Meters */
     uint8_t ftm_report_num_entries;             /**< Number of entries in the FTM Report, use esp_wifi_ftm_get_report to fetch it */
+    uint8_t ftm_vendor_num_entries;             /**< Number of Vendor Specific IE entries captured, use esp_wifi_ftm_get_vendor_data to fetch them */
+    /* Burst parameters below are the values the Responder granted; 0 if the session ended before an FTM Response. */
+    bool asap;                                  /**< True if the Responder granted ASAP mode */
+    uint8_t burst_exponent;                     /**< Number of Bursts Exponent the Initiator scheduled, the session ran 2^burst_exponent bursts */
+    uint8_t ftms_per_burst;                     /**< FTM frames per burst */
+    uint8_t min_delta_ftm;                      /**< Min Delta FTM the Responder granted, in units of 100 us */
+    uint32_t phy_ftm_comp;                      /**< PHY calibration value applied to the timestamps for the channel,
+                                                     bandwidth and connection state the session ran in. Diagnostic only. */
+    uint32_t burst_duration_usec;               /**< Burst duration in micro-seconds */
 } wifi_event_ftm_report_t;
+
+/**
+  * @brief Outcome an FTM Responder application selects for an incoming FTM Request
+  */
+typedef enum {
+    WIFI_FTM_RESP_ACCEPT = 0,      /**< Run the burst */
+    WIFI_FTM_RESP_INCAPABLE,       /**< Refuse, the request cannot be served */
+    WIFI_FTM_RESP_RETRY_LATER,     /**< Refuse for now and ask the Initiator to come back, after the
+                                        comeback time the callback selects */
+} wifi_ftm_resp_status_t;
+
+/**
+  * @brief An FTM Request from a peer, presented to the FTM Responder application for a decision
+  *
+  * Every value is the one the Responder would grant, not the one the Initiator asked for.
+  */
+typedef struct {
+    uint8_t peer_mac[6];     /**< MAC address of the FTM Initiator */
+    uint8_t frm_count;       /**< Total FTM measurements the session would take across all bursts, saturated at 255 */
+    uint16_t burst_period;   /**< Burst period in units of 100 ms */
+    uint8_t min_delta_ftm;   /**< The spacing between FTM frames in units of 100 us, 0 if not specified */
+    bool asap;               /**< True if the burst would run in ASAP mode */
+    uint8_t burst_exponent;  /**< Number of Bursts Exponent, the burst runs 2^burst_exponent times */
+    uint8_t ftms_per_burst;  /**< FTM frames per burst */
+    uint32_t burst_duration_usec; /**< Burst duration in micro-seconds */
+} wifi_ftm_peer_request_t;
 
 #define WIFI_STATIS_BUFFER    (1<<0)    /**< Buffer status */
 #define WIFI_STATIS_RXTX      (1<<1)    /**< RX/TX status */
@@ -1724,8 +1805,8 @@ typedef struct {
 
 /** Argument structure for regdomain */
 typedef struct {
-    char cn[2];              /**< country code string */
-    uint8_t regulatory_type; /**< regulatory type of country */
+    WIFI_NONSTRING_ATTR char cn[2];  /**< country code string */
+    uint8_t regulatory_type;         /**< regulatory type of country */
 } wifi_regdomain_t;
 
 /**

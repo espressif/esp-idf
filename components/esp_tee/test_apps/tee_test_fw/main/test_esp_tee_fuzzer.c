@@ -80,8 +80,7 @@ TEST_CASE("Test TEE service call Fuzzer", "[fuzzing]")
     esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
     repl_config.max_cmdline_length = MAX_CMD_FUZZ_LEN;
 
-    esp_console_dev_uart_config_t uart_config = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
-    TEST_ESP_OK(esp_console_new_repl_uart(&uart_config, &repl_config, &repl));
+    TEST_ESP_OK(esp_console_new_repl_stdio(&repl_config, &repl));
 
     fuzz_args.arg_count = arg_int1("c", "count", "<count>", "Argument count");
     fuzz_args.srv_id = arg_int1("i", "id", "<srv_id>", "Service ID");

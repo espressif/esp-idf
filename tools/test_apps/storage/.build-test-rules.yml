@@ -5,14 +5,8 @@ tools/test_apps/storage/fatfsgen:
     - *common_components
     - fatfs
     - vfs
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      reason: only one target needed
 
 tools/test_apps/storage/partition_table_readonly:
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32c3"]
-      reason: these chips should be sufficient for test coverage (Xtensa and RISC-V, single and dual core)
   disable:
     - if: CONFIG_NAME == "encrypted"
       temporary: true
@@ -28,10 +22,6 @@ tools/test_apps/storage/partition_table_readonly:
     - spiffs
 
 tools/test_apps/storage/sdmmc_console:
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32s2", "esp32c3", "esp32c61", "esp32h2"]
-      temporary: true
-      reason: No runners for other targets yet
   depends_components:
     - *common_components
     - sdmmc
@@ -39,12 +29,11 @@ tools/test_apps/storage/sdmmc_console:
     - esp_driver_sdspi
 
 tools/test_apps/storage/std_filesystem:
+  # Clang has C++ exception issues on Xtensa and getrandom linking issues on RISC-V.
+  supported_toolchains: [gcc]
   enable:
     - if: IDF_TARGET in ["esp32", "esp32c3"]
       reason: one Xtensa and one RISC-V chip should be enough
-  disable:
-    - if: IDF_TOOLCHAIN == "clang"
-      reason: Issue with C++ exceptions on Xtensa, issue with getrandom linking on RISC-V
   depends_components:
     - *common_components
     - vfs

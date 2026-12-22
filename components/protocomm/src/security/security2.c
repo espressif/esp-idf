@@ -61,7 +61,7 @@ typedef struct session {
     uint16_t verifier_len;
     char *session_key;
     uint16_t session_key_len;
-    uint8_t iv[AES_GCM_IV_SIZE];
+    aes_gcm_iv_t iv;
     /* PSA key for AES-GCM */
     psa_key_id_t key_id;
     esp_srp_handle_t *srp_hd;
@@ -73,9 +73,8 @@ static void hexdump(const char *msg, char *buf, int len)
     ESP_LOG_BUFFER_HEX_LEVEL(TAG, buf, len, ESP_LOG_DEBUG);
 }
 
-static inline void sec2_gcm_iv_counter_increment(uint8_t *iv_buf)
+static inline void sec2_gcm_iv_counter_increment(aes_gcm_iv_t *iv)
 {
-    aes_gcm_iv_t *iv = (aes_gcm_iv_t *) iv_buf;
     iv->counter = htobe32(be32toh(iv->counter) + 1);
 }
 
@@ -268,7 +267,7 @@ static esp_err_t handle_session_command1(session_t *cur_session,
     }
     hexdump("Device proof", device_proof, CLIENT_PROOF_LEN);
 
-    aes_gcm_iv_t *iv = (aes_gcm_iv_t *) cur_session->iv;
+    aes_gcm_iv_t *iv = &cur_session->iv;
     psa_status_t status;
     status = psa_generate_random(iv->session_id, SESSION_ID_LEN);
     if (status != PSA_SUCCESS) {
@@ -279,7 +278,7 @@ static esp_err_t handle_session_command1(session_t *cur_session,
     /* Initialize counter value to 1 */
     iv->counter = htobe32(0x1);
 
-    hexdump("Initialization vector", (char *)cur_session->iv, AES_GCM_IV_SIZE);
+    hexdump("Initialization vector", (char *)iv, AES_GCM_IV_SIZE);
 
     /* Initialize AES-GCM key */
     psa_algorithm_t alg = PSA_ALG_AEAD_WITH_SHORTENED_TAG(PSA_ALG_GCM, AES_GCM_TAG_LEN);
@@ -323,7 +322,7 @@ static esp_err_t handle_session_command1(session_t *cur_session,
     out_resp->device_proof.data = (uint8_t *)device_proof;
     out_resp->device_proof.len = CLIENT_PROOF_LEN;
 
-    out_resp->device_nonce.data = cur_session->iv;
+    out_resp->device_nonce.data = (uint8_t *)iv;
     out_resp->device_nonce.len = AES_GCM_IV_SIZE;
 
     out->msg = SEC2_MSG_TYPE__S2Session_Response1;
@@ -494,12 +493,12 @@ static esp_err_t sec2_encrypt(protocomm_security_handle_t handle,
         return ESP_ERR_INVALID_STATE;
     }
 
-    aes_gcm_iv_t *iv = (aes_gcm_iv_t *) cur_session->iv;
+    aes_gcm_iv_t *iv = &cur_session->iv;
     if (be32toh(iv->counter) == 0) {
         ESP_LOGE(TAG, "Invalid counter value, restart session");
         return ESP_ERR_INVALID_STATE;
     }
-    hexdump("Encrypt IV", (char *)cur_session->iv, AES_GCM_IV_SIZE);
+    hexdump("Encrypt IV", (char *)iv, AES_GCM_IV_SIZE);
 
     *outlen = inlen + AES_GCM_TAG_LEN;
     *outbuf = (uint8_t *) malloc(*outlen);
@@ -513,7 +512,7 @@ static esp_err_t sec2_encrypt(protocomm_security_handle_t handle,
     size_t out_len = 0;
 
     status = psa_aead_encrypt(cur_session->key_id, alg,
-                             cur_session->iv, AES_GCM_IV_SIZE,
+                             (const uint8_t *)iv, AES_GCM_IV_SIZE,
                              NULL, 0,  /* No additional data */
                              inbuf, inlen,
                              *outbuf, *outlen, &out_len);
@@ -532,7 +531,7 @@ static esp_err_t sec2_encrypt(protocomm_security_handle_t handle,
     }
 
     /* Increment counter value for next operation */
-    sec2_gcm_iv_counter_increment(cur_session->iv);
+    sec2_gcm_iv_counter_increment(iv);
 
     return ESP_OK;
 }
@@ -557,12 +556,12 @@ static esp_err_t sec2_decrypt(protocomm_security_handle_t handle,
         return ESP_ERR_INVALID_STATE;
     }
 
-    aes_gcm_iv_t *iv = (aes_gcm_iv_t *) cur_session->iv;
+    aes_gcm_iv_t *iv = &cur_session->iv;
     if (be32toh(iv->counter) == 0) {
         ESP_LOGE(TAG, "Invalid counter value, restart session");
         return ESP_ERR_INVALID_STATE;
     }
-    hexdump("Decrypt IV", (char *)cur_session->iv, AES_GCM_IV_SIZE);
+    hexdump("Decrypt IV", (char *)iv, AES_GCM_IV_SIZE);
 
     *outlen = inlen - AES_GCM_TAG_LEN;
     *outbuf = (uint8_t *) malloc(*outlen);
@@ -576,7 +575,7 @@ static esp_err_t sec2_decrypt(protocomm_security_handle_t handle,
     size_t out_len = 0;
 
     status = psa_aead_decrypt(cur_session->key_id, alg,
-                             cur_session->iv, AES_GCM_IV_SIZE,
+                             (const uint8_t *)iv, AES_GCM_IV_SIZE,
                              NULL, 0,  /* No additional data */
                              inbuf, inlen,
                              *outbuf, *outlen, &out_len);
@@ -595,7 +594,7 @@ static esp_err_t sec2_decrypt(protocomm_security_handle_t handle,
     }
 
     /* Increment counter value for next operation */
-    sec2_gcm_iv_counter_increment(cur_session->iv);
+    sec2_gcm_iv_counter_increment(iv);
 
     return ESP_OK;
 }

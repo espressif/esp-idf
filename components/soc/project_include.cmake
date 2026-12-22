@@ -2,6 +2,34 @@ if(IDF_CUSTOM_TOOLCHAIN)
     return()
 endif()
 
+# __soc_append_zc_march(<march_var>)
+#
+# @brief Append _zcb_zcmt to <march_var>, plus _zcmp when required.
+function(__soc_append_zc_march march_var)
+    if(NOT CONFIG_SOC_CPU_HAS_ZC_EXTENSIONS)
+        return()
+    endif()
+
+    if(CONFIG_ESP32P4_SELECTS_REV_LESS_V3)
+        return()
+    endif()
+
+    set(_march "${${march_var}}_zcb_zcmt")
+
+    if(NOT CONFIG_SOC_CPU_ZCMP_WORKAROUND OR CONFIG_COMPILER_ENABLE_RISCV_ZCMP)
+        set(_march "${_march}_zcmp")
+
+        if(CONFIG_SOC_CPU_ZCMP_PUSH_REVERSED)
+            idf_toolchain_add_flags(COMPILE_OPTIONS "-mno-cm-push-reverse")
+        endif()
+        if(CONFIG_SOC_CPU_ZCMP_POPRET_ISSUE)
+            idf_toolchain_add_flags(COMPILE_OPTIONS "-mno-cm-popret")
+        endif()
+    endif()
+
+    set(${march_var} "${_march}" PARENT_SCOPE)
+endfunction()
+
 if(CONFIG_IDF_TOOLCHAIN_GCC)
     # Common flags
     idf_toolchain_add_flags(LINK_OPTIONS "-nostartfiles")
@@ -46,36 +74,22 @@ if(CONFIG_IDF_TOOLCHAIN_GCC)
                                                    "-mno-cm-popret")
 
         set(_march "${_march}_zicsr_zifencei")
-
-        if((CONFIG_SOC_CPU_HAS_ZC_EXTENSIONS AND NOT CONFIG_SOC_CPU_ZCMP_WORKAROUND) OR
-           CONFIG_COMPILER_ENABLE_RISCV_ZCMP)
-            if(NOT CONFIG_ESP32P4_SELECTS_REV_LESS_V3)
-                set(_march "${_march}_zcb_zcmp_zcmt")
-
-                if(CONFIG_SOC_CPU_ZCMP_PUSH_REVERSED)
-                    idf_toolchain_add_flags(COMPILE_OPTIONS "-mno-cm-push-reverse")
-                endif()
-                # TODO GCC-493: uncomment when the issue is resolved
-                # https://gcc.gnu.org/bugzilla/show_bug.cgi?id=126454
-                # if(CONFIG_SOC_CPU_ZCMP_POPRET_ISSUE)
-                    idf_toolchain_add_flags(COMPILE_OPTIONS "-mno-cm-popret")
-                # endif()
-            endif()
-        endif()
+        __soc_append_zc_march(_march)
 
         if(CONFIG_SOC_CPU_HAS_HWLOOP)
             set(_march "${_march}_xesploop")
         endif()
 
         if(CONFIG_SOC_CPU_HAS_PIE)
-            set(_march "${_march}_xespv")
             if(CONFIG_ESP32P4_SELECTS_REV_LESS_V3)
-                set(_march "${_march}2p1")
+                set(_march "${_march}_xespv2p1")
+            else()
+                set(_march "${_march}_xespv2p2")
             endif()
         endif()
 
         if(CONFIG_SOC_CPU_HAS_DSP)
-            set(_march "${_march}_xespdsp")
+            set(_march "${_march}_xespdsp2p1")
         endif()
 
         # Set ABI and ARCH options
@@ -92,7 +106,6 @@ if(CONFIG_IDF_TOOLCHAIN_GCC)
                 idf_toolchain_add_flags(COMPILE_OPTIONS "-mtune=esp-base")
             endif()
         endif()
-        idf_toolchain_rerun_abi_detection()
     else()
         message(FATAL_ERROR "Unknown Espressif architecture: ${CONFIG_IDF_TARGET_ARCH}")
     endif()
@@ -111,7 +124,6 @@ elseif(CONFIG_IDF_TOOLCHAIN_CLANG)
         else()
             idf_toolchain_add_flags(COMPILE_OPTIONS "-mcpu=${CONFIG_IDF_TARGET}")
         endif()
-        idf_toolchain_rerun_abi_detection()
     else()
         message(FATAL_ERROR "Unknown Espressif architecture: ${CONFIG_IDF_TARGET_ARCH}")
     endif()

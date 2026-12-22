@@ -184,6 +184,15 @@ _machine_ecall:
     sw      t1, 0(t0)
 
 _skip_thresh_restore:
+    /* Backup the A0 register
+     * This point is reached after an ecall is triggered after executing the secure service.
+     * The A0 register contains the return value of the corresponding service.
+     * After restoring the entire register context, we assign A0 the value back to the return value. */
+    csrw    mscratch, a0
+
+    /* NOTE: C call (saves ra on the stack); run it on the TEE stack */
+    call syscall_exit_tee
+
     STACK_GUARD_PRE_SWITCH t3 0
 
     /* Switching back to the saved REE stack */
@@ -192,14 +201,6 @@ _skip_thresh_restore:
 
     STACK_GUARD_POST_SWITCH t3 1 _ns_sp_min _ns_sp_max
     fence
-
-    /* Backup the A0 register
-     * This point is reached after an ecall is triggered after executing the secure service.
-     * The A0 register contains the return value of the corresponding service.
-     * After restoring the entire register context, we assign A0 the value back to the return value. */
-    csrw    mscratch, a0
-
-    call syscall_exit_tee
 
     restore_general_regs
     csrrw   a0, mscratch, zero
@@ -271,7 +272,12 @@ _process_ecall:
     li      t0, MSTATUS_MPP
     csrs    mstatus, t0
 
-    call syscall_enter_tee
+    /* NOTE: keep the service arguments (a0/a1) across the C call in the (saved) s7/s8 */
+    mv      s7, a0
+    mv      s8, a1
+    call    syscall_enter_tee
+    mv      a0, s7
+    mv      a1, s8
 
     mret
 
@@ -365,6 +371,9 @@ _tee_ns_intr_handler:
     la     t0, _s_sp
     sw     sp, 0(t0)
 
+    /* NOTE: C call (saves ra on the stack); run it on the TEE stack */
+    call syscall_exit_tee
+
     STACK_GUARD_PRE_SWITCH t3 0
 
     /* Switch to the saved U-mode stack */
@@ -382,8 +391,6 @@ _tee_ns_intr_handler:
     csrs    mideleg, t0
 
     STACK_GUARD_POST_SWITCH t3 1 _ns_sp_min _ns_sp_max
-
-    call syscall_exit_tee
 
     /* Place magic bytes in all the general registers */
     store_magic_general_regs

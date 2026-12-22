@@ -56,7 +56,10 @@ choice BT_CTRL_LP_CLK_SRC
         depends on (RTC_CLK_SRC_EXT_CRYS || !BT_CTRL_BREDR_ENABLE)
         bool "Use system RTC slow clock source"
         help
-            Use the same slow clock source as system RTC
+            Use the same slow clock source as system RTC.
+            The 136 kHz internal RC clock is not supported in Classic Bluetooth
+            (BR/EDR) mode because its clock accuracy is insufficient to maintain
+            a stable Bluetooth connection.
             Using any clock source other than external 32.768 kHz XTAL supports only
             legacy ADV and SCAN due to low clock accuracy.
 
@@ -71,6 +74,26 @@ config BT_CTRL_SLEEP_ETM_TRIGGERED_RF
         Trigger RF enable/disable via ETM to accelerate the wakeup process.
         Use with caution: undefined behavior may arise when ADC or temperature
         sensor are enabled.
+
+config BT_CTRL_CPU_OFFLOADED_ENABLED
+    bool "Enable BLE CPU-Offloaded Mode to Optimize Power Consumption (Experimental)"
+    default n
+    depends on SOC_PM_SUPPORT_PMU_MODEM_STATE && BT_CTRL_SLEEP_ETM_TRIGGERED_RF
+    help
+        Enables BLE CPU-Offloaded mode, allowing Bluetooth advertising events
+        to execute without keeping the CPU powered on, reducing power consumption.
+
+        This feature increases RAM and Flash usage by approximately 13 KB.
+
+        This feature is experimental and may change in future ESP-IDF releases.
+
+config BT_CTRL_CPU_OFFLOADED_RUNTIME_LIMIT
+    int "BLE CPU-Offloaded Mode Wake-up Event Count"
+    default 10
+    range 2 20
+    depends on BT_CTRL_CPU_OFFLOADED_ENABLED
+    help
+        This option defines the ADV event count to wake up CPU in CPU-Offloaded Mode.
 
 config BT_CTRL_SLEEP_RELATED_CODE_IN_IRAM
     bool "Put sleep related code into IRAM to optimize power consumption"
@@ -95,6 +118,14 @@ config BT_CTRL_LE_CONN_SLEEP_CODE_IN_IRAM
     help
         Put frequently-executed connection functions into IRAM.
         Occupies extra 8 KB RAM.
+
+config BT_CTRL_LE_CPU_OFFLOADED_CODE_IN_IRAM
+    bool "Put BLE CPU Offloaded mode code into IRAM"
+    default y
+    depends on BT_CTRL_SLEEP_RELATED_CODE_IN_IRAM && BT_CTRL_CPU_OFFLOADED_ENABLED
+    help
+        Put frequently-executed cpu-offloaded functions into IRAM.
+        Occupies extra 4 KB RAM.
 
 config BT_DUAL_MODE_ARCH
     bool

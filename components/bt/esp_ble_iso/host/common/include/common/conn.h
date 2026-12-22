@@ -32,8 +32,6 @@ void bt_conn_get_acl_conns(struct bt_conn **conns, uint8_t *count);
 
 size_t bt_le_acl_conn_count(void);
 
-void bt_le_conn_reset(void);
-
 struct bt_conn *bt_le_acl_conn_find(uint16_t conn_handle);
 
 int bt_le_acl_conn_new(uint16_t conn_handle,
@@ -41,8 +39,7 @@ int bt_le_acl_conn_new(uint16_t conn_handle,
                        bt_addr_le_t *dst,
                        uint8_t sec_level);
 
-
-int bt_le_acl_conn_delete(uint16_t conn_handle);
+int bt_le_acl_conn_delete_with_conn(struct bt_conn *conn);
 
 void bt_conn_le_set_ltk(struct bt_conn *conn, const uint8_t *ltk);
 
@@ -63,6 +60,8 @@ int bt_le_acl_conn_identity_resolved_listener(uint16_t conn_handle,
 int bt_le_acl_conn_pairing_completed_listener(uint16_t conn_handle, bool bonded);
 
 int bt_le_acl_conn_bond_deleted_listener(uint8_t id, const bt_addr_le_t *peer);
+
+void bt_le_conn_init(void);
 
 #ifdef __cplusplus
 }

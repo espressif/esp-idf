@@ -160,6 +160,8 @@ Alternatively, :cpp:func:`nvs_flash_secure_init` API function can also be used t
 
 - To enable encryption for a custom NVS partition, :cpp:func:`nvs_flash_secure_init_partition` API function is used instead of :cpp:func:`nvs_flash_init_partition`.
 
+- To check whether an initialized partition is encrypted, use :cpp:func:`nvs_flash_partition_is_encrypted`.
+
 - When :cpp:func:`nvs_flash_secure_init` and :cpp:func:`nvs_flash_secure_init_partition` API functions are used, the applications are expected to follow the steps below in order to perform NVS read/write operations with encryption enabled:
 
     1. Populate the NVS security configuration structure :cpp:type:`nvs_sec_cfg_t`

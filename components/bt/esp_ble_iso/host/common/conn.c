@@ -60,18 +60,6 @@ size_t bt_le_acl_conn_count(void)
     return count;
 }
 
-void bt_le_conn_reset(void)
-{
-    LOG_DBG("ConnReset");
-
-    memset(acl_conns, 0, sizeof(acl_conns));
-    memset(conn_ltk, 0, sizeof(conn_ltk));
-    memset(iso_conns, 0, sizeof(struct bt_conn) * CONFIG_BT_ISO_MAX_CHAN);
-
-    sys_slist_init(&conn_cbs);
-    sys_slist_init(&auth_info_cbs);
-}
-
 _IDF_ONLY
 bool bt_conn_is_peer_addr_le(const struct bt_conn *conn, uint8_t id,
                              const bt_addr_le_t *peer)
@@ -101,8 +89,8 @@ void bt_conn_foreach(enum bt_conn_type type,
     for (size_t i = 0; i < ARRAY_SIZE(acl_conns); i++) {
         struct bt_conn *conn = &acl_conns[i];
 
-        /* Add this to avoid unexpected error log */
-        if (conn->type == BT_CONN_TYPE_LE) {
+        /* Add this to avoid unexpected error log; skip deferred-delete slots. */
+        if (conn->type == BT_CONN_TYPE_LE && conn->state != BT_CONN_DISCONNECTED) {
             func(&acl_conns[i], data);
         }
     }
@@ -160,6 +148,29 @@ static enum bt_conn_state conn_internal_to_public_state(bt_conn_state_t state)
     }
 }
 
+static uint32_t conn_interval_us_get(const struct bt_conn *conn)
+{
+    uint32_t interval_us = 0;
+
+    /* Read from the stack on demand: no adapter forwards connection parameter updates */
+    if (conn->state == BT_CONN_CONNECTED) {
+#if CONFIG_BT_BLUEDROID_ENABLED
+        interval_us = bt_le_bluedroid_gap_conn_interval_us_get(&conn->le.dst);
+#else
+        interval_us = bt_le_nimble_gap_conn_interval_us_get(conn->handle);
+#endif
+    }
+
+    /* Retry paths schedule K_USEC(interval_us), and 0 is K_NO_WAIT here, which runs
+     * the handler again inline
+     */
+    if (interval_us == 0U) {
+        interval_us = BT_CONN_INTERVAL_TO_US(BT_GAP_INIT_CONN_INT_MIN);
+    }
+
+    return interval_us;
+}
+
 _LIB_ONLY
 int bt_conn_get_info(const struct bt_conn *conn, struct bt_conn_info *info)
 {
@@ -173,7 +184,7 @@ int bt_conn_get_info(const struct bt_conn *conn, struct bt_conn_info *info)
     info->id = conn->id;
     info->state = conn_internal_to_public_state(conn->state);
     info->le.dst = &conn->le.dst;
-    info->le.interval_us = conn->le.interval_us;
+    info->le.interval_us = conn_interval_us_get(conn);
 
     if (conn->encrypt) {
         /* Currently the flags is updated for lib usage.
@@ -290,6 +301,7 @@ static struct bt_conn *acl_conn_lookup(uint16_t handle)
 {
     for (size_t i = 0; i < ARRAY_SIZE(acl_conns); i++) {
         if (acl_conns[i].type == BT_CONN_TYPE_LE &&
+                acl_conns[i].state != BT_CONN_DISCONNECTED &&
                 acl_conns[i].handle == handle) {
             return &acl_conns[i];
         }
@@ -340,8 +352,8 @@ struct bt_conn *bt_conn_lookup_index(uint8_t index)
 
     conn = &acl_conns[index];
 
-    /* Free/wiped slots are type NONE after acl_conn_delete. */
-    if (conn->type == BT_CONN_TYPE_NONE) {
+    /* Free slots are type NONE; DISCONNECTED ones await CIS cleanup. */
+    if (conn->type == BT_CONN_TYPE_NONE || conn->state == BT_CONN_DISCONNECTED) {
         return NULL;
     }
 
@@ -430,22 +442,19 @@ static bool bt_iso_acl_has_cis(const struct bt_conn *acl)
 #endif /* CONFIG_BT_ISO_UNICAST */
 
 _IDF_ONLY
-int bt_le_acl_conn_delete(uint16_t conn_handle)
+int bt_le_acl_conn_delete_with_conn(struct bt_conn *conn)
 {
-    struct bt_conn *conn;
-
-    LOG_INF("AclConnDel[%u]", conn_handle);
-
-    /* disconnected_listener already flipped state to DISCONNECTED. */
-    conn = bt_le_acl_conn_find(conn_handle);
-    if (conn == NULL || conn->state != BT_CONN_DISCONNECTED) {
-        LOG_ERR("AclConnDelNotDisc[%u][%u]", conn_handle, BT_CONN_STATE_GET(conn));
+    if (conn == NULL || conn < acl_conns || conn >= &acl_conns[ARRAY_SIZE(acl_conns)] ||
+            conn->type != BT_CONN_TYPE_LE || conn->state != BT_CONN_DISCONNECTED) {
+        LOG_ERR("AclConnDelNotDisc[%p][%u]", conn, BT_CONN_STATE_GET(conn));
         return -ENOTCONN;
     }
 
+    LOG_INF("AclConnDel[%u]", conn->handle);
+
 #if CONFIG_BT_ISO_UNICAST
     if (bt_iso_acl_has_cis(conn)) {
-        LOG_INF("AclConnDelDeferred[%u]", conn_handle);
+        LOG_INF("AclConnDelDeferred[%u]", conn->handle);
         return 0;
     }
 #endif /* CONFIG_BT_ISO_UNICAST */
@@ -593,6 +602,9 @@ int bt_conn_disconnect(struct bt_conn *conn, uint8_t reason)
     LOG_DBG("ConnDisconnect[%u][%u][%02x]", conn->state, conn->type, reason);
 
     switch (conn->state) {
+    case BT_CONN_INITIATING:
+        /* Fall through: Central cancels a pending CIS via HCI_Disconnect. */
+        __attribute__((fallthrough));
     case BT_CONN_CONNECTED:
         if (conn->type == BT_CONN_TYPE_LE) {
             return -ENOTSUP;
@@ -619,6 +631,7 @@ _IDF_ONLY
 int bt_le_acl_conn_connected_listener(uint16_t conn_handle)
 {
     struct bt_conn_cb *listener = NULL;
+    struct bt_conn_cb *tmp = NULL;
     struct bt_conn *conn;
 
     LOG_DBG("AclConnConnectedListener[%u]", conn_handle);
@@ -629,7 +642,9 @@ int bt_le_acl_conn_connected_listener(uint16_t conn_handle)
         return -ENOTCONN;
     }
 
-    SYS_SLIST_FOR_EACH_CONTAINER(&conn_cbs, listener, _node) {
+    bt_le_acl_conn_connected_gatt_listener(conn);
+
+    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&conn_cbs, listener, tmp, _node) {
         if (listener->connected) {
             listener->connected(conn, BT_HCI_ERR_SUCCESS);
         }
@@ -642,6 +657,7 @@ _IDF_ONLY
 int bt_le_acl_conn_disconnected_listener(uint16_t conn_handle, uint8_t reason)
 {
     struct bt_conn_cb *listener = NULL;
+    struct bt_conn_cb *tmp = NULL;
     struct bt_conn *conn;
 
     LOG_DBG("AclConnDisconnectedListener[%u][%02x]", conn_handle, reason);
@@ -657,14 +673,14 @@ int bt_le_acl_conn_disconnected_listener(uint16_t conn_handle, uint8_t reason)
      * is gone by the time BTU drains it ("Unknown connection ID"). */
     conn->state = BT_CONN_DISCONNECTED;
 
-    SYS_SLIST_FOR_EACH_CONTAINER(&conn_cbs, listener, _node) {
+    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&conn_cbs, listener, tmp, _node) {
         if (listener->disconnected) {
             listener->disconnected(conn, reason);
         }
     }
 
-    /* GATT sub/CCC cleanup is ACL-scoped, not ISO-unicast. */
-    bt_le_acl_conn_disconnected_gatt_listener(conn_handle);
+    /* GATT cleanup is ACL-scoped; pass conn, lookups skip DISCONNECTED slots. */
+    bt_le_acl_conn_disconnected_gatt_listener(conn);
 
     return 0;
 }
@@ -673,6 +689,7 @@ _IDF_ONLY
 int bt_le_acl_conn_security_changed_listener(uint16_t conn_handle, bt_security_t level)
 {
     struct bt_conn_cb *listener = NULL;
+    struct bt_conn_cb *tmp = NULL;
     struct bt_conn *conn;
 
     LOG_DBG("AclConnSecurityChangedListener[%u][%u]", conn_handle, level);
@@ -683,7 +700,10 @@ int bt_le_acl_conn_security_changed_listener(uint16_t conn_handle, bt_security_t
         return -ENOTCONN;
     }
 
-    SYS_SLIST_FOR_EACH_CONTAINER(&conn_cbs, listener, _node) {
+    /* Before the callbacks, as Zephyr's GATT updates the CCCs on encryption change. */
+    bt_le_acl_conn_security_changed_gatt_listener(conn);
+
+    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&conn_cbs, listener, tmp, _node) {
         if (listener->security_changed) {
             listener->security_changed(conn, level, BT_SECURITY_ERR_SUCCESS);
         }
@@ -698,6 +718,7 @@ int bt_le_acl_conn_identity_resolved_listener(uint16_t conn_handle,
                                               const bt_addr_le_t *identity)
 {
     struct bt_conn_cb *listener = NULL;
+    struct bt_conn_cb *tmp = NULL;
     struct bt_conn *conn;
 
     LOG_DBG("AclConnIdentityResolvedListener[%u][%s]",
@@ -713,7 +734,7 @@ int bt_le_acl_conn_identity_resolved_listener(uint16_t conn_handle,
 
     /* TODO(privacy): copy identity into conn->le.dst once adapters post resolve. */
 
-    SYS_SLIST_FOR_EACH_CONTAINER(&conn_cbs, listener, _node) {
+    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&conn_cbs, listener, tmp, _node) {
         if (listener->identity_resolved) {
             listener->identity_resolved(conn, rpa, identity);
         }
@@ -726,6 +747,7 @@ _IDF_ONLY
 int bt_le_acl_conn_pairing_completed_listener(uint16_t conn_handle, bool bonded)
 {
     struct bt_conn_auth_info_cb *listener = NULL;
+    struct bt_conn_auth_info_cb *tmp = NULL;
     struct bt_conn *conn;
 
     LOG_DBG("AclConnPairingCompletedListener[%u][%u]", conn_handle, bonded);
@@ -736,7 +758,7 @@ int bt_le_acl_conn_pairing_completed_listener(uint16_t conn_handle, bool bonded)
         return -ENOTCONN;
     }
 
-    SYS_SLIST_FOR_EACH_CONTAINER(&auth_info_cbs, listener, node) {
+    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&auth_info_cbs, listener, tmp, node) {
         if (listener->pairing_complete) {
             listener->pairing_complete(conn, bonded);
         }
@@ -749,10 +771,11 @@ _IDF_ONLY
 int bt_le_acl_conn_bond_deleted_listener(uint8_t id, const bt_addr_le_t *peer)
 {
     struct bt_conn_auth_info_cb *listener = NULL;
+    struct bt_conn_auth_info_cb *tmp = NULL;
 
     LOG_DBG("AclConnBondDeletedListener[%02x][%s]", id, bt_addr_le_str(peer));
 
-    SYS_SLIST_FOR_EACH_CONTAINER(&auth_info_cbs, listener, node) {
+    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&auth_info_cbs, listener, tmp, node) {
         if (listener->bond_deleted) {
             listener->bond_deleted(id, peer);
         }
@@ -763,4 +786,16 @@ int bt_le_acl_conn_bond_deleted_listener(uint8_t id, const bt_addr_le_t *peer)
     bt_le_acl_conn_bond_deleted_gatt_listener(id, peer);
 
     return 0;
+}
+
+void bt_le_conn_init(void)
+{
+    LOG_DBG("ConnInit");
+
+    memset(acl_conns, 0, sizeof(acl_conns));
+    memset(conn_ltk, 0, sizeof(conn_ltk));
+    memset(iso_conns, 0, sizeof(struct bt_conn) * CONFIG_BT_ISO_MAX_CHAN);
+
+    sys_slist_init(&conn_cbs);
+    sys_slist_init(&auth_info_cbs);
 }

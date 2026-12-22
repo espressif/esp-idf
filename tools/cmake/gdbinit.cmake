@@ -75,7 +75,7 @@ function(__generate_gdbinit)
     file(WRITE ${gdbinit_dir}/gdbinit "source ${symbols_gdbinit_path}\n")
     file(APPEND ${gdbinit_dir}/gdbinit "source ${connect_gdbinit_path}\n")
 
-    # NOTE: prefix_map gbinit file generates by prefix_map.cmake file
+    # __generate_prefix_map() in compiler_options.cmake writes the prefix_map gdbinit file.
     idf_build_set_property(GDBINIT_FILES_SYMBOLS ${symbols_gdbinit_path})
     idf_build_set_property(GDBINIT_FILES_PY_EXTENSIONS ${py_extensions_gdbinit_path})
     idf_build_set_property(GDBINIT_FILES_CONNECT ${connect_gdbinit_path})

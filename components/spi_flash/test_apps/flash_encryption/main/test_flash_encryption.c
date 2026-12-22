@@ -24,6 +24,15 @@
 #include "test_flash_utils.h"
 #include "sdkconfig.h"
 
+#if CONFIG_IDF_TARGET_ESP32C5
+#include "soc/rtc.h"
+#include "esp_private/esp_clk.h"
+#include "esp_efuse.h"
+#if CONFIG_PM_ENABLE
+#include "esp_pm.h"
+#endif
+#endif
+
 /*-------------------- For running this test, some configurations are necessary -------------------*/
 /*     ESP32    |           CONFIG_SECURE_FLASH_ENC_ENABLED         |             SET              */
 /*    ESP32S2   |           CONFIG_SECURE_FLASH_ENC_ENABLED         |             SET              */
@@ -453,6 +462,35 @@ TEST_CASE("test read & write encrypted data with large buffer in ram", "[flash_e
     TEST_ASSERT_EQUAL_HEX8_ARRAY(buf, large_const_buffer_dram, sizeof(large_const_buffer_dram));
     free(buf);
 }
+
+#if CONFIG_IDF_TARGET_ESP32C5
+/* 240MHz cannot be used together with flash encryption on ESP32-C5: encrypted flash writes are
+ * not stable at that CPU clock (see the ESP32-C5 SoC Errata document). The build-time limitation
+ * (CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240 depends on !SECURE_FLASH_ENC_ENABLED) only covers the
+ * default CPU frequency, so make sure the runtime frequency selection path refuses it as well. */
+TEST_CASE("CPU frequency is limited to 160 MHz when flash encryption is enabled", "[flash_encryption]")
+{
+    TEST_ASSERT_TRUE(esp_efuse_is_flash_encryption_enabled());
+
+    // The runtime frequency selection path must refuse 240MHz, not only the Kconfig default.
+    rtc_cpu_freq_config_t config;
+    TEST_ASSERT_FALSE(rtc_clk_cpu_freq_mhz_to_config(240, &config));
+    TEST_ASSERT_TRUE(rtc_clk_cpu_freq_mhz_to_config(160, &config));
+    TEST_ASSERT_EQUAL_UINT32(160, config.freq_mhz);
+
+#if CONFIG_PM_ENABLE
+    esp_pm_config_t pm_config = {
+        .max_freq_mhz = 240,
+        .min_freq_mhz = esp_clk_xtal_freq() / 1000000,
+    };
+    // DFS must report an error instead of silently switching to the unsupported frequency.
+    TEST_ASSERT_EQUAL_HEX(ESP_ERR_INVALID_ARG, esp_pm_configure(&pm_config));
+#endif
+
+    // Whatever the above tried, the CPU must still be running at the limited frequency.
+    TEST_ASSERT_EQUAL_UINT32(160, esp_clk_cpu_freq() / 1000000);
+}
+#endif // CONFIG_IDF_TARGET_ESP32C5
 
 #if CONFIG_SPI_FLASH_DANGEROUS_WRITE_FAILS
 TEST_CASE("test encrypted writes to dangerous regions like bootloader", "[flash_encryption]")

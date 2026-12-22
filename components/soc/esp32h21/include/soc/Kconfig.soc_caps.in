@@ -59,6 +59,10 @@ config SOC_TEMP_SENSOR_SUPPORTED
     bool
     default y
 
+config SOC_SUPPORTS_SECURE_DL_MODE
+    bool
+    default y
+
 config SOC_EFUSE_KEY_PURPOSE_FIELD
     bool
     default y
@@ -380,6 +384,10 @@ config SOC_INT_PLIC_SUPPORTED
     default y
 
 config SOC_CPU_HAS_CSR_PC
+    bool
+    default y
+
+config SOC_CPU_CCOUNT_STOPS_IN_WFI
     bool
     default y
 
@@ -775,6 +783,10 @@ config SOC_SPI_SUPPORT_SLAVE_HD_VER2
     bool
     default y
 
+config SOC_SPI_SUPPORT_SLEEP_RETENTION
+    bool
+    default y
+
 config SOC_SPI_MEM_SUPPORT_AUTO_WAIT_IDLE
     bool
     default y
@@ -897,7 +909,7 @@ config SOC_SECURE_BOOT_V2_RSA
 
 config SOC_SECURE_BOOT_V2_ECC
     bool
-    default n
+    default y
 
 config SOC_EFUSE_SECURE_BOOT_KEY_DIGESTS
     int
@@ -948,6 +960,10 @@ config SOC_ECDSA_SUPPORT_HW_DETERMINISTIC_LOOP
     default y
 
 config SOC_ECDSA_P192_CURVE_DEFAULT_DISABLED
+    bool
+    default y
+
+config SOC_ECDSA_USES_MPI
     bool
     default y
 
@@ -1084,10 +1100,6 @@ config SOC_PM_SUPPORT_PMU_RETENTION_CLK_ICG
     default y
 
 config SOC_PM_FLASH_KEEP_POWER_IN_LSLP
-    bool
-    default y
-
-config SOC_CLK_RC_FAST_SUPPORT_CALIBRATION
     bool
     default y
 

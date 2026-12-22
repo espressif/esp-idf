@@ -385,7 +385,7 @@ TEST_CASE("TC#3: No-Split", "[esp_ringbuf][linux]")
     TEST_ASSERT_MESSAGE(xRingbufferGetMaxItemSize(buffer_handle) == ((BUFFER_SIZE >> 1) - ITEM_HDR_SIZE), "Incorrect max item size received");
 
     //Calculate number of medium items to send. Aim to almost fill the buffer
-    int no_of_medium_items = (BUFFER_SIZE - (ITEM_HDR_SIZE + MEDIUM_ITEM_SIZE)) / (ITEM_HDR_SIZE + MEDIUM_ITEM_SIZE);
+    int no_of_medium_items = (BUFFER_SIZE - (ITEM_HDR_SIZE + ITEM_SPACE(MEDIUM_ITEM_SIZE))) / (ITEM_HDR_SIZE + ITEM_SPACE(MEDIUM_ITEM_SIZE));
 
     //Test sending items
     for (int i = 0; i < no_of_medium_items; i++) {
@@ -527,7 +527,7 @@ TEST_CASE("TC#3: Allow-Split", "[esp_ringbuf][linux]")
     TEST_ASSERT_MESSAGE(xRingbufferGetMaxItemSize(buffer_handle) == (BUFFER_SIZE - (ITEM_HDR_SIZE * 2)), "Incorrect max item size received");
 
     //Calculate number of medium items to send. Aim to almost fill the buffer
-    int no_of_medium_items = (BUFFER_SIZE - (ITEM_HDR_SIZE + MEDIUM_ITEM_SIZE)) / (ITEM_HDR_SIZE + MEDIUM_ITEM_SIZE);
+    int no_of_medium_items = (BUFFER_SIZE - (ITEM_HDR_SIZE + ITEM_SPACE(MEDIUM_ITEM_SIZE))) / (ITEM_HDR_SIZE + ITEM_SPACE(MEDIUM_ITEM_SIZE));
 
     //Test sending items
     for (int i = 0; i < no_of_medium_items; i++) {
@@ -1049,6 +1049,90 @@ TEST_CASE("Test ringbuffer 0 item size", "[esp_ringbuf][linux]")
     vRingbufferDelete(byte_rb);
 }
 
+/* ------------------------------------------- Test item alignment ---------------------------------------------
+ * Item headers hold a size_t, so items of any length must leave the next header aligned for it, including where
+ * size_t is wider than 32 bits (e.g. the Linux target on a 64-bit host). This also holds for both parts of a split
+ * item and for the item that follows it.
+ */
+TEST_CASE("Test ring buffer items of any length stay aligned", "[esp_ringbuf][linux]")
+{
+    RingbufHandle_t no_split_rb = xRingbufferCreate(BUFFER_SIZE, RINGBUF_TYPE_NOSPLIT);
+    RingbufHandle_t allow_split_rb = xRingbufferCreate(BUFFER_SIZE, RINGBUF_TYPE_ALLOWSPLIT);
+    TEST_ASSERT_MESSAGE(no_split_rb && allow_split_rb, "Failed to create ring buffers");
+
+    for (size_t xLength = 1; xLength <= LARGE_ITEM_SIZE; xLength++) {
+        void *pvItem1;
+        void *pvItem2;
+        size_t xItemSize1;
+        size_t xItemSize2;
+
+        //Two items each time, so the second one follows an item of this length
+        for (int i = 0; i < 2; i++) {
+            TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSend(no_split_rb, large_item, xLength, 0));
+            pvItem1 = xRingbufferReceive(no_split_rb, &xItemSize1, 0);
+            TEST_ASSERT_NOT_EQUAL(NULL, pvItem1);
+            TEST_ASSERT_EQUAL(xLength, xItemSize1);
+            TEST_ASSERT_EQUAL(0, (uintptr_t)pvItem1 % _Alignof(size_t));
+            vRingbufferReturnItem(no_split_rb, pvItem1);
+
+            TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSend(allow_split_rb, large_item, xLength, 0));
+            TEST_ASSERT_EQUAL(pdTRUE, xRingbufferReceiveSplit(allow_split_rb, &pvItem1, &pvItem2, &xItemSize1, &xItemSize2, 0));
+            TEST_ASSERT_NOT_EQUAL(NULL, pvItem1);
+            TEST_ASSERT_EQUAL(xLength, xItemSize1 + (pvItem2 != NULL ? xItemSize2 : 0));
+            TEST_ASSERT_EQUAL(0, (uintptr_t)pvItem1 % _Alignof(size_t));
+            vRingbufferReturnItem(allow_split_rb, pvItem1);
+            if (pvItem2 != NULL) {
+                TEST_ASSERT_EQUAL(0, (uintptr_t)pvItem2 % _Alignof(size_t));
+                vRingbufferReturnItem(allow_split_rb, pvItem2);
+            }
+        }
+    }
+
+    //Cleanup
+    vRingbufferDelete(no_split_rb);
+    vRingbufferDelete(allow_split_rb);
+
+    //Place each item so that it is split at the end of an allow-split buffer, followed by another item
+    static const uint8_t pad_item[BUFFER_SIZE];
+    for (size_t xLength = ITEM_ALIGN + 1; xLength <= LARGE_ITEM_SIZE; xLength++) {
+        RingbufHandle_t rb = xRingbufferCreate(BUFFER_SIZE, RINGBUF_TYPE_ALLOWSPLIT);
+        TEST_ASSERT_NOT_EQUAL(NULL, rb);
+        void *pvItem1;
+        void *pvItem2;
+        size_t xItemSize1;
+        size_t xItemSize2;
+
+        //Leave room for one header and ITEM_ALIGN bytes of data before the end of the buffer
+        TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSend(rb, pad_item, BUFFER_SIZE - 2 * ITEM_HDR_SIZE - ITEM_ALIGN, 0));
+        TEST_ASSERT_EQUAL(pdTRUE, xRingbufferReceiveSplit(rb, &pvItem1, &pvItem2, &xItemSize1, &xItemSize2, 0));
+        TEST_ASSERT_EQUAL(NULL, pvItem2);
+        vRingbufferReturnItem(rb, pvItem1);
+
+        //An item longer than ITEM_ALIGN does not fit there, so it is split
+        TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSend(rb, large_item, xLength, 0));
+        TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSend(rb, large_item, 1, 0));
+        TEST_ASSERT_EQUAL(pdTRUE, xRingbufferReceiveSplit(rb, &pvItem1, &pvItem2, &xItemSize1, &xItemSize2, 0));
+        TEST_ASSERT_NOT_EQUAL(NULL, pvItem1);
+        TEST_ASSERT_NOT_EQUAL(NULL, pvItem2);
+        TEST_ASSERT_EQUAL(ITEM_ALIGN, xItemSize1);
+        TEST_ASSERT_EQUAL(xLength - ITEM_ALIGN, xItemSize2);
+        TEST_ASSERT_EQUAL(0, (uintptr_t)pvItem1 % _Alignof(size_t));
+        TEST_ASSERT_EQUAL(0, (uintptr_t)pvItem2 % _Alignof(size_t));
+        vRingbufferReturnItem(rb, pvItem1);
+        vRingbufferReturnItem(rb, pvItem2);
+
+        //The next item follows the second part of the split item
+        TEST_ASSERT_EQUAL(pdTRUE, xRingbufferReceiveSplit(rb, &pvItem1, &pvItem2, &xItemSize1, &xItemSize2, 0));
+        TEST_ASSERT_NOT_EQUAL(NULL, pvItem1);
+        TEST_ASSERT_EQUAL(NULL, pvItem2);
+        TEST_ASSERT_EQUAL(1, xItemSize1);
+        TEST_ASSERT_EQUAL(0, (uintptr_t)pvItem1 % _Alignof(size_t));
+        vRingbufferReturnItem(rb, pvItem1);
+
+        vRingbufferDelete(rb);
+    }
+}
+
 /* ---------------------------- Test no-split ring buffer SendAquire and SendComplete ---------------------------
  * The following test case tests the SendAquire and SendComplete functions of the no-split ring buffer.
  *
@@ -1093,7 +1177,7 @@ TEST_CASE("Test no-split buffers always receive items in order", "[esp_ringbuf][
     TEST_ASSERT_MESSAGE(items_waiting == 0, "Incorrect items waiting");
 
     // Acquire space on the buffer until the buffer is full
-#define MAX_NUM_ITEMS ( BUFFER_SIZE / ( MEDIUM_ITEM_SIZE + ITEM_HDR_SIZE ) )
+#define MAX_NUM_ITEMS ( BUFFER_SIZE / ( ITEM_SPACE(MEDIUM_ITEM_SIZE) + ITEM_HDR_SIZE ) )
     void *items[MAX_NUM_ITEMS];
     for (int i = 0; i < MAX_NUM_ITEMS; i++) {
         TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSendAcquire(buffer_handle, &items[i], MEDIUM_ITEM_SIZE, TIMEOUT_TICKS));
@@ -1208,6 +1292,65 @@ TEST_CASE("Test no-split buffers can receive items if the acquire pointer wraps 
     vRingbufferDelete(buffer_handle);
 }
 
+TEST_CASE("Test no-split buffers do not return the item after a wrap around dummy before it is sent", "[esp_ringbuf][linux]")
+{
+    // When an item does not fit before the tail, a dummy header is written there and the item goes to the
+    // head of the buffer. Sending any later item marks the dummy as written while the wrapped item is still
+    // being written by its owner, and the reader must not hand that item out yet.
+    static uint8_t storage[BUFFER_SIZE] __attribute__((aligned(ITEM_ALIGN)));
+    static StaticRingbuffer_t buffer_struct;
+    RingbufHandle_t buffer_handle = xRingbufferCreateStatic(BUFFER_SIZE, RINGBUF_TYPE_NOSPLIT, storage, &buffer_struct);
+    TEST_ASSERT_MESSAGE(buffer_handle != NULL, "Failed to create ring buffer");
+
+    // 28 byte items: two of them fill the buffer up to a tail gap of at least one header but less than one
+    // item, on both the 32-bit (36 of 80 bytes) and the 64-bit (48 of 128 bytes) layouts, so the next
+    // acquire has to write a dummy and wrap around
+    const size_t item_size = 28;
+    const size_t item_space = ITEM_HDR_SIZE + ITEM_SPACE(item_size);
+    TEST_ASSERT(BUFFER_SIZE % item_space >= ITEM_HDR_SIZE);
+
+    // Send and receive items one at a time, so all pointers advance together up to the tail gap
+    void *item;
+    size_t item_len;
+    for (int i = 0; i < BUFFER_SIZE / item_space; i++) {
+        TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSendAcquire(buffer_handle, &item, item_size, 0));
+        TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSendComplete(buffer_handle, item));
+        item = xRingbufferReceive(buffer_handle, &item_len, 0);
+        TEST_ASSERT_NOT_NULL(item);
+        vRingbufferReturnItem(buffer_handle, item);
+    }
+
+    // Acquire the item that wraps around to the head, then acquire and send the item after it
+    void *wrapped_item;
+    TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSendAcquire(buffer_handle, &wrapped_item, item_size, 0));
+    TEST_ASSERT_EQUAL_PTR(storage + ITEM_HDR_SIZE, wrapped_item);
+    void *next_item;
+    TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSendAcquire(buffer_handle, &next_item, item_size, 0));
+    memset(next_item, 0xBB, item_size);
+    TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSendComplete(buffer_handle, next_item));
+
+    // Nothing can be received while the wrapped item has not been sent
+    TEST_ASSERT_NULL(xRingbufferReceive(buffer_handle, &item_len, 0));
+
+    // Send the wrapped item; both items are now received in order
+    memset(wrapped_item, 0xAA, item_size);
+    TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSendComplete(buffer_handle, wrapped_item));
+    item = xRingbufferReceive(buffer_handle, &item_len, 0);
+    TEST_ASSERT_EQUAL_PTR(wrapped_item, item);
+    TEST_ASSERT_EQUAL(item_size, item_len);
+    TEST_ASSERT_EQUAL_HEX8(0xAA, ((uint8_t *)item)[0]);
+    vRingbufferReturnItem(buffer_handle, item);
+    item = xRingbufferReceive(buffer_handle, &item_len, 0);
+    TEST_ASSERT_EQUAL_PTR(next_item, item);
+    TEST_ASSERT_EQUAL(item_size, item_len);
+    TEST_ASSERT_EQUAL_HEX8(0xBB, ((uint8_t *)item)[0]);
+    vRingbufferReturnItem(buffer_handle, item);
+    TEST_ASSERT_NULL(xRingbufferReceive(buffer_handle, &item_len, 0));
+
+    // Cleanup
+    vRingbufferDelete(buffer_handle);
+}
+
 static void acquire_all_items(RingbufHandle_t buffer_handle, void **items, int capacity)
 {
     // Acquire all items with SendAcquire
@@ -1260,7 +1403,7 @@ TEST_CASE("Test no-split buffers returning oldest item when full frees one slot"
     // Create buffer
     RingbufHandle_t buffer_handle = xRingbufferCreate(BUFFER_SIZE, RINGBUF_TYPE_NOSPLIT);
     TEST_ASSERT_MESSAGE(buffer_handle != NULL, "Failed to create ring buffer");
-    const int capacity = BUFFER_SIZE / (ITEM_HDR_SIZE + MEDIUM_ITEM_SIZE);
+    const int capacity = BUFFER_SIZE / (ITEM_HDR_SIZE + ITEM_SPACE(MEDIUM_ITEM_SIZE));
     TEST_ASSERT_EQUAL(4, capacity);
     void *rx_items[capacity];
     uint8_t data[] = {10, 11, 12, 13};
@@ -1313,7 +1456,7 @@ TEST_CASE("Test no-split buffers returning non-oldest item when full does not fr
     // Create buffer
     RingbufHandle_t buffer_handle = xRingbufferCreate(BUFFER_SIZE, RINGBUF_TYPE_NOSPLIT);
     TEST_ASSERT_MESSAGE(buffer_handle != NULL, "Failed to create ring buffer");
-    const int capacity = BUFFER_SIZE / (ITEM_HDR_SIZE + MEDIUM_ITEM_SIZE);
+    const int capacity = BUFFER_SIZE / (ITEM_HDR_SIZE + ITEM_SPACE(MEDIUM_ITEM_SIZE));
     TEST_ASSERT_EQUAL(4, capacity);
     void *rx_items[capacity];
     uint8_t data[] = {10, 11, 12, 13};
@@ -1356,7 +1499,7 @@ TEST_CASE("Test no-split full buffer becomes empty when oldest is returned last"
 {
     RingbufHandle_t buffer_handle = xRingbufferCreate(BUFFER_SIZE, RINGBUF_TYPE_NOSPLIT);
     TEST_ASSERT_MESSAGE(buffer_handle != NULL, "Failed to create ring buffer");
-    const int capacity = BUFFER_SIZE / (ITEM_HDR_SIZE + MEDIUM_ITEM_SIZE);
+    const int capacity = BUFFER_SIZE / (ITEM_HDR_SIZE + ITEM_SPACE(MEDIUM_ITEM_SIZE));
     TEST_ASSERT_EQUAL(4, capacity);
     uint8_t data[] = {10, 11, 12, 13};
 
@@ -1403,6 +1546,11 @@ TEST_CASE("Test no-split full buffer becomes empty when oldest is returned last"
 
 /* ----------------------------------- Test ring buffer reset --------------------------------------
  * Reset Case: Test that vRingbufferReset() empties the ring buffer
+ * Reset refuses unreturned items: Test that vRingbufferReset() fails while retrieved items are not returned,
+ *                                 including when every item of a full ring buffer has been retrieved
+ * Reset refuses uncompleted acquisitions: Test that vRingbufferReset() fails while acquired items are not
+ *                                         sent, including when they fill the ring buffer and later
+ *                                         acquisitions are sent first
  * Reset unblocks sender: Test that vRingbufferReset() will unblock a previously blocked sender
  */
 
@@ -1422,6 +1570,108 @@ TEST_CASE("Test ring buffer reset", "[esp_ringbuf][linux]")
     // Confirm buffer is empty
     TEST_ASSERT_EQUAL(SMALL_ITEM_SIZE, xRingbufferGetCurFreeSize(rb));
     // Cleanup
+    vRingbufferDelete(rb);
+}
+
+TEST_CASE("Test ring buffer reset refuses unreturned items", "[esp_ringbuf][linux]")
+{
+    size_t item_size;
+    void *retrieved;
+
+    // Byte buffer with part of its data retrieved
+    RingbufHandle_t rb = xRingbufferCreate(2 * SMALL_ITEM_SIZE, RINGBUF_TYPE_BYTEBUF);
+    TEST_ASSERT_MESSAGE(rb != NULL, "Failed to create ring buffer");
+    TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSend(rb, item, SMALL_ITEM_SIZE, 0));
+    retrieved = xRingbufferReceive(rb, &item_size, 0);
+    TEST_ASSERT_NOT_NULL(retrieved);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, vRingbufferReset(rb));
+    vRingbufferReturnItem(rb, retrieved);
+    TEST_ASSERT_EQUAL(ESP_OK, vRingbufferReset(rb));
+    vRingbufferDelete(rb);
+
+    // Full byte buffer with all of its data retrieved
+    rb = xRingbufferCreate(SMALL_ITEM_SIZE, RINGBUF_TYPE_BYTEBUF);
+    TEST_ASSERT_MESSAGE(rb != NULL, "Failed to create ring buffer");
+    TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSend(rb, item, SMALL_ITEM_SIZE, 0));
+    retrieved = xRingbufferReceive(rb, &item_size, 0);
+    TEST_ASSERT_NOT_NULL(retrieved);
+    TEST_ASSERT_EQUAL(SMALL_ITEM_SIZE, item_size);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, vRingbufferReset(rb));
+    vRingbufferReturnItem(rb, retrieved);
+    TEST_ASSERT_EQUAL(ESP_OK, vRingbufferReset(rb));
+    vRingbufferDelete(rb);
+
+    // Full no-split buffer with all of its items retrieved
+    void *items[4];
+    rb = xRingbufferCreate(4 * (ITEM_HDR_SIZE + ITEM_SPACE(MEDIUM_ITEM_SIZE)), RINGBUF_TYPE_NOSPLIT);
+    TEST_ASSERT_MESSAGE(rb != NULL, "Failed to create ring buffer");
+    for (int i = 0; i < 4; i++) {
+        TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSend(rb, large_item, MEDIUM_ITEM_SIZE, 0));
+    }
+    TEST_ASSERT_EQUAL(0, xRingbufferGetCurFreeSize(rb));
+    for (int i = 0; i < 4; i++) {
+        items[i] = xRingbufferReceive(rb, &item_size, 0);
+        TEST_ASSERT_NOT_NULL(items[i]);
+    }
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, vRingbufferReset(rb));
+    for (int i = 0; i < 4; i++) {
+        vRingbufferReturnItem(rb, items[i]);
+    }
+    TEST_ASSERT_EQUAL(ESP_OK, vRingbufferReset(rb));
+    vRingbufferDelete(rb);
+
+    // Full allow-split buffer with all of its items retrieved
+    void *tails[4];
+    size_t tail_size;
+    rb = xRingbufferCreate(4 * (ITEM_HDR_SIZE + ITEM_SPACE(MEDIUM_ITEM_SIZE)), RINGBUF_TYPE_ALLOWSPLIT);
+    TEST_ASSERT_MESSAGE(rb != NULL, "Failed to create ring buffer");
+    for (int i = 0; i < 4; i++) {
+        TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSend(rb, large_item, MEDIUM_ITEM_SIZE, 0));
+    }
+    TEST_ASSERT_EQUAL(0, xRingbufferGetCurFreeSize(rb));
+    for (int i = 0; i < 4; i++) {
+        TEST_ASSERT_EQUAL(pdTRUE, xRingbufferReceiveSplit(rb, &items[i], &tails[i], &item_size, &tail_size, 0));
+    }
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, vRingbufferReset(rb));
+    for (int i = 0; i < 4; i++) {
+        vRingbufferReturnItem(rb, items[i]);
+        if (tails[i] != NULL) {
+            vRingbufferReturnItem(rb, tails[i]);
+        }
+    }
+    TEST_ASSERT_EQUAL(ESP_OK, vRingbufferReset(rb));
+    vRingbufferDelete(rb);
+}
+
+TEST_CASE("Test ring buffer reset refuses uncompleted acquisitions", "[esp_ringbuf][linux]")
+{
+    void *slots[4];
+    RingbufHandle_t rb = xRingbufferCreate(4 * (ITEM_HDR_SIZE + ITEM_SPACE(MEDIUM_ITEM_SIZE)), RINGBUF_TYPE_NOSPLIT);
+    TEST_ASSERT_MESSAGE(rb != NULL, "Failed to create ring buffer");
+
+    // Part of the buffer acquired
+    TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSendAcquire(rb, &slots[0], MEDIUM_ITEM_SIZE, 0));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, vRingbufferReset(rb));
+    TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSendComplete(rb, slots[0]));
+    TEST_ASSERT_EQUAL(ESP_OK, vRingbufferReset(rb));
+
+    // Whole buffer acquired, none sent
+    for (int i = 0; i < 4; i++) {
+        TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSendAcquire(rb, &slots[i], MEDIUM_ITEM_SIZE, 0));
+    }
+    TEST_ASSERT_EQUAL(0, xRingbufferGetCurFreeSize(rb));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, vRingbufferReset(rb));
+
+    // Whole buffer acquired, only a later acquisition sent
+    TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSendComplete(rb, slots[1]));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, vRingbufferReset(rb));
+
+    // Whole buffer acquired, all sent
+    TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSendComplete(rb, slots[0]));
+    TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSendComplete(rb, slots[2]));
+    TEST_ASSERT_EQUAL(pdTRUE, xRingbufferSendComplete(rb, slots[3]));
+    TEST_ASSERT_EQUAL(ESP_OK, vRingbufferReset(rb));
+
     vRingbufferDelete(rb);
 }
 

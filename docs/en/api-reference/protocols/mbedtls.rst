@@ -189,6 +189,8 @@ Enable the feature via ``menuconfig`` under ``Component Config`` > ``mbedTLS``:
 
 PSA key IDs within the configured range are routed to the registered backend. All other key IDs (and internal PSA data such as the random seed) continue using the default NVS backend.
 
+The custom backend requires the ``nvs_flash`` component to be part of the build: add it to the ``REQUIRES`` or ``PRIV_REQUIRES`` of a component (e.g., ``main``). If ``nvs_flash`` is missing, the build fails with an error. The option is not available on the Linux target.
+
 Implementing a Custom Backend
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -417,5 +419,5 @@ Reducing Binary Size
 Under ``Component Config`` > ``mbedTLS``, several Mbed TLS features are enabled by default. These can be disabled if not needed to save code size. More information is available in the :ref:`Minimizing Binary Size <minimizing_binary_mbedtls>` documentation.
 
 
-.. _`API Reference`: https://mbed-tls.readthedocs.io/projects/api/en/v4.1.1/
+.. _`API Reference`: https://mbed-tls.readthedocs.io/projects/api/en/v4.1.2/
 .. _`Knowledge Base`: https://mbed-tls.readthedocs.io/en/latest/kb/

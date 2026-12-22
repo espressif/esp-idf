@@ -78,8 +78,8 @@ typedef enum esp_ble_power_type {
  * @brief Bluetooth TX power level(index), it's just a index corresponding to power(dbm).
  */
 typedef enum esp_power_level {
-    ESP_PWR_LVL_N24 = 0,              /*!< Corresponding to -24dbm */
-    ESP_PWR_LVL_N21 = 1,              /*!< Corresponding to -21dbm */
+    ESP_PWR_LVL_N24 = 2,              /*!< Corresponding to -24dbm, this enum variable has been deprecated */
+    ESP_PWR_LVL_N21 = 2,              /*!< Corresponding to -21dbm, this enum variable has been deprecated */
     ESP_PWR_LVL_N18 = 2,              /*!< Corresponding to -18dbm */
     ESP_PWR_LVL_N15 = 3,              /*!< Corresponding to -15dbm */
     ESP_PWR_LVL_N12 = 4,              /*!< Corresponding to -12dbm */
@@ -92,11 +92,11 @@ typedef enum esp_power_level {
     ESP_PWR_LVL_P9  = 11,             /*!< Corresponding to  +9dbm */
     ESP_PWR_LVL_P12 = 12,             /*!< Corresponding to  +12dbm */
     ESP_PWR_LVL_P15 = 13,             /*!< Corresponding to  +15dbm */
-    ESP_PWR_LVL_P16 = 14,             /*!< Corresponding to  +16dbm */
-    ESP_PWR_LVL_P17 = 15,             /*!< Corresponding to  +17dbm */
-    ESP_PWR_LVL_P18 = 16,             /*!< Corresponding to  +18dbm */
-    ESP_PWR_LVL_P19 = 17,             /*!< Corresponding to  +19dbm */
-    ESP_PWR_LVL_P20 = 18,             /*!< Corresponding to  +20dbm */
+    ESP_PWR_LVL_P16 = 14,             /*!< Corresponding to  +16dbm, this enum variable has been deprecated */
+    ESP_PWR_LVL_P17 = 14,             /*!< Corresponding to  +17dbm, this enum variable has been deprecated */
+    ESP_PWR_LVL_P18 = 14,             /*!< Corresponding to  +18dbm */
+    ESP_PWR_LVL_P19 = 15,             /*!< Corresponding to  +19dbm, this enum variable has been deprecated */
+    ESP_PWR_LVL_P20 = 15,             /*!< Corresponding to  +20dbm */
     ESP_PWR_LVL_INVALID = 0xFF,       /*!< Indicates an invalid value */
 } esp_power_level_t;
 
@@ -112,7 +112,7 @@ typedef struct {
 #include "../../common/btdm_le.h"
 #endif /* SOC_BLE_SUPPORTED */
 
-#define BTDM_CONFIG_VERSION     0x20260916
+#define BTDM_CONFIG_VERSION     0x20261116
 #define BTDM_CONFIG_MAGIC_VALUE 0x5a5aa5a5
 
 /* Types definition
@@ -132,6 +132,8 @@ typedef struct {
     uint8_t sleep_en;                   /*!< Enable sleep functionality */
     uint8_t version_num;                /*!< Hardware version number of this chip */
     uint8_t bluetooth_mode;             /*!< Controller mode: BR/EDR, BLE or Dual Mode */
+    uint8_t hci_leading_len;            /*!< HCI transport leading length */
+    uint8_t hci_require_align_4bytes;   /*!< HCI transport require aligned to 4 bytes */
     uint32_t magic;                     /*!< Magic number for configuration validation */
 } esp_bt_ctrl_btdm_config_t;
 
@@ -172,6 +174,8 @@ typedef struct {
                 .sleep_en = UC_BT_CTRL_SLEEP_ENABLE,                                               \
                 .version_num = 0,                                                                  \
                 .bluetooth_mode = BTDM_CONTROLLER_MODE_EFF,                                        \
+                .hci_leading_len = 0,                                                              \
+                .hci_require_align_4bytes = 0,                                                     \
                 .magic = BTDM_CONFIG_MAGIC_VALUE,                                                  \
             },                                                                                     \
     }
@@ -190,6 +194,8 @@ typedef struct {
                 .sleep_en = UC_BT_CTRL_SLEEP_ENABLE,                                               \
                 .version_num = 0,                                                                  \
                 .bluetooth_mode = BTDM_CONTROLLER_MODE_EFF,                                        \
+                .hci_leading_len = 0,                                                              \
+                .hci_require_align_4bytes = 0,                                                     \
                 .magic = BTDM_CONFIG_MAGIC_VALUE,                                                  \
             },                                                                                     \
     }
@@ -226,6 +232,9 @@ esp_err_t esp_bt_controller_deinit(void);
  *               Due to a known issue, you cannot call esp_bt_controller_enable() a second time
  *               to change the controller mode dynamically. To change controller mode, call
  *               esp_bt_controller_disable() and then call esp_bt_controller_enable() with the new mode.
+ * @note With controller BLE Log v2 enabled, enabling the controller does not reopen
+ *       logging paused by disable. A full BLE Log deinit/init cycle is required
+ *       to start a new logging session; repeated log init alone does not reopen it.
  * @param mode : the mode(BLE/BT/BTDM) to enable. For compatible of API, retain this argument. This mode must be
  *               equal as the mode in "cfg" of esp_bt_controller_init().
  * @return       ESP_OK - success, other - failed
@@ -234,6 +243,10 @@ esp_err_t esp_bt_controller_enable(esp_bt_mode_t mode);
 
 /**
  * @brief  Disable BT controller
+ * @note With controller BLE Log v2 enabled, once disable pauses logging, the shared
+ *       write gate stays closed, including if the controller subsequently fails to
+ *       disable. This also stops host and HCI writes to BLE Log. Buffered output
+ *       can still drain. A later controller enable does not reopen logging.
  * @return       ESP_OK - success, other - failed
  */
 esp_err_t esp_bt_controller_disable(void);

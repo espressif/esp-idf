@@ -932,6 +932,9 @@
 #define HCI_SHORT_RANGE_MODE_COMPLETE_EVT   0x4C
 #define HCI_AMP_STATUS_CHANGE_EVT           0x4D
 #define HCI_SET_TRIGGERED_CLOCK_CAPTURE_EVT 0x4E
+/* Same as HCI_ENCRYPTION_CHANGE_EVT plus a trailing Encryption_Key_Size octet.
+ * Encryption_Key_Size is not used by BLE and is ignored for now. */
+#define HCI_ENCRYPTION_CHANGE_V2_EVT        0x59
 
 /* ULP HCI Event */
 #define HCI_BLE_EVENT                       0x3e
@@ -971,14 +974,14 @@
 #if (BLE_FEAT_ISO_EN == TRUE)
 #define HCI_BLE_CIS_ESTABLISHED_V1_EVT         0x19
 #define HCI_BLE_CIS_REQUEST_EVT                0x1A
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 #define HCI_BLE_BIG_CREATE_COMPLETE_EVT        0x1B
 #define HCI_BLE_BIG_TERMINATE_COMPLETE_EVT     0x1C
-#endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 #define HCI_BLE_BIG_SYNC_ESTABLISHED_EVT       0x1D
 #define HCI_BLE_BIG_SYNC_LOST_EVT              0x1E
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 #define HCI_BLE_BIGINFO_ADV_REPORT_EVT         0x22
 #define HCI_BLE_CIS_ESTABLISHED_V2_EVT         0x2A
 #endif // #if (BLE_FEAT_ISO_EN == TRUE)

@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2015-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2015-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -7,8 +7,12 @@
 #ifndef __ESP_BLUFI_H__
 #define __ESP_BLUFI_H__
 
+#include <stdbool.h>
+
 #include "esp_blufi_api.h"
 #include "esp_err.h"
+#include "sdkconfig.h"
+#include "soc/soc_caps.h"
 
 #ifdef CONFIG_BT_NIMBLE_ENABLED
 #include "nimble/ble.h"
@@ -46,7 +50,34 @@ void esp_blufi_gatt_svr_register_cb(struct ble_gatt_register_ctxt *ctxt, void *a
 /* Initialise gatt server */
 int esp_blufi_gatt_svr_init(void);
 int esp_blufi_gatt_svr_deinit(void);
-void esp_blufi_btc_init(void);
+
+#if !SOC_MPI_SUPPORTED
+/**
+ * @brief Drop the DH receive worker after the session key exists.
+ *
+ * Call this from the negotiate handler once the AES key is installed, and
+ * only for NimBLE on targets without an MPI accelerator. When the caller is
+ * the worker, that task finishes the current frame and exits, freeing its
+ * stack. Later writes then run on the NimBLE host callback. A new connection
+ * arms the worker again. A release from a link that has already been replaced
+ * does nothing.
+ */
+void esp_blufi_rx_worker_release(void);
+#endif
+
+/**
+ * @brief Initialize the BTC task used by NimBLE BluFi.
+ *
+ * On failure the BTC task is not left running. The caller can retry or
+ * report the error.
+ *
+ * @return
+ *     - ESP_OK on success
+ *     - ESP_ERR_NO_MEM if BTC could not allocate its task or memory
+ *     - ESP_FAIL if btc_init() returns a future status other than
+ *       BT_STATUS_NOMEM. btc_init() has no such status today.
+ */
+esp_err_t esp_blufi_btc_init(void);
 void esp_blufi_btc_deinit(void);
 #endif
 
@@ -75,7 +106,9 @@ void bleprph_advertise(void);
 /* send notifications */
 void esp_blufi_send_notify(void *arg);
 
-/* Deinitialise blufi */
+/* Deinitialise blufi.
+ * Caller must ensure BLE events have already stopped, for example advertising
+ * is stopped and the connection is disconnected. */
 void esp_blufi_deinit(void);
 /* disconnect */
 void esp_blufi_disconnect(void);
@@ -89,7 +122,8 @@ void esp_blufi_adv_start(void);
 /* Start advertisement with specified name. if the name is NULL just start advertisement */
 void esp_blufi_adv_start_with_name(const char *name);
 
-void esp_blufi_send_encap(void *arg);
+bool esp_blufi_can_send(void);
+bool esp_blufi_send_encap(void *arg);
 
 /*
  * @brief Initiate BLE security request with the connected peer device.

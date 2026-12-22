@@ -14,6 +14,9 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "sdkconfig.h"
+#if CONFIG_PM_ENABLE
+#include "esp_pm.h"
+#endif
 #include "driver/gpio.h"
 #include "hal/dma_types.h"
 #include "esp_private/gpio.h"
@@ -917,7 +920,12 @@ static void i2s_std_master_loopback_test(bool dma_buffer_in_psram)
 
     TEST_ESP_OK(i2s_channel_enable(tx_handle));
     TEST_ESP_OK(i2s_channel_enable(rx_handle));
+    /* Loopback data may remain valid if TX and RX clocks pause together, so this does not prove waveform continuity. */
     i2s_read_write_test(tx_handle, rx_handle);
+#if CONFIG_PM_ENABLE
+    printf("PM locks while I2S is enabled (psram_dma=%d)\n", dma_buffer_in_psram);
+    TEST_ESP_OK(esp_pm_dump_locks(stdout));
+#endif
     TEST_ESP_OK(i2s_channel_disable(tx_handle));
     TEST_ESP_OK(i2s_channel_disable(rx_handle));
 
@@ -1215,11 +1223,11 @@ TEST_CASE("I2S_master_read_slave_write_test", "[i2s]")
 /*------------------------------ Clock Test --------------------------------*/
 #define TEST_I2S_UART_PORT      UART_NUM_1
 
-void i2s_test_common_sample_rate(i2s_chan_handle_t rx_chan, i2s_std_clk_config_t *clk_cfg,
-                                 uint32_t error_divisor)
+void i2s_test_check_sample_rate(i2s_chan_handle_t rx_chan, uint32_t expected_rate_hz,
+                                uint32_t error_divisor)
 {
     TEST_ASSERT_NOT_NULL(rx_chan);
-    TEST_ASSERT_NOT_NULL(clk_cfg);
+    TEST_ASSERT_NOT_EQUAL_UINT32(0, expected_rate_hz);
     TEST_ASSERT_NOT_EQUAL_UINT32(0, error_divisor);
 
     uart_bitrate_detect_config_t uart_cfg = {
@@ -1231,6 +1239,33 @@ void i2s_test_common_sample_rate(i2s_chan_handle_t rx_chan, i2s_std_clk_config_t
     gpio_func_sel(MASTER_WS_IO, PIN_FUNC_GPIO);
     gpio_set_direction(MASTER_WS_IO, GPIO_MODE_INPUT_OUTPUT);
     esp_rom_gpio_connect_out_signal(MASTER_WS_IO, i2s_periph_signal[0].m_rx_ws_sig, 0, 0);
+
+#if SOC_UART_SUPPORT_RTC_CLK
+    // Use a slower clock source to avoid period counter overflow at low sample rates
+    uart_cfg.source_clk = expected_rate_hz < 20000 ? UART_SCLK_RTC : UART_SCLK_DEFAULT;
+#endif
+    TEST_ESP_OK(i2s_channel_enable(rx_chan));
+    TEST_ESP_OK(uart_detect_bitrate_start(TEST_I2S_UART_PORT, &uart_cfg));
+    esp_rom_delay_us(1 * 1000); // Waiting for hardware totally started
+
+    uart_bitrate_res_t uart_res = {};
+    TEST_ESP_OK(uart_detect_bitrate_stop(TEST_I2S_UART_PORT, true, &uart_res));
+    TEST_ESP_OK(i2s_channel_disable(rx_chan));
+    TEST_ASSERT_NOT_EQUAL_UINT32(0, uart_res.pos_period);
+
+    uint32_t real_sample_rate = (uart_res.clk_freq_hz + uart_res.pos_period / 2) / uart_res.pos_period;
+    printf("[%"PRIu32" Hz] measured sample rate: %"PRIu32" Hz, error: %"PRId32" Hz\n",
+           expected_rate_hz, real_sample_rate, (int32_t)real_sample_rate - (int32_t)expected_rate_hz);
+
+    uint32_t expected_error_hz = expected_rate_hz / error_divisor;
+    TEST_ASSERT_UINT32_WITHIN(expected_error_hz, expected_rate_hz, real_sample_rate);
+}
+
+void i2s_test_common_sample_rate(i2s_chan_handle_t rx_chan, i2s_std_clk_config_t *clk_cfg,
+                                 uint32_t error_divisor)
+{
+    TEST_ASSERT_NOT_NULL(rx_chan);
+    TEST_ASSERT_NOT_NULL(clk_cfg);
 
     const uint32_t test_freq[] = {
         8000,  10000, 11025, 12000, 16000, 22050,
@@ -1255,25 +1290,7 @@ void i2s_test_common_sample_rate(i2s_chan_handle_t rx_chan, i2s_std_clk_config_t
     for (int i = 0; i < case_cnt; i++) {
         clk_cfg->sample_rate_hz = test_freq[i];
         TEST_ESP_OK(i2s_channel_reconfig_std_clock(rx_chan, clk_cfg));
-        TEST_ESP_OK(i2s_channel_enable(rx_chan));
-#if SOC_UART_SUPPORT_RTC_CLK
-        // Use a slower clock source to avoid period counter overflow at low sample rates
-        uart_cfg.source_clk = test_freq[i] < 20000 ? UART_SCLK_RTC : UART_SCLK_DEFAULT;
-#endif
-        TEST_ESP_OK(uart_detect_bitrate_start(TEST_I2S_UART_PORT, &uart_cfg));
-        esp_rom_delay_us(1 * 1000); // Waiting for hardware totally started
-
-        uart_bitrate_res_t uart_res = {};
-        TEST_ESP_OK(uart_detect_bitrate_stop(TEST_I2S_UART_PORT, true, &uart_res));
-        TEST_ESP_OK(i2s_channel_disable(rx_chan));
-        TEST_ASSERT_NOT_EQUAL_UINT32(0, uart_res.pos_period);
-
-        uint32_t real_sample_rate = (uart_res.clk_freq_hz + uart_res.pos_period / 2) / uart_res.pos_period;
-        printf("[%"PRIu32" Hz] measured sample rate: %"PRIu32" Hz, error: %"PRId32" Hz\n",
-               test_freq[i], real_sample_rate, (int32_t)real_sample_rate - (int32_t)test_freq[i]);
-
-        uint32_t expected_error_hz = test_freq[i] / error_divisor;
-        TEST_ASSERT_UINT32_WITHIN(expected_error_hz, test_freq[i], real_sample_rate);
+        i2s_test_check_sample_rate(rx_chan, test_freq[i], error_divisor);
     }
 }
 
@@ -1341,7 +1358,6 @@ TEST_CASE("I2S_package_lost_test", "[i2s]")
     };
 #if CONFIG_IDF_TARGET_ESP32S31  // esp32s31 doesn't support PLL as clock source, use APLL instead
     std_cfg.clk_cfg.clk_src = I2S_CLK_SRC_APLL;
-    std_cfg.clk_cfg.flags.clk_src_adjustable = true;
     uint32_t ret_freq_value = 0;
     esp_clk_tree_src_set_freq_hz(I2S_CLK_SRC_APLL, 125000000, &ret_freq_value);
     printf("APLL frequency: %"PRIu32" Hz\n", ret_freq_value);
@@ -1509,7 +1525,6 @@ TEST_CASE("I2S_rate_tunning", "[i2s]")
     };
 #if SOC_CLK_APLL_SUPPORTED
     std_cfg.clk_cfg.clk_src = I2S_CLK_SRC_APLL;
-    std_cfg.clk_cfg.flags.clk_src_adjustable = true;
 #endif
 
     TEST_ESP_OK(i2s_new_channel(&chan_cfg, &tx_handle, NULL));
@@ -1787,7 +1802,9 @@ TEST_CASE("i2s_destination_test", "[i2s]")
     TEST_ESP_OK(i2s_channel_register_event_callback(tx, &tx_sync_cbs, NULL));
 #endif
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, i2s_channel_preload_data(tx, buf, sizeof(buf), &loaded));
+    TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, i2s_channel_clear_data(tx));
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, i2s_channel_write(tx, buf, sizeof(buf), &written, 0));
+    TEST_ESP_OK(i2s_channel_reconfig_std_slot(tx, &std_cfg.slot_cfg));
     TEST_ESP_OK(i2s_del_channel(tx));
     tx = NULL;
     chan_cfg.tx_destination = I2S_DESTINATION_DMA;
@@ -1799,7 +1816,9 @@ TEST_CASE("i2s_destination_test", "[i2s]")
     // DMA event callbacks rely on the DMA data path and are not available on the Bluetooth path.
     i2s_event_callbacks_t rx_dma_cbs = { .on_recv = i2s_rx_on_recv_callback };
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, i2s_channel_register_event_callback(rx, &rx_dma_cbs, NULL));
+    TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, i2s_channel_clear_data(rx));
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, i2s_channel_read(rx, buf, sizeof(buf), &read_bytes, 0));
+    TEST_ESP_OK(i2s_channel_reconfig_std_slot(rx, &std_cfg.slot_cfg));
     TEST_ESP_OK(i2s_del_channel(rx));
     rx = NULL;
     chan_cfg.rx_destination = I2S_DESTINATION_DMA;
@@ -1813,4 +1832,175 @@ TEST_CASE("i2s_destination_test", "[i2s]")
     TEST_ASSERT_EQUAL(ESP_ERR_NOT_SUPPORTED, i2s_new_channel(&chan_cfg, NULL, &rx));
     chan_cfg.rx_destination = I2S_DESTINATION_DMA;
 #endif
+}
+
+static void i2s_channel_clear_data_test(bool dma_buffer_in_psram)
+{
+    i2s_chan_handle_t tx_handle = NULL;
+    i2s_chan_handle_t rx_handle = NULL;
+    i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    chan_cfg.dma_desc_num = 4;
+    chan_cfg.dma_frame_num = 128;
+    chan_cfg.auto_clear_before_cb = false;
+    chan_cfg.auto_clear_after_cb = false;
+    chan_cfg.dma_buffer_in_psram = dma_buffer_in_psram;
+
+    TEST_ESP_OK(i2s_new_channel(&chan_cfg, &tx_handle, &rx_handle));
+
+    i2s_std_config_t std_cfg = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(SAMPLE_RATE),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(SAMPLE_BITS, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = I2S_TEST_MASTER_DEFAULT_PIN,
+    };
+    std_cfg.gpio_cfg.din = std_cfg.gpio_cfg.dout;  // GPIO loopback
+
+    TEST_ESP_OK(i2s_channel_init_std_mode(tx_handle, &std_cfg));
+    TEST_ESP_OK(i2s_channel_init_std_mode(rx_handle, &std_cfg));
+
+    i2s_chan_info_t tx_info = {};
+    TEST_ESP_OK(i2s_channel_get_info(tx_handle, &tx_info));
+    size_t total_size = tx_info.total_dma_buf_size;
+    TEST_ASSERT_GREATER_THAN(0, total_size);
+
+    uint8_t *tx_buf = calloc(1, total_size);
+    uint8_t *rx_buf = calloc(1, total_size);
+    TEST_ASSERT_NOT_NULL(tx_buf);
+    TEST_ASSERT_NOT_NULL(rx_buf);
+
+    /* Fill all DMA buffers with pattern A, clear, then preload only half with pattern B:
+     * verifies queue/pointer reset (preload succeeds), new data (0xA5), and zeroed remainder (0x00, no 0x5A). */
+    size_t loaded = 0;
+    memset(tx_buf, 0x5A, total_size);
+    TEST_ESP_OK(i2s_channel_preload_data(tx_handle, tx_buf, total_size, &loaded));
+    TEST_ASSERT_EQUAL(total_size, loaded);
+
+    TEST_ESP_OK(i2s_channel_clear_data(tx_handle));
+    TEST_ESP_OK(i2s_channel_clear_data(rx_handle));
+
+    size_t half_size = total_size / 2;
+    memset(tx_buf, 0xA5, half_size);
+    TEST_ESP_OK(i2s_channel_preload_data(tx_handle, tx_buf, half_size, &loaded));
+    TEST_ASSERT_EQUAL(half_size, loaded);
+
+    TEST_ESP_OK(i2s_channel_enable(rx_handle));
+    TEST_ESP_OK(i2s_channel_enable(tx_handle));
+    size_t read_bytes = 0;
+    TEST_ESP_OK(i2s_channel_read(rx_handle, rx_buf, total_size, &read_bytes, 1000));
+    TEST_ASSERT_EQUAL(total_size, read_bytes);
+
+    bool found_pattern_b = false;
+    bool found_zero = false;
+    for (size_t i = 0; i < total_size; i++) {
+        TEST_ASSERT_NOT_EQUAL_UINT8(0x5A, rx_buf[i]);
+        if (rx_buf[i] == 0xA5) {
+            found_pattern_b = true;
+        } else if (rx_buf[i] == 0x00) {
+            found_zero = true;
+        }
+    }
+    TEST_ASSERT_TRUE(found_pattern_b);
+    TEST_ASSERT_TRUE(found_zero);
+
+    TEST_ESP_OK(i2s_channel_disable(tx_handle));
+    TEST_ESP_OK(i2s_channel_disable(rx_handle));
+    free(tx_buf);
+    free(rx_buf);
+    TEST_ESP_OK(i2s_del_channel(tx_handle));
+    TEST_ESP_OK(i2s_del_channel(rx_handle));
+}
+
+TEST_CASE("I2S_channel_clear_data_test", "[i2s]")
+{
+    i2s_channel_clear_data_test(false);
+
+#if SOC_PSRAM_DMA_CAPABLE && CONFIG_SPIRAM
+    i2s_channel_clear_data_test(true);
+#endif
+}
+
+TEST_CASE("I2S_reconfig_slot_reset_dma_state_test", "[i2s]")
+{
+    i2s_chan_handle_t tx_handle = NULL;
+    i2s_chan_handle_t rx_handle = NULL;
+    i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    chan_cfg.dma_desc_num = 4;
+    chan_cfg.dma_frame_num = 128;
+
+    TEST_ESP_OK(i2s_new_channel(&chan_cfg, &tx_handle, &rx_handle));
+
+    i2s_std_config_t std_cfg = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(SAMPLE_RATE),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(SAMPLE_BITS, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = I2S_TEST_MASTER_DEFAULT_PIN,
+    };
+    std_cfg.gpio_cfg.din = std_cfg.gpio_cfg.dout;  // GPIO loopback
+
+    TEST_ESP_OK(i2s_channel_init_std_mode(tx_handle, &std_cfg));
+    TEST_ESP_OK(i2s_channel_init_std_mode(rx_handle, &std_cfg));
+
+    i2s_chan_info_t tx_info = {};
+    TEST_ESP_OK(i2s_channel_get_info(tx_handle, &tx_info));
+    size_t stereo_total_size = tx_info.total_dma_buf_size;
+    size_t stereo_buf_size = stereo_total_size / chan_cfg.dma_desc_num;
+    TEST_ASSERT_GREATER_THAN(0, stereo_buf_size);
+
+    uint8_t *tx_buf = calloc(1, stereo_total_size);
+    uint8_t *rx_buf = calloc(1, stereo_total_size);
+    TEST_ASSERT_NOT_NULL(tx_buf);
+    TEST_ASSERT_NOT_NULL(rx_buf);
+
+    /* Case 1: Preload past the first DMA buffer so curr_ptr != NULL and rw_pos > new mono buf_size,
+     * then shrink DMA buffers via STEREO -> MONO slot reconfig. Reconfig must reset curr_ptr/rw_pos/msg_queue
+     * so subsequent preload and enable/write operate on the newly allocated buffers. */
+    size_t loaded = 0;
+    size_t partial_preload = stereo_buf_size + (stereo_buf_size * 3) / 4;
+    memset(tx_buf, 0x5A, partial_preload);
+    TEST_ESP_OK(i2s_channel_preload_data(tx_handle, tx_buf, partial_preload, &loaded));
+    TEST_ASSERT_EQUAL(partial_preload, loaded);
+
+    i2s_std_slot_config_t mono_slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(SAMPLE_BITS, I2S_SLOT_MODE_MONO);
+    TEST_ESP_OK(i2s_channel_reconfig_std_slot(tx_handle, &mono_slot_cfg));
+    TEST_ESP_OK(i2s_channel_reconfig_std_slot(rx_handle, &mono_slot_cfg));
+
+    TEST_ESP_OK(i2s_channel_get_info(tx_handle, &tx_info));
+    size_t mono_total_size = tx_info.total_dma_buf_size;
+    TEST_ASSERT_LESS_THAN(stereo_total_size, mono_total_size);
+
+    memset(tx_buf, 0xA5, mono_total_size);
+    TEST_ESP_OK(i2s_channel_preload_data(tx_handle, tx_buf, mono_total_size, &loaded));
+    TEST_ASSERT_EQUAL(mono_total_size, loaded);
+
+    TEST_ESP_OK(i2s_channel_enable(rx_handle));
+    TEST_ESP_OK(i2s_channel_enable(tx_handle));
+    size_t read_bytes = 0;
+    TEST_ESP_OK(i2s_channel_read(rx_handle, rx_buf, mono_total_size, &read_bytes, 1000));
+    TEST_ASSERT_EQUAL(mono_total_size, read_bytes);
+
+    bool found_pattern = false;
+    for (size_t i = 0; i < mono_total_size; i++) {
+        TEST_ASSERT_NOT_EQUAL_UINT8(0x5A, rx_buf[i]);
+        if (rx_buf[i] == 0xA5) {
+            found_pattern = true;
+        }
+    }
+    TEST_ASSERT_TRUE(found_pattern);
+
+    TEST_ESP_OK(i2s_channel_disable(tx_handle));
+    TEST_ESP_OK(i2s_channel_disable(rx_handle));
+
+    /* Case 2: Reconfiguring slot without changing DMA buffer size also resets preload state. */
+    TEST_ESP_OK(i2s_channel_preload_data(tx_handle, tx_buf, mono_total_size, &loaded));
+    TEST_ASSERT_EQUAL(mono_total_size, loaded);
+    TEST_ESP_OK(i2s_channel_preload_data(tx_handle, tx_buf, mono_total_size, &loaded));
+    TEST_ASSERT_EQUAL(0, loaded);
+
+    mono_slot_cfg.slot_mask = I2S_STD_SLOT_RIGHT;
+    TEST_ESP_OK(i2s_channel_reconfig_std_slot(tx_handle, &mono_slot_cfg));
+    TEST_ESP_OK(i2s_channel_preload_data(tx_handle, tx_buf, mono_total_size, &loaded));
+    TEST_ASSERT_EQUAL(mono_total_size, loaded);
+
+    free(tx_buf);
+    free(rx_buf);
+    TEST_ESP_OK(i2s_del_channel(tx_handle));
+    TEST_ESP_OK(i2s_del_channel(rx_handle));
 }

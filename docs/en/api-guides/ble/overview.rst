@@ -19,7 +19,7 @@ This document provides an architecture overview of the Bluetooth Low Energy (Blu
 
 The Bluetooth LE stack in ESP-IDF is a layered architecture that enables Bluetooth functionality on {IDF_TARGET_NAME} chip series. The figure below shows its architecture.
 
-.. only:: esp32 or esp32s3 or esp32c3 or esp32c6 or esp32c5 or esp32c61
+.. only:: esp32 or esp32s3 or esp32s31 or esp32c3 or esp32c6 or esp32c5 or esp32c61
 
     .. figure:: ../../../_static/bluetooth-architecture.png
         :align: center
@@ -76,6 +76,14 @@ The table below shows whether the Bluetooth LE modules are supported in a specif
       - Y
       - \–
       - \–
+      - Y
+    * - ESP32-S31
+      - Y
+      - Y
+      - Y
+      - Y
+      - Y
+      - Y
       - Y
     * - ESP32-C2
       - Y
@@ -153,9 +161,9 @@ There are two hosts, ESP-Bluedroid and ESP-NimBLE. The major difference between 
 
 - Although both support Bluetooth LE, ESP-NimBLE requires less heap and flash size.
 
-.. only:: esp32
+.. only:: SOC_BT_CLASSIC_SUPPORTED
 
-  - ESP-Bluedroid supports both Classic Bluetooth and Bluetooth LE, while ESP-NimBLE only supports Bluetooth LE.
+  - ESP-Bluedroid supports both Bluetooth Classic and Bluetooth LE, while ESP-NimBLE only supports Bluetooth LE.
 
 
 ESP-Bluedroid
@@ -163,13 +171,13 @@ ESP-Bluedroid
 
 ESP-Bluedroid is a modified version of the native Android Bluetooth stack, Bluedroid. It consists of two layers: the Bluetooth Upper Layer (BTU) and the Bluetooth Transport Controller layer (BTC). The BTU layer is responsible for processing bottom layer Bluetooth protocols such as L2CAP, GATT/ATT, SMP, GAP, and other profiles. The BTU layer provides an interface prefixed with "bta". The BTC layer is mainly responsible for providing a supported interface, prefixed with "esp", to the application layer, processing GATT-based profiles and handling miscellaneous tasks. All the APIs are located in the ESP_API layer. Developers should use the Bluetooth Low Energy APIs prefixed with "esp".
 
-.. only:: esp32
+.. only:: SOC_BT_CLASSIC_SUPPORTED
 
-  ESP-Bluedroid for {IDF_TARGET_NAME} supports Classic Bluetooth and Bluetooth LE.
+  ESP-Bluedroid for {IDF_TARGET_NAME} supports Bluetooth Classic and Bluetooth LE.
 
-.. only:: not esp32
+.. only:: not SOC_BT_CLASSIC_SUPPORTED
 
-  ESP-Bluedroid for {IDF_TARGET_NAME} supports Bluetooth LE only. Classic Bluetooth is not supported.
+  ESP-Bluedroid for {IDF_TARGET_NAME} supports Bluetooth LE only. Bluetooth Classic is not supported.
 
 - API references
 
@@ -190,7 +198,7 @@ ESP-NimBLE
 
 ESP-NimBLE is a host stack built on top of the NimBLE host stack developed by Apache Mynewt. The NimBLE host stack is ported for {IDF_TARGET_NAME} chip series and FreeRTOS. The porting layer is kept clean by maintaining all the existing APIs of NimBLE along with a single ESP-NimBLE API for initialization, making it simpler for the application developers.
 
-ESP-NimBLE supports Bluetooth LE only. Classic Bluetooth is not supported.
+ESP-NimBLE supports Bluetooth LE only. Bluetooth Classic is not supported.
 
 - `Apache Mynewt NimBLE User Guide <https://mynewt.apache.org/latest/network/index.html>`__
 - API references

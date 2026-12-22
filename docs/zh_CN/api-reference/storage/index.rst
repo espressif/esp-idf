@@ -63,6 +63,10 @@
       - 演示了如何使用引导加载程序代码中可用的 API 来读取 NVS 数据。
     * - :example:`nvsgen <storage/nvs/nvsgen>`
       - 演示了如何使用基于 Python 的 NVS 镜像生成工具，根据 CSV 文件内容创建 NVS 分区镜像。
+    * - :example:`nvs_partition_bdl <storage/bdl/nvs_partition>`
+      - 通过块设备在 IDF 分区上使用 NVS。NVS 自己做磨损均衡。
+    * - :example:`nvs_ext_flash_bdl <storage/bdl/advanced/nvs_ext_flash>`
+      - 外部 NOR 的 24 KB 切片上的 NVS。没有日志，NVS 自己做磨损均衡。
     * - :example:`nvs_console <storage/nvs/nvs_console>`
       - 演示了如何通过交互式控制台界面使用 NVS。
 
@@ -85,12 +89,24 @@
       - **描述**
     * - :example:`fatfsgen <storage/fatfs/fatfsgen>`
       - 演示了在主机上使用 Python 工具生成 FATFS 镜像的相关功能。
+    * - :example:`fatfs_sdmmc_bdl <storage/bdl/fatfs_sdmmc>`
+      - 通过 BDL 在整张 SD 卡上使用 FatFS。
     * - :example:`ext_flash_fatfs <storage/fatfs/ext_flash>`
       - 演示了在外部 flash 上使用带有磨损均衡功能的 FATFS。
-    * - :example:`bdl_wl <storage/fatfs/bdl_wl>`
+    * - :example:`fatfs_sdmmc_gpart_bdl <storage/bdl/fatfs_sdmmc_gpart>`
+      - 在 SD 卡的一个切片上使用 FatFS。
+    * - :example:`fatfs_wl_bdl <storage/bdl/basic>`
       - 演示了在内部 flash 上通过 BDL 磨损均衡堆栈使用 FATFS。
+    * - :example:`fatfs_wl_jrnl_bdl <storage/bdl/advanced/fatfs_wl_jrnl>`
+      - 内部 flash 上掉电安全的 FatFS：分区、磨损均衡、日志。
+    * - :example:`fatfs_ext_flash_bdl <storage/bdl/advanced/fatfs_ext_flash>`
+      - 外部 NOR 上的 FatFS，整片或 1 MiB 切片，带磨损均衡。
+    * - :example:`fatfs_sdmmc_jrnl_bdl <storage/bdl/advanced/fatfs_sdmmc_jrnl>`
+      - 整张 SD 卡上可在掉电后恢复的 FatFS。
     * - :example:`wear_leveling <storage/wear_levelling>`
       - 演示了在内部 flash 上使用带有磨损均衡功能的 FATFS。
+    * - :example:`fatfs_sdmmc_gpart_jrnl_bdl <storage/bdl/advanced/fatfs_sdmmc_gpart_jrnl>`
+      - SD 卡切片上带日志的 FatFS。
 
 .. list-table:: SPIFFS API 示例
     :widths: 25 75
@@ -102,6 +118,8 @@
       - 演示了如何使用 SPIFFS API 初始化文件系统，并使用 POSIX 函数处理文件。
     * - :example:`spiffsgen <storage/spiffsgen>`
       - 演示了在主机计算机上使用 Python 工具生成 SPIFFS 镜像的功能。
+    * - :example:`fatfs_ext_flash_jrnl_bdl <storage/bdl/advanced/fatfs_ext_flash_jrnl>`
+      - 外部 NOR 上带日志的 FatFS，日志下面是磨损均衡。
 
 .. list-table:: 分区 API 示例
     :widths: 25 75

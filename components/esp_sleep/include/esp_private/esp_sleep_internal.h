@@ -49,6 +49,9 @@ typedef enum {
     ESP_SLEEP_LP_USE_XTAL_MODE,           //!< The mode requested by lp peripherals to keep XTAL clock on during sleep. Only valid for lightsleep.
     ESP_SLEEP_LP_USE_RC_FAST_MODE,        //!< The mode requested by lp peripherals to keep FOSC clock on during sleep.
     ESP_SLEEP_VBAT_POWER_DEEPSLEEP_MODE,  //!< The mode to switch power supply to VBAT during deep sleep.
+#if SOC_PM_SUPPORT_CNNT_PD
+    ESP_SLEEP_CNNT_ACTIVE_MODE,           //!< The mode requested by CNNT peripherals that keep operating during light sleep (e.g. EMAC Wake-on-LAN). Keeps the HP regulator at a functional voltage while the CNNT domain stays powered. Only valid for lightsleep.
+#endif
 #if CONFIG_IDF_TARGET_ESP32
     ESP_SLEEP_ANALOG_LOW_POWER_MODE,      //!< If analog-related peripherals(ADC, TSENS, TOUCH) is not used in monitor mode, analog low power mode can be enabled to reduce power consumption (~300uA) in monitor state.
 #endif
@@ -58,7 +61,8 @@ typedef enum {
 /**
  * @brief Set sub-sleep power mode in sleep, mode enabled status is maintained by reference count.
  *        The caller should ensure that the enabling and disabling behavior is symmetric.
- *        This submode configuration will kept after deep sleep wakeup.
+ *        Only ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE survives a deep sleep wakeup. Every other mode
+ *        starts from zero after a wake, so a caller relying on it must re-acquire it.
  *
  * @param  mode     sub-sleep mode type
  * @param  activate Activate or deactivate the sleep sub mode

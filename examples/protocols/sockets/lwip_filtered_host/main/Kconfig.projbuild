@@ -1,0 +1,23 @@
+menu "Example Configuration"
+
+    config EXAMPLE_STEALTH_MODE
+        bool "Drop outbound TCP RST and ICMP unreachable (anti-nmap)"
+        default y
+        help
+            When enabled, LWIP_HOOK_IP4/IP6_OUTPUT drops:
+            - TCP segments with the RST flag
+            - ICMPv4 Destination Unreachable
+            - ICMPv6 Destination Unreachable
+            Closed ports then appear "filtered" to scanners such as nmap,
+            instead of "closed". Disable to restore normal stack replies
+            for an A/B comparison.
+
+    config EXAMPLE_OPEN_PORT
+        int "Demo TCP listen port (shows as open in nmap)"
+        range 1 65535
+        default 3333
+        help
+            A simple TCP echo server binds this port so a scan shows one
+            open port next to filtered/closed ones.
+
+endmenu

@@ -17,14 +17,24 @@ def test_rtc_clk(case_tester: CaseTester) -> None:
         case_tester.run_normal_case(case=case)
 
 
+# esp32s3 xtal32k runner uses USJ port
 @pytest.mark.xtal32k
-@idf_parametrize('target', ['esp32'], indirect=['target'])
+@idf_parametrize(
+    'config,target',
+    [('usj' if t == 'esp32s3' else 'default', t) for t in soc_filtered_targets('SOC_CLK_XTAL32K_SUPPORTED == 1')],
+    indirect=['config', 'target'],
+)
 def test_rtc_xtal32k(dut: IdfDut) -> None:
     dut.run_all_single_board_cases(attributes={'test_env': 'xtal32k'})
 
 
-@pytest.mark.no32kXtal
-@idf_parametrize('target', ['esp32'], indirect=['target'])
+@pytest.mark.generic  # usually generic runner has no 32k xtal attached
+@idf_parametrize(
+    'target',
+    soc_filtered_targets('SOC_CLK_XTAL32K_SUPPORTED == 1 and IDF_TARGET not in ["esp32h2"]'),
+    indirect=['target'],
+)
+# all esp32h2 runners has the 32k xtal attached, cannot perform this test, so skip
 def test_rtc_no_xtal32k(dut: IdfDut) -> None:
     dut.run_all_single_board_cases(attributes={'test_env': 'noXtal32k'})
 
@@ -36,11 +46,14 @@ def test_rtc_calib_compensation_across_dslp(case_tester: CaseTester) -> None:
 
 
 @pytest.mark.flash_suspend
-@pytest.mark.temp_skip_ci(targets=['esp32h2'], reason='flash clock lose in startup')  # TODO [ESP32H2]: IDF-15212
-@pytest.mark.temp_skip_ci(
-    targets=['esp32s31'], reason='no flash_suspend runners available yet'
-)  # TODO [ESP32S31] IDF-15531
-@pytest.mark.temp_skip_ci(targets=['esp32h4', 'esp32h21'], reason='lack of runner # TODO: IDFCI-11111')
+@pytest.mark.disable_test(
+    targets=['esp32h2', 'esp32s31', 'esp32h4', 'esp32h21'],
+    reason=(
+        'esp32h2: flash clock lose in startup (TODO [ESP32H2]: IDF-15212); '
+        'esp32s31: no flash_suspend runners available yet (TODO [ESP32S31] IDF-15531); '
+        'esp32h4, esp32h21: lack of runner # TODO: IDFCI-11111'
+    ),
+)
 @pytest.mark.parametrize(
     'config',
     [

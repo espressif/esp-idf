@@ -59,7 +59,7 @@ Using Block Devices
 Handles
 ^^^^^^^
 
-Block devices are accessed through :cpp:type:`esp_blockdev_handle_t`. Handles are obtained from the owning component via the ``<component>_get_blockdev()`` convention and must be released with the matching ``<component>_release_blockdev()`` helper once the device is no longer needed. Treat handles as opaque: only use the public API in ``components/esp_blockdev/include/esp_blockdev.h``, and do not move or modify the memory they reference.
+Block devices are accessed through :cpp:type:`esp_blockdev_handle_t`. Handles are returned by the owning component via the ``<component>_get_blockdev()`` convention and must be released through the device's own ``release`` operation, ``dev->ops->release(dev)``, once the device is no longer needed. Treat handles as opaque: only use the public API in ``components/esp_blockdev/include/esp_blockdev.h``, and do not move or modify the memory they reference.
 
 Geometry and Flags
 ^^^^^^^^^^^^^^^^^^
@@ -74,7 +74,7 @@ The :cpp:type:`esp_blockdev_ops_t` structure defines callbacks for read, write, 
 Typical Flow
 ^^^^^^^^^^^^
 
-1. Acquire a handle from a driver or middleware provider.
+1. Get a handle from a driver or middleware provider.
 2. Inspect geometry and flags to determine required alignment, available capacity, and special handling.
 3. Issue read, write, erase, and sync requests through the operation table that the provider exposes.
 4. Forward the handle to higher components or release it once all operations complete.
@@ -92,6 +92,59 @@ Example
    if (dev->ops->release) {
        ESP_ERROR_CHECK(dev->ops->release(dev));
    }
+
+Naming Conventions
+^^^^^^^^^^^^^^^^^^
+
+A BDL stack spans several ownership levels, and each level has exactly one verb pair. Use these consistently in code, logs, and documentation; the synonyms ``acquire``, ``obtain``, ``build``, ``construct``, ``assemble``, and ``tear down`` should not be used for these operations.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 20 20 35
+
+   * - Level
+     - Creation
+     - Disposal
+     - Example
+   * - Single BDL handle
+     - ``get``
+     - ``release``
+     - ``wl_get_blockdev()``, ``dev->ops->release(dev)``
+   * - Single BDL handle that allocates its own medium
+     - ``create``
+     - ``release``
+     - ``esp_blockdev_memory_create_with_heap_caps()``
+   * - Consumer bound to a stack
+     - consumer's own verb
+     - matching counterpart
+     - ``esp_vfs_fat_bdl_mount()`` / ``esp_vfs_fat_bdl_unmount()``
+   * - Application-owned stack
+     - ``create``
+     - ``destroy``
+     - ``bdl_stack_create()`` / ``bdl_stack_destroy()``
+
+``get`` applies when the call adapts a medium that already exists, such as a partition, a flash chip, an SD card, a caller-supplied buffer, or a region of a parent device. In that case the medium outlives the handle and the handle is only a view of it. ``create`` applies when the call allocates the backing storage itself, so releasing the handle also discards the data.
+
+``release`` always refers to exactly one handle and ``destroy`` always refers to a whole stack, so the two are never interchangeable. Within a stack creation function, ``unwind`` names the error path that releases the layers created so far; it acts on a partially created stack and is therefore distinct from ``destroy``, which expects a complete one.
+
+Consumers keep the vocabulary of their own domain, and BDL does not override it. Filesystems mount and unmount, while NVS initialises and deinitialises. The only requirement is that the consumer's pair is symmetric.
+
+For stack layers, use **provider** for the bottom layer, **middleware** for a layer with BDL links in both directions, and **consumer** for the top. Creation proceeds bottom-up and destruction top-down.
+
+:example:`storage/bdl/basic` is this stack on internal SPI flash. VFS FatFS is the BDL consumer: ``esp_vfs_fat_bdl_mount()`` takes the wear-levelling handle and registers the volume with VFS, and that layer exposes no block-device handle of its own. Wear levelling is the BDL middleware. The partition handle is the BDL provider.
+
+.. mermaid::
+
+    flowchart TB
+        app["Application<br/>POSIX calls on /spiflash"]
+        vfs["BDL consumer<br/>VFS FatFS<br/>esp_vfs_fat_bdl_mount()<br/>no block-device handle upward"]
+        wl["BDL middleware<br/>wear levelling<br/>wl_get_blockdev()"]
+        part["BDL provider<br/>partition<br/>esp_partition_get_blockdev()"]
+        flash["storage partition<br/>internal SPI flash"]
+        app --> vfs
+        vfs -->|"consumes the wear-levelling handle"| wl
+        wl -->|"consumes the partition handle"| part
+        part --> flash
 
 Contracts
 ---------
@@ -220,17 +273,29 @@ Each component that owns ioctl definitions must register one or more files conta
 The ``esp_blockdev`` component itself registers its own header, so core commands (``ESP_BLOCKDEV_CMD_MARK_DELETED``, ``ESP_BLOCKDEV_CMD_ERASE_CONTENTS``) are always checked.
 
 When an overlap or invalid range is detected, the build fails with a diagnostic showing the conflicting component names, hex ranges, and source file paths.
+- :example:`storage/bdl/advanced/fatfs_ext_flash_jrnl` (``fatfs_ext_flash_jrnl_bdl``) journals external NOR: ``esp_flash`` → generic partition → wear levelling → ``esp_jrnl`` → FatFS.
 
 .. note::
 
    Adjacent ranges are valid. For example ``0x10 – 0x1F`` and ``0x20 – 0x2F`` do **not** overlap.
 
+- :example:`storage/bdl/advanced/fatfs_sdmmc_gpart_jrnl` (``fatfs_sdmmc_gpart_jrnl_bdl``) journals one slice of an SD card: SDMMC → generic partition → ``esp_jrnl`` → FatFS.
+
 .. _blockdev-apis:
+
+- :example:`storage/bdl/advanced/fatfs_sdmmc_jrnl` (``fatfs_sdmmc_jrnl_bdl``) journals a whole SD card: ``sdmmc_get_blockdev()`` → ``esp_jrnl_get_blockdev()`` → FatFS.
 
 Application Examples
 --------------------
 
+- :example:`storage/bdl/basic` (``fatfs_wl_bdl``) demonstrates the basic BDL stack for a read-write FAT volume on internal SPI flash: ``esp_partition`` → wear levelling → FatFS via ``esp_vfs_fat_bdl_mount()``.
+- :example:`storage/bdl/fatfs_sdmmc` (``fatfs_sdmmc_bdl``) mounts FatFS on a whole SD card: ``sdmmc_get_blockdev()`` → ``esp_vfs_fat_bdl_mount()``.
+- :example:`storage/bdl/advanced/fatfs_ext_flash` (``fatfs_ext_flash_bdl``) puts FatFS on external NOR: ``esp_flash_get_blockdev()`` → generic partition → wear levelling → FatFS. The slice is the whole chip when the chip is smaller than 1 MiB.
+- :example:`storage/bdl/fatfs_sdmmc_gpart` (``fatfs_sdmmc_gpart_bdl``) mounts FatFS on one slice of an SD card: ``sdmmc_get_blockdev()`` → ``esp_blockdev_generic_partition_get()`` → ``esp_vfs_fat_bdl_mount()``.
+- :example:`storage/bdl/advanced/nvs_ext_flash` (``nvs_ext_flash_bdl``) keeps NVS on a 24 KB slice of external NOR: ``esp_flash_get_blockdev()`` → ``esp_blockdev_generic_partition_get()`` → ``nvs_flash_init_partition_bdl()``.
+- :example:`storage/bdl/nvs_partition` (``nvs_partition_bdl``) initializes NVS from a partition block device: ``esp_partition_get_blockdev()`` → ``nvs_flash_init_partition_bdl()``.
 - :example:`storage/generic_partition_bdl` demonstrates how to partition a raw block device at run time using only the Block Device Layer, by writing an MBR partition table onto a whole-disk BDL (a SPI flash data partition or an SD/eMMC card) and mounting FATFS and LittleFS on generic-partition BDL slices.
+- :example:`storage/bdl/advanced/fatfs_wl_jrnl` (``fatfs_wl_jrnl_bdl``) is the basic stack plus a journal: ``esp_partition`` → wear levelling → ``esp_jrnl`` → FatFS.
 
 API Reference
 -------------

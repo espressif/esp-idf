@@ -38,13 +38,15 @@ menu "mbedTLS"
         config MBEDTLS_PSA_ITS_CUSTOM_STORAGE_BACKEND
             bool "Enable custom storage backend for PSA ITS"
             default n
+            depends on !IDF_TARGET_LINUX
             help
                 Enable support for registering a custom storage backend that
                 handles PSA ITS operations for keys in a reserved UID range.
                 When enabled, users can call esp_psa_its_register_custom_backend()
                 to route storage operations for UIDs in the configured range to
                 their own implementation. UIDs outside the range continue using
-                the default NVS backend.
+                the default NVS backend. Requires the nvs_flash component to be
+                part of the build.
 
         config MBEDTLS_PSA_ITS_CUSTOM_BACKEND_UID_MIN
             hex "Minimum UID for custom backend range"
@@ -1440,33 +1442,6 @@ menu "mbedTLS"
                 Value 0 (default) means that there is no preference regarding the interrupt
                 priority level and any level from 1 to 3 can be selected (based on the availability).
                 Note: Higher value indicates high interrupt priority.
-
-        menu "Security hardening"
-
-            config MBEDTLS_CONSTANT_TIME_PRIME_GEN
-                bool "Constant-time prime generation"
-                default n
-                help
-                    Use mbedtls' constant-time small-factor test (a
-                    constant-time GCD against the product of all odd primes up
-                    to 997) when generating prime numbers, e.g. during RSA key
-                    generation.
-
-                    The constant-time implementation avoids a timing side
-                    channel in prime generation, but it makes RSA key
-                    generation roughly ten times slower, and its long
-                    non-yielding software computations can starve the idle
-                    task and trigger the task watchdog, so key generation code
-                    may need a larger watchdog timeout or the watchdog
-                    disabled.
-
-                    If disabled, the variable-time trial division that mbedtls
-                    used before versions 3.6.7/4.1.1 is used instead,
-                    restoring key generation performance.
-
-                    Please see issue: https://github.com/Mbed-TLS/mbedtls/issues/10830
-
-        endmenu # Security hardening
 
         config MBEDTLS_HARDWARE_AES
             bool "Enable hardware AES acceleration"

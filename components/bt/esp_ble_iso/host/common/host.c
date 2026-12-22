@@ -32,6 +32,7 @@
 LOG_MODULE_REGISTER(ISO_HOST, CONFIG_BT_ISO_LOG_LEVEL);
 
 static BT_ISO_CTRL_BSS_ATTR struct k_mutex host_mutex;
+static BT_ISO_CTRL_BSS_ATTR bool host_stopping;
 
 extern struct bt_conn iso_conns[CONFIG_BT_ISO_MAX_CHAN];
 
@@ -113,7 +114,12 @@ void bt_le_host_unlock(void)
     k_mutex_unlock(&host_mutex);
 }
 
-int bt_le_host_check_idle(void)
+bool bt_le_host_is_stopping(void)
+{
+    return host_stopping;
+}
+
+static size_t host_count_busy_locked(void)
 {
     struct bt_iso_chan *chan;
     size_t busy = 0;
@@ -121,9 +127,6 @@ int bt_le_host_check_idle(void)
     /* Only what ISO created; the application's adv sets, sync and ACL are
      * dropped by bt_le_host_deinit() rather than blocked on. Counts every
      * offender so one attempt tells the caller the whole list. */
-
-    bt_le_host_lock();
-
     for (size_t i = 0; i < ARRAY_SIZE(iso_conns); i++) {
         chan = iso_conns[i].iso.chan;
         if (chan && chan->state != BT_ISO_STATE_DISCONNECTED) {
@@ -132,8 +135,60 @@ int bt_le_host_check_idle(void)
         }
     }
 
-    busy += bt_le_iso_report_busy();
+    busy += bt_iso_report_busy();
 
+#if CONFIG_BT_NIMBLE_ENABLED
+    busy += bt_le_nimble_gattc_db_report_busy();
+    busy += bt_le_nimble_gatt_nrp_report_busy();
+#endif /* CONFIG_BT_NIMBLE_ENABLED */
+
+    return busy;
+}
+
+int bt_le_host_stop_begin(void)
+{
+    /* Atomically re-check busy and close admission for new NimBLE GATT
+     * procedures before stopping iso_task, eliminating check_idle -> deinit
+     * TOCTOU while leaving iso_task intact if a busy check rejects deinit. */
+    bt_le_host_lock();
+
+    if (host_count_busy_locked() != 0) {
+        bt_le_host_unlock();
+        return -EBUSY;
+    }
+
+    host_stopping = true;
+
+    bt_le_host_unlock();
+
+    return 0;
+}
+
+void bt_le_host_stop_abort(void)
+{
+    /* Call only if stopping iso_task failed while iso_task is still alive;
+     * once iso_task has exited, admission must stay closed. */
+    bt_le_host_lock();
+    host_stopping = false;
+    bt_le_host_unlock();
+}
+
+int bt_le_host_check_idle(void)
+{
+    size_t busy;
+
+    bt_le_host_lock();
+
+    /* A prior deinit already passed stop_begin() and stopped iso_task, and
+     * timed out waiting on an admitted poster: let the retry through so it
+     * reaches bt_le_iso_task_deinit() to resume teardown instead of getting
+     * stuck on a channel left CONNECTING by the exiting task. */
+    if (bt_le_iso_task_teardown_pending()) {
+        bt_le_host_unlock();
+        return 0;
+    }
+
+    busy = host_count_busy_locked();
     bt_le_host_unlock();
 
     return busy ? -EBUSY : 0;
@@ -145,11 +200,22 @@ int bt_le_host_init(void)
 
     LOG_DBG("HostInit");
 
+    /* Still set after a failed deinit (it returns before deleting it), or on a
+     * second init: refuse rather than reset what may still be in use. The caller
+     * retries deinit until it succeeds, see bt_le_iso_task_deinit(). */
+    if (host_mutex.handle != NULL) {
+        LOG_ERR("HostInitNotDeinit");
+        return -EALREADY;
+    }
+
     k_mutex_create(&host_mutex);
+    host_stopping = false;
 
-    bt_le_conn_reset();
+    bt_le_conn_init();
 
-    bt_le_iso_state_reset();
+    bt_le_gatt_init();
+
+    bt_iso_state_init();
 
     err = bt_le_scan_init();
     if (err) {
@@ -167,10 +233,8 @@ int bt_le_host_init(void)
         goto deinit_gatt;
     }
 #else
-    /* nimble: reset the per-conn GATT cache/NRP arrays (now .bss/PSRAM, no
-     * static init) so this init - and any later deinit/re-init - starts clean. */
-    bt_le_nimble_gattc_db_init();
-    bt_le_nimble_gatt_nrp_init();
+    bt_le_nimble_gap_init();
+    bt_le_nimble_gatt_init();
 #endif /* CONFIG_BT_BLUEDROID_ENABLED */
 
     err = bt_le_iso_init();
@@ -205,8 +269,10 @@ int bt_le_host_deinit(void)
 
     LOG_DBG("HostDeinit");
 
-    /* Everything below frees state the task dispatches into, so bail out while
-     * it is still alive rather than free underneath it. */
+    /* bt_le_iso_task_deinit() closes GATT admission under host_lock before
+     * stopping the task, so callers that invoke it directly (e.g. the BLE
+     * Audio wrapper) share the same busy re-check and stop gate. Bail out
+     * while the task is still alive rather than free state underneath it. */
     err = bt_le_iso_task_deinit();
     if (err) {
         return err;
@@ -217,11 +283,19 @@ int bt_le_host_deinit(void)
     /* No gap_deinit: BTM_BleGapRegisterCallback refuses NULL, so the callback
      * stays. Harmless - task_post rejects once the task is gone. */
     bt_le_bluedroid_gatt_deinit();
-#else
-    bt_le_nimble_gattc_db_deinit();
-    bt_le_nimble_gatt_nrp_deinit();
 #endif /* CONFIG_BT_BLUEDROID_ENABLED */
     bt_le_scan_deinit();
+
+    /* Locked: NimBLE GATT callbacks walk gatt_db / client DB / NRP on the
+     * NimBLE host task. */
+    bt_le_host_lock();
+
+#if CONFIG_BT_NIMBLE_ENABLED
+    bt_le_nimble_gatt_deinit();
+#endif /* CONFIG_BT_NIMBLE_ENABLED */
+    bt_le_gatt_deinit();
+
+    bt_le_host_unlock();
 
     /* Last: iso_task has exited and the callbacks above are gone, so nothing
      * can take the mutex any more. */

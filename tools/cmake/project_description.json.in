@@ -1,5 +1,5 @@
 {
-    "version":            "1.3",
+    "version":            "1.4",
     "project_name":       "${PROJECT_NAME}",
     "project_version":    "${PROJECT_VER}",
     "project_path":       "${PROJECT_PATH}",
@@ -20,10 +20,12 @@
     "monitor_baud" :      "${CONFIG_ESPTOOLPY_MONITOR_BAUD}",
     "monitor_toolprefix": "${_CMAKE_TOOLCHAIN_PREFIX}",
     "c_compiler":         "${CMAKE_C_COMPILER}",
+    "cross_compiling":    ${PROJECT_CROSS_COMPILING},
     "config_environment" : {
         "COMPONENT_KCONFIGS" : "${COMPONENT_KCONFIGS}",
         "COMPONENT_KCONFIGS_PROJBUILD" : "${COMPONENT_KCONFIGS_PROJBUILD}"
     },
+    "subprojects": ${subprojects_json},
     "common_component_reqs": ${common_component_reqs_json},
     "build_components" : ${build_components_json},
     "build_component_paths" : ${build_component_paths_json},

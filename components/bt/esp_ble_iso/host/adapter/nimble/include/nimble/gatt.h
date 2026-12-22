@@ -90,6 +90,8 @@ int bt_le_nimble_gattc_db_disc_chrs_by_uuid(struct bt_conn *conn, ble_uuid16_t *
 int bt_le_nimble_gattc_db_disc_all_chrs(struct bt_conn *conn,
                                         struct bt_gatt_discover_params *params);
 
+void bt_le_nimble_gattc_db_ccc_disabled(uint16_t conn_handle, uint16_t ccc_handle);
+
 int bt_le_nimble_gattc_db_disc_all_dscs(struct bt_conn *conn,
                                         struct bt_gatt_discover_params *params);
 
@@ -97,9 +99,15 @@ int bt_le_nimble_gattc_db_auto_disc(uint16_t conn_handle);
 
 void bt_le_nimble_gattc_db_remove(uint16_t conn_handle);
 
+size_t bt_le_nimble_gattc_db_report_busy(void);
+
 void bt_le_nimble_gattc_db_init(void);
 
 void bt_le_nimble_gattc_db_deinit(void);
+
+void bt_le_nimble_gatt_init(void);
+
+void bt_le_nimble_gatt_deinit(void);
 
 enum {
     GATTC_NRP_READ_BY_UUID,
@@ -112,8 +120,12 @@ enum {
     GATT_NRP_MAX_NUM,
 };
 
+bool bt_le_nimble_gatts_nrp_indicate_skip(uint16_t conn_handle,
+                                          uint16_t attr_handle,
+                                          int status);
+
 void bt_le_nimble_gatts_nrp_indicate_cb(uint16_t conn_handle,
-                                        int16_t attr_handle,
+                                        uint16_t attr_handle,
                                         int status);
 
 int bt_le_nimble_gatt_nrp_insert(struct bt_conn *conn, uint8_t type, void *params);
@@ -121,6 +133,8 @@ int bt_le_nimble_gatt_nrp_insert(struct bt_conn *conn, uint8_t type, void *param
 int bt_le_nimble_gatt_nrp_remove(struct bt_conn *conn, uint8_t type, void *params, uint8_t err);
 
 void bt_le_nimble_gatt_nrp_clear(uint16_t conn_handle);
+
+size_t bt_le_nimble_gatt_nrp_report_busy(void);
 
 void bt_le_nimble_gatt_nrp_init(void);
 

@@ -366,6 +366,7 @@ void esp_bt_controller_log_deinit(void)
 #endif /* CONFIG_BT_LE_CONTROLLER_LOG_MODE_BLE_LOG_V2 */
 #endif // CONFIG_BT_LE_CONTROLLER_LOG_ENABLED
 
+
 static void IRAM_ATTR
 btdm_log_exception_dump(void)
 {
@@ -563,4 +564,13 @@ btdm_log_deinit(void)
 #if CONFIG_BT_LE_CONTROLLER_LOG_ENABLED
     esp_bt_controller_log_deinit();
 #endif // CONFIG_BT_LE_CONTROLLER_LOG_ENABLED
+}
+
+void btdm_log_pause(void)
+{
+#if CONFIG_BT_LE_CONTROLLER_LOG_ENABLED && CONFIG_BT_LE_CONTROLLER_LOG_MODE_BLE_LOG_V2
+    if (log_is_inited) {
+        ble_log_pause();
+    }
+#endif
 }

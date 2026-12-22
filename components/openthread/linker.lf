@@ -15,3 +15,6 @@ entries:
 
   if OPENTHREAD_RCP_SPI = y:
     ncp_spi (noflash)
+
+  if ESP_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
+    * (extram_bss)

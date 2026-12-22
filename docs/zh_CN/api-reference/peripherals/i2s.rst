@@ -66,14 +66,19 @@ I2S 时钟
 
 .. only:: SOC_I2S_SUPPORTS_APLL
 
+    .. _i2s-apll-access-mode:
+
     APLL 使用方式
     ^^^^^^^^^^^^^
 
-    选择 :cpp:enumerator:`i2s_clock_src_t::I2S_CLK_SRC_APLL` 后，可以通过位于 STD、TDM、PDM TX 和 PDM RX 时钟配置结构体中的 ``flags.clk_src_adjustable`` 选择 APLL 的使用方式：
+    选择 :cpp:enumerator:`i2s_clock_src_t::I2S_CLK_SRC_APLL` 后，可以通过位于 STD、TDM、PDM TX 和 PDM RX 时钟配置结构体中的 ``flags.clk_src_fixed`` 选择 APLL 的使用方式：
 
-    - ``false`` （默认）：以固定模式使用 APLL，允许多个外设共享。首次使用且 APLL 尚未配置时，I2S 会根据采样率设置合适的 APLL 频率；APLL 已配置时，I2S 沿用现有频率并调整自身分频器。如果现有频率无法产生有效的 I2S 时钟，配置将失败。
-    - ``true`` ：以可调模式独占 APLL。I2S 可以在重新配置时钟或调用 :cpp:func:`i2s_channel_tune_rate` 时调整 APLL 频率，以获得更精细的时钟分频；其他外设无法同时申请 APLL。由于双工通道分别申请 APLL，不能让两个通道同时使用可调模式。
+    - ``false`` （默认）：以可调模式独占 APLL。I2S 可以在重新配置时钟或调用 :cpp:func:`i2s_channel_tune_rate` 时调整 APLL 频率，以获得更精细的时钟分频；其他外设无法同时申请 APLL。全双工的两个通道可以共同使用可调 APLL，详情请参阅 :ref:`i2s-full-duplex-adjustable-apll`。
+    - ``true`` ：以固定模式使用 APLL，允许多个外设或互不相关的 I2S 通道共享。首次使用且 APLL 尚未配置时，I2S 会根据采样率设置合适的 APLL 频率；APLL 已配置时，I2S 沿用现有频率并调整自身分频器。如果现有频率无法产生有效的 I2S 时钟，配置将失败。
 
+    .. note::
+
+        两个互不相关的单工通道或独立的 I2S 控制器不能同时使用可调 APLL。PDM 通道采用逐通道独占的可调访问方式，不参与全双工 APLL 管理。如果需要与其他外设或互不相关的 I2S 通道共享 APLL，请将 ``flags.clk_src_fixed`` 设置为 ``true``\ 。
 
 时钟术语
 ^^^^^^^^
@@ -87,6 +92,28 @@ I2S 时钟
 .. note::
 
     通常，MCLK 应该同时是 ``采样率`` 和 BCLK 的倍数。字段 :cpp:member:`i2s_std_clk_config_t::mclk_multiple` 表示 MCLK 相对于 ``采样率`` 的倍数。在大多数情况下，将其设置为 ``I2S_MCLK_MULTIPLE_256`` 即可。但如果 ``slot_bit_width`` 被设置为 ``I2S_SLOT_BIT_WIDTH_24BIT``，为了保证 MCLK 是 BCLK 的整数倍，应该将 :cpp:member:`i2s_std_clk_config_t::mclk_multiple` 设置为能被 3 整除的倍数，如 ``I2S_MCLK_MULTIPLE_384``，否则 WS 会不精准。
+
+.. _i2s-clock-jitter:
+
+时钟精度与抖动
+^^^^^^^^^^^^^^
+
+I2S 通过对源时钟进行分频来产生 MCLK、BCLK 和 WS。当源时钟无法整数分频得到目标 MCLK 时，硬件会使用小数分频，使一段时间内的平均频率接近目标值。此时相邻时钟周期可能采用不同的分频值，导致输出边沿间隔发生周期性变化，即产生由分频引入的时钟抖动。即使测得的平均采样率准确，这种周期级变化仍可能影响对时钟质量要求较高的音频编解码器。
+
+可以通过以下方式减少由分频引入的抖动：
+
+- 选择能够让 MCLK、BCLK 和采样率保持整数倍关系的 ``mclk_multiple``。例如，24 位槽通常使用 :cpp:enumerator:`i2s_mclk_multiple_t::I2S_MCLK_MULTIPLE_384` 作为 MCLK 相对于采样率的倍频系数。
+- 选择更接近目标频率、且能够进行整数分频的源时钟。
+
+.. only:: SOC_I2S_SUPPORTS_APLL
+
+    选择 APLL 且保持默认 ``flags.clk_src_fixed = false`` 时，采用可调模式。驱动会在初始化和时钟重配置时调整 APLL 频率，优先选择整数分频以尽量减少分频抖动；但在该模式下，I2S 会独占 APLL，其他外设或互不相关的 I2S 通道无法同时使用。
+
+    如果为共享 APLL 而将 ``flags.clk_src_fixed`` 设置为 ``true``\ （固定模式），APLL 频率一旦确定，后续时钟重配置通常只会调整 I2S 分频器；如果现有 APLL 频率无法通过整数分频得到新的采样率，则可能使用小数分频并引入抖动。有关两种模式的详细规则，请参阅 :ref:`i2s-apll-access-mode`。
+
+.. note::
+
+    上述方法主要减少时钟分频产生的抖动，不能消除源时钟自身的相位噪声或外部电路引入的信号完整性问题。
 
 .. only:: esp32
 
@@ -259,7 +286,13 @@ I2S 驱动中的资源可分为三个级别：
 
 电源管理启用（即开启 :menuitem:`CONFIG_PM_ENABLE`）时，系统将在进入 Light-sleep 前调整或停止 I2S 时钟源，这可能会影响 I2S 信号，从而导致传输或接收的数据无效。
 
-I2S 驱动可以获取电源管理锁，从而防止系统设置更改或时钟源被禁用。时钟源为 APB 时，锁的类型将被设置为 :cpp:enumerator:`esp_pm_lock_type_t::ESP_PM_APB_FREQ_MAX`。时钟源为 APLL（若支持）时，锁的类型将被设置为 :cpp:enumerator:`esp_pm_lock_type_t::ESP_PM_NO_LIGHT_SLEEP`。驱动程序将在调用 :cpp:func:`i2s_channel_enable` 启用通道时获取电源管理锁，并在调用 :cpp:func:`i2s_channel_disable` 禁用通道时释放锁，确保通道运行期间 I2S 时钟源保持稳定。
+I2S 驱动在调用 :cpp:func:`i2s_channel_enable` 启用通道时获取电源管理锁，并在调用 :cpp:func:`i2s_channel_disable` 禁用通道时释放锁。
+
+锁类型取决于时钟源和 DMA buffer 的位置：
+
+- 若 DMA buffer 位于 PSRAM，锁类型为 :cpp:enumerator:`esp_pm_lock_type_t::ESP_PM_CPU_FREQ_MAX`。
+- 若芯片上的所选 PLL 时钟源在动态调频期间无法保持稳定，锁类型为 :cpp:enumerator:`esp_pm_lock_type_t::ESP_PM_APB_FREQ_MAX`。
+- 其他情况下，锁类型为 :cpp:enumerator:`esp_pm_lock_type_t::ESP_PM_NO_LIGHT_SLEEP`
 
 .. only:: SOC_I2S_SUPPORT_SLEEP_RETENTION
 
@@ -301,7 +334,7 @@ I2S 的数据传输（包括数据发送和接收）由 DMA 实现。在传输�
     在 {IDF_TARGET_NAME} 上，可在调用 :cpp:func:`i2s_new_channel` 时通过 :cpp:member:`i2s_chan_config_t::tx_destination` 与 :cpp:member:`i2s_chan_config_t::rx_destination` 分别为 TX 与 RX 方向选择数据路径；每个方向可在 **DMA** 与 **Bluetooth** 二者中择一：
 
     - **DMA（默认）**：使用 DMA 作为 TX/RX 数据通路，与前文所述机制一致。
-    - **Bluetooth**：使用 **蓝牙** 作为 TX/RX 数据通路。依赖 DMA 缓冲的常用操作（例如 :cpp:func:`i2s_channel_write`、:cpp:func:`i2s_channel_read`、:cpp:func:`i2s_channel_preload_data`、:cpp:func:`i2s_channel_register_event_callback` 等）在该方向上不可用。仅 **I2S0** 可选用 Bluetooth 路径。
+    - **Bluetooth**：使用 **蓝牙** 作为 TX/RX 数据通路。依赖 DMA 缓冲的常用操作（例如 :cpp:func:`i2s_channel_write`、:cpp:func:`i2s_channel_read`、:cpp:func:`i2s_channel_preload_data`、:cpp:func:`i2s_channel_clear_data`、:cpp:func:`i2s_channel_register_event_callback` 等）在该方向上不可用。仅 **I2S0** 可选用 Bluetooth 路径。
 
     与蓝牙协议栈及音频链路的衔接，请参阅 :doc:`ESP-IDF 蓝牙 API 参考 <../bluetooth/index>`。
 
@@ -316,6 +349,7 @@ I2S 的数据传输（包括数据发送和接收）由 DMA 实现。在传输�
 为满足高质量音频需求，驱动提供了以下进阶 API：
 
 - :cpp:func:`i2s_channel_preload_data`: 用于预加载音频数据到 I2S 内部缓存，使得 TX 通道使能后能够立即发送数据，以此降低音频初始输出延迟。
+- :cpp:func:`i2s_channel_clear_data`: 在通道处于 ``READY`` 状态时手动清空内部 DMA 缓冲区中的所有数据并重置软件队列状态，适用于在不开启自动清零的情况下清除残留或先前预加载的数据。
 - :cpp:func:`i2s_channel_tune_rate`: 用于在运行时动态微调音频速率，以匹配音频数据生产者和消费者的速度，从而防止因速率不匹配导致的中间缓存数据累积或不足。
 
 .. only:: SOC_I2S_SUPPORTS_TX_SYNC_CNT
@@ -1098,6 +1132,19 @@ STD RX 模式
     - 二者产生相同的帧时序，即 ``sample_rate_hz`` 相同且每帧总位数（``total_slot * slot_bit_width``）相同。
 
     时钟源、外部时钟频率（``ext_clk_freq_hz``）以及 MCLK 相关配置不作为组成全双工的判据，MCLK 相关配置包括 ``mclk`` 管脚、``mclk_multiple`` 和 MCLK 反相配置。槽（slot）布局本身也可以不同。例如，一个 STD 通道与一个 TDM 通道，或者 2 槽/32 位通道与 4 槽/16 位通道配对，只要每帧的位数相同，仍可组成全双工。一旦组成了一对全双工通道，便可通过 :cpp:func:`i2s_channel_get_info` 返回的 :cpp:type:`i2s_chan_info_t`::pair_chan 获取配对通道的句柄。
+
+.. only:: SOC_I2S_SUPPORTS_APLL
+
+    .. _i2s-full-duplex-adjustable-apll:
+
+    全双工下的可调 APLL
+    ~~~~~~~~~~~~~~~~~~~
+
+    如果全双工的两个 STD/TDM 通道都以可调模式使用 APLL，驱动会将它们作为一个整体管理，两个通道使用同一个 APLL 频率：
+
+    - APLL 频率由 master 决定。master 初始化、重配置时钟或调速时，驱动会调整 APLL 频率，使 master 使用整数分频以减小时钟抖动，并自动刷新 slave 的分频器，slave 无需额外操作。
+    - slave 初始化或重配置时钟时，驱动会尽量保持当前 APLL 频率。只有当前频率无法提供 slave 所需的 MCLK 时，驱动才会调整 APLL 频率，并且仍保证 master 使用整数分频。
+    - 如果不存在能同时满足两侧的 APLL 频率，初始化或时钟重配置会失败。
 
 .. only:: SOC_I2S_HW_VERSION_1
 

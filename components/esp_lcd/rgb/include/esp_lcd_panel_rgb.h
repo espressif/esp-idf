@@ -178,6 +178,7 @@ typedef struct {
  *      - ESP_ERR_INVALID_ARG: Create RGB LCD panel failed because of invalid argument
  *      - ESP_ERR_NO_MEM: Create RGB LCD panel failed because of out of memory
  *      - ESP_ERR_NOT_FOUND: Create RGB LCD panel failed because some mandatory hardware resources are not found
+ *      - ESP_ERR_NOT_SUPPORTED: Create RGB LCD panel failed because RGB565 and RGB888 conversion is unavailable, or the data bus width does not equal the output pixel depth
  *      - ESP_OK: Create RGB LCD panel successfully
  */
 esp_err_t esp_lcd_new_rgb_panel(const esp_lcd_rgb_panel_config_t *rgb_panel_config, esp_lcd_panel_handle_t *ret_panel);

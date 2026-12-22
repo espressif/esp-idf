@@ -40,7 +40,7 @@ rom_pll_vol_cal = 0x40001b28;
 
 /* Functions */
 wdev_is_data_in_rxlist = 0x40001b2c;
-ppProcTxCallback = 0x40001b30;
+/*ppProcTxCallback = 0x40001b30;*/
 ieee80211_gettid = 0x40001b34;
 
 

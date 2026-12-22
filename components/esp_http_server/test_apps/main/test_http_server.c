@@ -7,6 +7,11 @@
 #include <stdlib.h>
 #include <stdbool.h>
 #include <string.h>
+#include <unistd.h>
+#include <sys/time.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/socket.h>
 #include <esp_system.h>
 #include <esp_http_server.h>
 #include <esp_heap_caps.h>
@@ -473,6 +478,130 @@ TEST_CASE("Interface Binding Test", "[HTTP SERVER]")
     TEST_ASSERT(httpd_stop(hd2) == ESP_OK);
 }
 
+static int s_open_fn_calls;
+
+static esp_err_t count_open_fn(httpd_handle_t hd, int sockfd)
+{
+    s_open_fn_calls++;
+    return ESP_OK;
+}
+
+/* A new fd that matches a stale session record must be closed, not served through that record */
+TEST_CASE("httpd_sess_new closes an fd that matches a stale session", "[HTTP SERVER][security]")
+{
+    test_case_uses_tcpip();
+
+    struct httpd_data *hd = calloc(1, sizeof(*hd));
+    struct sock_db *sessions = calloc(2, sizeof(*sessions));
+    TEST_ASSERT_NOT_NULL(hd);
+    TEST_ASSERT_NOT_NULL(sessions);
+
+    hd->config = (httpd_config_t)HTTPD_DEFAULT_CONFIG();
+    hd->config.max_open_sockets = 2;
+    hd->config.open_fn = count_open_fn;
+    hd->hd_sd = sessions;
+    sessions[0].fd = -1;
+    sessions[1].fd = -1;
+
+    /* A fresh socket stands in for the fd that accept() returned. Its number
+     * is already in the table, as if the old session's socket was closed and
+     * the number was reused. */
+    int newfd = socket(AF_INET, SOCK_STREAM, 0);
+    TEST_ASSERT_GREATER_OR_EQUAL(0, newfd);
+    sessions[0].fd = newfd;
+    sessions[0].handle = (httpd_handle_t)hd;
+    sessions[0].lru_counter = 42;
+    hd->hd_sd_active_count = 1;
+    s_open_fn_calls = 0;
+
+    TEST_ASSERT_EQUAL(ESP_FAIL, httpd_sess_new(hd, newfd));
+
+    /* The new socket is closed, so the client is refused. */
+    errno = 0;
+    TEST_ASSERT_EQUAL(-1, fcntl(newfd, F_GETFD));
+    TEST_ASSERT_EQUAL(EBADF, errno);
+
+    /* No new session was set up for it. */
+    TEST_ASSERT_EQUAL(0, s_open_fn_calls);
+    TEST_ASSERT_EQUAL(-1, sessions[1].fd);
+    TEST_ASSERT_EQUAL(1, hd->hd_sd_active_count);
+
+    free(sessions);
+    free(hd);
+}
+
+static int s_close_fn_calls;
+static int s_close_fn_fd;
+
+static esp_err_t failing_open_fn(httpd_handle_t hd, int sockfd)
+{
+    s_open_fn_calls++;
+    return ESP_ERR_INVALID_STATE;
+}
+
+static void record_close_fn(httpd_handle_t hd, int sockfd)
+{
+    /* Do not close: the test checks that the server leaves this to close_fn */
+    s_close_fn_calls++;
+    s_close_fn_fd = sockfd;
+}
+
+static void check_open_fn_failure(bool use_close_fn)
+{
+    struct httpd_data *hd = calloc(1, sizeof(*hd));
+    struct sock_db *sessions = calloc(1, sizeof(*sessions));
+    TEST_ASSERT_NOT_NULL(hd);
+    TEST_ASSERT_NOT_NULL(sessions);
+
+    hd->config = (httpd_config_t)HTTPD_DEFAULT_CONFIG();
+    hd->config.max_open_sockets = 1;
+    hd->config.open_fn = failing_open_fn;
+    hd->config.close_fn = use_close_fn ? record_close_fn : NULL;
+    hd->hd_sd = sessions;
+    sessions[0].fd = -1;
+
+    int newfd = socket(AF_INET, SOCK_STREAM, 0);
+    TEST_ASSERT_GREATER_OR_EQUAL(0, newfd);
+    s_open_fn_calls = 0;
+    s_close_fn_calls = 0;
+    s_close_fn_fd = -1;
+
+    /* The open_fn error is returned to the caller */
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, httpd_sess_new(hd, newfd));
+    TEST_ASSERT_EQUAL(1, s_open_fn_calls);
+
+    /* The session slot is free again */
+    TEST_ASSERT_EQUAL(-1, sessions[0].fd);
+    TEST_ASSERT_EQUAL(0, hd->hd_sd_active_count);
+
+    if (use_close_fn) {
+        /* close_fn got the socket, and the server did not close it itself */
+        TEST_ASSERT_EQUAL(1, s_close_fn_calls);
+        TEST_ASSERT_EQUAL(newfd, s_close_fn_fd);
+        /* lwIP answers F_GETFD with ENOSYS even on an open socket, so use F_GETFL */
+        TEST_ASSERT_GREATER_OR_EQUAL(0, fcntl(newfd, F_GETFL));
+        close(newfd);
+    } else {
+        /* With no close_fn, the server closed the socket */
+        TEST_ASSERT_EQUAL(0, s_close_fn_calls);
+        errno = 0;
+        TEST_ASSERT_EQUAL(-1, fcntl(newfd, F_GETFD));
+        TEST_ASSERT_EQUAL(EBADF, errno);
+    }
+
+    free(sessions);
+    free(hd);
+}
+
+/* A failing open_fn ends the session: the socket goes to close_fn if set, else the server closes it */
+TEST_CASE("httpd_sess_new ends the session when open_fn fails", "[HTTP SERVER]")
+{
+    test_case_uses_tcpip();
+
+    check_open_fn_failure(false);
+    check_open_fn_failure(true);
+}
+
 TEST_CASE("httpd_resp_set_hdr rejects CRLF in header field and value", "[HTTP SERVER][security]")
 {
     httpd_req_t fake_req = {0};
@@ -510,6 +639,10 @@ TEST_CASE("httpd_resp_set_type rejects CRLF in content type", "[HTTP SERVER][sec
 
 /* ---- httpd_queue_work backpressure ---- */
 
+/* This case is about the default mode only. With
+ * CONFIG_HTTPD_QUEUE_WORK_BLOCKING the calls it makes, from a task that is not
+ * the server task, wait for a slot instead of failing. */
+#if !CONFIG_HTTPD_QUEUE_WORK_BLOCKING
 static SemaphoreHandle_t s_qw_gate;
 static volatile int s_qw_work_runs;
 
@@ -569,6 +702,7 @@ TEST_CASE("httpd_queue_work fast-fails on ctrl mbox saturation", "[HTTP SERVER]"
     s_qw_gate = NULL;
     TEST_ASSERT_EQUAL(ESP_OK, httpd_stop(hd));
 }
+#endif /* !CONFIG_HTTPD_QUEUE_WORK_BLOCKING */
 
 /* ---- Transfer-Encoding rejection (RFC 9112 section 6.1) ---- */
 
@@ -1821,6 +1955,61 @@ TEST_CASE("WS control handler error sends no reply and closes socket", "[HTTP SE
     free(hd.hd_req_aux.resp_hdrs);
 }
 
+/* httpd_ws_send_data() normally queues the send and waits until the server
+ * task has done it. On the server task that wait could never end, so there
+ * the frame must be sent directly.
+ * The second call of this case is a guard. It cannot fail without the fix; it
+ * fails if the fix is too broad and sends directly on other tasks as well. */
+TEST_CASE("httpd_ws_send_data sends the frame directly on the server task", "[HTTP SERVER][websocket]")
+{
+    static const uint8_t payload[] = { 'h', 'i' };
+    /* Expected wire bytes: FIN|TEXT, unmasked len=2, "hi" */
+    static const uint8_t expected[] = { 0x81, 0x02, 'h', 'i' };
+    /* The size is the test's choice: the fake server has no lwIP mailbox */
+    const UBaseType_t slots = 2;
+    struct httpd_data hd = {0};
+    struct sock_db session = {0};
+    httpd_ws_frame_t frame = {
+        .type = HTTPD_WS_TYPE_TEXT,
+        .payload = (uint8_t *)payload,
+        .len = sizeof(payload),
+    };
+
+    ws_unit_ctx_init(&hd, &session, NULL, 0);
+    /* Free slots but no control socket: an attempt to queue the send takes a
+     * slot, fails to send the control message, gives the slot back and
+     * returns ESP_FAIL. It cannot block the test. */
+    hd.msg_fd = -1;
+    hd.ctrl_sock_semaphore = xSemaphoreCreateCounting(slots, slots);
+    TEST_ASSERT_NOT_NULL(hd.ctrl_sock_semaphore);
+    /* The server was never started, so the test task can stand in for its
+     * task: httpd_is_server_task() only compares the caller with this handle */
+    hd.hd_td.handle = xTaskGetCurrentTaskHandle();
+    esp_err_t direct_ret = httpd_ws_send_data(&hd, session.fd, &frame);
+    size_t direct_len = s_ws_sent_len;
+    UBaseType_t slots_after_direct = uxSemaphoreGetCount(hd.ctrl_sock_semaphore);
+
+    /* The same task with a different handle stands in for another task: the
+     * caller no longer counts as the server task. The send must then be
+     * queued, which fails here, and the frame must not be sent. */
+    hd.hd_td.handle = NULL;
+    esp_err_t queued_ret = httpd_ws_send_data(&hd, session.fd, &frame);
+    UBaseType_t slots_after_queued = uxSemaphoreGetCount(hd.ctrl_sock_semaphore);
+    vSemaphoreDelete(hd.ctrl_sock_semaphore);
+    free(hd.hd_req_aux.resp_hdrs);
+
+    TEST_ASSERT_EQUAL(ESP_OK, direct_ret);
+    TEST_ASSERT_EQUAL(sizeof(expected), direct_len);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected, s_ws_sent, sizeof(expected));
+    /* No slot is left taken. This count cannot show that no attempt was made
+     * to queue the send, because a failed attempt gives its slot back. ESP_OK
+     * and the exact capture above are what exclude such an attempt. */
+    TEST_ASSERT_EQUAL(slots, slots_after_direct);
+    TEST_ASSERT_EQUAL(ESP_FAIL, queued_ret);
+    TEST_ASSERT_EQUAL_MESSAGE(slots, slots_after_queued, "the failed attempt to queue left a slot taken");
+    TEST_ASSERT_EQUAL_MESSAGE(sizeof(expected), s_ws_sent_len, "the second call put bytes on the wire");
+}
+
 #endif /* CONFIG_HTTPD_WS_SUPPORT */
 
 /********* URL query / header pointer-accessor tests *********
@@ -1956,6 +2145,1335 @@ TEST_CASE("httpd_req_get_hdr_value_str_ptr validates NULL args", "[HTTP SERVER][
      * rejected rather than written to */
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG,
                       httpd_req_get_hdr_value_str_ptr(&req, "X-Custom", &val, NULL));
+}
+
+/*
+ * Each server loop turn runs one queued work item, then reads ready sessions,
+ * then accepts new connections. A gate work item parks the server task, so a
+ * test controls which turn sees which socket event.
+ */
+#define SC_GATE_TIMEOUT_MS  2000
+#define SC_SETTLE_MS        50
+
+static SemaphoreHandle_t s_sc_gate;
+static SemaphoreHandle_t s_sc_gate_entered;
+static const char s_sc_get_root[] = "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n";
+
+static void sc_gate_work(void *arg)
+{
+    (void)arg;
+    xSemaphoreGive(s_sc_gate_entered);
+    /* Timeout: a failing test may never release the gate */
+    xSemaphoreTake(s_sc_gate, pdMS_TO_TICKS(SC_GATE_TIMEOUT_MS));
+}
+
+static void sc_noop_work(void *arg)
+{
+    (void)arg;
+}
+
+static esp_err_t sc_root_handler(httpd_req_t *req)
+{
+    return httpd_resp_sendstr(req, "hello");
+}
+
+static httpd_handle_t sc_start_server(uint16_t port, uint16_t ctrl_port, const httpd_uri_t *uri)
+{
+    s_sc_gate = xSemaphoreCreateBinary();
+    s_sc_gate_entered = xSemaphoreCreateBinary();
+    TEST_ASSERT_NOT_NULL(s_sc_gate);
+    TEST_ASSERT_NOT_NULL(s_sc_gate_entered);
+
+    httpd_handle_t hd = start_plain_test_server(port, ctrl_port);
+    httpd_uri_t root = { .uri = "/", .method = HTTP_GET, .handler = sc_root_handler };
+    TEST_ASSERT_EQUAL(ESP_OK, httpd_register_uri_handler(hd, &root));
+    if (uri) {
+        TEST_ASSERT_EQUAL(ESP_OK, httpd_register_uri_handler(hd, uri));
+    }
+    return hd;
+}
+
+static void sc_stop_server(httpd_handle_t hd)
+{
+    /* Release a parked gate, so that httpd_stop() can finish */
+    xSemaphoreGive(s_sc_gate);
+    TEST_ASSERT_EQUAL(ESP_OK, httpd_stop(hd));
+    vSemaphoreDelete(s_sc_gate);
+    vSemaphoreDelete(s_sc_gate_entered);
+    s_sc_gate = NULL;
+    s_sc_gate_entered = NULL;
+}
+
+static int sc_connect_and_send(uint16_t port, const void *data, size_t len)
+{
+    int fd = mock_server_connect(port);
+    TEST_ASSERT_GREATER_OR_EQUAL(0, fd);
+    TEST_ASSERT_EQUAL(ESP_OK, mock_server_send_raw(fd, data, len));
+    return fd;
+}
+
+static void sc_expect_status(int fd, int status, const char *msg)
+{
+    mock_server_response_t *resp = mock_server_recv_headers(fd, 2000);
+    int got = resp ? resp->status_code : -1;
+    mock_server_response_free(resp);
+    TEST_ASSERT_EQUAL_MESSAGE(status, got, msg);
+}
+
+static void sc_wait_gate_entered(void)
+{
+    TEST_ASSERT_TRUE_MESSAGE(xSemaphoreTake(s_sc_gate_entered, pdMS_TO_TICKS(1000)) == pdTRUE,
+                             "server task did not reach the gate work item");
+}
+
+static size_t sc_recv_upto(int fd, uint8_t *buf, size_t cap)
+{
+    struct timeval tv = { .tv_sec = 2 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    size_t len = 0;
+    while (len < cap) {
+        int n = recv(fd, buf + len, cap - len, 0);
+        if (n <= 0) {
+            break;
+        }
+        len += n;
+    }
+    return len;
+}
+
+static void sc_recv_all(int fd, char *buf, size_t cap)
+{
+    size_t len = sc_recv_upto(fd, (uint8_t *)buf, cap - 1);
+    buf[len] = '\0';
+}
+
+/* True on EOF, a reset, or ENOTCONN (lwIP, once a recv read the FIN) within 2 s */
+static bool sc_wait_closed(int fd)
+{
+    struct timeval tv = { .tv_sec = 2 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    char c;
+    int n = recv(fd, &c, 1, 0);
+    return n == 0 || (n < 0 && (errno == ECONNRESET || errno == ENOTCONN));
+}
+
+static int sc_other_client_fd(httpd_handle_t hd, int exclude)
+{
+    int fds[4];
+    size_t n = sizeof(fds) / sizeof(fds[0]);
+    TEST_ASSERT_EQUAL(ESP_OK, httpd_get_client_list(hd, &n, fds));
+    for (size_t i = 0; i < n; i++) {
+        if (fds[i] != exclude) {
+            return fds[i];
+        }
+    }
+    return -1;
+}
+
+#define SC_SERVER_PORT 8110
+
+static struct {
+    httpd_handle_t hd;
+    int fd;
+} s_sc_mark;
+
+static void sc_mark_work(void *arg)
+{
+    (void)arg;
+    httpd_socket_send(s_sc_mark.hd, s_sc_mark.fd, "MARK", 4, 0);
+}
+
+static esp_err_t sc_bye_handler(httpd_req_t *req)
+{
+    httpd_queue_work(req->handle, sc_gate_work, NULL);
+    httpd_queue_work(req->handle, sc_noop_work, NULL);
+    httpd_queue_work(req->handle, sc_noop_work, NULL);
+    httpd_sess_trigger_close(req->handle, httpd_req_to_sockfd(req));
+    return httpd_resp_sendstr(req, "bye");
+}
+
+static esp_err_t sc_late_handler(httpd_req_t *req)
+{
+    s_sc_mark.hd = req->handle;
+    s_sc_mark.fd = httpd_req_to_sockfd(req);
+    httpd_queue_work(req->handle, sc_mark_work, NULL);
+    httpd_sess_trigger_close(req->handle, s_sc_mark.fd);
+    return httpd_resp_sendstr(req, "late");
+}
+
+TEST_CASE("Queued session close does not close a newer connection in the same slot", "[HTTP SERVER]")
+{
+    test_case_uses_tcpip();
+    httpd_uri_t bye = { .uri = "/bye", .method = HTTP_GET, .handler = sc_bye_handler };
+    httpd_handle_t hd = sc_start_server(SC_SERVER_PORT, ESP_HTTPD_DEF_CTRL_PORT + 30, &bye);
+    httpd_uri_t late = { .uri = "/late", .method = HTTP_GET, .handler = sc_late_handler };
+    TEST_ASSERT_EQUAL(ESP_OK, httpd_register_uri_handler(hd, &late));
+
+    static const char get_bye[] = "GET /bye HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    int a = sc_connect_and_send(SC_SERVER_PORT, get_bye, strlen(get_bye));
+    sc_expect_status(a, 200, "GET /bye was not answered");
+    sc_wait_gate_entered();
+
+    /* While parked, A ends and B connects. Turn 1 deletes A and accepts B into
+     * A's slot, turn 2 runs B's handler, turn 3 runs the close queued for A. */
+    close(a);
+    static const char get_late[] = "GET /late HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    int b = sc_connect_and_send(SC_SERVER_PORT, get_late, strlen(get_late));
+    vTaskDelay(pdMS_TO_TICKS(SC_SETTLE_MS));
+    xSemaphoreGive(s_sc_gate);
+
+    char buf[256];
+    sc_recv_all(b, buf, sizeof(buf));
+    bool b_closed = sc_wait_closed(b);
+    /* Clean up before asserting: a failed assertion ends the test */
+    close(b);
+    sc_stop_server(hd);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(buf, "HTTP/1.1 200"), "B got no response");
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(buf, "lateMARK"), "close queued for A closed B");
+    TEST_ASSERT_TRUE_MESSAGE(b_closed, "B's own queued close did not run");
+}
+
+#define SC_ASYNC_SERVER_PORT 8114
+
+static httpd_req_t *s_sc_async_req;
+static SemaphoreHandle_t s_sc_async_ready;
+
+static esp_err_t sc_async_handler(httpd_req_t *req)
+{
+    esp_err_t err = httpd_req_async_handler_begin(req, &s_sc_async_req);
+    if (err == ESP_OK) {
+        xSemaphoreGive(s_sc_async_ready);
+    }
+    return err;
+}
+
+/* On a timeout the server is left running: a late handler can still go async */
+static void sc_wait_async_ready(int client)
+{
+    if (xSemaphoreTake(s_sc_async_ready, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        close(client);
+        TEST_FAIL_MESSAGE("request did not go async in time, server left running");
+    }
+}
+
+/* Does not assert, so the caller can clean up */
+static bool sc_is_listed(httpd_handle_t hd, int fd)
+{
+    int fds[8];
+    size_t n = sizeof(fds) / sizeof(fds[0]);
+    if (httpd_get_client_list(hd, &n, fds) != ESP_OK) {
+        return false;
+    }
+    for (size_t i = 0; i < n; i++) {
+        if (fds[i] == fd) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Park the server, queue a second gate, complete @p req. True once the server parks
+ * in the second gate, after the turn that saw the completion; the caller releases it. */
+static bool sc_complete_parked(httpd_handle_t hd, httpd_req_t *req, esp_err_t *complete_err)
+{
+    bool parked = httpd_queue_work(hd, sc_gate_work, NULL) == ESP_OK &&
+                  xSemaphoreTake(s_sc_gate_entered, pdMS_TO_TICKS(1000)) == pdTRUE;
+    bool queued = httpd_queue_work(hd, sc_gate_work, NULL) == ESP_OK;
+    *complete_err = httpd_req_async_handler_complete(req);
+    xSemaphoreGive(s_sc_gate);
+    return parked && queued && xSemaphoreTake(s_sc_gate_entered, pdMS_TO_TICKS(1000)) == pdTRUE;
+}
+
+TEST_CASE("Close triggered during an async request disconnects the client at once", "[HTTP SERVER]")
+{
+    test_case_uses_tcpip();
+    s_sc_async_ready = xSemaphoreCreateBinary();
+    TEST_ASSERT_NOT_NULL(s_sc_async_ready);
+    httpd_uri_t async = { .uri = "/async", .method = HTTP_GET, .handler = sc_async_handler };
+    httpd_handle_t hd = sc_start_server(SC_ASYNC_SERVER_PORT, ESP_HTTPD_DEF_CTRL_PORT + 34, &async);
+
+    static const char get_async[] = "GET /async HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    int a = sc_connect_and_send(SC_ASYNC_SERVER_PORT, get_async, strlen(get_async));
+    sc_wait_async_ready(a);
+
+    int srv_fd = httpd_req_to_sockfd(s_sc_async_req);
+    esp_err_t trigger_err = httpd_sess_trigger_close(hd, srv_fd);
+    vTaskDelay(pdMS_TO_TICKS(SC_SETTLE_MS));
+
+    bool closed_before = sc_wait_closed(a);
+    esp_err_t send_err = httpd_resp_sendstr(s_sc_async_req, "async");
+    bool listed_before = sc_is_listed(hd, srv_fd);
+
+    esp_err_t complete_err;
+    bool synced = sc_complete_parked(hd, s_sc_async_req, &complete_err);
+    bool listed_after = sc_is_listed(hd, srv_fd);
+    xSemaphoreGive(s_sc_gate);
+
+    close(a);
+    sc_stop_server(hd);
+    vSemaphoreDelete(s_sc_async_ready);
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, trigger_err, "close could not be queued");
+    TEST_ASSERT_TRUE_MESSAGE(closed_before, "client was not disconnected before the request completed");
+    TEST_ASSERT_NOT_EQUAL_MESSAGE(ESP_OK, send_err, "async copy could still send after the close");
+    TEST_ASSERT_TRUE_MESSAGE(listed_before, "session was deleted while the async copy still used it");
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, complete_err, "async request could not be completed");
+    TEST_ASSERT_TRUE_MESSAGE(synced, "server did not reach the barrier after the request completed");
+    TEST_ASSERT_FALSE_MESSAGE(listed_after, "session was not deleted when the request completed");
+}
+
+#define SC_ASYNC_RECV_SERVER_PORT 8116
+#define SC_RECV_WAIT_S            5
+
+static struct {
+    int fd;
+    volatile bool returned;
+    int ret;
+    TickType_t returned_at;
+    SemaphoreHandle_t done;
+} s_sc_recv;
+
+static void sc_recv_worker(void *arg)
+{
+    httpd_req_t *copy = arg;
+    char buf[100];
+    xSemaphoreGive(s_sc_async_ready);
+    s_sc_recv.ret = httpd_req_recv(copy, buf, sizeof(buf));
+    s_sc_recv.returned_at = xTaskGetTickCount();
+    s_sc_recv.returned = true;
+    httpd_req_async_handler_complete(copy);
+    xSemaphoreGive(s_sc_recv.done);
+    vTaskDelete(NULL);
+}
+
+static esp_err_t sc_async_recv_handler(httpd_req_t *req)
+{
+    /* Consume the one body byte sent, so the worker's receive waits on the socket */
+    char first;
+    if (httpd_req_recv(req, &first, 1) != 1) {
+        return ESP_FAIL;
+    }
+    httpd_req_t *copy = NULL;
+    esp_err_t err = httpd_req_async_handler_begin(req, &copy);
+    if (err != ESP_OK) {
+        return err;
+    }
+    s_sc_recv.fd = httpd_req_to_sockfd(req);
+    if (xTaskCreate(sc_recv_worker, "sc_recv_worker", 4096, copy, tskIDLE_PRIORITY + 5, NULL) != pdPASS) {
+        httpd_req_async_handler_complete(copy);
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+TEST_CASE("Close during an async request wakes a worker blocked in a receive", "[HTTP SERVER]")
+{
+    test_case_uses_tcpip();
+    s_sc_async_ready = xSemaphoreCreateBinary();
+    s_sc_recv.done = xSemaphoreCreateBinary();
+    TEST_ASSERT_NOT_NULL(s_sc_async_ready);
+    TEST_ASSERT_NOT_NULL(s_sc_recv.done);
+    s_sc_recv.returned = false;
+    httpd_uri_t uri = { .uri = "/upload", .method = HTTP_POST, .handler = sc_async_recv_handler };
+    httpd_handle_t hd = sc_start_server(SC_ASYNC_RECV_SERVER_PORT, ESP_HTTPD_DEF_CTRL_PORT + 36, &uri);
+    int recv_wait_s = ((struct httpd_data *)hd)->config.recv_wait_timeout;
+
+    static const char post_upload[] = "POST /upload HTTP/1.1\r\nHost: localhost\r\n"
+                                      "Content-Length: 100\r\n\r\nx";
+    int a = sc_connect_and_send(SC_ASYNC_RECV_SERVER_PORT, post_upload, strlen(post_upload));
+    sc_wait_async_ready(a);
+
+    vTaskDelay(pdMS_TO_TICKS(SC_SETTLE_MS));
+    bool blocked = !s_sc_recv.returned;
+    TickType_t trigger_at = xTaskGetTickCount();
+    esp_err_t trigger_err = httpd_sess_trigger_close(hd, s_sc_recv.fd);
+
+    if (xSemaphoreTake(s_sc_recv.done, pdMS_TO_TICKS((SC_RECV_WAIT_S + 3) * 1000)) != pdTRUE) {
+        /* The copy is still alive: stopping the server would free memory that it uses */
+        close(a);
+        TEST_FAIL_MESSAGE("worker did not complete the request, server left running");
+    }
+    int32_t waited_ms = (int32_t)(s_sc_recv.returned_at - trigger_at) * 1000 / configTICK_RATE_HZ;
+    close(a);
+    sc_stop_server(hd);
+    vSemaphoreDelete(s_sc_async_ready);
+    vSemaphoreDelete(s_sc_recv.done);
+    TEST_ASSERT_EQUAL_MESSAGE(SC_RECV_WAIT_S, recv_wait_s, "server receive timeout is not SC_RECV_WAIT_S");
+    TEST_ASSERT_TRUE_MESSAGE(blocked, "worker returned from the receive before the close");
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, trigger_err, "close could not be queued");
+    TEST_ASSERT_LESS_OR_EQUAL_MESSAGE(0, s_sc_recv.ret, "receive got data that the client never sent");
+    TEST_ASSERT_GREATER_OR_EQUAL_INT32_MESSAGE(0, waited_ms, "receive returned before the close");
+    TEST_ASSERT_LESS_OR_EQUAL_INT32_MESSAGE(1000, waited_ms, "close did not wake the receive at once");
+}
+
+#define SC_ASYNC_FAIL_SERVER_PORT       8119
+#define SC_ASYNC_FAIL_CLOSE_SERVER_PORT 8124
+
+/* Does not block. lwIP consumes a peeked FIN, and unread data can hide one. */
+static bool sc_is_open(int fd)
+{
+    char c;
+    int n = recv(fd, &c, 1, MSG_PEEK | MSG_DONTWAIT);
+    return n > 0 || (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+}
+
+static esp_err_t sc_async_fail_handler(httpd_req_t *req)
+{
+    sc_async_handler(req);
+    return ESP_FAIL;
+}
+
+/* Wait until the server runs a gate queued now, then release it. By then it has run
+ * all earlier work and finished the turn of a handler that signalled before. */
+static bool sc_barrier(httpd_handle_t hd)
+{
+    if (httpd_queue_work(hd, sc_gate_work, NULL) != ESP_OK ||
+            xSemaphoreTake(s_sc_gate_entered, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        return false;
+    }
+    xSemaphoreGive(s_sc_gate);
+    return true;
+}
+
+static bool sc_sync_settle(httpd_handle_t hd)
+{
+    bool synced = sc_barrier(hd);
+    vTaskDelay(pdMS_TO_TICKS(SC_SETTLE_MS));
+    return synced;
+}
+
+TEST_CASE("Handler that fails after going async keeps the session until complete", "[HTTP SERVER]")
+{
+    test_case_uses_tcpip();
+    s_sc_async_ready = xSemaphoreCreateBinary();
+    TEST_ASSERT_NOT_NULL(s_sc_async_ready);
+    httpd_uri_t uri = { .uri = "/async_fail", .method = HTTP_GET, .handler = sc_async_fail_handler };
+    httpd_handle_t hd = sc_start_server(SC_ASYNC_FAIL_SERVER_PORT, ESP_HTTPD_DEF_CTRL_PORT + 39, &uri);
+
+    static const char get_async_fail[] = "GET /async_fail HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    int a = sc_connect_and_send(SC_ASYNC_FAIL_SERVER_PORT, get_async_fail, strlen(get_async_fail));
+    sc_wait_async_ready(a);
+
+    /* A close would have reached the client by now */
+    bool synced = sc_sync_settle(hd);
+    bool open_after_fail = sc_is_open(a);
+    esp_err_t send_err = httpd_resp_sendstr(s_sc_async_req, "async");
+    /* Any response is the copy's. The session stays open, so this waits 2 s. */
+    char resp[256];
+    sc_recv_all(a, resp, sizeof(resp));
+    bool open_after_send = sc_is_open(a);
+    esp_err_t complete_err = httpd_req_async_handler_complete(s_sc_async_req);
+
+    bool closed = sc_wait_closed(a);
+    close(a);
+    sc_stop_server(hd);
+    vSemaphoreDelete(s_sc_async_ready);
+    TEST_ASSERT_TRUE_MESSAGE(synced, "server did not reach the barrier after the failed request");
+    TEST_ASSERT_TRUE_MESSAGE(open_after_fail, "session closed while the async copy still used it");
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, send_err, "async response could not be sent");
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(resp, "HTTP/1.1 200"), "client did not get the async response");
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(resp, "\r\n\r\nasync"), "client did not get the async response body");
+    TEST_ASSERT_TRUE_MESSAGE(open_after_send, "session closed before the request completed");
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, complete_err, "async request could not be completed");
+    TEST_ASSERT_TRUE_MESSAGE(closed, "session was not closed after the request completed");
+}
+
+TEST_CASE("A close asked after a handler failed in async mode disconnects the client", "[HTTP SERVER]")
+{
+    test_case_uses_tcpip();
+    s_sc_async_ready = xSemaphoreCreateBinary();
+    TEST_ASSERT_NOT_NULL(s_sc_async_ready);
+    httpd_uri_t uri = { .uri = "/async_fail", .method = HTTP_GET, .handler = sc_async_fail_handler };
+    httpd_handle_t hd = sc_start_server(SC_ASYNC_FAIL_CLOSE_SERVER_PORT, ESP_HTTPD_DEF_CTRL_PORT + 44, &uri);
+
+    static const char get_async_fail[] = "GET /async_fail HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    int a = sc_connect_and_send(SC_ASYNC_FAIL_CLOSE_SERVER_PORT, get_async_fail, strlen(get_async_fail));
+    sc_wait_async_ready(a);
+    int srv_fd = httpd_req_to_sockfd(s_sc_async_req);
+    bool synced = sc_sync_settle(hd);
+    bool open_after_fail = sc_is_open(a);
+
+    esp_err_t trigger_err = httpd_sess_trigger_close(hd, srv_fd);
+    bool close_synced = sc_sync_settle(hd);
+    bool closed_before = sc_wait_closed(a);
+    esp_err_t send_err = httpd_resp_sendstr(s_sc_async_req, "async");
+    bool listed_before = sc_is_listed(hd, srv_fd);
+    esp_err_t complete_err;
+    bool complete_synced = sc_complete_parked(hd, s_sc_async_req, &complete_err);
+    bool listed_after = sc_is_listed(hd, srv_fd);
+    xSemaphoreGive(s_sc_gate);
+
+    close(a);
+    sc_stop_server(hd);
+    vSemaphoreDelete(s_sc_async_ready);
+    TEST_ASSERT_TRUE_MESSAGE(synced && close_synced, "server did not reach a barrier before the request completed");
+    TEST_ASSERT_TRUE_MESSAGE(open_after_fail, "session closed while the async copy still used it");
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, trigger_err, "close could not be queued");
+    TEST_ASSERT_TRUE_MESSAGE(closed_before, "client was not disconnected before the request completed");
+    TEST_ASSERT_NOT_EQUAL_MESSAGE(ESP_OK, send_err, "async copy could still send after the close");
+    TEST_ASSERT_TRUE_MESSAGE(listed_before, "session was deleted while the async copy still used it");
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, complete_err, "async request could not be completed");
+    TEST_ASSERT_TRUE_MESSAGE(complete_synced, "server did not reach the barrier after the request completed");
+    TEST_ASSERT_FALSE_MESSAGE(listed_after, "session was not deleted when the request completed");
+}
+
+#define SC_FD_SERVER_PORT 8121
+
+static bool sc_queue_close_and_sync(httpd_handle_t hd, struct sock_db *session, int sockfd)
+{
+    return httpd_sess_trigger_close_(hd, session, sockfd) == ESP_OK && sc_barrier(hd);
+}
+
+TEST_CASE("Queued close is skipped when the session no longer has the fd it was asked for", "[HTTP SERVER]")
+{
+    test_case_uses_tcpip();
+    httpd_handle_t hd = sc_start_server(SC_FD_SERVER_PORT, ESP_HTTPD_DEF_CTRL_PORT + 41, NULL);
+
+    /* No request, so that no unread data hides a FIN from sc_is_open() */
+    int a = mock_server_connect(SC_FD_SERVER_PORT);
+    TEST_ASSERT_GREATER_OR_EQUAL(0, a);
+    int a_srv = -1;
+    for (int i = 0; i < 100 && a_srv < 0; i++) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+        a_srv = sc_other_client_fd(hd, -1);
+    }
+    TEST_ASSERT_GREATER_OR_EQUAL_MESSAGE(0, a_srv, "server did not accept the connection");
+    struct sock_db *session = httpd_sess_get((struct httpd_data *)hd, a_srv);
+    TEST_ASSERT_NOT_NULL(session);
+
+    /* As if the slot was reused by a connection on another fd */
+    bool synced_wrong_fd = sc_queue_close_and_sync(hd, session, a_srv + 1);
+    vTaskDelay(pdMS_TO_TICKS(SC_SETTLE_MS));
+    bool open_after_wrong_fd = sc_is_open(a);
+    bool synced_right_fd = sc_queue_close_and_sync(hd, session, a_srv);
+    bool closed = sc_wait_closed(a);
+    close(a);
+    sc_stop_server(hd);
+    TEST_ASSERT_TRUE_MESSAGE(synced_wrong_fd && synced_right_fd, "server did not run the queued closes");
+    TEST_ASSERT_TRUE_MESSAGE(open_after_wrong_fd, "close asked for another fd closed the session");
+    TEST_ASSERT_TRUE_MESSAGE(closed, "close with the session's fd did not close it");
+}
+
+#define SC_ID_SERVER_PORT       8122
+#define SC_ID_ASYNC_SERVER_PORT 8123
+
+static struct {
+    uint32_t by_req;
+    uint32_t by_fd;
+    int fd;
+} s_sc_id;
+
+static esp_err_t sc_id_handler(httpd_req_t *req)
+{
+    s_sc_id.fd = httpd_req_to_sockfd(req);
+    s_sc_id.by_req = httpd_req_get_sess_id(req);
+    s_sc_id.by_fd = httpd_sess_get_id(req->handle, s_sc_id.fd);
+    return httpd_resp_sendstr(req, "id");
+}
+
+TEST_CASE("Session id identifies a connection, and a reused fd gets a new id", "[HTTP SERVER]")
+{
+    test_case_uses_tcpip();
+    httpd_uri_t uri = { .uri = "/id", .method = HTTP_GET, .handler = sc_id_handler };
+    httpd_handle_t hd = sc_start_server(SC_ID_SERVER_PORT, ESP_HTTPD_DEF_CTRL_PORT + 42, &uri);
+    static const char get_id[] = "GET /id HTTP/1.1\r\nHost: localhost\r\n\r\n";
+
+    int a = sc_connect_and_send(SC_ID_SERVER_PORT, get_id, strlen(get_id));
+    sc_expect_status(a, 200, "GET /id was not answered for A");
+    uint32_t a_by_req = s_sc_id.by_req;
+    uint32_t a_by_fd = s_sc_id.by_fd;
+    int a_srv = s_sc_id.fd;
+
+    /* A's freed slot has fd -1 and keeps A's id: a lookup of fd -1 must not find it */
+    close(a);
+    uint32_t after_close = a_by_req;
+    for (int i = 0; i < 100 && after_close != 0; i++) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+        after_close = httpd_sess_get_id(hd, a_srv);
+    }
+    uint32_t negative_fd = httpd_sess_get_id(hd, -1);
+
+    /* B normally gets A's fd: lwIP gives out the lowest free one */
+    int b = sc_connect_and_send(SC_ID_SERVER_PORT, get_id, strlen(get_id));
+    sc_expect_status(b, 200, "GET /id was not answered for B");
+    uint32_t b_by_req = s_sc_id.by_req;
+    int b_srv = s_sc_id.fd;
+    uint32_t null_handle = httpd_sess_get_id(NULL, b_srv);
+    close(b);
+    sc_stop_server(hd);
+    TEST_ASSERT_NOT_EQUAL_MESSAGE(0, a_by_req, "session id of A is 0");
+    TEST_ASSERT_EQUAL_MESSAGE(a_by_req, a_by_fd, "request and fd gave different ids for A");
+    TEST_ASSERT_EQUAL_MESSAGE(0, after_close, "closed session still has an id");
+    TEST_ASSERT_EQUAL_MESSAGE(0, negative_fd, "fd -1 gave the id of a closed session");
+    TEST_ASSERT_EQUAL_MESSAGE(0, null_handle, "NULL handle gave an id");
+    TEST_ASSERT_EQUAL_MESSAGE(0, httpd_req_get_sess_id(NULL), "NULL request gave an id");
+    if (b_srv != a_srv) {
+        TEST_IGNORE_MESSAGE("B did not get A's fd; precondition not met");
+    }
+    TEST_ASSERT_NOT_EQUAL_MESSAGE(a_by_req, b_by_req, "reused fd kept the id of the closed session");
+}
+
+static uint32_t s_sc_async_handler_id;
+
+static esp_err_t sc_id_async_handler(httpd_req_t *req)
+{
+    s_sc_async_handler_id = httpd_req_get_sess_id(req);
+    return sc_async_handler(req);
+}
+
+TEST_CASE("Session id is available from an async request copy", "[HTTP SERVER]")
+{
+    test_case_uses_tcpip();
+    s_sc_async_ready = xSemaphoreCreateBinary();
+    TEST_ASSERT_NOT_NULL(s_sc_async_ready);
+    httpd_uri_t uri = { .uri = "/id_async", .method = HTTP_GET, .handler = sc_id_async_handler };
+    httpd_handle_t hd = sc_start_server(SC_ID_ASYNC_SERVER_PORT, ESP_HTTPD_DEF_CTRL_PORT + 43, &uri);
+
+    static const char get_id_async[] = "GET /id_async HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    int a = sc_connect_and_send(SC_ID_ASYNC_SERVER_PORT, get_id_async, strlen(get_id_async));
+    sc_wait_async_ready(a);
+    /* Called on this task, not on the server task */
+    uint32_t copy_id = httpd_req_get_sess_id(s_sc_async_req);
+    esp_err_t complete_err = httpd_req_async_handler_complete(s_sc_async_req);
+    close(a);
+    sc_stop_server(hd);
+    vSemaphoreDelete(s_sc_async_ready);
+    TEST_ASSERT_NOT_EQUAL_MESSAGE(0, s_sc_async_handler_id, "session id in the handler is 0");
+    TEST_ASSERT_EQUAL_MESSAGE(s_sc_async_handler_id, copy_id, "async copy gave another session id");
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, complete_err, "async request could not be completed");
+}
+
+#define SC_OPEN_SERVER_PORT 8115
+
+static esp_err_t s_sc_open_close_err;
+
+static esp_err_t sc_open_close_fn(httpd_handle_t hd, int sockfd)
+{
+    /* On an error, httpd_sess_new() closes the socket itself */
+    s_sc_open_close_err = httpd_sess_trigger_close(hd, sockfd);
+    return ESP_OK;
+}
+
+TEST_CASE("Close triggered from open_fn closes the only session", "[HTTP SERVER]")
+{
+    test_case_uses_tcpip();
+    s_sc_open_close_err = ESP_FAIL;
+    httpd_handle_t hd = NULL;
+    httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+    config.server_port = SC_OPEN_SERVER_PORT;
+    config.ctrl_port = ESP_HTTPD_DEF_CTRL_PORT + 35;
+    config.open_fn = sc_open_close_fn;
+    TEST_ASSERT_EQUAL(ESP_OK, httpd_start(&hd, &config));
+
+    int fd = mock_server_connect(SC_OPEN_SERVER_PORT);
+    TEST_ASSERT_GREATER_OR_EQUAL(0, fd);
+    bool closed = sc_wait_closed(fd);
+    close(fd);
+    TEST_ASSERT_EQUAL(ESP_OK, httpd_stop(hd));
+    TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, s_sc_open_close_err, "open_fn could not queue the close");
+    TEST_ASSERT_TRUE_MESSAGE(closed, "close queued from open_fn was skipped");
+}
+
+#if CONFIG_HTTPD_WS_SUPPORT
+#define SC_WS_SEND_SERVER_PORT 8113
+
+static esp_err_t sc_ws_handler(httpd_req_t *req)
+{
+    if (req->method == HTTP_GET) {
+        return ESP_OK;
+    }
+    uint8_t buf[16];
+    httpd_ws_frame_t frame = { .payload = buf };
+    return httpd_ws_recv_frame(req, &frame, sizeof(buf));
+}
+
+static const char s_sc_ws_upgrade[] = "GET /ws HTTP/1.1\r\n"
+                                      "Host: localhost\r\n"
+                                      "Upgrade: websocket\r\n"
+                                      "Connection: Upgrade\r\n"
+                                      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                                      "Sec-WebSocket-Version: 13\r\n\r\n";
+
+static int sc_open_ws(uint16_t port)
+{
+    int fd = sc_connect_and_send(port, s_sc_ws_upgrade, strlen(s_sc_ws_upgrade));
+    sc_expect_status(fd, 101, "WebSocket handshake failed");
+    return fd;
+}
+
+static esp_err_t s_sc_send_err;
+static SemaphoreHandle_t s_sc_send_done;
+
+static void sc_send_done_cb(esp_err_t err, int socket, void *arg)
+{
+    (void)socket;
+    (void)arg;
+    s_sc_send_err = err;
+    xSemaphoreGive(s_sc_send_done);
+}
+
+static bool sc_recv_ws_text4(int fd, const char *text)
+{
+    uint8_t expected[6] = { 0x81, 0x04 };   /* FIN + text opcode, length 4 */
+    memcpy(expected + 2, text, 4);
+    uint8_t got[sizeof(expected)];
+    return sc_recv_upto(fd, got, sizeof(got)) == sizeof(got) && memcmp(expected, got, sizeof(got)) == 0;
+}
+
+/* Positive control for the test below. Needs an unparked server and no unread data
+ * on @p client_fd. Returns what failed, or NULL, without asserting. */
+static const char *sc_ws_send_live_error(httpd_handle_t hd, int client_fd, int srv_fd)
+{
+    httpd_ws_frame_t live = { .type = HTTPD_WS_TYPE_TEXT, .payload = (uint8_t *)"live", .len = 4 };
+    if (httpd_ws_send_data_async(hd, srv_fd, &live, sc_send_done_cb, NULL) != ESP_OK) {
+        return "send to the live session was not queued";
+    }
+    /* Take this callback here, so that the stale-send check sees only its own */
+    if (xSemaphoreTake(s_sc_send_done, pdMS_TO_TICKS(1000)) != pdTRUE || s_sc_send_err != ESP_OK) {
+        return "queued send to the live session failed";
+    }
+    if (!sc_recv_ws_text4(client_fd, "live")) {
+        return "live session did not get the queued frame";
+    }
+    httpd_ws_frame_t sync = { .type = HTTPD_WS_TYPE_TEXT, .payload = (uint8_t *)"sync", .len = 4 };
+    if (httpd_ws_send_data(hd, srv_fd, &sync) != ESP_OK) {
+        return "blocking send to the live session failed";
+    }
+    if (!sc_recv_ws_text4(client_fd, "sync")) {
+        return "live session did not get the blocking frame";
+    }
+    return NULL;
+}
+
+TEST_CASE("Queued WS send does not reach a newer connection on the same fd", "[HTTP SERVER][websocket]")
+{
+    test_case_uses_tcpip();
+    httpd_uri_t ws = { .uri = "/ws", .method = HTTP_GET, .handler = sc_ws_handler, .is_websocket = true };
+    httpd_handle_t hd = sc_start_server(SC_WS_SEND_SERVER_PORT, ESP_HTTPD_DEF_CTRL_PORT + 33, &ws);
+    s_sc_send_done = xSemaphoreCreateBinary();
+    TEST_ASSERT_NOT_NULL(s_sc_send_done);
+
+    int idle = sc_connect_and_send(SC_WS_SEND_SERVER_PORT, s_sc_get_root, strlen(s_sc_get_root));
+    sc_expect_status(idle, 200, "idle keep-alive connection was not answered");
+    int idle_srv = sc_other_client_fd(hd, -1);
+    int a = sc_open_ws(SC_WS_SEND_SERVER_PORT);
+    int a_srv = sc_other_client_fd(hd, idle_srv);
+    const char *live_err = sc_ws_send_live_error(hd, a, a_srv);
+
+    /* Behind the gate: [close A, no-op, send for A], while B connects. Turn 1 closes
+     * A and accepts B on A's fd, turn 2 answers B, turn 3 runs the send queued for A. */
+    TEST_ASSERT_EQUAL(ESP_OK, httpd_queue_work(hd, sc_gate_work, NULL));
+    sc_wait_gate_entered();
+    TEST_ASSERT_EQUAL(ESP_OK, httpd_sess_trigger_close(hd, a_srv));
+    TEST_ASSERT_EQUAL(ESP_OK, httpd_queue_work(hd, sc_noop_work, NULL));
+    httpd_ws_frame_t frame = { .type = HTTPD_WS_TYPE_TEXT, .payload = (uint8_t *)"stale", .len = 5 };
+    TEST_ASSERT_EQUAL(ESP_OK, httpd_ws_send_data_async(hd, a_srv, &frame, sc_send_done_cb, NULL));
+    int b = sc_connect_and_send(SC_WS_SEND_SERVER_PORT, s_sc_ws_upgrade, strlen(s_sc_ws_upgrade));
+    vTaskDelay(pdMS_TO_TICKS(SC_SETTLE_MS));
+    xSemaphoreGive(s_sc_gate);
+
+    /* B stays open, so this returns after 2 s without data */
+    char buf[256];
+    sc_recv_all(b, buf, sizeof(buf));
+    bool cb_ran = xSemaphoreTake(s_sc_send_done, pdMS_TO_TICKS(1000)) == pdTRUE;
+    bool fd_reused = sc_other_client_fd(hd, idle_srv) == a_srv;
+    close(a);
+    close(b);
+    close(idle);
+    sc_stop_server(hd);
+    vSemaphoreDelete(s_sc_send_done);
+    if (live_err) {
+        TEST_FAIL_MESSAGE(live_err);
+    }
+    if (!fd_reused) {
+        TEST_IGNORE_MESSAGE("B did not get A's fd; precondition not met");
+    }
+    TEST_ASSERT_TRUE_MESSAGE(cb_ran, "send callback did not run");
+    TEST_ASSERT_NOT_EQUAL_MESSAGE(ESP_OK, s_sc_send_err, "send queued for A reported success");
+    TEST_ASSERT_EQUAL_MEMORY_MESSAGE("HTTP/1.1 101", buf, 12, "B's handshake was not answered");
+    TEST_ASSERT_NULL_MESSAGE(strstr(buf, "stale"), "frame queued for A reached B");
+}
+#endif /* CONFIG_HTTPD_WS_SUPPORT */
+
+/********* httpd_req_async_handler_complete() on the server task *********
+ * The server task is the only consumer of the control queue, so it is the
+ * only task that gives a slot of ctrl_sock_semaphore back. If it waits for a
+ * slot itself, the server stops for good. Completing an async request ends
+ * with a control message, and a URI handler may complete the request that it
+ * has just begun, so this call must never wait on the server task. */
+
+#define CTRL_CALL_RETURN_MS     2000    /* Bound for a call that is expected to return */
+#define CTRL_CALL_BLOCKED_MS    300     /* How long a call that must wait is watched */
+
+/* A server that was never started, with one session and one request on it,
+ * and a helper task that makes one call on that server. The call runs on a
+ * task of its own so that a wait for a slot blocks the helper and not the
+ * test, which can then report it.
+ * The fixture is static so that its lifetime does not depend on the test's
+ * stack frame, and because it is large for the stack of the main task, which
+ * runs the tests. */
+typedef struct ctrl_call_fixture {
+    struct httpd_data hd;
+    struct sock_db session;
+    httpd_req_t req;
+    struct httpd_req_aux aux;
+    esp_err_t (*call)(struct ctrl_call_fixture *fx);    /* What the helper runs */
+    bool on_server_task;        /* The helper counts as the server task of hd */
+    TaskHandle_t helper;
+    SemaphoreHandle_t done;     /* Given by the helper once the call has returned */
+    esp_err_t ret;              /* What the call returned */
+    esp_err_t begin_ret;
+    bool marked_async;          /* for_async_req as seen between begin and complete */
+} ctrl_call_fixture_t;
+
+static ctrl_call_fixture_t s_ctrl_call_fx;
+
+static void ctrl_call_helper_task(void *arg)
+{
+    ctrl_call_fixture_t *fx = arg;
+
+    if (fx->on_server_task) {
+        /* httpd_is_server_task() only compares the caller with this handle */
+        fx->hd.hd_td.handle = xTaskGetCurrentTaskHandle();
+    }
+    fx->ret = fx->call(fx);
+    xSemaphoreGive(fx->done);
+    /* Wait here to be deleted by ctrl_call_fixture_stop() */
+    vTaskSuspend(NULL);
+}
+
+/* Sets the fake server up with the given number of free slots and starts the
+ * helper task on it */
+static void ctrl_call_fixture_start(ctrl_call_fixture_t *fx,
+                                    esp_err_t (*call)(ctrl_call_fixture_t *fx),
+                                    UBaseType_t free_slots, bool on_server_task)
+{
+    memset(fx, 0, sizeof(*fx));
+    httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+    fx->hd.config = config;
+    fx->call = call;
+    fx->on_server_task = on_server_task;
+    /* No control socket: a control message that is sent fails with ESP_FAIL */
+    fx->hd.msg_fd = -1;
+    /* The size is the test's choice: the fake server has no lwIP mailbox
+     * behind it. With one slot, taking it is all it needs to be full. */
+    fx->hd.ctrl_sock_semaphore = xSemaphoreCreateCounting(1, free_slots);
+    TEST_ASSERT_NOT_NULL(fx->hd.ctrl_sock_semaphore);
+    fx->done = xSemaphoreCreateBinary();
+    TEST_ASSERT_NOT_NULL(fx->done);
+
+    build_query_req(&fx->req, &fx->aux, "/async");
+    fx->req.handle = &fx->hd;
+    fx->aux.sd = &fx->session;
+    /* httpd_req_async_handler_begin() copies max_resp_headers entries */
+    fx->aux.resp_hdrs = calloc(config.max_resp_headers, sizeof(*fx->aux.resp_hdrs));
+    TEST_ASSERT_NOT_NULL(fx->aux.resp_hdrs);
+
+    /* Not ESP_OK, so that a call that never ran cannot pass for a success */
+    fx->ret = ESP_ERR_INVALID_STATE;
+    fx->begin_ret = ESP_ERR_INVALID_STATE;
+    /* Same stack size and priority as a real server task */
+    TEST_ASSERT_EQUAL(pdPASS, xTaskCreate(ctrl_call_helper_task, "fake_httpd", config.stack_size,
+                                          fx, config.task_priority, &fx->helper));
+}
+
+static bool ctrl_call_returned(ctrl_call_fixture_t *fx, uint32_t wait_ms)
+{
+    return xSemaphoreTake(fx->done, pdMS_TO_TICKS(wait_ms)) == pdTRUE;
+}
+
+/* Ends the helper task and frees the fixture. `returned` says if the call has
+ * returned already. Returns false if the helper could not be brought to its
+ * final suspended state; it is deleted in any case.
+ * The fixture is meant for calls that can only block on ctrl_sock_semaphore.
+ * Both the release step and the final delete rely on that: giving a slot is
+ * all that is done to make a blocked call return, and a helper that is
+ * deleted while it still waits must not hold anything else. */
+static bool ctrl_call_fixture_stop(ctrl_call_fixture_t *fx, bool returned)
+{
+    if (!returned) {
+        /* The call still waits for a slot. Give it one: with no control
+         * socket its send fails, it gives the slot back and returns. */
+        xSemaphoreGive(fx->hd.ctrl_sock_semaphore);
+        returned = ctrl_call_returned(fx, CTRL_CALL_RETURN_MS);
+    }
+    /* The helper gives "done" just before it suspends itself. Delete it only
+     * once it is suspended, so that it is never deleted while it still runs. */
+    bool suspended = false;
+    for (int i = 0; returned && !suspended && i < 100; i++) {
+        suspended = (eTaskGetState(fx->helper) == eSuspended);
+        if (!suspended) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+    }
+    vTaskDelete(fx->helper);
+    free(fx->aux.resp_hdrs);
+    vSemaphoreDelete(fx->done);
+    vSemaphoreDelete(fx->hd.ctrl_sock_semaphore);
+    return suspended;
+}
+
+static esp_err_t async_begin_complete_call(ctrl_call_fixture_t *fx)
+{
+    httpd_req_t *async_req = NULL;
+
+    fx->begin_ret = httpd_req_async_handler_begin(&fx->req, &async_req);
+    if (fx->begin_ret != ESP_OK) {
+        return fx->begin_ret;
+    }
+    fx->marked_async = fx->session.for_async_req;
+    return httpd_req_async_handler_complete(async_req);
+}
+
+TEST_CASE("httpd_req_async_handler_complete never waits for a ctrl slot on the server task", "[HTTP SERVER]")
+{
+    ctrl_call_fixture_t *fx = &s_ctrl_call_fx;
+
+    /* No free slot, and the helper is the server task */
+    ctrl_call_fixture_start(fx, async_begin_complete_call, 0, true);
+    /* Both are taken before the teardown, which gives a slot to a helper that
+     * still waits. A helper released that way must not turn into a pass. */
+    bool returned = ctrl_call_returned(fx, CTRL_CALL_RETURN_MS);
+    UBaseType_t free_slots = uxSemaphoreGetCount(fx->hd.ctrl_sock_semaphore);
+    bool stopped = ctrl_call_fixture_stop(fx, returned);
+
+    TEST_ASSERT_TRUE_MESSAGE(returned, "async complete waited for a ctrl slot on the server task");
+    TEST_ASSERT_TRUE_MESSAGE(stopped, "helper task did not stop");
+    TEST_ASSERT_EQUAL(ESP_OK, fx->begin_ret);
+    TEST_ASSERT_TRUE(fx->marked_async);
+    /* ESP_OK, not the ESP_FAIL of a send to the missing control socket:
+     * nothing was sent */
+    TEST_ASSERT_EQUAL(ESP_OK, fx->ret);
+    /* Still no free slot. With none free a take cannot succeed, so this does
+     * not show that no slot was taken. A count of 1 would mean that the call
+     * went through the path of a failed send, which gives a slot back. */
+    TEST_ASSERT_EQUAL(0, free_slots);
+    TEST_ASSERT_FALSE(fx->session.for_async_req);
+}
+
+/* Guard: it cannot fail without the fix. It fails if the fix is too broad and
+ * skips the control message on the server task even when a slot is free. The
+ * message is still needed there: it forces one more loop pass, which handles
+ * input that is already buffered for the session. */
+TEST_CASE("httpd_req_async_handler_complete sends its ctrl message when a slot is free", "[HTTP SERVER]")
+{
+    ctrl_call_fixture_t *fx = &s_ctrl_call_fx;
+
+    /* One free slot, and the helper is the server task */
+    ctrl_call_fixture_start(fx, async_begin_complete_call, 1, true);
+    bool returned = ctrl_call_returned(fx, CTRL_CALL_RETURN_MS);
+    UBaseType_t free_slots = uxSemaphoreGetCount(fx->hd.ctrl_sock_semaphore);
+    bool stopped = ctrl_call_fixture_stop(fx, returned);
+
+    TEST_ASSERT_TRUE_MESSAGE(returned, "async complete did not return");
+    TEST_ASSERT_TRUE_MESSAGE(stopped, "helper task did not stop");
+    TEST_ASSERT_EQUAL(ESP_OK, fx->begin_ret);
+    /* The send was attempted: it fails on the missing control socket */
+    TEST_ASSERT_EQUAL(ESP_FAIL, fx->ret);
+    /* The slot taken for that send was given back */
+    TEST_ASSERT_EQUAL(1, free_slots);
+    TEST_ASSERT_FALSE(fx->session.for_async_req);
+}
+
+/* Guard: it cannot fail without the fix. It fails if the fix is too broad and
+ * stops other tasks from waiting as well. A task that is not the server task
+ * must still wait for a slot, so that its control message is always sent. */
+TEST_CASE("httpd_req_async_handler_complete still waits for a ctrl slot on other tasks", "[HTTP SERVER]")
+{
+    ctrl_call_fixture_t *fx = &s_ctrl_call_fx;
+
+    /* No free slot, and the helper is not the server task */
+    ctrl_call_fixture_start(fx, async_begin_complete_call, 0, false);
+    bool returned_early = ctrl_call_returned(fx, CTRL_CALL_BLOCKED_MS);
+    /* Give the slot that the call waits for. Its send then fails on the
+     * missing control socket and it gives the slot back. */
+    xSemaphoreGive(fx->hd.ctrl_sock_semaphore);
+    bool returned = returned_early || ctrl_call_returned(fx, CTRL_CALL_RETURN_MS);
+    UBaseType_t free_slots = uxSemaphoreGetCount(fx->hd.ctrl_sock_semaphore);
+    bool stopped = ctrl_call_fixture_stop(fx, returned);
+
+    TEST_ASSERT_FALSE_MESSAGE(returned_early, "async complete did not wait for a ctrl slot");
+    TEST_ASSERT_TRUE_MESSAGE(returned, "async complete did not return after a slot was given");
+    TEST_ASSERT_TRUE_MESSAGE(stopped, "helper task did not stop");
+    TEST_ASSERT_EQUAL(ESP_OK, fx->begin_ret);
+    TEST_ASSERT_EQUAL(ESP_FAIL, fx->ret);
+    TEST_ASSERT_EQUAL(1, free_slots);
+    TEST_ASSERT_FALSE(fx->session.for_async_req);
+}
+
+static volatile int s_async_full_queued;                /* Work items the handler queued */
+static volatile int s_async_full_free_slots;            /* Free slots when complete() was called */
+static volatile int s_async_full_pending_len;           /* Buffered input when complete() was called */
+static volatile esp_err_t s_async_full_complete_ret;    /* Result of begin, then of complete */
+
+static void ctrl_noop_work(void *arg)
+{
+    (void)arg;
+}
+
+/* Runs on the server task, in a URI handler: queues no-op work until the
+ * control queue has no free slot. Returns the number of work items queued. */
+static int ctrl_queue_fill(httpd_req_t *req)
+{
+    struct httpd_data *hd = (struct httpd_data *)req->handle;
+    int queued = 0;
+
+    /* Work is queued only while a slot is free. httpd_queue_work() is never
+     * called with a full queue here, so filling the queue does not depend on
+     * what that call does then. The server task gives no slot back while it
+     * is in the handler, so the loop ends after at most one pass per slot. */
+    while (uxSemaphoreGetCount(hd->ctrl_sock_semaphore) > 0) {
+        if (httpd_queue_work(req->handle, ctrl_noop_work, NULL) != ESP_OK) {
+            break;
+        }
+        queued++;
+    }
+    return queued;
+}
+
+/* Length of the input that httpd has already read from the socket of the
+ * session of `req` and keeps for the next request on it */
+static int session_pending_len(httpd_req_t *req)
+{
+    return (int)((struct httpd_req_aux *)req->aux)->sd->pending_len;
+}
+
+/* Runs on the server task: takes every slot of the control queue, then begins
+ * and completes an async request, and replies last. */
+static esp_err_t async_full_handler(httpd_req_t *req)
+{
+    struct httpd_data *hd = (struct httpd_data *)req->handle;
+
+    s_async_full_queued = ctrl_queue_fill(req);
+    s_async_full_free_slots = (int)uxSemaphoreGetCount(hd->ctrl_sock_semaphore);
+    s_async_full_pending_len = session_pending_len(req);
+
+    httpd_req_t *async_req = NULL;
+    esp_err_t err = httpd_req_async_handler_begin(req, &async_req);
+    if (err == ESP_OK) {
+        err = httpd_req_async_handler_complete(async_req);
+    }
+    s_async_full_complete_ret = err;
+
+    /* The reply is sent only after complete() has returned. If complete()
+     * waits for a slot, the client gets no reply and the test fails. Sent
+     * earlier, the reply would arrive even from a server that then hangs. */
+    return httpd_resp_sendstr(req, "OK");
+}
+
+#define GET_REQUEST(uri)    "GET " uri " HTTP/1.1\r\nHost: localhost\r\n\r\n"
+
+/* Defines `name` as two requests in one buffer: one for `uri`, then one for
+ * /alive. They must arrive in the first read of the server, which reads
+ * blocks of PARSER_BLOCK_SIZE bytes: the second request is then left in the
+ * buffer that httpd keeps for the session. The size check is part of the
+ * definition, so that no such buffer can be defined without it. */
+#define DEFINE_PIPELINED_WITH_ALIVE(name, uri) \
+    static const char name[] = GET_REQUEST(uri) GET_REQUEST("/alive"); \
+    _Static_assert(sizeof(name) - 1 <= PARSER_BLOCK_SIZE, \
+                   "the pipelined requests must fit in one parser block")
+
+DEFINE_PIPELINED_WITH_ALIVE(s_async_full_requests, "/async_full");
+DEFINE_PIPELINED_WITH_ALIVE(s_async_free_requests, "/async_free");
+
+/* The size check cannot show that both requests did arrive in one read, so
+ * each case checks at run time what it relies on: while the handler of the
+ * first request runs, httpd holds exactly the second one for the session. If
+ * that request were still in the socket instead, select() would see it, and
+ * the case would pass even on code that leaves buffered input unserved. */
+#define PIPELINED_PENDING_LEN   ((int)sizeof(GET_REQUEST("/alive")) - 1)
+
+/* How long the client waits for replies. The test sets it and does not leave
+ * it to the client's default, because a reply counts only if it comes within
+ * this time: one that is sent when the client has given up is not counted. */
+#define CLIENT_RECV_WAIT_MS     2000
+
+/* Sends `requests`, one or more requests in a single buffer, on one new
+ * connection. Returns how many 200 responses arrived within
+ * CLIENT_RECV_WAIT_MS, or -1 if the client could not connect or send. The
+ * response is freed here, so a caller can assert on the count directly. */
+static int count_200_responses(uint16_t port, const char *requests)
+{
+    static const char status_200[] = "HTTP/1.1 200";
+    mock_server_request_t req = { .data = requests, .recv_timeout_ms = CLIENT_RECV_WAIT_MS };
+    mock_server_response_t *resp = mock_server_send_request(port, &req);
+    if (resp == NULL) {
+        return -1;
+    }
+    int count = 0;
+    for (const char *p = strstr(resp->data, status_200); p != NULL; p = strstr(p + 1, status_200)) {
+        count++;
+    }
+    mock_server_response_free(resp);
+    return count;
+}
+
+/* Starts a server with the handler under test at `uri`, and a plain handler
+ * at /alive that shows if the server still serves requests */
+static httpd_handle_t start_server_with_handler(uint16_t port, uint16_t ctrl_port, const char *uri,
+                                                esp_err_t (*handler)(httpd_req_t *req))
+{
+    httpd_handle_t hd = start_plain_test_server(port, ctrl_port);
+    httpd_uri_t under_test = {
+        .uri = uri, .method = HTTP_GET, .handler = handler,
+    };
+    httpd_uri_t alive = {
+        .uri = "/alive", .method = HTTP_GET, .handler = te_ok_handler,
+    };
+    TEST_ASSERT_EQUAL(ESP_OK, httpd_register_uri_handler(hd, &under_test));
+    TEST_ASSERT_EQUAL(ESP_OK, httpd_register_uri_handler(hd, &alive));
+    return hd;
+}
+
+TEST_CASE("Async complete in a URI handler with a full ctrl queue keeps the server running", "[HTTP SERVER]")
+{
+    test_case_uses_tcpip();
+    s_async_full_queued = 0;
+    s_async_full_free_slots = -1;
+    /* Not a possible length, so that a handler that never ran cannot pass */
+    s_async_full_pending_len = -1;
+    s_async_full_complete_ret = ESP_FAIL;
+
+    httpd_handle_t hd = start_server_with_handler(8104, ESP_HTTPD_DEF_CTRL_PORT + 23,
+                                                  "/async_full", async_full_handler);
+
+    /* Both requests are sent in one buffer on one connection. The handler of
+     * the first one completes its async request with no free slot, so it
+     * sends no control message. The reply to the second one shows that the
+     * same session is served again after that.
+     * A request without a reply means that the server task is stuck in the
+     * handler. These asserts come before httpd_stop() on purpose, because
+     * httpd_stop() would wait for a slot of the same full queue and the test
+     * would hang instead of fail. On a failing run the server is therefore
+     * left behind until the next reset: its blocked task, the ports 8104 and
+     * ESP_HTTPD_DEF_CTRL_PORT + 23, and its sockets. It holds 4 sockets (the
+     * listening one, two for control messages and the session), and lwIP has
+     * 10 by default. */
+    int responses = count_200_responses(8104, s_async_full_requests);
+    TEST_ASSERT_EQUAL_MESSAGE(2, responses, "the server did not reply to both requests of the session");
+    /* The server still accepts and serves a new connection */
+    TEST_ASSERT_EQUAL_MESSAGE(1, count_200_responses(8104, GET_REQUEST("/alive")),
+                              "the server did not serve a new connection");
+    TEST_ASSERT_EQUAL(ESP_OK, httpd_stop(hd));
+
+    /* The handler did complete the request while no slot was free */
+    TEST_ASSERT_GREATER_THAN(0, s_async_full_queued);
+    TEST_ASSERT_EQUAL(0, s_async_full_free_slots);
+    TEST_ASSERT_EQUAL(ESP_OK, s_async_full_complete_ret);
+    /* The second request was buffered in httpd then, and not still in the
+     * socket where select() sees it: see PIPELINED_PENDING_LEN */
+    TEST_ASSERT_EQUAL_MESSAGE(PIPELINED_PENDING_LEN, s_async_full_pending_len,
+                              "the second request was not buffered in httpd");
+}
+
+static volatile int s_async_free_avail_slots;           /* Free slots when complete() was called */
+static volatile int s_async_free_pending_len;           /* Buffered input when complete() was called */
+static volatile esp_err_t s_async_free_complete_ret;    /* Result of begin, then of complete */
+
+/* Runs on the server task: begins and completes an async request while the
+ * control queue has free slots, and replies last. */
+static esp_err_t async_free_handler(httpd_req_t *req)
+{
+    struct httpd_data *hd = (struct httpd_data *)req->handle;
+    httpd_req_t *async_req = NULL;
+
+    s_async_free_avail_slots = (int)uxSemaphoreGetCount(hd->ctrl_sock_semaphore);
+    s_async_free_pending_len = session_pending_len(req);
+    esp_err_t err = httpd_req_async_handler_begin(req, &async_req);
+    if (err == ESP_OK) {
+        err = httpd_req_async_handler_complete(async_req);
+    }
+    s_async_free_complete_ret = err;
+    return httpd_resp_sendstr(req, "OK");
+}
+
+/* Guard: it cannot fail without the fix. It fails if the fix is too broad and
+ * skips the control message on the server task even when a slot is free.
+ * The second request arrives together with the first one and is left in the
+ * buffer that httpd keeps for the session, where select() does not see it.
+ * The control message of complete() is what makes the server task go round
+ * once more and serve it. Without the message the request stays there until
+ * something else wakes the server task, here the client that gives up after
+ * CLIENT_RECV_WAIT_MS. */
+TEST_CASE("Async complete in a URI handler with a free ctrl slot gets buffered input served", "[HTTP SERVER]")
+{
+    test_case_uses_tcpip();
+    s_async_free_avail_slots = -1;
+    /* Not a possible length, so that a handler that never ran cannot pass */
+    s_async_free_pending_len = -1;
+    s_async_free_complete_ret = ESP_FAIL;
+
+    httpd_handle_t hd = start_server_with_handler(8105, ESP_HTTPD_DEF_CTRL_PORT + 24,
+                                                  "/async_free", async_free_handler);
+
+    int responses = count_200_responses(8105, s_async_free_requests);
+    /* No version of this handler leaves the server task waiting, so the
+     * server can be stopped before the asserts and a failing run leaves
+     * nothing behind */
+    TEST_ASSERT_EQUAL(ESP_OK, httpd_stop(hd));
+
+    TEST_ASSERT_EQUAL_MESSAGE(2, responses, "the buffered request was not served in time");
+    TEST_ASSERT_GREATER_THAN(0, s_async_free_avail_slots);
+    TEST_ASSERT_EQUAL(ESP_OK, s_async_free_complete_ret);
+    /* The second request was buffered in httpd then, and not still in the
+     * socket where select() sees it: see PIPELINED_PENDING_LEN */
+    TEST_ASSERT_EQUAL_MESSAGE(PIPELINED_PENDING_LEN, s_async_free_pending_len,
+                              "the second request was not buffered in httpd");
+}
+
+/********* httpd_stop() on the server task *********
+ * httpd_stop() waits until the server task has stopped, so on the server task
+ * of the server that is being stopped it would wait for itself. The call must
+ * be refused there, before anything is taken, sent or freed. */
+
+/* A passing run prints two "E (...) httpd:" lines, one for each call below:
+ * the refusal, and the shutdown message that could not be sent. Both are
+ * expected. */
+TEST_CASE("httpd_stop is refused on the server task", "[HTTP SERVER]")
+{
+    httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+    /* The size is the test's choice: the fake server has no lwIP mailbox */
+    const UBaseType_t slots = 2;
+    struct httpd_data hd = {0};
+
+    hd.config = config;
+    /* Free slots but no control socket: a call that is not refused takes a
+     * slot, fails to send the shutdown message, gives the slot back and
+     * returns ESP_FAIL. It gets neither to the wait for the server task nor
+     * to freeing the server, so it cannot block or corrupt the test. */
+    hd.msg_fd = -1;
+    hd.ctrl_sock_semaphore = xSemaphoreCreateCounting(slots, slots);
+    TEST_ASSERT_NOT_NULL(hd.ctrl_sock_semaphore);
+
+    /* The server was never started, so the test task can stand in for its
+     * task: httpd_is_server_task() only compares the caller with this handle */
+    hd.hd_td.handle = xTaskGetCurrentTaskHandle();
+    esp_err_t on_server_task = httpd_stop(&hd);
+    UBaseType_t slots_after_refusal = uxSemaphoreGetCount(hd.ctrl_sock_semaphore);
+
+    /* The same task with a different handle stands in for another task: the
+     * caller no longer counts as the server task. Such a call is not refused:
+     * it goes on to the send, which fails here. */
+    hd.hd_td.handle = NULL;
+    esp_err_t with_other_handle = httpd_stop(&hd);
+    UBaseType_t slots_after_send = uxSemaphoreGetCount(hd.ctrl_sock_semaphore);
+    vSemaphoreDelete(hd.ctrl_sock_semaphore);
+
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, on_server_task);
+    TEST_ASSERT_EQUAL(slots, slots_after_refusal);
+    TEST_ASSERT_EQUAL(ESP_FAIL, with_other_handle);
+    TEST_ASSERT_EQUAL(slots, slots_after_send);
+}
+
+/********* httpd_queue_work() on the server task *********
+ * With CONFIG_HTTPD_QUEUE_WORK_BLOCKING enabled, httpd_queue_work() waits for
+ * a free slot of ctrl_sock_semaphore. Only the server task gives slots back,
+ * so on that task the call must fail fast instead, as it does on every task
+ * in the default mode. */
+
+static esp_err_t queue_work_call(ctrl_call_fixture_t *fx)
+{
+    return httpd_queue_work(&fx->hd, ctrl_noop_work, NULL);
+}
+
+/* This case is built in both configurations of the test app, because the
+ * claim holds in both. Only the blocking one can fail without the fix: in the
+ * default mode the call does not wait on any task. */
+TEST_CASE("httpd_queue_work never waits for a ctrl slot on the server task", "[HTTP SERVER]")
+{
+    ctrl_call_fixture_t *fx = &s_ctrl_call_fx;
+
+    /* No free slot, and the helper is the server task */
+    ctrl_call_fixture_start(fx, queue_work_call, 0, true);
+    /* Both are taken before the teardown, which gives a slot to a helper that
+     * still waits. A helper released that way returns ESP_FAIL as well (its
+     * send fails), so only the timeout tells the two apart. */
+    bool returned = ctrl_call_returned(fx, CTRL_CALL_RETURN_MS);
+    UBaseType_t free_slots = uxSemaphoreGetCount(fx->hd.ctrl_sock_semaphore);
+    bool stopped = ctrl_call_fixture_stop(fx, returned);
+
+    TEST_ASSERT_TRUE_MESSAGE(returned, "httpd_queue_work waited for a ctrl slot on the server task");
+    TEST_ASSERT_TRUE_MESSAGE(stopped, "helper task did not stop");
+    TEST_ASSERT_EQUAL(ESP_FAIL, fx->ret);
+    /* Still no free slot. A count of 1 would mean that the call went through
+     * the path of a failed send, which gives a slot back. */
+    TEST_ASSERT_EQUAL(0, free_slots);
+}
+
+#if CONFIG_HTTPD_QUEUE_WORK_BLOCKING
+/* Guard: it cannot fail without the fix. It fails if the fix is too broad and
+ * stops other tasks from waiting as well: in blocking mode a task that is not
+ * the server task must still wait until a slot is free. */
+TEST_CASE("httpd_queue_work still waits for a ctrl slot on other tasks in blocking mode", "[HTTP SERVER]")
+{
+    ctrl_call_fixture_t *fx = &s_ctrl_call_fx;
+
+    /* No free slot, and the helper is not the server task */
+    ctrl_call_fixture_start(fx, queue_work_call, 0, false);
+    bool returned_early = ctrl_call_returned(fx, CTRL_CALL_BLOCKED_MS);
+    /* Give the slot that the call waits for. Its send then fails on the
+     * missing control socket and it gives the slot back. */
+    xSemaphoreGive(fx->hd.ctrl_sock_semaphore);
+    bool returned = returned_early || ctrl_call_returned(fx, CTRL_CALL_RETURN_MS);
+    UBaseType_t free_slots = uxSemaphoreGetCount(fx->hd.ctrl_sock_semaphore);
+    bool stopped = ctrl_call_fixture_stop(fx, returned);
+
+    TEST_ASSERT_FALSE_MESSAGE(returned_early, "httpd_queue_work did not wait for a ctrl slot");
+    TEST_ASSERT_TRUE_MESSAGE(returned, "httpd_queue_work did not return after a slot was given");
+    TEST_ASSERT_TRUE_MESSAGE(stopped, "helper task did not stop");
+    TEST_ASSERT_EQUAL(ESP_FAIL, fx->ret);
+    TEST_ASSERT_EQUAL(1, free_slots);
+}
+#endif /* CONFIG_HTTPD_QUEUE_WORK_BLOCKING */
+
+static volatile int s_work_full_free_slots;     /* Free slots before the extra call */
+static volatile esp_err_t s_work_full_ret;      /* Result of the extra call */
+
+/* Runs on the server task: takes every slot of the control queue, then queues
+ * work once more, and replies last. */
+static esp_err_t work_full_handler(httpd_req_t *req)
+{
+    struct httpd_data *hd = (struct httpd_data *)req->handle;
+
+    ctrl_queue_fill(req);
+    s_work_full_free_slots = (int)uxSemaphoreGetCount(hd->ctrl_sock_semaphore);
+    s_work_full_ret = httpd_queue_work(req->handle, ctrl_noop_work, NULL);
+
+    /* The reply is sent only after the extra call has returned. If that call
+     * waits for a slot, the client gets no reply and the test fails. */
+    return httpd_resp_sendstr(req, "OK");
+}
+
+/* This case is built in both configurations of the test app, because the
+ * claim holds in both. Only the blocking one can fail without the fix: in the
+ * default mode the extra call fails fast on any task. */
+TEST_CASE("httpd_queue_work in a URI handler with a full ctrl queue fails fast and keeps the server running", "[HTTP SERVER]")
+{
+    test_case_uses_tcpip();
+    s_work_full_free_slots = -1;
+    /* Not ESP_FAIL, so that a handler that never ran cannot pass */
+    s_work_full_ret = ESP_OK;
+
+    httpd_handle_t hd = start_server_with_handler(8106, ESP_HTTPD_DEF_CTRL_PORT + 25,
+                                                  "/work_full", work_full_handler);
+
+    /* A request without a reply means that the server task is stuck in the
+     * handler. These asserts come before httpd_stop() on purpose, because
+     * httpd_stop() would wait for a slot of the same full queue and the test
+     * would hang instead of fail. On a failing run the server is therefore
+     * left behind until the next reset: its blocked task, the ports 8106 and
+     * ESP_HTTPD_DEF_CTRL_PORT + 25, and its sockets. It holds 4 sockets (the
+     * listening one, two for control messages and the session), and lwIP has
+     * 10 by default. */
+    TEST_ASSERT_EQUAL_MESSAGE(1, count_200_responses(8106, GET_REQUEST("/work_full")),
+                              "the server did not reply to the request");
+    /* The server still accepts and serves a new connection */
+    TEST_ASSERT_EQUAL_MESSAGE(1, count_200_responses(8106, GET_REQUEST("/alive")),
+                              "the server did not serve a new connection");
+    TEST_ASSERT_EQUAL(ESP_OK, httpd_stop(hd));
+
+    /* The handler did make the extra call while no slot was free */
+    TEST_ASSERT_EQUAL(0, s_work_full_free_slots);
+    TEST_ASSERT_EQUAL(ESP_FAIL, s_work_full_ret);
 }
 
 void app_main(void)

@@ -8,3 +8,26 @@ components/esp_driver_sdmmc/test_apps/sdmmc:
     - esp_hal_sd
     - esp_hw_support
     - soc
+
+components/esp_driver_sdmmc/test_apps/sdmmc_restart/host:
+  enable:
+    - if: IDF_TARGET in ["esp32", "esp32p4"]
+      reason: dual-board runners use ESP32 / ESP32-P4 as the SDMMC host
+  depends_components:
+    - sdmmc
+    - esp_driver_dma
+    - esp_driver_sdmmc
+    - esp_driver_sd_intf
+    - esp_hal_sd
+    - esp_psram
+    - esp_system
+    - soc
+
+components/esp_driver_sdmmc/test_apps/sdmmc_restart/slave:
+  enable:
+    - if: SOC_SDIO_SLAVE_SUPPORTED == 1
+      reason: slave side of the dual-board restart test
+  depends_components:
+    - esp_driver_sdio
+    - esp_hal_sd
+    - soc

@@ -27,6 +27,7 @@
 #include "esp_private/io_mux.h"
 #include "esp_private/critical_section.h"
 #include "esp_private/spi_flash_os.h"
+#include "esp_private/esp_cache_private.h"
 #include "esp_log.h"
 #include "esp_newlib.h"
 #include "esp_timer.h"
@@ -111,6 +112,11 @@
 #include "esp_private/eco3_livelock_workaround.h"
 #endif
 
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+#include "esp_private/cache_arbiter_livelock_workaround.h"
+#include "esp_private/debug_assist.h"
+#endif
+
 #include "hal/rtc_timer_hal.h"
 
 #if SOC_VBAT_SUPPORTED
@@ -178,7 +184,7 @@
 #elif CONFIG_IDF_TARGET_ESP32C6
 #define DEFAULT_SLEEP_OUT_OVERHEAD_US       (318)
 #define DEFAULT_HARDWARE_OUT_OVERHEAD_US    (56)
-#define PVT_REINIT_COST_US                  (60)
+#define PVT_REINIT_COST_US                  (110)
 #elif CONFIG_IDF_TARGET_ESP32C5
 #define DEFAULT_SLEEP_OUT_OVERHEAD_US       (318)
 #define DEFAULT_HARDWARE_OUT_OVERHEAD_US    (56)
@@ -186,7 +192,7 @@
 #elif CONFIG_IDF_TARGET_ESP32C61
 #define DEFAULT_SLEEP_OUT_OVERHEAD_US       (65)
 #define DEFAULT_HARDWARE_OUT_OVERHEAD_US    (70)
-#define PVT_REINIT_COST_US                  (90)
+#define PVT_REINIT_COST_US                  (140)
 #elif CONFIG_IDF_TARGET_ESP32H2
 #define DEFAULT_SLEEP_OUT_OVERHEAD_US       (118)
 #define DEFAULT_HARDWARE_OUT_OVERHEAD_US    (9)
@@ -304,14 +310,22 @@ static bool s_light_sleep_wakeup = false;
 
 ESP_LOG_ATTR_TAG(TAG, "sleep");
 
-/* APP core of esp32 can't access to RTC FAST MEMORY, do not define it with RTC_IRAM_ATTR,
-   RTC_SLOW_ATTR is for ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE only, For other submodules, there is
-   no logical error if the ref_cnt is stored in DRAM. and ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE
-   will only be used on chips that support RTC_MEM */
+/* APP core of esp32 can't access to RTC FAST MEMORY, do not define it with RTC_IRAM_ATTR.
+   Only the ADC/TSEN monitor count has to survive deep sleep, because the ADC keeps running in
+   monitor mode across it. The other modes are re-armed by their driver after a wake. */
 #if SOC_RTC_FAST_MEM_SUPPORTED || SOC_RTC_SLOW_MEM_SUPPORTED
 RTC_SLOW_ATTR
 #endif
+static int32_t s_adc_tsen_monitor_ref_cnt = 0;
+
 static int32_t s_sleep_sub_mode_ref_cnt[ESP_SLEEP_MODE_MAX] = { 0 };
+
+/* Inlined because the sleep path reads the counts from IRAM with the cache disabled. */
+FORCE_INLINE_ATTR int32_t *sub_mode_ref_cnt(esp_sleep_sub_mode_t mode)
+{
+    return mode == ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE ? &s_adc_tsen_monitor_ref_cnt
+                                                       : &s_sleep_sub_mode_ref_cnt[mode];
+}
 
 void esp_sleep_enter_critical(void)
 {
@@ -670,11 +684,11 @@ static SLEEP_FN_ATTR void misc_modules_sleep_prepare(uint32_t sleep_flags, bool 
 #endif
     }
 #if CONFIG_ESP_ENABLE_PVT && SOC_PVT_EN_WITH_SLEEP
-    pvt_func_enable(false);
+    pvt_auto_dbias_enable(false, false);
 #endif
 
 #if SOC_ADC_SUPPORTED
-    if (s_sleep_sub_mode_ref_cnt[ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE] == 0) {
+    if (*sub_mode_ref_cnt(ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE) == 0) {
         // TODO: IDF-7370
         sar_periph_ctrl_power_disable();
     }
@@ -689,11 +703,10 @@ static SLEEP_FN_ATTR void misc_modules_wake_prepare(uint32_t sleep_flags)
 {
     resume_timers(sleep_flags);
 #if CONFIG_ESP_ENABLE_PVT && SOC_PVT_EN_WITH_SLEEP
-    if ((sleep_flags & PMU_SLEEP_PD_CPU) && !(sleep_flags & PMU_SLEEP_PD_TOP)) {
-        /* If TOP is powered down, configuration in pvt_auto_dbias_init was already restored in wakeup retention*/
-        pvt_auto_dbias_init();
-    }
-    pvt_func_enable(true);
+    /* PD CPU without TOP: soft-reset + rewrite config.
+     * PD TOP: REGDMA already restored channel/cmd/timer; only re-enable clocks/timer. */
+    bool pvt_reconfig = (sleep_flags & PMU_SLEEP_PD_CPU) && !(sleep_flags & PMU_SLEEP_PD_TOP);
+    pvt_auto_dbias_enable(true, pvt_reconfig);
 #endif
 
 #if CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP && SOC_WDT_SUPPORTED
@@ -716,7 +729,7 @@ static SLEEP_FN_ATTR void misc_modules_wake_prepare(uint32_t sleep_flags)
     }
 #endif
 #if SOC_ADC_SUPPORTED
-    if (s_sleep_sub_mode_ref_cnt[ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE] == 0) {
+    if (*sub_mode_ref_cnt(ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE) == 0) {
         sar_periph_ctrl_power_enable();
     }
 #endif
@@ -741,6 +754,9 @@ static SLEEP_FN_ATTR void misc_modules_wake_prepare(uint32_t sleep_flags)
         rng_ll_reset();
         rng_ll_enable();
     }
+#endif
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+    esp_debug_assist_dram0_monitor_restore();
 #endif
 }
 
@@ -1176,13 +1192,36 @@ static esp_err_t SLEEP_FN_ATTR esp_sleep_start(uint32_t sleep_flags, esp_sleep_m
         sleep_cache_suspend();
     }
 #endif
-    // Restore CPU frequency (Will fallback to rtc_clk_cpu_freq_set_config if PLL source is not configured.)
-    rtc_clk_cpu_freq_set_config_fast(&cpu_freq_config);
+    // Restore CPU frequency
 #if SOC_PM_SUPPORT_PMU_MODEM_STATE && !SOC_PM_BBPLL_PD_IN_MODEM_STATE && !SOC_PM_MODEM_STATE_USE_XTAL
     if (pmu_sleep_pll_already_enabled()) {
-        rtc_clk_modem_pll_lock_release();
-    }
+        const int max_freq_mhz = sleep_modem_get_max_freq_mhz();
+        assert(max_freq_mhz > 0);
+        rtc_cpu_freq_config_t max_freq_config;
+        rtc_clk_cpu_freq_mhz_to_config(max_freq_mhz, &max_freq_config);
+        if (max_freq_config.source == SOC_CPU_CLK_SRC_XTAL) {
+            /* Release the PMU-owned mux first so the XTAL dividers are written
+             * against the XTAL root, not the forced PLL root. */
+            clk_ll_cpu_clk_src_lock_release();
+            rtc_clk_cpu_freq_set_config(&max_freq_config);
+        } else {
+            /* Program the PLL while the PMU owns the mux, so the CPU is already
+             * at the maximum frequency when the mux is handed back. */
+            rtc_clk_cpu_freq_to_pll_and_pll_lock_release(max_freq_mhz);
+        }
+    } else
 #endif
+    {
+#if SOC_PM_SUPPORT_PMU_MODEM_STATE && !SOC_PM_BBPLL_PD_IN_MODEM_STATE && SOC_PM_MODEM_STATE_USE_XTAL
+        if (pmu_sleep_pll_already_enabled()) {
+            /* The digital system runs from XTAL in modem state on this target:
+             * hand the mux back first so the frequency restored below takes effect. */
+            rtc_clk_modem_pll_lock_release();
+        }
+#endif
+        rtc_clk_cpu_freq_set_config(&cpu_freq_config);
+    }
+
     esp_sleep_execute_event_callbacks(SLEEP_EVENT_SW_CLK_READY, (void *)0);
 
     if (!deep_sleep) {
@@ -1254,6 +1293,13 @@ static esp_err_t FORCE_IRAM_ATTR deep_sleep_start(bool allow_sleep_rejection)
      */
     esp_sleep_enter_critical();
 #if CONFIG_FREERTOS_PORT_THREAD_SAFE_CLAIM
+#if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE && !CONFIG_FREERTOS_UNICORE
+    /* This stall is unconditional, and the msync locks taken later in sleep are no-ops under
+     * xPortThreadSafeClaim(). Take the msync lock first, so the other core is never stopped
+     * inside esp_cache_msync() while the sleep path writes back the whole L1 D-Cache.
+     */
+    esp_cache_sync_ops_enter_critical_section();
+#endif
     esp_ipc_isr_stall_other_cpu();
 #else
     /* Retry with the lock held on success. Drop the lock on failure so the other
@@ -1361,6 +1407,9 @@ static esp_err_t FORCE_IRAM_ATTR deep_sleep_start(bool allow_sleep_rejection)
 #endif
     esp_ipc_isr_stall_resume();
     esp_ipc_isr_release_other_cpu();
+#if CONFIG_FREERTOS_PORT_THREAD_SAFE_CLAIM && SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE && !CONFIG_FREERTOS_UNICORE
+    esp_cache_sync_ops_exit_critical_section();
+#endif
 
 #if CONFIG_ESP_INT_WDT && CONFIG_ESP32_ECO3_CACHE_LOCK_FIX
     // Configure WDT to use livelock workaround timeout after releasing other CPU
@@ -1458,13 +1507,22 @@ static SLEEP_FN_ATTR esp_err_t sleep_smp_cpu_sleep_prepare(void)
     // which naturally avoids cache livelock, so the 20ms livelock workaround timeout is not needed.
     esp_int_wdt_livelock_workaround(false);
 #endif
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+    // Switch L1 D-cache arbiter to strategy 0 before stalling the other core to avoid livelock
+    esp_cache_arbiter_sleep_prepare();
+#endif
 #if CONFIG_FREERTOS_PORT_THREAD_SAFE_CLAIM
     esp_err_t ipc_isr_err = ESP_OK;
+#if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE
+    /* Same as deep_sleep_start(): keep the other core out of esp_cache_msync() across the stall */
+    esp_cache_sync_ops_enter_critical_section();
+#endif
     esp_ipc_isr_stall_other_cpu();
 #else
-    /* Dual-core PM_ENABLE selects THREAD_SAFE_CLAIM, so auto light sleep always takes
-     * the blocking path above. This safe-stall fallback is for non-PM callers of
-     * esp_light_sleep_start(): reject and let the upper layer decide whether to retry.
+    /* FREERTOS_PORT_THREAD_SAFE_CLAIM is enabled by default on multicore targets, so this
+     * path is only compiled in when the user explicitly disables it. The other CPU may be
+     * in an ISR or critical section, so use the safe stall: reject the sleep request on
+     * contention and let the upper layer decide whether to retry.
      */
     esp_err_t ipc_isr_err = esp_ipc_isr_stall_other_cpu_safe();
 #endif
@@ -1482,6 +1540,9 @@ static SLEEP_FN_ATTR esp_err_t sleep_smp_cpu_sleep_prepare(void)
         // Configure WDT to use livelock workaround timeout after releasing other CPU
         esp_int_wdt_livelock_workaround(true);
 #endif
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+        esp_cache_arbiter_sleep_restore();
+#endif
         return ESP_ERR_SLEEP_REJECT;
     }
     return ESP_OK;
@@ -1494,9 +1555,15 @@ static SLEEP_FN_ATTR void sleep_smp_cpu_wakeup_prepare(void)
     sleep_cpu_retention_finish();
 #endif
     esp_ipc_isr_release_other_cpu();
+#if CONFIG_FREERTOS_PORT_THREAD_SAFE_CLAIM && SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE
+    esp_cache_sync_ops_exit_critical_section();
+#endif
 #if CONFIG_ESP_INT_WDT && CONFIG_ESP32_ECO3_CACHE_LOCK_FIX
     // Configure WDT to use livelock workaround timeout after releasing other CPU
     esp_int_wdt_livelock_workaround(true);
+#endif
+#if CONFIG_CACHE_ARBITER_LIVELOCK_FIX
+    esp_cache_arbiter_sleep_restore();
 #endif
 }
 #endif  // !CONFIG_FREERTOS_UNICORE
@@ -1876,6 +1943,10 @@ esp_err_t esp_sleep_disable_wakeup_source(esp_sleep_source_t source)
 #if SOC_PM_SUPPORT_USB_WAKEUP
     } else if (CHECK_SOURCE(source, ESP_SLEEP_WAKEUP_USB, RTC_USB_TRIG_EN)) {
         s_config.wakeup_triggers &= ~RTC_USB_TRIG_EN;
+#endif
+#if SOC_PM_SUPPORT_EMAC_WAKEUP
+    } else if (CHECK_SOURCE(source, ESP_SLEEP_WAKEUP_EMAC, RTC_EMAC_TRIG_EN)) {
+        s_config.wakeup_triggers &= ~RTC_EMAC_TRIG_EN;
 #endif
     } else {
         ESP_EARLY_LOGE(TAG, "Incorrect wakeup source (%d) to disable.", (int) source);
@@ -2494,6 +2565,9 @@ esp_err_t esp_sleep_enable_bt_wakeup(void)
 {
 #if SOC_PM_SUPPORT_BT_WAKEUP
     s_config.wakeup_triggers |= RTC_BT_TRIG_EN;
+#if CONFIG_BT_CTRL_CPU_OFFLOADED_ENABLED
+    s_config.wakeup_triggers |= RTC_MODEM_TRIG_EN;
+#endif
     return ESP_OK;
 #else
     return ESP_ERR_NOT_SUPPORTED;
@@ -2503,7 +2577,10 @@ esp_err_t esp_sleep_enable_bt_wakeup(void)
 esp_err_t esp_sleep_disable_bt_wakeup(void)
 {
 #if SOC_PM_SUPPORT_BT_WAKEUP
-    s_config.wakeup_triggers &= (~RTC_BT_TRIG_EN);
+    s_config.wakeup_triggers &= (~(RTC_BT_TRIG_EN));
+#if CONFIG_BT_CTRL_CPU_OFFLOADED_ENABLED
+    s_config.wakeup_triggers &= (~(RTC_MODEM_TRIG_EN));
+#endif
     return ESP_OK;
 #else
     return ESP_ERR_NOT_SUPPORTED;
@@ -2524,6 +2601,26 @@ esp_err_t esp_sleep_disable_usb_wakeup(void)
 {
 #if SOC_PM_SUPPORT_USB_WAKEUP
     s_config.wakeup_triggers &= (~RTC_USB_TRIG_EN);
+    return ESP_OK;
+#else
+    return ESP_ERR_NOT_SUPPORTED;
+#endif
+}
+
+esp_err_t esp_sleep_enable_emac_wakeup(void)
+{
+#if SOC_PM_SUPPORT_EMAC_WAKEUP
+    s_config.wakeup_triggers |= RTC_EMAC_TRIG_EN;
+    return ESP_OK;
+#else
+    return ESP_ERR_NOT_SUPPORTED;
+#endif
+}
+
+esp_err_t esp_sleep_disable_emac_wakeup(void)
+{
+#if SOC_PM_SUPPORT_EMAC_WAKEUP
+    s_config.wakeup_triggers &= (~RTC_EMAC_TRIG_EN);
     return ESP_OK;
 #else
     return ESP_ERR_NOT_SUPPORTED;
@@ -2582,6 +2679,10 @@ esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause(void)
 #if SOC_PM_SUPPORT_BT_WAKEUP
     } else if (wakeup_cause & RTC_BT_TRIG_EN) {
         return ESP_SLEEP_WAKEUP_BT;
+#if CONFIG_BT_CTRL_CPU_OFFLOADED_ENABLED
+    } else if (wakeup_cause & RTC_MODEM_TRIG_EN) {
+        return ESP_SLEEP_WAKEUP_BT;
+#endif
 #endif
 #if SOC_RISCV_COPROC_SUPPORTED
     } else if (wakeup_cause & RTC_COCPU_TRIG_EN) {
@@ -2692,6 +2793,11 @@ uint32_t esp_sleep_get_wakeup_causes(void)
     if (wakeup_cause_raw & RTC_BT_TRIG_EN) {
         wakeup_cause |= BIT(ESP_SLEEP_WAKEUP_BT);
     }
+#if CONFIG_BT_CTRL_CPU_OFFLOADED_ENABLED
+    if (wakeup_cause_raw & RTC_MODEM_TRIG_EN) {
+        wakeup_cause |= BIT(ESP_SLEEP_WAKEUP_BT);
+    }
+#endif
 #endif
 #if SOC_RISCV_COPROC_SUPPORTED
     if (wakeup_cause_raw & RTC_COCPU_TRIG_EN) {
@@ -2727,6 +2833,11 @@ uint32_t esp_sleep_get_wakeup_causes(void)
 #if SOC_PM_SUPPORT_USB_WAKEUP
     if (wakeup_cause_raw & RTC_USB_TRIG_EN) {
         wakeup_cause |= BIT(ESP_SLEEP_WAKEUP_USB);
+    }
+#endif
+#if SOC_PM_SUPPORT_EMAC_WAKEUP
+    if (wakeup_cause_raw & RTC_EMAC_TRIG_EN) {
+        wakeup_cause |= BIT(ESP_SLEEP_WAKEUP_EMAC);
     }
 #endif
     if (wakeup_cause == 0) {
@@ -2797,6 +2908,9 @@ static const char* s_submode2str[] = {
     [ESP_SLEEP_LP_USE_XTAL_MODE]            = "ESP_SLEEP_LP_USE_XTAL_MODE",
     [ESP_SLEEP_LP_USE_RC_FAST_MODE]         = "ESP_SLEEP_LP_USE_RC_FAST_MODE",
     [ESP_SLEEP_VBAT_POWER_DEEPSLEEP_MODE]   = "ESP_SLEEP_VBAT_POWER_DEEPSLEEP_MODE",
+#if SOC_PM_SUPPORT_CNNT_PD
+    [ESP_SLEEP_CNNT_ACTIVE_MODE]            = "ESP_SLEEP_CNNT_ACTIVE_MODE",
+#endif
 #if CONFIG_IDF_TARGET_ESP32
     [ESP_SLEEP_ANALOG_LOW_POWER_MODE]       = "ESP_SLEEP_ANALOG_LOW_POWER_MODE",
 #endif
@@ -2809,14 +2923,15 @@ esp_err_t esp_sleep_sub_mode_config(esp_sleep_sub_mode_t mode, bool activate)
     }
 
     esp_sleep_enter_critical_safe();
+    int32_t *ref_cnt = sub_mode_ref_cnt(mode);
     if (activate) {
-        s_sleep_sub_mode_ref_cnt[mode]++;
+        (*ref_cnt)++;
     } else {
-        s_sleep_sub_mode_ref_cnt[mode]--;
+        (*ref_cnt)--;
     }
-    if (s_sleep_sub_mode_ref_cnt[mode] < 0) {
+    if (*ref_cnt < 0) {
         ESP_EARLY_LOGW(TAG, "%s disabled multiple times!! (If this log appears only once after OTA upgrade, it can be ignored.)", s_submode2str[mode]);
-        s_sleep_sub_mode_ref_cnt[mode] = 0;
+        *ref_cnt = 0;
     }
     esp_sleep_exit_critical_safe();
     return ESP_OK;
@@ -2829,12 +2944,20 @@ esp_err_t esp_sleep_sub_mode_force_disable(esp_sleep_sub_mode_t mode)
     }
 
     esp_sleep_enter_critical_safe();
-    s_sleep_sub_mode_ref_cnt[mode] = 0;
+    *sub_mode_ref_cnt(mode) = 0;
     esp_sleep_exit_critical_safe();
     return ESP_OK;
 }
 
 int32_t* esp_sleep_sub_mode_dump_config(FILE *stream) {
+    /* Copy the counts into the returned array. The loop reads and writes the same slots that
+     * esp_sleep_sub_mode_config() updates, so it needs the same lock. */
+    esp_sleep_enter_critical_safe();
+    for (uint32_t mode = 0; mode < ESP_SLEEP_MODE_MAX; mode++) {
+        s_sleep_sub_mode_ref_cnt[mode] = *sub_mode_ref_cnt(mode);
+    }
+    esp_sleep_exit_critical_safe();
+
     if (stream) {
         for (uint32_t mode = 0; mode < ESP_SLEEP_MODE_MAX; mode++) {
             fprintf(stream, LOG_COLOR_I "%s : %s (cnt = %" PRId32 ")\n" LOG_RESET_COLOR,
@@ -3024,7 +3147,8 @@ static SLEEP_FN_ATTR uint32_t get_power_down_flags(void)
 
 #if SOC_PM_SUPPORT_CNNT_PD
     // The TOP domain depends on the CNNT domain, only after the TOP power domain has been powered off is the CNNT power domain allowed to power down.
-    if (s_config.domain[ESP_PD_DOMAIN_CNNT].pd_option != ESP_PD_OPTION_ON && (pd_flags & PMU_SLEEP_PD_TOP)) {
+    if (s_config.domain[ESP_PD_DOMAIN_CNNT].pd_option != ESP_PD_OPTION_ON && (pd_flags & PMU_SLEEP_PD_TOP)
+        && cnnt_domain_pd_allowed()) {
         pd_flags |= PMU_SLEEP_PD_CNNT;
     }
 #endif
@@ -3094,7 +3218,7 @@ static SLEEP_FN_ATTR uint32_t get_sleep_flags(uint32_t sleep_flags, bool deepsle
         sleep_flags |= RTC_SLEEP_DIG_USE_8M;
     }
 
-    if (s_sleep_sub_mode_ref_cnt[ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE]) {
+    if (*sub_mode_ref_cnt(ESP_SLEEP_USE_ADC_TSEN_MONITOR_MODE)) {
         sleep_flags |= RTC_SLEEP_USE_ADC_TESEN_MONITOR;
     }
 
@@ -3123,6 +3247,12 @@ static SLEEP_FN_ATTR uint32_t get_sleep_flags(uint32_t sleep_flags, bool deepsle
 #if SOC_VBAT_SUPPORTED
     if (s_sleep_sub_mode_ref_cnt[ESP_SLEEP_VBAT_POWER_DEEPSLEEP_MODE] && deepsleep) {
         sleep_flags |= RTC_SLEEP_POWER_BY_VBAT;
+    }
+#endif
+
+#if SOC_PMU_SUPPORTED && SOC_PM_SUPPORT_CNNT_PD
+    if (s_sleep_sub_mode_ref_cnt[ESP_SLEEP_CNNT_ACTIVE_MODE] && !deepsleep) {
+        sleep_flags |= RTC_SLEEP_CNNT_ACTIVE;
     }
 #endif
 

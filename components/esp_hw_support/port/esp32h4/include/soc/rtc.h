@@ -285,14 +285,14 @@ void rtc_clk_cpu_freq_set_xtal(void);
 #endif
 
 /**
- * @brief Release root clock source locked by PMU
+ * @brief Switch the root clock to the PLL and release the PMU-owned mux.
  *
- * wifi receiving beacon frame in PMU modem state strongly depends on the BBPLL
- * clock, PMU will forcibly lock the root clock source as PLL, when the root
- * clock source of the software system is selected as PLL, we need to release
- * the root clock source locking in the sleep process (a critical section).
+ * Used by the sleep path when the CPU has to be restored to a PLL frequency
+ * before the mux is handed back to software.
+ *
+ * @param[in] cpu_freq_mhz Maximum CPU frequency, in MHz
  */
-void rtc_clk_modem_pll_lock_release(void);
+void rtc_clk_cpu_freq_to_pll_and_pll_lock_release(int cpu_freq_mhz);
 
 /**
  * @brief Get the current APB frequency.

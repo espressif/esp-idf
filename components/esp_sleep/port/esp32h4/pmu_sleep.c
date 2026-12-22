@@ -14,6 +14,7 @@
 #include "soc/soc.h"
 #include "soc/rtc.h"
 #include "soc/pmu_struct.h"
+#include "hal/pmu_ll.h"
 #include "hal/lp_aon_hal.h"
 #include "hal/efuse_ll.h"
 #include "esp_private/esp_pmu.h"
@@ -177,6 +178,11 @@ const pmu_sleep_config_t* pmu_sleep_config_default(pmu_sleep_config_t *config, p
 static void pmu_sleep_power_init(pmu_context_t *ctx, const pmu_sleep_power_config_t *power, bool dslp)
 {
     pmu_ll_hp_set_dig_power(ctx->hal->dev, HP(SLEEP), power->hp_sys.dig_power.val);
+    if (!dslp) {
+        /* HP_MODEM is entered autonomously by the modem, keep its CPU power domain
+         * setting consistent with HP_SLEEP. */
+        pmu_ll_hp_set_cpu_pd_en(ctx->hal->dev, HP(MODEM), power->hp_sys.dig_power.cpu_pd_en);
+    }
     pmu_ll_hp_set_clk_power(ctx->hal->dev, HP(SLEEP), power->hp_sys.clk_power.val);
     pmu_ll_hp_set_xtal_xpd (ctx->hal->dev, HP(SLEEP), power->hp_sys.xtal.xpd_xtal);
     pmu_ll_hp_set_xtalx2_xpd (ctx->hal->dev, HP(SLEEP), power->hp_sys.xtal.xpd_xtalx2);
@@ -250,7 +256,7 @@ static void pmu_sleep_param_init(pmu_context_t *ctx, const pmu_sleep_param_confi
     pmu_ll_set_xtal_stable_wait_cycle(ctx->hal->dev, param->hp_lp.xtal_stable_wait_slow_clk_cycle);
     pmu_ll_set_pll_stable_wait_cycle(ctx->hal->dev, param->hp_sys.pll_stable_wait_cycle);
 
-#if CONFIG_PM_MODEM_STATE_ENABLED
+#if CONFIG_BT_CTRL_CPU_OFFLOADED_ENABLED
     uint16_t ana_wait[ANALOG_WAIT_CTRL_NUM] = {
         0x20,  // about 1.6us
         param->hp_sys.analog_wait_target_cycle,
@@ -270,7 +276,7 @@ static void pmu_sleep_param_init(pmu_context_t *ctx, const pmu_sleep_param_confi
     pmu_sleep_power_clock_config(ctx->priv, imm.val);
 #endif // SOC_PM_MODEM_LOCK_CLK_WORKAROUND
 
-#endif // CONFIG_PM_MODEM_STATE_ENABLED
+#endif // CONFIG_BT_CTRL_CPU_OFFLOADED_ENABLED
 }
 
 bool pmu_sleep_pll_already_enabled(void)

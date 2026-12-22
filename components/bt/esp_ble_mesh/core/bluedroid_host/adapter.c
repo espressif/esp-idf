@@ -20,6 +20,7 @@
 #include "mesh/hci.h"
 #include "mesh/adapter.h"
 #include "mesh/common.h"
+#include "mesh/main.h"
 #include "prov_pvnr.h"
 #include "scan.h"
 #include "adv_common.h"
@@ -361,10 +362,44 @@ static bool bt_mesh_scan_result_process(tBTM_BLE_EXT_ADV_REPORT *ext_adv_report)
     return false;
 }
 
+/* Scan start/stop that Mesh issued and whose completion is still due */
+static bt_mesh_atomic_t ext_scan_enable_pending;
+
+static void ext_scan_enable(bool enable)
+{
+    bt_mesh_atomic_inc(&ext_scan_enable_pending);
+    BTA_DmBleGapExtScan(enable, 0, 0);
+}
+
+static bool ext_scan_enable_complete(void)
+{
+    if (bt_mesh_atomic_get(&ext_scan_enable_pending) == 0) {
+        return false;
+    }
+
+    bt_mesh_atomic_dec(&ext_scan_enable_pending);
+    return true;
+}
+
+/* Receives the events Mesh does not consume, before BTC; see
+ * bt_mesh_ble_5_gap_event_cb_register() */
+static bt_mesh_ble_5_gap_event_cb_t ble_5_gap_event_cb;
+
 void ble_mesh_5_gap_callback(tBTA_DM_BLE_5_GAP_EVENT event,
                              tBTA_DM_BLE_5_GAP_CB_PARAMS *params)
 {
     BT_DBG("recv event %d", event);
+
+    /* Stays registered before init and after deinit */
+    if (!bt_mesh_is_initialized()) {
+        /* The scan stop issued by deinit may complete after it */
+        if ((event == BTA_DM_BLE_5_GAP_EXT_SCAN_START_COMPLETE_EVT ||
+             event == BTA_DM_BLE_5_GAP_EXT_SCAN_STOP_COMPLETE_EVT) &&
+            ext_scan_enable_complete()) {
+            return;
+        }
+        goto transfer_to_user;
+    }
 
     switch (event) {
     case BTA_DM_BLE_5_GAP_EXT_ADV_SET_PARAMS_COMPLETE_EVT:
@@ -447,14 +482,21 @@ void ble_mesh_5_gap_callback(tBTA_DM_BLE_5_GAP_EVENT event,
     case BTA_DM_BLE_5_GAP_EXT_ADV_REPORT_EVT:
         if (!bt_mesh_scan_result_process(&params->ext_adv_report)) {
             bt_mesh_ble_ext_adv_report(&params->ext_adv_report);
+            goto transfer_to_user;
         }
         break;
     case BTA_DM_BLE_5_GAP_EXT_SCAN_START_COMPLETE_EVT:
+        if (!ext_scan_enable_complete()) {
+            goto transfer_to_user;
+        }
         if (params->scan_start.status != BTM_SUCCESS) {
             BT_ERR("BTA_DM_BLE_5_GAP_EXT_SCAN_START_COMPLETE_EVT Failed");
         }
         break;
     case BTA_DM_BLE_5_GAP_EXT_SCAN_STOP_COMPLETE_EVT:
+        if (!ext_scan_enable_complete()) {
+            goto transfer_to_user;
+        }
         if (params->scan_stop.status != BTM_SUCCESS) {
             BT_ERR("BTA_DM_BLE_5_GAP_EXT_SCAN_STOP_COMPLETE_EVT Failed");
         }
@@ -466,7 +508,21 @@ void ble_mesh_5_gap_callback(tBTA_DM_BLE_5_GAP_EVENT event,
     return;
 
 transfer_to_user:
+    if (ble_5_gap_event_cb) {
+        ble_5_gap_event_cb(event, params);
+    }
     btc_ble_5_gap_callback(event, params);
+}
+
+int bt_mesh_ble_5_gap_event_cb_register(bt_mesh_ble_5_gap_event_cb_t cb)
+{
+    ble_5_gap_event_cb = cb;
+
+    /* Take the callback back from a module that registered after Mesh; that
+     * module now receives its events through cb */
+    BTM_BleGapRegisterCallback(ble_mesh_5_gap_callback);
+
+    return 0;
 }
 #endif
 
@@ -600,7 +656,7 @@ static int start_le_scan(uint8_t scan_type, uint16_t interval, uint16_t window,
 
     BTM_BleGapRegisterCallback(ble_mesh_5_gap_callback);
 
-    BTA_DmBleGapExtScan(true, 0, 0);
+    ext_scan_enable(true);
 #else /* CONFIG_BLE_MESH_USE_BLE_50 */
     BTA_DmSetBleScanFilterParams(client_if, interval, window, scan_type,
                                  scan_fil_policy, addr_type_own, filter_dup);
@@ -1132,7 +1188,7 @@ int bt_le_scan_stop(void)
     }
 
 #if CONFIG_BLE_MESH_USE_BLE_50
-    BTA_DmBleGapExtScan(false, 0 ,0);
+    ext_scan_enable(false);
 #else /* CONFIG_BLE_MESH_USE_BLE_50 */
     BTA_DmBleScan(false, 0, NULL);
 #endif /* CONFIG_BLE_MESH_USE_BLE_50 */
@@ -1930,7 +1986,7 @@ int bt_mesh_gattc_conn_create(const bt_mesh_addr_t *addr, uint16_t service_uuid)
 
     if (bt_mesh_atomic_test_bit(bt_mesh_dev.flags, BLE_MESH_DEV_SCANNING)) {
 #if CONFIG_BLE_MESH_USE_BLE_50
-        BTA_DmBleGapExtScan(false, 0 ,0);
+        ext_scan_enable(false);
 #else
         BTA_DmBleScan(false, 0, NULL);
 #endif
@@ -2379,7 +2435,7 @@ static void bt_mesh_bta_gattc_cb(tBTA_GATTC_EVT event, tBTA_GATTC *p_data)
          */
         if (!bt_mesh_atomic_test_bit(bt_mesh_dev.flags, BLE_MESH_DEV_SCANNING)) {
 #if CONFIG_BLE_MESH_USE_BLE_50
-            BTA_DmBleGapExtScan(true, 0 ,0);
+            ext_scan_enable(true);
 #else
             BTA_DmBleScan(true, 0, bt_mesh_scan_result_callback);
 #endif

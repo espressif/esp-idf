@@ -27,4 +27,13 @@ menu "Example Configuration"
         bool "Show RSSI levels"
         default y
 
+    config ESP_FTM_REPORT_SHOW_VENDOR_IE
+        depends on ESP_FTM_REPORT_LOG_ENABLE
+        bool "Show Vendor Specific IE"
+        default y
+        help
+            Print a summary and hex dump of the Vendor Specific IEs captured during the
+            session (retrieved via esp_wifi_ftm_get_vendor_data()) when
+            wifi_ftm_initiator_cfg_t::report_vendor_ie was set.
+
 endmenu

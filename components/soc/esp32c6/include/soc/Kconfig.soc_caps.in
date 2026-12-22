@@ -403,6 +403,10 @@ config SOC_CPU_HAS_CSR_PC
     bool
     default y
 
+config SOC_CPU_CCOUNT_STOPS_IN_WFI
+    bool
+    default y
+
 config SOC_CPU_BREAKPOINTS_NUM
     int
     default 4
@@ -923,10 +927,6 @@ config SOC_EFUSE_DIS_ICACHE
     bool
     default y
 
-config SOC_EFUSE_DIS_DOWNLOAD_MSPI
-    bool
-    default y
-
 config SOC_EFUSE_BLOCK9_KEY_PURPOSE_QUIRK
     bool
     default y
@@ -1192,10 +1192,6 @@ config SOC_PM_PMU_MIN_SLP_SLOW_CLK_CYCLE_FIXED
     default y
 
 config SOC_PM_TOP_DEPENDS_ON_RTC_PERIPH
-    bool
-    default y
-
-config SOC_CLK_RC_FAST_SUPPORT_CALIBRATION
     bool
     default y
 

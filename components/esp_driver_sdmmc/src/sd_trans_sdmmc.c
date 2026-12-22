@@ -124,13 +124,13 @@ void sd_host_fill_dma_descriptors(sd_host_sdmmc_slot_t *slot, size_t num_desc)
         desc->second_address_chained = 1;
         desc->owned_by_idmac = 1;
         desc->buffer1_ptr = cur_trans->ptr;
-        desc->next_desc_ptr = (last) ? NULL : slot->ctlr->dma_desc + ((next + 1) % num_desc);
+        desc->next_desc_ptr = (last) ? NULL : slot->ctlr->dma_desc + ((next + 1) % slot->ctlr->dma_desc_num);
         assert(size_to_fill < 4 || size_to_fill % 4 == 0);
         desc->buffer1_size = (size_to_fill + 3) & (~3);
 
         cur_trans->size_remaining -= size_to_fill;
         cur_trans->ptr += size_to_fill;
-        cur_trans->next_desc = (cur_trans->next_desc + 1) % num_desc;
+        cur_trans->next_desc = (cur_trans->next_desc + 1) % slot->ctlr->dma_desc_num;
         ESP_LOGV(TAG, "fill %d desc=%d rem=%d next=%d last=%d sz=%d",
                  num_desc, next, cur_trans->size_remaining,
                  cur_trans->next_desc, desc->last_descriptor, desc->buffer1_size);
@@ -553,6 +553,13 @@ esp_err_t sd_host_slot_sdmmc_do_transaction(sd_host_slot_handle_t slot, sdmmc_co
     // write command into hardware, this also sends the command to the card
     ret = sd_host_slot_start_command(slot_ctx, hw_cmd, cmdinfo->arg);
     if (ret != ESP_OK) {
+        // the command didn't reach the card, but DMA may be armed or the controller may be stuck
+        if (cmdinfo->data || ret == ESP_ERR_TIMEOUT) {
+            esp_err_t reset_ret = sd_host_slot_reset_after_error(slot_ctx);
+            if (reset_ret != ESP_OK) {
+                ESP_LOGE(TAG, "controller reset after failed command start failed (0x%x)", reset_ret);
+            }
+        }
         goto out;
     }
     // process events until transfer is complete
@@ -566,6 +573,14 @@ esp_err_t sd_host_slot_sdmmc_do_transaction(sd_host_slot_handle_t slot, sdmmc_co
         ret = handle_event(slot_ctx, cmdinfo, &state, &unhandled_events);
         if (ret != ESP_OK) {
             break;
+        }
+    }
+    if (ret != ESP_OK || (cmdinfo->data && cmdinfo->error != ESP_OK)) {
+        // the controller can be left in the middle of a data transfer (DMA, FIFO and CIU state machines).
+        // Bringing the card out of the data state is done by the protocol layer.
+        esp_err_t reset_ret = sd_host_slot_reset_after_error(slot_ctx);
+        if (reset_ret != ESP_OK) {
+            ESP_LOGE(TAG, "controller reset after failed transaction failed (0x%x)", reset_ret);
         }
     }
     if (ret == ESP_OK && (cmdinfo->flags & SCF_WAIT_BUSY)) {

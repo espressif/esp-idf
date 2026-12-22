@@ -29,8 +29,11 @@
 
 #include "esp32/rom/cache.h"
 #include "esp32/rom/rtc.h"
+#include "soc/dport_access.h"
+#include "hal/sdmmc_hal.h"
+#include "hal/sdmmc_ll.h"
 
-void esp_system_reset_modules_on_exit(void)
+FORCE_INLINE_ATTR void reset_uart_tx_fifos(void)
 {
     // Flush any data left in UART FIFOs before reset the UART peripheral
     for (int i = 0; i < SOC_UART_HP_NUM; ++i) {
@@ -38,14 +41,30 @@ void esp_system_reset_modules_on_exit(void)
             esp_rom_output_tx_wait_idle(i);
         }
     }
+}
 
+FORCE_INLINE_ATTR void abort_sdmmc_dma(void)
+{
+    if ((DPORT_REG_READ(DPORT_WIFI_CLK_EN_REG) & DPORT_WIFI_CLK_SDIO_HOST_EN) != 0) {
+        sdmmc_hal_context_t hal = {
+            .dev = SDMMC_LL_GET_HW(0),
+        };
+        (void)sdmmc_hal_abort_dma(&hal);
+    }
+}
+
+FORCE_INLINE_ATTR void reset_wifi_bt(void)
+{
     // Reset wifi/bluetooth/ethernet/sdio (bb/mac)
     DPORT_SET_PERI_REG_MASK(DPORT_CORE_RST_EN_REG,
                             DPORT_WIFIBB_RST | DPORT_FE_RST | DPORT_WIFIMAC_RST | DPORT_BTBB_RST |
                             DPORT_BTMAC_RST  | DPORT_SDIO_RST | DPORT_SDIO_HOST_RST | DPORT_EMAC_RST |
                             DPORT_MACPWR_RST | DPORT_RW_BTMAC_RST | DPORT_RW_BTLP_RST);
     DPORT_REG_WRITE(DPORT_CORE_RST_EN_REG, 0);
+}
 
+FORCE_INLINE_ATTR void reset_peripherals(void)
+{
     // Reset timer, spi, uart, mcpwm
     DPORT_SET_PERI_REG_MASK(DPORT_PERIP_RST_EN_REG,
                             //UART TX FIFO cannot be reset correctly on ESP32, so reset the UART memory by DPORT here.
@@ -58,12 +77,25 @@ void esp_system_reset_modules_on_exit(void)
                             DPORT_I2S0_RST | DPORT_I2S1_RST |
                             DPORT_UHCI0_RST | DPORT_UHCI1_RST);
     DPORT_REG_WRITE(DPORT_PERIP_RST_EN_REG, 0);
+}
 
+FORCE_INLINE_ATTR void reset_crypto(void)
+{
     // Reset crypto peripherals. This ensures a clean state for the crypto peripherals after a CPU restart and hence
     // avoiding any possibility with crypto failure in ROM security workflows.
     DPORT_SET_PERI_REG_MASK(DPORT_PERI_RST_EN_REG, DPORT_PERI_EN_AES | DPORT_PERI_EN_RSA |
                             DPORT_PERI_EN_SHA | DPORT_PERI_EN_DIGITAL_SIGNATURE);
     DPORT_REG_WRITE(DPORT_PERI_RST_EN_REG, 0);
+}
+
+void esp_system_reset_modules_on_exit(void)
+{
+    reset_uart_tx_fifos();
+    // Stop the SDMMC DMA before resetting the SDMMC module.
+    abort_sdmmc_dma();
+    reset_wifi_bt();
+    reset_peripherals();
+    reset_crypto();
 }
 
 /* "inner" restart function for after RTOS, interrupts & anything else on this

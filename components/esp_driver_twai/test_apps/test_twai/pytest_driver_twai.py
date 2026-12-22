@@ -86,10 +86,12 @@ def fixture_create_socket_can() -> Bus:
 # Interactive Tests
 # ---------------------------------------------------------------------------
 @pytest.mark.twai_adapter
-@pytest.mark.temp_skip_ci(targets=['esp32s31'], reason='no runner')
+@pytest.mark.disable_test(
+    targets=['esp32s31', 'esp32h4', 'esp32h21'],
+    reason='esp32s31: no runner; esp32h4, esp32h21: no runner (IDFCI-11110, IDF-16188)',
+)
 @pytest.mark.parametrize('config', ['release'], indirect=True)
 @idf_parametrize('target', soc_filtered_targets('SOC_TWAI_SUPPORTED == 1'), indirect=['target'])
-@pytest.mark.temp_skip_ci(targets=['esp32h4', 'esp32h21'], reason='no runner')  # TODO: IDFCI-11110, IDF-16188
 def test_driver_twai_listen_only(dut: Dut, socket_can: Bus) -> None:
     try:
         dut.expect_exact('Press ENTER to see the list of tests')
@@ -110,10 +112,12 @@ def test_driver_twai_listen_only(dut: Dut, socket_can: Bus) -> None:
 
 
 @pytest.mark.twai_adapter
-@pytest.mark.temp_skip_ci(targets=['esp32s31'], reason='no runner')
+@pytest.mark.disable_test(
+    targets=['esp32s31', 'esp32h4', 'esp32h21'],
+    reason='esp32s31: no runner; esp32h4, esp32h21: no runner (IDFCI-11110, IDF-16188)',
+)
 @pytest.mark.parametrize('config', ['release'], indirect=True)
 @idf_parametrize('target', soc_filtered_targets('SOC_TWAI_SUPPORTED == 1'), indirect=['target'])
-@pytest.mark.temp_skip_ci(targets=['esp32h4', 'esp32h21'], reason='no runner')  # TODO: IDFCI-11110, IDF-16188
 def test_driver_twai_remote_request(dut: Dut, socket_can: Bus) -> None:
     try:
         dut.expect_exact('Press ENTER to see the list of tests')
@@ -148,7 +152,7 @@ def test_driver_twai_remote_request(dut: Dut, socket_can: Bus) -> None:
 # Verify the frame is received correctly
 @pytest.mark.twai_adapter
 @idf_parametrize('target', soc_filtered_targets('SOC_TWAI_FD_SUPPORTED == 1'), indirect=['target'])
-@pytest.mark.temp_skip_ci(targets=['esp32s31', 'esp32h4'], reason='no runner')
+@pytest.mark.disable_test(targets=['esp32s31', 'esp32h4'], reason='no runner')
 @pytest.mark.parametrize('config', ['release'], indirect=True)
 def test_driver_twai_fd_trans(dut: Dut, socket_can: Bus) -> None:
     if not socket_can.fd_enabled:

@@ -18,6 +18,8 @@ A project is a directory that contains a top-level ``CMakeLists.txt``, a ``main`
 
 The top-level ``CMakeLists.txt`` configures the build system and defines the application. The ``main`` component holds the application's entry point and is built and linked automatically. The complete project is available as :example:`get-started/hello_world <build_system/cmakev2/get-started/hello_world>`.
 
+This structure can also be generated with ``idf.py create-project <name>``, described in :doc:`/api-guides/tools/idf-py`. The generated project has an empty ``app_main`` and no dependencies declared in the ``main`` component.
+
 The Project CMakeLists.txt
 ==========================
 
@@ -34,7 +36,7 @@ The order of these commands is important:
 
 #. ``cmake_minimum_required`` sets the minimum required CMake version. It must come first.
 #. ``include($ENV{IDF_PATH}/tools/cmakev2/idf.cmake)`` loads the build system. It performs the build system initialization and toolchain configuration that must be completed before CMake's ``project()`` command. This line is what selects v2; a v1 project includes ``tools/cmake/project.cmake`` instead.
-#. ``project(<name> C CXX ASM)`` runs CMake's project setup: it sets project-related variables and initializes the toolchain for the listed languages. ESP-IDF sources use C, C++, and assembly, so all three must be listed; omitting one leaves CMake with no toolchain for that language and the build fails. The project name becomes the application and binary image name.
+#. ``project(<name> C CXX ASM)`` runs CMake's project setup: it sets project-related variables and initializes the toolchain for the listed languages. ESP-IDF sources use C, C++, and assembly, so all three must be listed. If ``ASM`` is missing, the build stops with an error. If ``CXX`` is missing, CMake ignores the C++ source files, and the build leaves their code out of the binary without any message. The project name becomes the application and binary image name.
 #. :cmakev2:ref:`idf_project_default` builds the default application from the ``main`` component and its transitive dependencies, generates the binary image, and adds the usual targets such as ``flash`` and ``menuconfig``.
 
 For finer control over what is built, for example to produce more than one binary, call the lower-level functions instead of :cmakev2:ref:`idf_project_default`; see :doc:`multiple-binaries` and :doc:`idf-as-library`. The full build flow is described in :doc:`design`.

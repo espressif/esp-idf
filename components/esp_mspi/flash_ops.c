@@ -85,6 +85,7 @@ const DRAM_ATTR spi_flash_guard_funcs_t g_flash_guard_no_os_ops = {
     .end                    = spi_flash_enable_interrupts_caches_no_os,
 };
 
+#if !CONFIG_SPI_FLASH_ROM_IMPL
 static const spi_flash_guard_funcs_t *s_flash_guard_ops;
 
 void IRAM_ATTR spi_flash_guard_set(const spi_flash_guard_funcs_t *funcs)
@@ -96,12 +97,13 @@ const spi_flash_guard_funcs_t *IRAM_ATTR spi_flash_guard_get(void)
 {
     return s_flash_guard_ops;
 }
+#endif // !CONFIG_SPI_FLASH_ROM_IMPL
 
 #if CONFIG_SPI_FLASH_ROM_IMPL
 #include "esp_heap_caps.h"
 #if ESP_ROM_HAS_SPI_FLASH_MMAP
 #if ESP_ROM_NEEDS_SET_CACHE_MMU_SIZE
-#include "soc/mmu.h"
+#include "soc/ext_mem_defs.h"
 #define ROM_MMAP_PAGE_NUM   (CACHE_DROM_MMU_MAX_END / sizeof(uint32_t))
 #else
 #define ROM_MMAP_PAGE_NUM   128

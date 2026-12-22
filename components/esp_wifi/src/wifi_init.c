@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <string.h>
 #include <esp_event.h>
 #include <esp_wifi.h>
 #include "esp_log.h"
@@ -44,6 +45,17 @@
 
 #if SOC_MODEM_CLOCK_IS_INDEPENDENT
 #include "esp_private/esp_modem_clock.h"
+#endif
+
+#if SOC_PM_MODEM_IMMEDIATE_RF_ON_WORKAROUND
+#include "soc/pmu_reg.h"
+#include "soc/chip_revision.h"
+#include "hal/efuse_hal.h"
+
+#define PMU_DATE_IMMEDIATE_RF_ON    BIT(0)
+#if CONFIG_IDF_TARGET_ESP32C61
+#define ENABLE_IMM_RF               ESP_CHIP_REV_ABOVE(efuse_hal_chip_revision(), 102)
+#endif
 #endif
 
 static bool s_wifi_inited = false;
@@ -442,6 +454,11 @@ esp_err_t esp_wifi_init(const wifi_init_config_t *config)
     ret = esp_pm_register_inform_out_light_sleep_overhead_callback(esp_wifi_internal_update_light_sleep_wake_ahead_time);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to register inform light sleep overhead callback (0x%x)", ret);
+        esp_pm_unregister_skip_light_sleep_callback(esp_wifi_internal_is_tsf_active);
+#if CONFIG_MAC_BB_PD
+        esp_unregister_mac_bb_pd_callback(pm_mac_sleep);
+        esp_unregister_mac_bb_pu_callback(pm_mac_wakeup);
+#endif
         return ret;
     }
     esp_sleep_enable_wifi_wakeup();
@@ -481,6 +498,15 @@ esp_err_t esp_wifi_init(const wifi_init_config_t *config)
         if (sleep_modem_wifi_modem_state_is_enabled()) {
             esp_pm_register_skip_light_sleep_callback(sleep_modem_wifi_modem_state_skip_light_sleep);
             esp_wifi_internal_modem_state_configure(true); /* require WiFi to enable automatically receives the beacon */
+#if SOC_PM_MODEM_IMMEDIATE_RF_ON_WORKAROUND
+            /* Workaround: set PMU_DATE_REG bit0 to enable immediate RF-on when a SOC wakeup
+             * arrives during PMU MODEM state before RF is turned on, instead of waiting until
+             * the next TBTT. PM-680 */
+            if (ENABLE_IMM_RF) {
+                REG_SET_BIT(PMU_DATE_REG, PMU_DATE_IMMEDIATE_RF_ON);
+                ESP_LOGI(TAG, "Immediate RF-on enabled for modem state");
+            }
+#endif
 #if ESP_MODEM_RF_FLAG_UPDATE_CB_REQUIRED
             if (esp_register_mac_bb_pd_callback(esp_phy_modem_rf_flag_update) != ESP_OK) {
                 ESP_LOGE(TAG, "Failed to register modem RF flag update callback");
@@ -590,6 +616,10 @@ void wifi_pm_sleep_lock_release(void)
 }
 #endif //CONFIG_PM_ENABLE
 
+esp_err_t ieee80211_ftm_attach(void);
+void ftm_initiator_cleanup(void);
+uint32_t ftm_get_phy_comp(int ftm_role, void *ch, bool ftm_in_40mhz);
+
 #ifndef CONFIG_ESP_WIFI_FTM_ENABLE
 esp_err_t ieee80211_ftm_attach(void)
 {
@@ -600,6 +630,15 @@ esp_err_t ieee80211_ftm_attach(void)
 void ftm_initiator_cleanup(void)
 {
     /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+}
+
+uint32_t ftm_get_phy_comp(int ftm_role, void *ch, bool ftm_in_40mhz)
+{
+    /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+    (void)ftm_role;
+    (void)ch;
+    (void)ftm_in_40mhz;
+    return 0;
 }
 #endif /* CONFIG_ESP_WIFI_FTM_ENABLE */
 
@@ -744,20 +783,60 @@ esp_err_t nan_dp_post_tx(void *p1, void *p2)
     return ESP_OK;
 }
 
-void nan_dp_delete_peer(void *p)
-{
-    /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
-}
-
 void *nan_dp_search_node(const uint8_t *p)
 {
     /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
     return NULL;
 }
 
-void nan_ndp_resp_timeout_process(void *p)
+void *nan_dp_get_ndl_by_bss(void *bss)
 {
     /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+    return NULL;
+}
+
+uint8_t *nan_dp_get_own_ndi(void)
+{
+    /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+    return NULL;
+}
+
+esp_err_t nan_datapath_send_req(wifi_nan_datapath_req_t *req, uint8_t *ndp_id, uint8_t ipv6_identifier[8])
+{
+    /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+    return ESP_OK;
+}
+
+esp_err_t nan_datapath_send_resp(wifi_nan_datapath_resp_t *resp, uint8_t ipv6_identifier[8])
+{
+    /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+    return ESP_OK;
+}
+
+esp_err_t nan_datapath_end(wifi_nan_datapath_end_req_t *req)
+{
+    /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+    return ESP_OK;
+}
+
+void nan_tx_action_frame(void *eb) /* esf_buf * in the lib; opaque on the IDF side */
+{
+    /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+}
+
+uint8_t *nan_get_clust_id(void)
+{
+    /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+    return NULL;
+}
+
+esp_err_t nan_get_config_local(wifi_nan_sync_config_t *nan_cfg)
+{
+    /* Do not remove, stub to overwrite weak link in Wi-Fi Lib */
+    if (nan_cfg) {
+        memset(nan_cfg, 0, sizeof(*nan_cfg));
+    }
+    return ESP_OK;
 }
 #endif /* CONFIG_ESP_WIFI_NAN_SYNC_ENABLE */
 

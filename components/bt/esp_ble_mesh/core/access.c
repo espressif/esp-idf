@@ -1477,12 +1477,14 @@ size_t bt_mesh_rx_devkey_size(void)
 #endif /* !CONFIG_BLE_MESH_NODE && CONFIG_BLE_MESH_PROVISIONER */
 
 #if CONFIG_BLE_MESH_NODE && CONFIG_BLE_MESH_PROVISIONER
-    size = 1;
-#if CONFIG_BLE_MESH_RPR_SRV
-    if (bt_mesh_dev_key_ca_valid()) {
+    if (bt_mesh_is_provisioned()) {
         size += 1;
-    }
+#if CONFIG_BLE_MESH_RPR_SRV
+        if (bt_mesh_dev_key_ca_valid()) {
+            size += 1;
+        }
 #endif /* CONFIG_BLE_MESH_RPR_SRV */
+    }
     if (bt_mesh_is_provisioner_en()) {
         size += 1;
     }
@@ -1514,23 +1516,20 @@ const uint8_t *bt_mesh_rx_devkey_get(size_t index, uint16_t src)
 #endif /* !CONFIG_BLE_MESH_NODE && CONFIG_BLE_MESH_PROVISIONER */
 
 #if CONFIG_BLE_MESH_NODE && CONFIG_BLE_MESH_PROVISIONER
-    if (index == 0) {
-        key = bt_mesh.dev_key;
-    } else
+    size_t idx = 0U;
+
+    if (bt_mesh_is_provisioned()) {
+        if (index == idx++) {
+            key = bt_mesh.dev_key;
+        }
 #if CONFIG_BLE_MESH_RPR_SRV
-    if (index == 1 && bt_mesh_dev_key_ca_valid()) {
-        /* If index == 1, there are two cases.
-         *  1. bt_mesh_dev_key_ca_valid() is true, it should be return bt_mesh.dev_key_ca.
-         *  2. bt_mesh_is_provisioner_en() is true, it should be return bt_mesh_provisioner_dev_key_get(src).
-         *
-         * If index == 2, that means bt_mesh_dev_key_ca_valid() and bt_mesh_is_provisioner_en() are true.
-         * So the previous round of function bt_mesh_rx_devkey_get(1, src) will return bt_mesh.dev_key_ca.
-         * Then this round of function bt_mesh_rx_devkey_get(2, src) will return bt_mesh_provisioner_dev_key_get(src).
-         */
-        key = bt_mesh.dev_key_ca;
-    } else
+        else if (bt_mesh_dev_key_ca_valid() && index == idx++) {
+            key = bt_mesh.dev_key_ca;
+        }
 #endif /* CONFIG_BLE_MESH_RPR_SRV */
-    {
+    }
+
+    if (!key && bt_mesh_is_provisioner_en() && index == idx++) {
         key = bt_mesh_provisioner_dev_key_get(src);
     }
 #endif /* CONFIG_BLE_MESH_NODE && CONFIG_BLE_MESH_PROVISIONER */

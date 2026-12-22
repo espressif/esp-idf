@@ -165,6 +165,9 @@ static inline void assist_debug_ll_enable_bus_clock(uint32_t core_id, bool enabl
     } else {
         HP_SYS_CLKRST.busmon_ctrl0.reg_busmon_core0_clk_en = enable;
     }
+    if (enable) {
+        BUS_MONITOR.clock_gate.clk_en = 1;
+    }
 }
 
 __attribute__((always_inline))
@@ -183,6 +186,62 @@ __attribute__((always_inline))
 static inline bool assist_debug_ll_is_debugger_active(void)
 {
     return BUS_MONITOR.core_0_debug_mode.core_0_debug_module_active;
+}
+
+__attribute__((always_inline))
+static inline void assist_debug_ll_dram0_exception_monitor_enable(uint32_t core_id)
+{
+    if (core_id) {
+        BUS_MONITOR.core_1_montr_ena.core_1_dram0_exception_monitor_ena = 1;
+    } else {
+        BUS_MONITOR.core_0_montr_ena.core_0_dram0_exception_monitor_ena = 1;
+    }
+}
+
+__attribute__((always_inline))
+static inline void assist_debug_ll_dram0_exception_monitor_disable(uint32_t core_id)
+{
+    if (core_id) {
+        BUS_MONITOR.core_1_montr_ena.core_1_dram0_exception_monitor_ena = 0;
+    } else {
+        BUS_MONITOR.core_0_montr_ena.core_0_dram0_exception_monitor_ena = 0;
+    }
+}
+
+__attribute__((always_inline))
+static inline void assist_debug_ll_dram0_exception_monitor_interrupt_enable(uint32_t core_id)
+{
+    if (core_id) {
+        BUS_MONITOR.core_1_intr_ena.core_1_dram0_exception_monitor_intr_ena = 1;
+    } else {
+        BUS_MONITOR.core_0_intr_ena.core_0_dram0_exception_monitor_intr_ena = 1;
+    }
+}
+
+__attribute__((always_inline))
+static inline void assist_debug_ll_dram0_exception_monitor_interrupt_disable(uint32_t core_id)
+{
+    if (core_id) {
+        BUS_MONITOR.core_1_intr_ena.core_1_dram0_exception_monitor_intr_ena = 0;
+    } else {
+        BUS_MONITOR.core_0_intr_ena.core_0_dram0_exception_monitor_intr_ena = 0;
+    }
+}
+
+__attribute__((always_inline))
+static inline void assist_debug_ll_dram0_exception_monitor_interrupt_clear(uint32_t core_id)
+{
+    if (core_id) {
+        BUS_MONITOR.core_1_intr_clr.core_1_dram0_exception_monitor_clr = 1;
+    } else {
+        BUS_MONITOR.core_0_intr_clr.core_0_dram0_exception_monitor_clr = 1;
+    }
+}
+
+__attribute__((always_inline))
+static inline void assist_debug_ll_dram0_exception_monitor_set_limit_cycle(uint32_t limit_cycle)
+{
+    BUS_MONITOR.core_x_iram0_dram0_exception_monitor_0.core_x_iram0_dram0_limit_cycle_0 = limit_cycle;
 }
 
 __attribute__((always_inline))

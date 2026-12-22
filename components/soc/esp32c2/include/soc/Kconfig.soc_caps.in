@@ -235,6 +235,10 @@ config SOC_CPU_HAS_CSR_PC
     bool
     default y
 
+config SOC_CPU_CCOUNT_STOPS_IN_WFI
+    bool
+    default y
+
 config SOC_CPU_BREAKPOINTS_NUM
     int
     default 2
@@ -600,10 +604,6 @@ config SOC_CLK_RC_FAST_D256_SUPPORTED
     default y
 
 config SOC_RTC_SLOW_CLK_SUPPORT_RC_FAST_D256
-    bool
-    default y
-
-config SOC_CLK_RC_FAST_SUPPORT_CALIBRATION
     bool
     default y
 

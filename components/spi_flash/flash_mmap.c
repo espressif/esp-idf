@@ -5,7 +5,9 @@
  */
 
 #include <stdlib.h>
+#include <limits.h>
 #include <assert.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <stdio.h>
 #include <freertos/FreeRTOS.h>
@@ -19,9 +21,6 @@
 #include "hal/mmu_hal.h"
 #include "hal/cache_hal.h"
 #include "soc/soc_caps.h"
-#if ESP_ROM_NEEDS_SET_CACHE_MMU_SIZE
-#include "soc/mmu.h"
-#endif
 
 #include "esp_private/esp_mmu_map_private.h"
 #include "esp_private/esp_cache_private.h"
@@ -86,7 +85,9 @@ static esp_err_t mmap_lock_init(void)
         goto err;
     }
 
-    s_mmap_lock.semphr_acq = xSemaphoreCreateBinary();
+    // Counting, not binary: mmap_lock_unfreeze() gives once per waiting acquirer
+    // and a binary semaphore would drop all but one of those wake-ups.
+    s_mmap_lock.semphr_acq = xSemaphoreCreateCounting(INT_MAX, 0);
     if (s_mmap_lock.semphr_acq == NULL) {
         ret = ESP_ERR_NO_MEM;
         goto err;
@@ -202,16 +203,18 @@ static void mmap_lock_unfreeze(void)
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Interfaces for mmap API and external caller (flash driver).
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-//the count and the mapping table (esp_mmu_map) can only be touched when the mmap lock is acquired
-static int s_mmap_remain_count; //number of mmap regions that are still in use
+// The mmap lock is shared by every holder, so this counter is updated concurrently.
+static atomic_int s_mmap_remain_count;
 
 #define MMAP_CNT_INCREASE()  do { \
-    assert(s_mmap_remain_count >= 0); \
-    s_mmap_remain_count++; \
+    int prev = atomic_fetch_add_explicit(&s_mmap_remain_count, 1, memory_order_relaxed); \
+    assert(prev >= 0); \
+    (void)prev; \
 } while (0)
 #define MMAP_CNT_DECREASE()  do { \
-    s_mmap_remain_count--; \
-    assert(s_mmap_remain_count >= 0); \
+    int prev = atomic_fetch_sub_explicit(&s_mmap_remain_count, 1, memory_order_relaxed); \
+    assert(prev > 0); \
+    (void)prev; \
 } while (0)
 
 esp_err_t flash_mmap_lock_init(void)
@@ -221,7 +224,7 @@ esp_err_t flash_mmap_lock_init(void)
 
 bool flash_mmap_remain(void)
 {
-    return s_mmap_remain_count > 0;
+    return atomic_load_explicit(&s_mmap_remain_count, memory_order_relaxed) > 0;
 }
 
 void flash_mmap_lock_freeze(void)
@@ -607,10 +610,21 @@ uint32_t spi_flash_mmap_get_free_pages(spi_flash_mmap_memory_t memory)
     esp_mmu_map_get_max_consecutive_free_block_size(caps, MMU_TARGET_FLASH0, &len);
     return len / CONFIG_MMU_PAGE_SIZE;
 }
+#endif
 
+#if !MMAP_ROM_IMPL_ENABLED || CONFIG_SPIRAM
 static bool IRAM_ATTR is_page_mapped_in_cache(uint32_t phys_addr, const void **out_ptr)
 {
     *out_ptr = NULL;
+#if MMAP_ROM_IMPL_ENABLED
+    uint32_t vaddr = 0;
+    if (!mmu_hal_check_valid_paddr_region(0, phys_addr, 1) ||
+            !mmu_hal_paddr_to_vaddr(0, phys_addr, MMU_TARGET_FLASH0, MMU_VADDR_DATA, &vaddr)) {
+        return false;
+    }
+    *out_ptr = (void *)vaddr;
+    return true;
+#else
     mmu_mem_caps_t caps = 0;
 
     esp_err_t err = esp_mmu_paddr_find_caps(phys_addr, &caps);
@@ -628,6 +642,7 @@ static bool IRAM_ATTR is_page_mapped_in_cache(uint32_t phys_addr, const void **o
         return true;
     }
     return false;
+#endif
 }
 
 /* Validates if given flash address has corresponding cache mapping, if yes, flushes cache memories */
@@ -661,7 +676,7 @@ IRAM_ATTR bool spi_flash_check_and_flush_cache(size_t start_addr, size_t length)
     }
     return ret;
 }
-#endif //!MMAP_ROM_IMPL_ENABLED
+#endif
 
 #if !MMAP_ROM_IMPL_ENABLED || CONFIG_SPIRAM_FETCH_INSTRUCTIONS || CONFIG_SPIRAM_RODATA
 /* ROM and patch information

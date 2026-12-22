@@ -65,6 +65,13 @@
 
 static void btm_decode_ext_features_page (UINT8 page_number, const BD_FEATURES p_features);
 
+#if (ESP_COEX_VSC_INCLUDED == TRUE)
+/* Set once the controller answers the coexistence status command with
+** "Unknown HCI Command": a controller that is not Espressif's has no such
+** command, so it is not sent again until the stack is started again. */
+static BOOLEAN btm_coex_vsc_unsupported;
+#endif
+
 /*******************************************************************************
 **
 ** Function         btm_dev_init
@@ -89,6 +96,9 @@ void btm_dev_init (void)
 #endif
 
     btm_cb.devcb.reset_timer.param  = (TIMER_PARAM_TYPE)TT_DEV_RESET;
+#if (ESP_COEX_VSC_INCLUDED == TRUE)
+    btm_coex_vsc_unsupported = FALSE;
+#endif
 #if (CLASSIC_BT_INCLUDED == TRUE)
     btm_cb.devcb.rln_timer.param    = (TIMER_PARAM_TYPE)TT_DEV_RLN;
 #endif // (CLASSIC_BT_INCLUDED == TRUE)
@@ -756,16 +766,31 @@ tBTM_STATUS BTM_VendorSpecificCommand(UINT16 opcode, UINT8 param_len,
 }
 
 #if (ESP_COEX_VSC_INCLUDED == TRUE)
+static void btm_coex_vsc_cmpl_cback(tBTM_VSC_CMPL *p_params)
+{
+    /* The first returned byte is the status, for a Command Complete and a Command Status alike */
+    if (p_params->param_len >= 1 && p_params->p_param_buf[0] == HCI_ERR_ILLEGAL_COMMAND) {
+        if (!btm_coex_vsc_unsupported) {
+            BTM_TRACE_WARNING("The controller does not support the coexistence status command; it is not sent again\n");
+        }
+        btm_coex_vsc_unsupported = TRUE;
+    }
+}
+
 tBTM_STATUS BTM_ConfigCoexStatus(tBTM_COEX_OPERATION op, tBTM_COEX_TYPE type, UINT8 status)
 {
     UINT8 param[3];
     UINT8 *p = (UINT8 *)param;
 
+    if (btm_coex_vsc_unsupported) {
+        return BTM_MODE_UNSUPPORTED;
+    }
+
     UINT8_TO_STREAM(p, type);
     UINT8_TO_STREAM(p, op);
     UINT8_TO_STREAM(p, status);
 
-    return BTM_VendorSpecificCommand(HCI_VENDOR_COMMON_COEX_STATUS_CMD_OPCODE, 3, param, NULL);
+    return BTM_VendorSpecificCommand(HCI_VENDOR_COMMON_COEX_STATUS_CMD_OPCODE, 3, param, btm_coex_vsc_cmpl_cback);
 }
 #endif
 

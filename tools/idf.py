@@ -670,7 +670,7 @@ def init_cli(verbose_output: list | None = None) -> Any:
             stdio_owning_actions = frozenset({'mcp-server'})
             # Commands that dump JSON on stdout when --json is passed.
             # Click dest must be json_option.
-            json_stdout_actions = frozenset({'help'})
+            json_stdout_actions = frozenset({'help', 'probe-boards'})
             if task.name in stdio_owning_actions:
                 return True
             return bool(task.action_args.get('json_option', False) and task.name in json_stdout_actions)
@@ -678,7 +678,7 @@ def init_cli(verbose_output: list | None = None) -> Any:
         def _print_closing_message(self, args: PropertyDict, actions: KeysView) -> None:
             # print a closing message of some kind,
             # except if any of the following actions were requested
-            if any(t in str(actions) for t in ('flash', 'dfu', 'uf2', 'uf2-app', 'qemu', 'sbom-create')):
+            if any(t in str(actions) for t in ('flash', 'dfu', 'uf2', 'uf2-app', 'qemu', 'esp-emu', 'sbom-create')):
                 log.print('Done')
                 return
 

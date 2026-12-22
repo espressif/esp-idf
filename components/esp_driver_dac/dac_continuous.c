@@ -22,6 +22,7 @@
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_attr.h"
+#include "esp_memory_utils.h"
 #include "dac_priv_dma.h"
 
 #if CONFIG_PM_ENABLE
@@ -121,6 +122,7 @@ static esp_err_t s_dac_alloc_dma_desc(dac_continuous_handle_t handle)
             .length = buf_size,
             .buffer_alignment = 4,
             .flags = {
+                .mark_eof = true,   // ESP32-S31 TEOF interrupt depends on this flag
                 .mark_final = GDMA_FINAL_LINK_TO_DEFAULT,
             },
         };
@@ -246,7 +248,11 @@ esp_err_t dac_continuous_new_channels(const dac_continuous_config_t *cont_cfg, d
 
     /* Create PM lock */
 #if CONFIG_PM_ENABLE
+#if DAC_LL_SHARED_HS_LS_CLK
+    esp_pm_lock_type_t pm_lock_type = ESP_PM_NO_LIGHT_SLEEP;
+#else
     esp_pm_lock_type_t pm_lock_type = handle->cfg.clk_src == DAC_DIGI_CLK_SRC_APLL ? ESP_PM_NO_LIGHT_SLEEP : ESP_PM_APB_FREQ_MAX;
+#endif
     ESP_GOTO_ON_ERROR(esp_pm_lock_create(pm_lock_type, 0, "dac_driver", &handle->pm_lock), err_free, TAG, "Failed to create DAC pm lock");
 #endif
 
@@ -258,8 +264,7 @@ esp_err_t dac_continuous_new_channels(const dac_continuous_config_t *cont_cfg, d
         .on_done = dac_dma_done_callback,
         .on_teof = dac_dma_teof_callback,
     };
-    ESP_GOTO_ON_ERROR(dac_priv_dma_init(handle->cfg.clk_src, handle->cfg.freq_hz, handle->cfg.chan_mode == DAC_CHANNEL_MODE_ALTER, &cbs, handle),
-                      err_desc, TAG, "Failed to initialize DAC DMA peripheral");
+    ESP_GOTO_ON_ERROR(dac_priv_dma_init(&handle->cfg, &cbs, handle), err_desc, TAG, "Failed to initialize DAC DMA peripheral");
 
     /* FSM: WAIT -> REGISTERED */
     atomic_store(&s_dac_cont_fsm, DAC_CONT_FSM_REGISTERED);
@@ -378,14 +383,28 @@ esp_err_t dac_continuous_enable(dac_continuous_handle_t handle)
     esp_pm_lock_acquire(handle->pm_lock);
 #endif
 
+    esp_err_t ret = ESP_OK;
+    dac_channel_mask_t enabled_chan_mask = 0;
     DAC_CHANNEL_MASK_FOREACH(chan, handle->cfg.chan_mask) {
-        dac_priv_channel_enable(chan, handle->cfg.chan_cfg, DAC_DATA_SOURCE_DMA);
+        ESP_GOTO_ON_ERROR(dac_priv_channel_enable(chan, handle->cfg.chan_cfg, DAC_DATA_SOURCE_DMA), err_disable,
+                          TAG, "Failed to enable DAC channel %"PRIu32, chan);
+        enabled_chan_mask |= BIT(chan);
     }
     dac_priv_dma_enable();
 
     /* FSM: WAIT -> ENABLED */
     atomic_store(&s_dac_cont_fsm, DAC_CONT_FSM_ENABLED);
     return ESP_OK;
+
+err_disable:
+    DAC_CHANNEL_MASK_FOREACH(chan, enabled_chan_mask) {
+        dac_priv_channel_disable(chan);
+    }
+#ifdef CONFIG_PM_ENABLE
+    esp_pm_lock_release(handle->pm_lock);
+#endif
+    atomic_store(&s_dac_cont_fsm, DAC_CONT_FSM_REGISTERED);
+    return ret;
 }
 
 esp_err_t dac_continuous_disable(dac_continuous_handle_t handle)

@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2022-2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -595,4 +595,139 @@ TEST_CASE("gptimer_trig_alarm_with_old_count", "[gptimer]")
     TEST_ESP_OK(gptimer_stop(timer));
     TEST_ESP_OK(gptimer_disable(timer));
     TEST_ESP_OK(gptimer_del_timer(timer));
+}
+
+typedef struct {
+    TaskHandle_t task_handle;
+    uint64_t alarm_count_val;
+} test_raw_count_reload_ctx_t;
+
+TEST_ALARM_CALLBACK_ATTR static bool test_gptimer_set_raw_count_reload_callback(gptimer_handle_t timer, const gptimer_alarm_event_data_t *edata, void *user_data)
+{
+    test_raw_count_reload_ctx_t *ctx = (test_raw_count_reload_ctx_t *)user_data;
+    BaseType_t high_task_wakeup = pdFALSE;
+    ctx->alarm_count_val = edata->count_value;
+    gptimer_stop(timer);
+    vTaskNotifyGiveFromISR(ctx->task_handle, &high_task_wakeup);
+    return high_task_wakeup == pdTRUE;
+}
+
+TEST_CASE("gptimer_set_raw_count_with_auto_reload", "[gptimer]")
+{
+    TaskHandle_t task_handle = xTaskGetCurrentTaskHandle();
+    gptimer_clock_source_t test_clk_srcs[] = SOC_GPTIMER_CLKS;
+
+    for (size_t i = 0; i < sizeof(test_clk_srcs) / sizeof(test_clk_srcs[0]); i++) {
+        printf("test clk_src index %zu\r\n", i);
+        gptimer_config_t timer_config = {
+            .clk_src = test_clk_srcs[i],
+            .direction = GPTIMER_COUNT_UP,
+            .resolution_hz = 1 * 1000 * 1000,
+        };
+        gptimer_handle_t timer = NULL;
+        TEST_ESP_OK(gptimer_new_timer(&timer_config, &timer));
+
+        // 1. Repeatedly set raw count while auto_reload_on_alarm is configured with reload_count = 0
+        // (covers both 32-bit values and >32-bit values across the clock-domain boundary)
+        const uint64_t targets[] = {5000ULL, 0x100005000ULL};
+        const uint64_t far_alarm_count = 0x310000000ULL;
+        gptimer_alarm_config_t alarm_config = {
+            .alarm_count = far_alarm_count,
+            .reload_count = 0,
+            .flags.auto_reload_on_alarm = true,
+        };
+        TEST_ESP_OK(gptimer_set_alarm_action(timer, &alarm_config));
+
+        // Verify when timer is stopped (tx_en = 0)
+        for (size_t t = 0; t < sizeof(targets) / sizeof(targets[0]); t++) {
+            for (int iter = 0; iter < 500; iter++) {
+                uint64_t observed = 0;
+                TEST_ESP_OK(gptimer_set_raw_count(timer, targets[t]));
+                TEST_ESP_OK(gptimer_get_raw_count(timer, &observed));
+                if (observed != targets[t]) {
+                    printf("clk_src[%zu] stopped iter=%d: expected %llu, got %llu\r\n",
+                           i, iter, (unsigned long long)targets[t], (unsigned long long)observed);
+                    TEST_FAIL_MESSAGE("gptimer_set_raw_count lost load_val while stopped");
+                }
+            }
+        }
+
+        TEST_ESP_OK(gptimer_enable(timer));
+        TEST_ESP_OK(gptimer_start(timer));
+
+        for (size_t t = 0; t < sizeof(targets) / sizeof(targets[0]); t++) {
+            for (int iter = 0; iter < 5000; iter++) {
+                uint64_t observed = 0;
+                TEST_ESP_OK(gptimer_set_raw_count(timer, targets[t]));
+                TEST_ESP_OK(gptimer_get_raw_count(timer, &observed));
+                if (observed < targets[t] || observed >= targets[t] + 100000ULL) {
+                    printf("clk_src[%zu] iter=%d (reload=0): expected >=%llu, got %llu\r\n",
+                           i, iter, (unsigned long long)targets[t], (unsigned long long)observed);
+                    TEST_FAIL_MESSAGE("gptimer_set_raw_count lost load_val (old_reload=0)");
+                }
+            }
+        }
+
+        // 2. Same race when old_reload is non-zero and larger than target_count
+        const uint64_t target_count = 0x100005000ULL;
+        alarm_config.reload_count = 0x200001000ULL;
+        alarm_config.alarm_count = far_alarm_count;
+        TEST_ESP_OK(gptimer_set_alarm_action(timer, &alarm_config));
+        for (int iter = 0; iter < 2000; iter++) {
+            uint64_t observed = 0;
+            TEST_ESP_OK(gptimer_set_raw_count(timer, target_count));
+            TEST_ESP_OK(gptimer_get_raw_count(timer, &observed));
+            if (observed < target_count || observed >= target_count + 100000ULL) {
+                printf("clk_src[%zu] iter=%d (reload=0x200001000): expected ~%llu, got %llu\r\n",
+                       i, iter, (unsigned long long)target_count, (unsigned long long)observed);
+                TEST_FAIL_MESSAGE("gptimer_set_raw_count lost load_val (old_reload=0x200001000)");
+            }
+        }
+
+        // 3. old_reload == target_count followed immediately by gptimer_set_alarm_action overwriting reload_count
+        for (int iter = 0; iter < 2000; iter++) {
+            alarm_config.reload_count = target_count;
+            alarm_config.alarm_count = far_alarm_count;
+            TEST_ESP_OK(gptimer_set_alarm_action(timer, &alarm_config));
+            TEST_ESP_OK(gptimer_set_raw_count(timer, target_count));
+            alarm_config.reload_count = 0;
+            TEST_ESP_OK(gptimer_set_alarm_action(timer, &alarm_config));
+            uint64_t observed = 0;
+            TEST_ESP_OK(gptimer_get_raw_count(timer, &observed));
+            if (observed < target_count || observed >= target_count + 100000ULL) {
+                printf("clk_src[%zu] iter=%d (set_alarm_action race): expected ~%llu, got %llu\r\n",
+                       i, iter, (unsigned long long)target_count, (unsigned long long)observed);
+                TEST_FAIL_MESSAGE("gptimer_set_raw_count raced with gptimer_set_alarm_action");
+            }
+        }
+
+        TEST_ESP_OK(gptimer_stop(timer));
+        TEST_ESP_OK(gptimer_disable(timer));
+
+        // 4. Verify previous reload_count is still preserved when alarm triggers auto-reload
+        test_raw_count_reload_ctx_t ctx = {
+            .task_handle = task_handle,
+            .alarm_count_val = UINT64_MAX,
+        };
+        gptimer_event_callbacks_t cbs = {
+            .on_alarm = test_gptimer_set_raw_count_reload_callback,
+        };
+        TEST_ESP_OK(gptimer_register_event_callbacks(timer, &cbs, &ctx));
+        alarm_config.reload_count = 100;
+        alarm_config.alarm_count = 20000;
+        alarm_config.flags.auto_reload_on_alarm = true;
+        // Reset counter before lowering alarm_count so setting alarm_en does not immediately latch an old-count alarm
+        TEST_ESP_OK(gptimer_set_raw_count(timer, 0));
+        TEST_ESP_OK(gptimer_set_alarm_action(timer, &alarm_config));
+        TEST_ESP_OK(gptimer_enable(timer));
+        TEST_ESP_OK(gptimer_start(timer));
+        TEST_ESP_OK(gptimer_set_raw_count(timer, 15000));
+        TEST_ASSERT_NOT_EQUAL(0, ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000)));
+        TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)(ctx.alarm_count_val >> 32));
+        TEST_ASSERT_UINT_WITHIN(GPTIMER_AUTO_RELOAD_ON_ALARM_COUNT_DELTA, 100, (uint32_t)ctx.alarm_count_val);
+
+        TEST_ESP_OK(gptimer_stop(timer));
+        TEST_ESP_OK(gptimer_disable(timer));
+        TEST_ESP_OK(gptimer_del_timer(timer));
+    }
 }

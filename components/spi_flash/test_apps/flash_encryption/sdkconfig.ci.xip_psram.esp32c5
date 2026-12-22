@@ -1,0 +1,5 @@
+# Overlay applied on top of sdkconfig.ci.xip_psram when building for ESP32-C5.
+# Power management is required by the CPU frequency / flash encryption
+# interaction test case, which only compiles in when CONFIG_PM_ENABLE is set.
+CONFIG_PM_ENABLE=y
+CONFIG_FREERTOS_USE_TICKLESS_IDLE=y

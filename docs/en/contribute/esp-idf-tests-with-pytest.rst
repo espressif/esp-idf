@@ -715,7 +715,7 @@ Mark Flaky Tests
 
 Certain test cases are based on Ethernet or Wi-Fi. However, the test may be flaky due to networking issues. Thus, it is possible to mark a particular test case as flaky.
 
-This code example is taken from :idf_file:`pytest_esp_eth.py <components/esp_eth/test_apps/test_app_driver/pytest_esp_eth.py>`.
+This code example is taken from :idf_file:`pytest_esp_eth.py <components/esp_eth/test_apps/test_app_eth/pytest_esp_eth.py>`.
 
 .. code-block:: python
 
@@ -778,13 +778,29 @@ This marker means that the test case would only be run with env var ``NIGHTLY_RU
 Mark Temporarily Disabled in CI
 -------------------------------
 
+.. warning::
+
+    The ``temp_skip_ci`` and ``temp_skip`` markers are deprecated. Use the ``disable_test`` marker provided by ``idf-ci`` instead. See the `migration guide <https://docs.espressif.com/projects/idf-ci/en/latest/guides/pytest-markers.html#migrating-from-temp-skip-and-temp-skip-ci>`__ for details.
+
 Some test cases which can pass locally may need to be temporarily disabled in CI due to a lack of runners.
+
+Deprecated approach:
 
 .. code-block:: python
 
     @pytest.mark.temp_skip_ci(targets=['esp32', 'esp32s2'], reason='lack of runners')
 
 This marker means that the test case could still be run locally with ``pytest --target esp32``, but will not run in CI.
+
+Recommended approach:
+
+.. code-block:: python
+
+    @pytest.mark.disable_test(targets=['esp32', 'esp32s2'], reason='lack of runners')
+
+The ``disable_test`` marker only takes effect in CI. Locally, the test case can still be run with ``pytest --target esp32``. Therefore, ``disable_test`` replaces both ``temp_skip_ci`` and ``temp_skip``.
+
+Besides targets, ``disable_test`` can also filter by sdkconfig names (``configs``) and by boolean expressions evaluated with `esp-bool-parser <https://github.com/espressif/esp-bool-parser>`_. Note that only the closest ``disable_test`` marker is applied, so multiple ``temp_skip`` / ``temp_skip_ci`` markers on the same test case must be merged into one. For more information, see the `disable_test documentation <https://docs.espressif.com/projects/idf-ci/en/latest/guides/pytest-markers.html#disable-test>`__.
 
 Add New Markers
 ---------------

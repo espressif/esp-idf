@@ -3,19 +3,26 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/* Entry into U-mode code, and run context of U-mode code */
+
 #pragma once
 
-#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_assert.h"
+#include "esp_privilege_umode_domain.h"
 #include "esp_private/privilege_trap.h"
 
-typedef int (*esp_privilege_user_fn_t)(uint32_t arg0, uint32_t arg1);
+typedef int (*esp_privilege_umode_fn_t)(uint32_t arg0, uint32_t arg1);
 
-/* Run context read by the entry and trap code. It must stay valid, in M-mode memory, until
- * esp_privilege_call_user_code() returns. */
-typedef struct esp_privilege_run_context esp_privilege_run_context_t;
+/* Run context of a run of U-mode code, filled in by the exception handler. The run context must stay valid, in M-mode
+ * memory, until esp_privilege_umode_call_code() returns. */
+typedef struct privilege_domain_run_context privilege_domain_run_context_t;
+
+struct privilege_domain_run_context {
+    esp_privilege_umode_domain_fault_t fault; /*!< Data of a fault */
+};
 
 /**
  * @brief Run a function in U-mode on the calling task
@@ -24,15 +31,22 @@ typedef struct esp_privilege_run_context esp_privilege_run_context_t;
  * @param arg0   First argument passed to entry
  * @param arg1   Second argument passed to entry
  * @param sp     Initial user stack pointer, 16-byte aligned
- * @param satp   Reserved for address translation, must be 0
- * @param runtime Reserved for a run context, must be NULL
- * @return The low word is the value returned by entry. The high word is 0.
+ * @param satp   satp value of the page tables that the U-mode code runs with. Translations and instruction
+ *               fetch must have been flushed on every core since the page tables and the code last changed.
+ * @param runtime Run context
+ * @return Status of the run in the high word
+ *      - RV_UEXIT_RETURNED. The entry function returned or the U-mode code executed the exit ECALL. The low word is the
+ *        returned value
+ *      - RV_UEXIT_FAULT. An exception ended the run. The run context holds the data of the exception
  */
-uint64_t esp_privilege_call_user_code(esp_privilege_user_fn_t entry, uint32_t arg0, uint32_t arg1, void *sp,
-                                      uint32_t satp, const esp_privilege_run_context_t *runtime);
+uint64_t esp_privilege_umode_call_code(esp_privilege_umode_fn_t entry, uint32_t arg0, uint32_t arg1, void *sp,
+                                       uint32_t satp, privilege_domain_run_context_t *runtime);
 
-/* M-mode continuation that ends a run, implemented in user_mode_entry.S. */
-void esp_privilege_return_to_caller(void);
+/* M-mode code that ends a run and returns to the caller of esp_privilege_umode_call_code(), implemented in
+ * privilege_user_mode_entry.S. */
+void esp_privilege_umode_return_to_caller(void);
 
-/** Make the trap frame resume in M-mode, with the M-mode gp and tp. */
-void esp_privilege_frame_to_machine(void *frame);
+/* One unmapped page lies between the highest mapped page and the reserved return page */
+ESP_STATIC_ASSERT(RV_USER_RETURN_ADDRESS ==
+                  ESP_PRIVILEGE_UMODE_DOMAIN_ADDRESS_LIMIT + ESP_PRIVILEGE_UMODE_DOMAIN_PAGE_SIZE,
+                  "unmapped page below the reserved return page");

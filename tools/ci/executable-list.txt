@@ -1,3 +1,6 @@
+.oss-scanner/build_apps.sh
+.oss-scanner/run_emu.sh
+.oss-scanner/selftest.sh
 components/app_update/otatool.py
 components/efuse/efuse_table_gen.py
 components/efuse/test_efuse_host/efuse_tests.py
@@ -8,6 +11,7 @@ components/esp_wifi/test_md5/test_md5.sh
 components/espcoredump/espcoredump.py
 components/fatfs/fatfsgen.py
 components/fatfs/fatfsparse.py
+components/fatfs/test_fatfsgen/fixtures/gen_mkfs_fixture.sh
 components/fatfs/test_fatfsgen/test_fatfsgen.py
 components/fatfs/test_fatfsgen/test_fatfsparse.py
 components/fatfs/test_fatfsgen/test_wl_fatfsgen.py
@@ -54,6 +58,7 @@ tools/check_python_dependencies.py
 tools/ci/check_api_violation.sh
 tools/ci/check_build_test_rules.py
 tools/ci/check_callgraph.py
+tools/ci/check_cmake_min_version.py
 tools/ci/check_codeowners.py
 tools/ci/check_err_codes_registration.py
 tools/ci/check_esp_memory_utils_headers.sh
@@ -65,7 +70,6 @@ tools/ci/check_readme_links.py
 tools/ci/check_requirement_files.py
 tools/ci/check_rules_components_patterns.py
 tools/ci/check_soc_headers_leak.py
-tools/ci/check_soc_struct_headers.py
 tools/ci/check_tools_files_patterns.py
 tools/ci/check_type_comments.py
 tools/ci/checkout_project_ref.py
@@ -82,6 +86,7 @@ tools/ci/metrics/size_metrics/generate_metrics.py
 tools/ci/mirror-submodule-update.sh
 tools/ci/multirun_with_pyenv.sh
 tools/ci/push_to_github.sh
+tools/ci/soc_header_check/check_soc_headers.py
 tools/ci/sort_yaml.py
 tools/ci/test_autocomplete/test_autocomplete.py
 tools/ci/test_configure_ci_environment.sh

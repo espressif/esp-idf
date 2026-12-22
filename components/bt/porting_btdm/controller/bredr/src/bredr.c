@@ -932,6 +932,7 @@ static esp_err_t bredr_validate_tx_pwr_cfg(const esp_bt_ctrl_bredr_config_t *bre
     valid &= bredr_check_tx_pwr("ACL max", bredr_cfg->acl_max_tx_pwr, min_power, max_power);
     valid &= bredr_check_tx_pwr("Page", bredr_cfg->page_tx_pwr, min_power, max_power);
     valid &= bredr_check_tx_pwr("Page Scan", bredr_cfg->pscan_tx_pwr, min_power, max_power);
+    valid &= bredr_check_tx_pwr("Inquiry", bredr_cfg->inq_tx_pwr, min_power, max_power);
     valid &= bredr_check_tx_pwr("Inquiry Scan", bredr_cfg->iscan_tx_pwr, min_power, max_power);
 #if UC_BR_EDR_APB_EN
     valid &= bredr_check_tx_pwr("APB", bredr_cfg->apb_tx_pwr, min_power, max_power);
@@ -964,7 +965,8 @@ int esp_bredr_controller_init(esp_bt_controller_config_t *cfg)
     bredr_register_setup_callback(bredr_ctrl_setup_callback);
     bredr_register_ext_dep_callback(bredr_ctrl_ext_dep_callback);
 
-    cfg->bredr.mempool_size = 1024 * (cfg->bredr.max_acl_conn + 2);
+    uint32_t shared_mem = (cfg->bredr.max_acl_conn > 1) ? (1024 * 4) : (1024 * 3);
+    cfg->bredr.mempool_size = shared_mem + 1024 * cfg->bredr.max_acl_conn;
     cfg->bredr.mempool_ops = bredr_mempool_ops_get();
 
     uint32_t bredr_btdm_version = 0;

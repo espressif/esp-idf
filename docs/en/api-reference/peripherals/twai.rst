@@ -13,15 +13,15 @@ This document introduces the features of the Two-Wire Automotive Interface (TWAI
 Overview
 ========
 
-TWAI is a highly reliable, multi-master, real-time, serial asynchronous communication protocol designed for automotive and industrial applications. It is compatible with the frame structure defined in the ISO 11898-1 standard and supports both standard frames with 11-bit identifiers and extended frames with 29-bit identifiers. The protocol supports message prioritization with lossless arbitration, automatic retransmission, and fault confinement mechanisms. The {IDF_TARGET_NAME} includes {IDF_TARGET_CONFIG_SOC_TWAI_CONTROLLER_NUM} TWAI controllers, allowing for the creation of {IDF_TARGET_CONFIG_SOC_TWAI_CONTROLLER_NUM} driver instances.
+TWAI is an ISO 11898-1 CAN compatible protocol designed for automotive and industrial applications. It supports both standard frames with 11-bit identifiers and extended frames with 29-bit identifiers. The protocol supports message prioritization with lossless arbitration, automatic retransmission, and fault confinement mechanisms.
 
 .. only:: SOC_TWAI_FD_SUPPORTED
 
-    The TWAI controllers on the {IDF_TARGET_NAME} also compatible with FD format (a.k.a. CAN FD) frames defined in ISO 11898-1, and can transmit and receive both classic and FD format frames.
+    The {IDF_TARGET_NAME} integrates {IDF_TARGET_CONFIG_SOC_TWAI_CONTROLLER_NUM} CAN FD controller(s) (that is, controller(s) compatible with the CAN FD protocol; the corresponding driver in ESP-IDF is named TWAI). Each controller can transmit and receive both classic and ISO 11898-1 FD (a.k.a. CAN FD) format frames.
 
 .. only:: not SOC_TWAI_FD_SUPPORTED
 
-    The TWAI controllers on the {IDF_TARGET_NAME} are **not compatible with FD format frames and will interpret such frames as errors.**
+    The {IDF_TARGET_NAME} integrates {IDF_TARGET_CONFIG_SOC_TWAI_CONTROLLER_NUM} TWAI controller(s), which are compatible with CAN 2.0 (Classic). FD format frames are **not supported and will be interpreted as errors.**
 
 Thanks to its hardware-based fault tolerance and multi-master architecture, the TWAI driver is ideal for scenarios such as:
 
@@ -173,7 +173,7 @@ Similarly, since the driver uses pointers for message passing, you must configur
 Frame Timestamp
 ---------------
 
-The TWAI driver supports creating a 64-bit timestamp for each successfully received frame, enabling this feature by configuring the :cpp:member:`twai_onchip_node_config_t::timestamp_resolution_hz` field when creating the node. The timestamp is stored in the :cpp:member:`twai_frame_t::header::timestamp` field of the received frame.
+The TWAI driver supports creating a 64-bit timestamp for each successfully received frame, enabling this feature by configuring the :cpp:member:`twai_onchip_node_config_t::timestamp_resolution_hz` field when creating the node. The timestamp is stored in the :cpp:member:`twai_frame_t::header::timestamp` field of the received frame. When :cpp:member:`twai_event_callbacks_t::on_tx_done` or :cpp:member:`twai_event_callbacks_t::on_state_change` callbacks are registered, the driver samples the same timebase while handling those events and reports it in :cpp:member:`twai_tx_done_event_data_t::timestamp` and :cpp:member:`twai_state_change_event_data_t::timestamp`. For TX completion, that sample is not written into the submitted frame; on a TX frame :cpp:member:`twai_frame_t::header::timestamp` is the same storage as :cpp:member:`twai_frame_t::header::trigger_time`.
 
 The node time inherits from the system time, i.e. the time starts from the power-on of the chip, and is not affected by the stop/restart/BUS_OFF state during the node's lifetime.
 
@@ -459,7 +459,7 @@ Application Examples
     - :example:`peripherals/twai/twai_error_recovery` demonstrates how to recover nodes from the bus-off state and resume communication, as well as bus error reporting, node state changes, and other event information.
     - :example:`peripherals/twai/twai_network` using 2 nodes with different roles: transmitting and listening, demonstrates how to use the driver for single and bulk data transmission, as well as configure filters to receive these data.
     - :example:`peripherals/twai/cybergear` demonstrates how to control XiaoMi CyberGear motors via TWAI interface.
-    - :example:`peripherals/twai/usb_twai_adapter` demonstrates how to make an USB-CAN adapter and enumerate it to a socket can device.
+    - :example:`peripherals/twai/usb_twai_adapter` demonstrates how to make an USB-CAN adapter. Whether it enumerates as a SocketCAN device or as a WebUSB device depends on the USB VID/PID configured in menuconfig.
 
 API Reference
 =============

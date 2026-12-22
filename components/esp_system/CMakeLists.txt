@@ -6,6 +6,7 @@ idf_build_get_property(idf_ver_def IDF_VER)
 if(${target} STREQUAL "linux")
     set(linux_srcs "esp_system.c"
                    "esp_err.c"
+                   "esp_check.c"
                    "esp_sys_event.c"
                    "port/soc/linux/reset_reason.c"
                    "port/soc/linux/system_internal.c"
@@ -51,7 +52,7 @@ if(${target} STREQUAL "linux")
     return()
 endif()
 
-set(srcs "esp_err.c")
+set(srcs "esp_err.c" "esp_check.c")
 
 if(CONFIG_IDF_ENV_FPGA OR CONFIG_ESP_BRINGUP_BYPASS_CPU_CLK_SETTING)
     list(APPEND srcs "fpga_overrides_clk.c")
@@ -119,13 +120,9 @@ else()
         list(APPEND srcs "systick_etm.c")
     endif()
 
-    if(CONFIG_ESP_SYSTEM_HW_STACK_GUARD OR CONFIG_ESP_SYSTEM_HW_PC_RECORD OR CONFIG_SOC_CPU_LOCKUP_DEBUG_SUPPORTED)
-        list(APPEND srcs "debug_assist.c")
-    endif()
-
     set(priv_requires esp_mspi esp_timer esp_mm
                       esp_hal_clock esp_hal_mspi esp_hal_wdt esp_hal_debug_assist
-                      esp_hal_uart esp_hal_dma esp_hal_security
+                      esp_hal_uart esp_hal_dma esp_hal_security esp_hal_sd
                       # [refactor-todo] requirements due to init code,
                       # should be removable once using component init functions
                       # link-time registration is used.
@@ -145,6 +142,7 @@ else()
         list(APPEND priv_requires esp_pm)
     endif()
 
+
     idf_component_register(SRCS "${srcs}"
                         INCLUDE_DIRS include
                         PRIV_REQUIRES ${priv_requires}
@@ -156,11 +154,10 @@ else()
     endif()
 
     if(IDF_BUILD_V2 AND CONFIG_PM_ENABLE)
-        # [refactor-todo] IDF-16183: esp_system does not use esp_pm, so it is only
-        # included and not linked. Something has to keep esp_pm in the build so that
-        # its startup registration is linked, and the components that use power
-        # management only include it under their own narrower conditions.
+        # [refactor-todo] IDF-16183: esp_system links esp_pm because the interrupt vectors and FreeRTOS call
+        # esp_pm functions.
         idf_component_include(esp_pm)
+        target_link_libraries(${COMPONENT_LIB} PRIVATE idf::esp_pm)
     endif()
 
     add_subdirectory(port)
@@ -173,6 +170,14 @@ else()
 
     if(NOT CONFIG_ESP_SYSTEM_SINGLE_CORE_MODE)
         target_link_libraries(${COMPONENT_LIB} INTERFACE "-u start_app_other_cores")
+    endif()
+
+    if(CONFIG_ESP_SYSTEM_HW_STACK_GUARD OR CONFIG_ESP_SYSTEM_HW_PC_RECORD OR
+       CONFIG_SOC_CPU_LOCKUP_DEBUG_SUPPORTED OR CONFIG_CACHE_ARBITER_LIVELOCK_FIX)
+        target_sources(${COMPONENT_LIB} PRIVATE "debug_assist.c")
+        # Force the linker to pull debug_assist.c (and its ESP_SYSTEM_INIT_FN registration)
+        # from the archive even when HW_STACK_GUARD is disabled.
+        target_link_libraries(${COMPONENT_LIB} INTERFACE "-u esp_hw_debug_assist_include")
     endif()
 
     set_source_files_properties(

@@ -3,6 +3,17 @@ System
 
 :link_to_translation:`zh_CN:[中文]`
 
+Reset Reasons
+-------------
+
+``soc/reset_reasons.h`` now exposes ``soc_reset_level_t`` and ``soc_reset_get_level()`` to classify a ``soc_reset_reason_t`` as CPU / Core / System / Chip.
+
+Power-glitch reset codes that the TRM classifies as System Reset were renamed to ``RESET_REASON_SYS_PWR_GLITCH``, except ESP32-H4's second code ``0x19``, which is named ``RESET_REASON_SYS_RTC_PWR_GLITCH``. The previous names remain as deprecated macros.
+
+On ESP32-C61, reset code ``0x19`` now reports ``ESP_RST_PWR_GLITCH`` instead of ``ESP_RST_BROWNOUT``; update comparisons against ``ESP_RST_BROWNOUT``.
+
+With :ref:`CONFIG_ESP_PHY_REDUCE_TX_POWER <CONFIG_ESP_PHY_REDUCE_TX_POWER>` enabled, PHY TX power is now also reduced after power-glitch resets on ESP32-C5 and ESP32-S31. Disable the option to keep the previous TX power.
+
 FreeRTOS
 ---------
 
@@ -53,3 +64,31 @@ Code Size Impact
 """""""""""""""""
 
 Enabling application rollback with automatic confirmation by default adds a small amount of code compared to the previous default (rollback disabled). Measured on :example:`system/ota/native_ota_example` for ESP32, the bootloader grows by approximately 80 bytes, and the application by approximately 350 bytes. The exact numbers depend on the target and application configuration.
+
+SPIRAM DMA Reserve Pool
+-----------------------
+
+When ``CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL`` is enabled, the reserved pool's capability priorities changed:
+
+- **Before**: medium priority for ``MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL``; low priority for ``MALLOC_CAP_DEFAULT``.
+- **After**: medium priority for ``MALLOC_CAP_DMA`` only; low priority for ``MALLOC_CAP_DEFAULT | MALLOC_CAP_INTERNAL``.
+
+``heap_caps_malloc(MALLOC_CAP_INTERNAL)`` no longer preferentially uses the reserve pool. Explicit ``MALLOC_CAP_DMA`` requests still do.
+
+With a non-zero ``CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL``, the internal-first attempt of ``malloc()`` now skips heaps that provide ``MALLOC_CAP_DEFAULT`` only at low priority (the reserve pool, and on some targets RTC RAM and SPM). These heaps are used only after PSRAM is exhausted.
+
+External BSS linker scheme
+--------------------------
+
+``esp_system`` now provides ``extram_bss`` even in builds without Wi-Fi. If you added ``[scheme:extram_bss]`` to your project or component as a workaround, remove that definition. Keep the mappings that use it. ``ldgen`` stops the build if it finds two definitions with the same name.
+
+If your scheme uses different placement rules, give it a new name and update its mappings.
+
+Software Restart
+----------------
+
+If a shutdown handler, or multiple shutdown handlers collectively, block longer than :ref:`CONFIG_ESP_SYSTEM_SHUTDOWN_HANDLER_TIMEOUT_MS <CONFIG_ESP_SYSTEM_SHUTDOWN_HANDLER_TIMEOUT_MS>` (30 seconds by default), the RTC watchdog resets the chip and the reset reason is ``ESP_RST_WDT``. Set it to 0 to keep the previous behavior, where a handler that never returns never resets the chip.
+
+Handlers that finish in time are unchanged: the RTC watchdog is re-armed to 1 second for the final reset, and the reset reason stays ``ESP_RST_SW``.
+
+If :ref:`CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE <CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE>` is enabled, the application already owns the RTC watchdog. The shutdown timeout replaces that configuration for the shutdown window. A task that keeps feeding the RTC watchdog can still prevent the reset.

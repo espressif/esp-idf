@@ -35,7 +35,7 @@ It combines three building blocks:
 Use a different example when you need:
 
 - FATFS over the Block Device Layer on a single wear-levelled flash partition →
-  [fatfs/bdl_wl](../fatfs/bdl_wl/)
+  [bdl/basic](../bdl/basic/) (`fatfs_wl_bdl`)
 - the classic wear levelling + FATFS flow on SPI flash →
   [wear_levelling](../wear_levelling/)
 - a plain FATFS SD card mount without run-time partitioning →

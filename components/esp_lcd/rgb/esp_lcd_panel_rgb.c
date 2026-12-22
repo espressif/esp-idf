@@ -362,6 +362,12 @@ esp_err_t esp_lcd_new_rgb_panel(const esp_lcd_rgb_panel_config_t *rgb_panel_conf
             (in_color_format == LCD_COLOR_FMT_RGB888 && out_color_format == LCD_COLOR_FMT_RGB565)) {
 #if !LCD_LL_SUPPORT(RGB2RGB_CONV)
         ESP_RETURN_ON_FALSE(false, ESP_ERR_NOT_SUPPORTED, TAG, "RGB to RGB conversion is not supported");
+#else
+        size_t out_bits_per_pixel = color_hal_pixel_format_fourcc_get_bit_depth(out_color_format);
+        // One PCLK reads one input pixel and emits one output pixel.
+        // The data bus has to be as wide as the output pixel.
+        ESP_RETURN_ON_FALSE(data_width == out_bits_per_pixel, ESP_ERR_NOT_SUPPORTED, TAG,
+                            "RGB to RGB conversion requires data width equal to the output pixel depth");
 #endif
     }
 
@@ -668,14 +674,16 @@ static esp_err_t rgb_panel_init(esp_lcd_panel_t *panel)
     }
 #endif
 
-    // ESP32S3 dma stride is equal to the data width
+    // Use the frame buffer pixel depth as the DMA stride only when color conversion is enabled.
+    // Otherwise the DMA stride must match the output data width, so each clock shifts out one bus-width chunk.
+    bool color_conv_en = rgb_panel->in_color_format != rgb_panel->out_color_format;
 #if CONFIG_IDF_TARGET_ESP32S3
+    // ESP32-S3 programs the DMA stride with the same field as the data wire width.
     lcd_ll_set_dma_read_stride(rgb_panel->hal.dev, rgb_panel->data_width);
 #else
-    lcd_ll_set_dma_read_stride(rgb_panel->hal.dev, rgb_panel->fb_bits_per_pixel);
+    lcd_ll_set_dma_read_stride(rgb_panel->hal.dev, color_conv_en ? rgb_panel->fb_bits_per_pixel : rgb_panel->data_width);
 #endif
-    // enable conversion if the input color format is different from the output color format
-    lcd_ll_enable_color_convert(rgb_panel->hal.dev, rgb_panel->in_color_format != rgb_panel->out_color_format);
+    lcd_ll_enable_color_convert(rgb_panel->hal.dev, color_conv_en);
     // enable data phase only
     lcd_ll_set_phase_cycles(rgb_panel->hal.dev, 0, 0, 1);
     // number of data cycles is controlled by DMA buffer size
@@ -1411,7 +1419,7 @@ static IRAM_ATTR void lcd_rgb_panel_try_restart_transmission(esp_rgb_panel_t *pa
         panel->flags.need_restart = false;
         do_restart = true;
     }
-    if (panel->bb_eof_count < panel->expect_eof_count) {
+    if (panel->bb_eof_count != panel->expect_eof_count) {
         do_restart = true;
     }
 #endif // CONFIG_LCD_RGB_RESTART_IN_VSYNC
@@ -1459,11 +1467,11 @@ static IRAM_ATTR void lcd_rgb_panel_try_restart_transmission(esp_rgb_panel_t *pa
 
 static void lcd_rgb_panel_start_transmission(esp_rgb_panel_t *rgb_panel)
 {
-    // reset FIFO of DMA and LCD, in case there remains old frame data
+    // Reset FIFO of DMA and LCD, in case there remains old frame data.
+    gdma_reset(rgb_panel->dma_chan);
     lcd_ll_stop(rgb_panel->hal.dev);
     lcd_ll_reset(rgb_panel->hal.dev);
     lcd_ll_fifo_reset(rgb_panel->hal.dev);
-    gdma_reset(rgb_panel->dma_chan);
 
     // pre-fill bounce buffers if needed
     if (rgb_panel->bb_size) {

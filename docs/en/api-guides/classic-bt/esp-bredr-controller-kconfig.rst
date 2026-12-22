@@ -6,20 +6,20 @@ BR/EDR Controller Feature Configuration
 Overview
 --------
 
-{IDF_TARGET_NAME} uses the **Orca BR/EDR Controller** for Classic Bluetooth. Its capabilities are selected at build time through Kconfig options in :component_file:`bt/porting_btdm/controller/bredr/Kconfig.in`. Options fall into two groups:
+{IDF_TARGET_NAME} uses the **Orca BR/EDR Controller** for Bluetooth Classic. Its capabilities are selected at build time through Kconfig options in :component_file:`bt/porting_btdm/controller/bredr/Kconfig.in`. Options fall into two groups:
 
-- **Feature options**: gate Link Manager (LM/LMP) features and the HCI commands that implement them. Disabled features are not registered in the controller; related HCI commands return **Unknown HCI Command** (``0x01``).
-- **Resource and tuning options**: set connection limits, buffer counts, default TX power, CCA, and similar parameters. They do not register or unregister HCI commands by themselves.
+- **Feature options**: Enable or disable Link Manager (LM/LMP) features and the HCI commands that implement them. Disabled features are not registered in the controller; related HCI commands return **Unknown HCI Command** (``0x01``).
+- **Resource and tuning options**: Set connection limits, buffer counts, default TX power, CCA, and similar parameters. They do not register or unregister HCI commands by themselves.
 
 Configuration path:
 
-**Component config** > **Bluetooth** > **Controller Options** > **BR/EDR Controller Options**
+``Component config`` > ``Bluetooth`` > ``Controller Options`` > ``BR/EDR Controller Options``
 
 .. note::
 
     When ESP-Bluedroid HFP is enabled, :ref:`CONFIG_BT_CTRL_BR_EDR_MAX_SYNC_CONN` defaults to ``1`` and is restricted to the range ``1`` to ``3``, because HFP requires at least one SCO/eSCO connection.
 
-When BR/EDR is enabled (**BR/EDR Only** or **Dual Mode**), standard commands for inquiry, ACL connection, pairing, encryption, sniff, role switch, scan/page, AFH, EIR, and informational queries are available without enabling the optional feature options below.
+When BR/EDR is enabled (``BR/EDR Only`` or ``Dual Mode``), standard commands for inquiry, ACL connection, pairing, encryption, sniff, role switch, scan/page, AFH, EIR, and informational queries are available without enabling the optional feature options below.
 
 HCI names and opcodes follow the Bluetooth Core Specification. The table lists opcodes as Opcode Group Field (OGF) and Opcode Command Field (OCF) pairs, e.g., ``0x01/0x0028``. Espressif vendor commands use OGF ``0x3F``.
 
@@ -31,7 +31,7 @@ Feature Options, LM Features, and HCI Commands
    :widths: 30 28 42
 
    * - Kconfig option(s)
-     - LM / LMP features
+     - LM/LMP features
      - HCI commands (opcode)
    * - :ref:`CONFIG_BT_CTRL_BR_EDR_MAX_SYNC_CONN` > 0
      - SCO link; eSCO (EV3)
@@ -66,7 +66,7 @@ Feature Options, LM Features, and HCI Commands
        | ``HCI_Write_Hold_Mode_Activity`` (``0x03/0x002C``)
    * - :ref:`CONFIG_BT_CTRL_BR_EDR_APB_EN`
      - Active Peripheral Broadcast (APB); truncated page support at LM
-     - No dedicated HCI command for APB alone. Truncated page / CSB receive HCI commands are registered by :ref:`CONFIG_BT_CTRL_BR_EDR_CPB_RX_EN`.
+     - No dedicated HCI command for APB alone. Truncated page/CSB receive HCI commands are registered by :ref:`CONFIG_BT_CTRL_BR_EDR_CPB_RX_EN`.
    * - | :ref:`CONFIG_BT_CTRL_BR_EDR_APB_EXT_EN`
        | + ``CONFIG_BT_CTRL_BR_EDR_APB_EXT_BCST_ENC_EN``
      - Broadcast Encryption
@@ -145,6 +145,9 @@ These options configure controller capacity and RF defaults. They do not enable 
        | ``SYNC_RX_BUF_NB_PER_LINK`` is the average RX buffer count per link (static + dynamic). If static RX buffers are fewer than ``SYNC_RX_BUF_NB_PER_LINK`` × active sync links, the RX pool grows or shrinks as links are created or torn down. Set it to ``0`` to disable dynamic sync RX buffers.
    * - ``CONFIG_BT_CTRL_BR_EDR_SCO_DATA_PATH_HCI``
      - Default SCO/eSCO data path. Only HCI is supported; PCM/I2S routing is not yet available.
+   * - :ref:`CONFIG_BT_CTRL_BR_EDR_RS_MAX_SLOT_RESTORE_EN`
+     - | Restore TX max slots and RX max slots to the values used before a role switch. Enabled by default.
+       | The Bluetooth Core Specification resets max slots on role switch and expects them to be renegotiated, so this controller behavior is not specified. Disable it for Bluetooth qualification. The default is disabled when :ref:`CONFIG_BT_CLASSIC_BQB_ENABLED` is enabled.
    * - | :ref:`CONFIG_BT_CTRL_BR_EDR_TX_CCA_ENABLED`
        | + :ref:`CONFIG_BT_CTRL_BR_EDR_CCA_RSSI_THRESH`
      - TX Clear Channel Assessment. When enabled, the controller may cancel a transmission if the measured signal is stronger than the CCA threshold (unit: -1 dBm). No dedicated HCI command.
@@ -152,8 +155,9 @@ These options configure controller capacity and RF defaults. They do not enable 
        | :ref:`CONFIG_BT_CTRL_BR_EDR_TX_PWR_ACL_MAX`
        | :ref:`CONFIG_BT_CTRL_BR_EDR_TX_PWR_PAGE`
        | :ref:`CONFIG_BT_CTRL_BR_EDR_TX_PWR_PSCAN`
+       | :ref:`CONFIG_BT_CTRL_BR_EDR_TX_PWR_INQ`
        | :ref:`CONFIG_BT_CTRL_BR_EDR_TX_PWR_ISCAN`
-     - | Default TX power levels (dBm) for ACL, Page, Page Scan, and Inquiry Scan.
+     - | Default TX power levels (dBm) for ACL, Page, Page Scan, Inquiry, and Inquiry Scan.
        | The actual chip-supported TX power range can be obtained with the function :cpp:func:`esp_bredr_tx_power_range_get`. Values outside that range are rejected.
        | ACL link power can be adjusted on peer LMP power-control requests. The initial ACL power is taken from ``TX_PWR_PAGE`` (Central) or ``TX_PWR_PSCAN`` (Peripheral); keep those within the ACL min/max range when possible.
    * - :ref:`CONFIG_BT_CTRL_BR_EDR_DYNAMIC_TX_PWR_EN`

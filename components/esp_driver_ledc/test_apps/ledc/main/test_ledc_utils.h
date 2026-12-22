@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2024-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2024-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  */
@@ -45,6 +45,7 @@ ledc_timer_config_t create_default_timer_config(void);
  * Use UART auto baud rate detection feature to count pulse
  *
  * @param last_time Duration time in ms
+ * @param window_us If not NULL, receives the measured counting window in microseconds
  * @return Pulse count
  */
-int wave_count(int last_time);
+int wave_count(int last_time, int64_t *window_us = nullptr);

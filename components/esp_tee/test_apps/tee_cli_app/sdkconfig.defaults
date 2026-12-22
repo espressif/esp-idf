@@ -11,8 +11,9 @@ CONFIG_PARTITION_TABLE_TWO_OTA_TEE=y
 # TEE: Flash operations' limitation
 CONFIG_FREERTOS_UNICORE=y
 
-# Increasing the TEE IRAM size to accommodate the newly added secure service APIs
+# Increasing the TEE I/DRAM sizes to accommodate the newly added secure service APIs
 CONFIG_SECURE_TEE_IRAM_SIZE=0x9000
+CONFIG_SECURE_TEE_DRAM_SIZE=0x5600
 
 # TEE: OTA-related
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y

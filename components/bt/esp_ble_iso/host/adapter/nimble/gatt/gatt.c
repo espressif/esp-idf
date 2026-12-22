@@ -29,10 +29,51 @@
 
 LOG_MODULE_REGISTER(ISO_NGAT, CONFIG_BT_ISO_LOG_LEVEL);
 
+/* SUBSCRIBE events queued unapplied. Changed only inside the admission gate, so
+ * the reset at init never races a count. Atomic: a failed post updates it without
+ * host_lock. */
+static BT_ISO_CTRL_BSS_ATTR uint32_t gatts_sub_queued_cnt;
+
+/* NimBLE runs server writes on its host task. Applying CCC changes only on the
+ * iso task was too late:
+ *   1. peer writes CCCD          -> SUBSCRIBE posted to the iso task
+ *   2. peer writes e.g. HAS CP   -> write callback sees the old CCC: CCC_IMPROPER_CONF
+ *   3. iso task applies SUBSCRIBE
+ * So apply it at 1, here. Queue it as before while:
+ *   - the ACL is not in the common layer yet;
+ *   - an older change is still queued: it would be applied after this one and
+ *     overwrite it;
+ *   - an ACL connect/disconnect is still queued: the handle may be reused by a
+ *     new link while the common layer still maps it to the old one, whose
+ *     disconnect would then drop this change. */
+static void gatts_sub_apply(struct bt_le_gatts_subscribe_event *sub)
+{
+    struct bt_conn *conn;
+
+    /* The caller is inside the admission gate, which keeps host_lock alive. */
+    bt_le_host_lock();
+
+    conn = bt_le_acl_conn_find(sub->conn_handle);
+    if (conn != NULL &&
+            __atomic_load_n(&gatts_sub_queued_cnt, __ATOMIC_RELAXED) == 0U &&
+            !bt_le_nimble_gap_acl_evt_pending()) {
+        /* For NimBLE, attr_handle is the characteristic value; CCCD is +1. */
+        (void)bt_gatts_sub_changed(sub->conn_handle, sub->attr_handle + 1,
+                                   sub->cur_notify, sub->cur_indicate, sub->reason);
+        sub->applied = 1;
+    } else {
+        __atomic_add_fetch(&gatts_sub_queued_cnt, 1U, __ATOMIC_RELAXED);
+        sub->queued = 1;
+    }
+
+    bt_le_host_unlock();
+}
+
 void bt_le_nimble_gatt_post_event(void *param)
 {
     struct bt_le_gatt_event_param *qev;
     struct ble_gap_event *ev;
+    bool sub_entered = false;
     int err;
 
     ev = param;
@@ -40,8 +81,18 @@ void bt_le_nimble_gatt_post_event(void *param)
     /* LOG_DBG("[N]PostGattEvt[%u]", ev->type); */
 
     /* Currently we only handle this event for indication */
-    if (ev->type == BLE_GAP_EVENT_NOTIFY_TX && ev->notify_tx.indication == 0) {
-        return;
+    if (ev->type == BLE_GAP_EVENT_NOTIFY_TX) {
+        if (ev->notify_tx.indication == 0) {
+            return;
+        }
+
+        /* Drop synchronous failure NOTIFY_TX emitted inside
+         * ble_gatts_indicate_custom() — the caller handles rc directly. */
+        if (bt_le_nimble_gatts_nrp_indicate_skip(ev->notify_tx.conn_handle,
+                                                 ev->notify_tx.attr_handle,
+                                                 ev->notify_tx.status)) {
+            return;
+        }
     }
 
     qev = bt_le_ext_calloc(1, sizeof(*qev));
@@ -65,6 +116,19 @@ void bt_le_nimble_gatt_post_event(void *param)
         qev->gatts_subscribe.prev_indicate = ev->subscribe.prev_indicate;
         qev->gatts_subscribe.cur_indicate = ev->subscribe.cur_indicate;
         qev->gatts_subscribe.reason = ev->subscribe.reason;
+
+        /* Apply, post and uncount inside one gate entry: deinit waits for it and
+         * init resets gatts_sub_queued_cnt with the gate closed. Fails once the
+         * host is down, when the post would fail too. */
+        if (!bt_le_iso_task_enter()) {
+            ISO_POST_FAIL_LOG(-ESHUTDOWN, "[N]GattPostEvtFail[%d][%u]", -ESHUTDOWN, qev->type);
+            bt_le_gatt_event_free(qev);
+            return;
+        }
+
+        sub_entered = true;
+
+        gatts_sub_apply(&qev->gatts_subscribe);
         break;
 
     case BLE_GAP_EVENT_NOTIFY_RX:
@@ -103,7 +167,16 @@ void bt_le_nimble_gatt_post_event(void *param)
     err = bt_le_iso_task_post(ISO_QUEUE_ITEM_TYPE_GATT_EVENT, qev, sizeof(*qev));
     if (err) {
         ISO_POST_FAIL_LOG(err, "[N]GattPostEvtFail[%d][%u]", err, qev->type);
+
+        if (qev->type == BT_LE_GATTS_SUBSCRIBE_EVENT && qev->gatts_subscribe.queued) {
+            __atomic_sub_fetch(&gatts_sub_queued_cnt, 1U, __ATOMIC_RELAXED);
+        }
+
         bt_le_gatt_event_free(qev);
+    }
+
+    if (sub_entered) {
+        bt_le_iso_task_exit();
     }
 }
 
@@ -178,11 +251,18 @@ static void handle_gatts_subscribe_event_safe(struct bt_le_gatts_subscribe_event
      */
     bt_le_host_lock();
 
-    bt_gatts_sub_changed(event->conn_handle,
-                         event->attr_handle + 1,
-                         event->cur_notify,
-                         event->cur_indicate,
-                         event->reason);
+    if (event->queued) {
+        __atomic_sub_fetch(&gatts_sub_queued_cnt, 1U, __ATOMIC_RELAXED);
+    }
+
+    /* Otherwise already applied at post time, see gatts_sub_apply(). */
+    if (!event->applied) {
+        bt_gatts_sub_changed(event->conn_handle,
+                             event->attr_handle + 1,
+                             event->cur_notify,
+                             event->cur_indicate,
+                             event->reason);
+    }
 
     bt_le_host_unlock();
 
@@ -191,7 +271,7 @@ static void handle_gatts_subscribe_event_safe(struct bt_le_gatts_subscribe_event
 
 static void handle_gattc_notify_rx_event_safe(struct bt_le_gattc_notify_rx_event *event)
 {
-    struct bt_gatt_subscribe_params *params;
+    struct bt_gatt_subscribe_params *params, *tmp;
     struct gattc_sub *sub;
     struct bt_conn *conn;
 
@@ -211,7 +291,9 @@ static void handle_gattc_notify_rx_event_safe(struct bt_le_gattc_notify_rx_event
         goto end;
     }
 
-    SYS_SLIST_FOR_EACH_CONTAINER(&sub->list, params, node) {
+    /* _SAFE as on Bluedroid: the notify cb may unsubscribe inline (Zephyr contract),
+     * which NULLs the current node's next pointer. */
+    SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&sub->list, params, tmp, node) {
         if (params->ccc_handle != BT_GATT_AUTO_DISCOVER_CCC_HANDLE &&
                 params->value_handle == event->attr_handle) {
             if (params->notify) {
@@ -537,5 +619,27 @@ int bt_le_nimble_gattc_write_ccc(struct bt_conn *conn, struct bt_gatt_subscribe_
 {
     /* LOG_DBG("[N]GattcWrCcc[%u]", conn->handle); */
 
+    if (params->value == 0) {
+        /* Unsubscribe: a later subscribe has to write the CCC again */
+        bt_le_nimble_gattc_db_ccc_disabled(conn->handle, params->ccc_handle);
+    }
+
     return bt_le_nimble_gatt_nrp_insert(conn, GATTC_NRP_SUBSCRIBE, params);
+}
+
+void bt_le_nimble_gatt_init(void)
+{
+    /* Reset the per-conn GATT cache/NRP arrays (.bss/PSRAM, no static init) so
+     * this init - and any later deinit/re-init - starts clean. */
+    bt_le_nimble_gattc_db_init();
+    bt_le_nimble_gatt_nrp_init();
+
+    /* Events dropped by the previous deinit were never handled. */
+    __atomic_store_n(&gatts_sub_queued_cnt, 0U, __ATOMIC_RELAXED);
+}
+
+void bt_le_nimble_gatt_deinit(void)
+{
+    bt_le_nimble_gattc_db_deinit();
+    bt_le_nimble_gatt_nrp_deinit();
 }

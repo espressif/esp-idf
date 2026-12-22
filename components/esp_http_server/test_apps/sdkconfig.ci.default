@@ -1,0 +1,4 @@
+# No options on purpose: this configuration is sdkconfig.defaults alone.
+# The file must exist all the same. Once an app has any sdkconfig.ci.* file,
+# the config rules in .idf_build_apps.toml build only the configurations that
+# have such a file, so without this one there would be no "default" build.

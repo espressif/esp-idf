@@ -1,5 +1,13 @@
 # Designed to be included from an IDF app's CMakeLists.txt file
 cmake_minimum_required(VERSION 3.22)
+# With CMP0135 (CMake 3.24) NEW, files that ExternalProject or FetchContent extract from a URL
+# download get the extraction time as their timestamp, so a changed URL rebuilds what uses them.
+# Unset, CMake warns at every such download. The functions and macros defined after this point
+# record the setting and apply it when they are called, for example to project_include.cmake
+# files. Components get it from the root CMakeLists.txt, which sets it again.
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
 
 # When the IDF_BUILD_V2 environment variable is set, transparently delegate
 # to Build system v2 (cmakev2). This allows existing Build system v1 projects
@@ -152,7 +160,15 @@ endif()
 #
 # It's not possible to tell if CMake was called with --warn-uninitialized, so to also
 # have these warnings in sub-projects we set a cache variable as well and then check that.
-if(WARN_UNINITIALIZED)
+# CMake 4.4 deprecated --warn-uninitialized and keeps the -Wuninitialized setting in the
+# sub-project's cache, so only -Wno-uninitialized turns the warnings off again.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.4)
+    if(WARN_UNINITIALIZED)
+        idf_build_set_property(EXTRA_CMAKE_ARGS -Wuninitialized)
+    else()
+        idf_build_set_property(EXTRA_CMAKE_ARGS -Wno-uninitialized)
+    endif()
+elseif(WARN_UNINITIALIZED)
     idf_build_set_property(EXTRA_CMAKE_ARGS --warn-uninitialized)
 else()
     idf_build_set_property(EXTRA_CMAKE_ARGS "")
@@ -470,11 +486,18 @@ function(__project_info test_components)
         set(PROJECT_BUILD_TYPE flash_app)
     endif()
 
+    set(PROJECT_CROSS_COMPILING false)
+    if(CMAKE_CROSSCOMPILING)
+        set(PROJECT_CROSS_COMPILING true)
+    endif()
+
     # Write project description JSON file
     idf_build_get_property(build_dir BUILD_DIR)
     make_json_list("${build_components};${test_components}" build_components_json)
     make_json_list("${build_component_paths};${test_component_paths}" build_component_paths_json)
     make_json_list("${common_component_reqs}" common_component_reqs_json)
+    # This build system cannot add a subproject with a configuration of its own.
+    set(subprojects_json "[]")
 
     __build_component_info("${build_components};${test_components}" build_component_info_json)
     __all_component_info(all_component_info_json)
@@ -975,7 +998,7 @@ macro(project project_name)
     # their transitive dependencies such as the mbedtls sub-libraries) have
     # circular symbol references.  Wrap all archives in --start-group /
     # --end-group so the linker re-scans until every symbol is resolved.
-    if(CONFIG_IDF_TARGET_LINUX AND NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+    if(CONFIG_IDF_TARGET_LINUX AND NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
         string(CONCAT _link_exe_template
             "<CMAKE_C_COMPILER> <FLAGS> <CMAKE_C_LINK_FLAGS> <LINK_FLAGS>"
             " <OBJECTS> -o <TARGET>"
@@ -992,8 +1015,8 @@ macro(project project_name)
     add_executable(${project_elf} "${project_elf_src}")
     add_dependencies(${project_elf} _project_elf_src)
 
-    if(CONFIG_IDF_TARGET_LINUX AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
-        # Compiling for the host, and the host is macOS, so the linker is Darwin LD.
+    if(CONFIG_IDF_TARGET_LINUX AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+        # Compiling for macOS, so the linker is Darwin LD.
         # Note, when adding support for Clang and LLD based toolchain this check will
         # need to be modified.
         set(linker_type "Darwin")

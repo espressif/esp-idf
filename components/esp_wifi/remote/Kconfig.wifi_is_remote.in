@@ -186,6 +186,13 @@ if WIFI_RMT_FTM_ENABLE
         default WIFI_RMT_FTM_ENABLE
 endif
 
+if WIFI_RMT_ENABLE_FTM_PTP_COMPAT_MODE
+    config ESP_WIFI_ENABLE_FTM_PTP_COMPAT_MODE # ignore: multiple-definition
+        bool
+        depends on WIFI_RMT_FTM_ENABLE
+        default WIFI_RMT_ENABLE_FTM_PTP_COMPAT_MODE
+endif
+
 if WIFI_RMT_FTM_INITIATOR_SUPPORT
     config ESP_WIFI_FTM_INITIATOR_SUPPORT # ignore: multiple-definition
         bool
@@ -315,6 +322,20 @@ if WIFI_RMT_NAN_PAIRING
         bool
         depends on WIFI_RMT_NAN_SECURITY && IDF_EXPERIMENTAL_FEATURES && WIFI_RMT_MBEDTLS_CRYPTO
         default WIFI_RMT_NAN_PAIRING
+endif
+
+if WIFI_RMT_NAN_HANDSHAKE_FRAME_LOG
+    config ESP_WIFI_NAN_HANDSHAKE_FRAME_LOG # ignore: multiple-definition
+        bool
+        depends on WIFI_RMT_NAN_SECURITY
+        default WIFI_RMT_NAN_HANDSHAKE_FRAME_LOG
+endif
+
+if WIFI_RMT_NAN_SECURITY_KEY_LOG
+    config ESP_WIFI_NAN_SECURITY_KEY_LOG # ignore: multiple-definition
+        bool
+        depends on WIFI_RMT_NAN_HANDSHAKE_FRAME_LOG
+        default WIFI_RMT_NAN_SECURITY_KEY_LOG
 endif
 
 if WIFI_RMT_MBEDTLS_CRYPTO

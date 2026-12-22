@@ -872,7 +872,9 @@ static inline void spi_ll_master_set_cs_setup(spi_dev_t *hw, uint8_t setup)
  */
 static inline void spi_ll_set_miso_bitlen(spi_dev_t *hw, size_t bitlen)
 {
-    hw->miso_dlen.usr_miso_dbitlen = bitlen - 1;
+    if (bitlen) {
+        hw->miso_dlen.usr_miso_dbitlen = bitlen - 1;
+    }
 }
 
 /**
@@ -883,7 +885,9 @@ static inline void spi_ll_set_miso_bitlen(spi_dev_t *hw, size_t bitlen)
  */
 static inline void spi_ll_set_mosi_bitlen(spi_dev_t *hw, size_t bitlen)
 {
-    hw->mosi_dlen.usr_mosi_dbitlen = bitlen - 1;
+    if (bitlen) {
+        hw->mosi_dlen.usr_mosi_dbitlen = bitlen - 1;
+    }
 }
 
 /**
@@ -1048,6 +1052,20 @@ static inline uint32_t spi_ll_slave_get_rcv_bitlen(spi_dev_t *hw)
 /*------------------------------------------------------------------------------
  * Interrupts
  *----------------------------------------------------------------------------*/
+#define SPI_LL_INTR_IN_FULL     0
+#define SPI_LL_INTR_OUT_EMPTY   0
+
+static inline bool spi_ll_get_intr(spi_dev_t *hw, uint32_t mask)
+{
+    // not supported
+    return false;
+}
+
+static inline void spi_ll_clear_intr(spi_dev_t *hw, uint32_t mask)
+{
+    // not supported
+}
+
 /**
  * Disable the trans_done interrupt.
  *

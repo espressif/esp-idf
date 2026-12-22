@@ -195,8 +195,7 @@ esp_err_t twai_frame_queue_push_safe(twai_frame_queue_t queue, const twai_frame_
         }
         return ret;
     }
-    TickType_t ticks_to_wait = (timeout_ms == -1) ? portMAX_DELAY : pdMS_TO_TICKS(timeout_ms);
-    return twai_frame_queue_push(queue, data, priority, ticks_to_wait);
+    return twai_frame_queue_push(queue, data, priority, timeout_ms);
 }
 
 esp_err_t twai_frame_queue_pop(twai_frame_queue_t queue, const twai_frame_t **data)

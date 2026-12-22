@@ -28,6 +28,10 @@ typedef int32_t wl_handle_t;
 * @param partition that will be used for access
 * @param out_handle handle of the WL instance
 *
+* @warning Exactly one wear-levelling engine may own a given partition at a time.
+*          This call does not detect an existing mount of the same partition.
+*          A second mount is not supported and can corrupt wear-levelling metadata.
+*
 * @return
 *       - ESP_OK, if the WL allocation is successful;
 *       - ESP_ERR_INVALID_ARG, if the arguments for WL configuration are not valid;
@@ -143,6 +147,14 @@ size_t wl_sector_size(wl_handle_t handle);
   * @note The WL configuration stores partition size as uint32_t.  If the bottom device
   *       reports a disk_size exceeding UINT32_MAX the function fails immediately with
   *       ESP_ERR_INVALID_SIZE to prevent silent truncation (fail-fast).
+  *
+  * @warning This call always creates a new, standalone engine. It does not consult
+  *          the legacy wl_handle_t table used by wl_mount(), nor detect another live
+  *          BDL wear-levelling instance on the same bottom device. Do not call it twice
+  *          for the same medium, and do not mix it with wl_mount() on that medium.
+  *          Overlapping instances can corrupt wear-levelling metadata. Concurrent access
+  *          through several BDL handles to one shared wear-levelling instance is not
+  *          implemented yet.
   *
   * @param[in]  bdl_bottom_device Handle of the bottom block device layer instance (e.g. partition BDL)
   * @param[out] out_bdl_handle_ptr Handle of the created wear-levelling block device instance

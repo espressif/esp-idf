@@ -6,6 +6,7 @@
 
 #include "sdkconfig.h"
 #include <math.h>
+#include <string.h>
 #include "soc/soc_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -14,10 +15,21 @@
 #include "unity.h"
 #include "unity_test_runner.h"
 #include "esp_system.h"
+#include "esp_heap_caps.h"
+#include "esp_memory_utils.h"
 #include "test_utils.h"
 
 /* PIE instructions set is currently only supported in GCC compiler */
 #if SOC_CPU_HAS_PIE
+
+#if CONFIG_IDF_TARGET_ESP32S31
+#define TEST_PIE_CORE   1   // Only core 1 has the PIE on the ESP32-S31
+#else
+#define TEST_PIE_CORE   0
+#endif
+
+/* The tests use the PIE, so the build must run on the core that has it */
+#if TEST_PIE_CORE < CONFIG_FREERTOS_NUMBER_OF_CORES
 
 /**
  * @brief Performs the signed sum of two 4-word vectors using the PIE.
@@ -36,6 +48,20 @@ void pie_vector_signed_add(const int32_t a[4], const int32_t b[4], int32_t dst[4
  * @param dst Destination to store the result
  */
 void pie_vector_xor(const int32_t a[4], const int32_t b[4], int32_t dst[4]);
+
+/**
+ * @brief Loads the eight Q registers (q0..q7) from the given buffer.
+ *
+ * @param src 16-byte aligned buffer of 32 words
+ */
+void pie_load_q_regs(const uint32_t src[32]);
+
+/**
+ * @brief Stores the eight Q registers (q0..q7) into the given buffer.
+ *
+ * @param dst 16-byte aligned buffer of 32 words
+ */
+void pie_store_q_regs(uint32_t dst[32]);
 
 /* ------------------------------------------------------------------------------------------------------------------ */
 
@@ -360,6 +386,168 @@ TEST_CASE("PIE: Core 0 parses PIE instructions properly", "[freertos]")
 
 #endif /* CONFIG_FREERTOS_NUMBER_OF_CORES > 1 */
 
+#if CONFIG_SPIRAM && CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM
+
+/*
+Test PIE context switch with the task stacks in PSRAM
+
+Purpose:
+    - Test that the PIE context of a task whose stack is in PSRAM is properly saved and restored. The coprocessor
+      save area is carved from the task's stack, so the kernel saves and restores the PIE registers to and from
+      PSRAM. The test verifies q0..q7.
+Procedure:
+    - Create two tasks with their stacks in PSRAM, pinned to the same core
+    - The tasks take turns: each loads a unique pattern into q0..q7, then blocks while the other task uses the PIE,
+      which forces the kernel to save the first task's Q registers into its save area in PSRAM
+    - When a task resumes, it reads q0..q7 back and compares them to the pattern it loaded
+Expected:
+    - The Q registers of each task survive every context switch
+*/
+
+#define TEST_PSRAM_STACK_NUM_ITERS      20
+
+typedef struct {
+    uint32_t id;
+    TaskHandle_t main;
+    TaskHandle_t other;
+    bool stack_in_psram;
+    /* Q registers of the last iteration, or of the first mismatch. Checked by the main task since asserts must not
+     * fail in a helper task */
+    bool mismatch;
+    uint32_t expected[32];
+    uint32_t actual[32];
+} pie_psram_params_t;
+
+static void pie_psram_stack_task(void *arg)
+{
+    pie_psram_params_t *param = (pie_psram_params_t *) arg;
+    uint32_t expected[32] __attribute__((aligned(16))) = { 0 };
+    uint32_t actual[32] __attribute__((aligned(16)));
+
+    // The PIE save area is carved from the same stack as these locals
+    param->stack_in_psram = esp_ptr_external_ram(expected);
+
+    for (int iter = 0; iter < TEST_PSRAM_STACK_NUM_ITERS; iter++) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        for (int i = 0; i < 32; i++) {
+            expected[i] = (param->id << 24) | (iter << 8) | i;
+        }
+        pie_load_q_regs(expected);
+
+        // The other task uses the PIE now, so the kernel saves our Q registers to our stack in PSRAM
+        xTaskNotifyGive(param->other);
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+
+        pie_store_q_regs(actual);
+        if (!param->mismatch) {
+            memcpy(param->expected, expected, sizeof(expected));
+            memcpy(param->actual, actual, sizeof(actual));
+            param->mismatch = (memcmp(expected, actual, sizeof(expected)) != 0);
+        }
+        xTaskNotifyGive(param->other);
+    }
+
+    xTaskNotifyGive(param->main);
+    vTaskSuspend(NULL);
+}
+
+TEST_CASE("PIE: Context switch between tasks with stacks in PSRAM", "[freertos]")
+{
+    pie_psram_params_t params[2] = {
+        { .id = 1, .main = xTaskGetCurrentTaskHandle() },
+        { .id = 2, .main = xTaskGetCurrentTaskHandle() },
+    };
+    TaskHandle_t tasks[2];
+
+    for (int i = 0; i < 2; i++) {
+        TEST_ASSERT_EQUAL(pdPASS, xTaskCreatePinnedToCoreWithCaps(pie_psram_stack_task, "pie_psram", 4096, &params[i],
+                                                                  UNITY_FREERTOS_PRIORITY + 1, &tasks[i], TEST_PIE_CORE,
+                                                                  MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    }
+    params[0].other = tasks[1];
+    params[1].other = tasks[0];
+
+    // Start the first task, the tasks then take turns
+    xTaskNotifyGive(tasks[0]);
+    for (int i = 0; i < 2; i++) {
+        TEST_ASSERT_NOT_EQUAL(0, ulTaskNotifyTake(pdFALSE, pdMS_TO_TICKS(5000)));
+    }
+
+    for (int i = 0; i < 2; i++) {
+        vTaskDeleteWithCaps(tasks[i]);
+        TEST_ASSERT_TRUE(params[i].stack_in_psram);
+        TEST_ASSERT_EQUAL_HEX32_ARRAY(params[i].expected, params[i].actual, 32);
+    }
+}
+
+#endif /* CONFIG_SPIRAM && CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM */
+
+/*
+Test that a task using the PIE aborts if its stack is not in SIMD-capable memory
+
+Purpose:
+    - The PIE data accesses fault or silently access the wrong words on memories such as RTC RAM and SPM. The kernel
+      saves the PIE context on the task's stack, so a task using the PIE must have a SIMD-capable stack.
+Procedure:
+    - Create a task with its stack in RTC RAM or SPM. The task uses PIE instructions on buffers in internal RAM, so
+      only the stack is in the memory under test
+Expected:
+    - The task aborts on its first PIE instruction
+*/
+
+static void check_pie_panic_reset(void)
+{
+    TEST_ASSERT_EQUAL(ESP_RST_PANIC, esp_reset_reason());
+}
+
+static int32_t s_non_simd_a[4] __attribute__((aligned(16))) = { 0, 1, 2, 3 };
+static int32_t s_non_simd_b[4] __attribute__((aligned(16))) = { 1, 2, 3, 4 };
+static int32_t s_non_simd_dst[4] __attribute__((aligned(16)));
+
+static void pie_non_simd_stack_task(void *arg)
+{
+    pie_vector_signed_add(s_non_simd_a, s_non_simd_b, s_non_simd_dst);
+    xTaskNotifyGive((TaskHandle_t)arg);
+    vTaskSuspend(NULL);
+}
+
+static void pie_task_with_stack_in(uint32_t caps)
+{
+    static StaticTask_t tcb;
+    const uint32_t stack_size = 2048;
+    StackType_t *stack = heap_caps_aligned_alloc(16, stack_size, caps);
+    TEST_ASSERT_NOT_NULL(stack);
+    TEST_ASSERT_NOT_NULL(xTaskCreateStaticPinnedToCore(pie_non_simd_stack_task, "pie_stack", stack_size,
+                                                       xTaskGetCurrentTaskHandle(), UNITY_FREERTOS_PRIORITY + 1,
+                                                       stack, &tcb, TEST_PIE_CORE));
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
+    TEST_FAIL_MESSAGE("task with a non SIMD-capable stack used PIE without rebooting");
+}
+
+#if CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP
+static void pie_task_with_stack_in_rtc_ram(void)
+{
+    pie_task_with_stack_in(MALLOC_CAP_RTCRAM);
+}
+
+TEST_CASE_MULTIPLE_STAGES("PIE: Task with stack in RTC RAM aborts on PIE use",
+                          "[freertos][reset=SW_CPU_RESET]",
+                          pie_task_with_stack_in_rtc_ram,
+                          check_pie_panic_reset);
+#endif /* CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP */
+
+#if SOC_MEM_SPM_SUPPORTED
+static void pie_task_with_stack_in_spm(void)
+{
+    pie_task_with_stack_in(MALLOC_CAP_SPM);
+}
+
+TEST_CASE_MULTIPLE_STAGES("PIE: Task with stack in SPM aborts on PIE use",
+                          "[freertos][reset=SW_CPU_RESET]",
+                          pie_task_with_stack_in_spm,
+                          check_pie_panic_reset);
+#endif /* SOC_MEM_SPM_SUPPORTED */
+
 #if CONFIG_FREERTOS_DEBUG_TASK_PIE_BLACKLIST
 
 TEST_CASE("PIE: Blacklist setter and getter", "[freertos]")
@@ -456,15 +644,10 @@ static void pie_blacklisted_task_executes_pie(void)
     TEST_FAIL_MESSAGE("blacklisted task executed PIE without rebooting");
 }
 
-static void check_pie_blacklist_panic_reset(void)
-{
-    TEST_ASSERT_EQUAL(ESP_RST_PANIC, esp_reset_reason());
-}
-
 TEST_CASE_MULTIPLE_STAGES("PIE: Blacklisted task aborts on PIE use",
                           "[freertos][reset=SW_CPU_RESET]",
                           pie_blacklisted_task_executes_pie,
-                          check_pie_blacklist_panic_reset);
+                          check_pie_panic_reset);
 
 static void pie_blacklisted_owner_after_yield(void)
 {
@@ -484,8 +667,10 @@ static void pie_blacklisted_owner_after_yield(void)
 TEST_CASE_MULTIPLE_STAGES("PIE: Blacklisted owner aborts after yield",
                           "[freertos][reset=SW_CPU_RESET]",
                           pie_blacklisted_owner_after_yield,
-                          check_pie_blacklist_panic_reset);
+                          check_pie_panic_reset);
 
 #endif /* CONFIG_FREERTOS_DEBUG_TASK_PIE_BLACKLIST */
+
+#endif /* TEST_PIE_CORE < CONFIG_FREERTOS_NUMBER_OF_CORES */
 
 #endif /* SOC_CPU_HAS_PIE */

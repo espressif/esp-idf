@@ -92,11 +92,6 @@ void heap_caps_enable_nonos_stack_heaps(void)
             }
         }
     }
-
-    /* heap_caps_enable_nonos_stack_heaps is called from main_task right before
-     * app_main is called so setting this variable here is as close as we can get
-     * within the heap component to the actual start of the application */
-    s_in_startup = false;
 }
 
 ESP_PRE_APP_MAIN_HANDLER_REGISTER(enable_nonos_stack_heaps, 100)
@@ -104,6 +99,19 @@ ESP_PRE_APP_MAIN_HANDLER_REGISTER(enable_nonos_stack_heaps, 100)
     (void)user_arg;
     (void)ctx;
     heap_caps_enable_nonos_stack_heaps();
+    return ESP_OK;
+}
+
+ESP_PRE_APP_MAIN_HANDLER_REGISTER(finish_heap_init, 900)
+{
+    (void)user_arg;
+    (void)ctx;
+
+    /* Make sure we switch this variable after all pre app main handlers have run.
+     * if one of them calls e.g., heap_caps_add_region_with_caps. the size should still
+     be counted in the minimum free heap size since it was created before app_main is reached */
+    s_in_startup = false;
+
     return ESP_OK;
 }
 

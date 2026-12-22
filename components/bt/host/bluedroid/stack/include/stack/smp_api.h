@@ -145,6 +145,8 @@ typedef UINT8   tSMP_OOB_DATA_TYPE;
 #define SMP_AUTH_YN_BIT         (1 << 2)
 #define SMP_SC_SUPPORT_BIT      (1 << 3)
 #define SMP_KP_SUPPORT_BIT      (1 << 4)
+/* CT2: h7 is supported for cross transport key derivation */
+#define SMP_CT2_SUPPORT_BIT     (1 << 5)
 
 #define SMP_AUTH_MASK    (SMP_AUTH_GEN_BOND|SMP_AUTH_YN_BIT|SMP_SC_SUPPORT_BIT|SMP_KP_SUPPORT_BIT)
 
@@ -234,6 +236,9 @@ typedef struct {
     /* TRUE when the local stack refused the procedure (e.g. hardened re-pairing)
        and the stored bond must be kept regardless of REMOVE_BOND_ON_PAIR_FAIL_AS_*. */
     BOOLEAN keep_bond;
+    /* TRUE when smp_stored_key_enc_cmpl() built this completion. It is not the
+       procedure that armed tBTM_SEC_DEV_REC.p_callback. */
+    BOOLEAN stored_ltk_cmpl;
 } tSMP_CMPL;
 
 typedef struct {

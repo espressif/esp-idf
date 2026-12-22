@@ -13,6 +13,7 @@
 #include "multi_heap.h"
 
 #include "esp_tee_brownout.h"
+#include "esp_tee_rom_guard.h"
 #include "esp_tee_flash.h"
 #include "esp_tee_sec_storage.h"
 #include "bootloader_utility_tee.h"
@@ -172,6 +173,9 @@ void __attribute__((noreturn)) esp_tee_init(uint32_t ree_entry_addr, uint32_t re
 
     /* TEE compatibility check and App config data initialization. */
     tee_init_app_config();
+
+    /* Capture the trusted ROM pointer values while the REE cannot yet run. */
+    esp_tee_rom_guard_init();
 
     /* TEE heap initialization. */
     esp_err_t err = esp_tee_heap_init((void *)_tee_heap_start, TEE_HEAP_SIZE);

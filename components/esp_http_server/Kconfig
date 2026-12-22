@@ -86,7 +86,13 @@ menu "HTTP Server"
 
             When enabled: httpd_queue_work() blocks until a slot is available. Use
             this only if your application can tolerate the call blocking and wants
-            guaranteed delivery instead of a fast-fail.
+            guaranteed delivery, for calls made from tasks other than the HTTP server
+            task, instead of a fast-fail.
+
+            Even when enabled, a call made on the HTTP server task itself (for example
+            from a URI handler or a work function) does not wait: it returns ESP_FAIL
+            immediately if no slot is free, because that task is the one that drains
+            the queue.
 
     config HTTPD_ENABLE_EVENTS
         bool "Enable ESP_HTTP_SERVER_EVENT"

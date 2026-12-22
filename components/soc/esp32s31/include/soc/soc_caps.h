@@ -25,7 +25,7 @@
 /*-------------------------- COMMON CAPS ---------------------------------------*/
 #define SOC_ADC_SUPPORTED               1
 #define SOC_ANA_CMPR_SUPPORTED          1
-// #define SOC_DAC_SUPPORTED               1  // TODO: [ESP32S31] IDF-14767
+#define SOC_DAC_SUPPORTED               1
 #define SOC_DEDICATED_GPIO_SUPPORTED    1
 #define SOC_UART_SUPPORTED              1
 #define SOC_GDMA_SUPPORTED              1
@@ -123,7 +123,8 @@
 #define SOC_EMAC_USE_MULTI_IO_MUX                  (1)      /*!< Multiple GPIO pad options exist to connect EMAC signal via IO_MUX */
 #define SOC_EMAC_MII_USE_GPIO_MATRIX               (1)      /*!< EMAC MII signals are connected to GPIO pads via GPIO Matrix */
 #define SOC_EMAC_DEDICATED_GPIO_CTRL_SUPPORTED     (1)      /*!< EMAC has dedicated CNNT-domain pad control registers */
-// #define SOC_EMAC_SUPPORT_SLEEP_RETENTION           (1)   // TODO: [ESP32S31] IDF-14731 - implement sleep retention for EMAC
+#define SOC_EMAC_SUPPORT_SLEEP_RETENTION           (1)      /*!< EMAC supports register backup/restore in sleep mode */
+#define SOC_PM_SUPPORT_EMAC_WAKEUP                 (1)      /*!< EMAC PMT can wake the chip from Light-sleep */
 
 /*------------------------- Analog Comparator CAPS ---------------------------*/
 #define SOC_ANA_CMPR_SUPPORT_ETM        (1)
@@ -169,12 +170,15 @@
 #define SOC_DAC_HS_RESOLUTION                   (10)
 #define SOC_DAC_RESOLUTION                      (12)
 #define SOC_DAC_SUPPORT_BUFFER_CFG              1
+#define SOC_DAC_SUPPORT_SAMPLE_HOLD             1
 
 /*-------------------------- CACHE CAPS --------------------------------------*/
 #define SOC_CACHE_WRITEBACK_SUPPORTED           1
+#define SOC_CACHE_WRITEBACK_INVALIDATE_SUPPORTED 1  //Writeback and invalidate an addr range in one pass
 #define SOC_CACHE_FREEZE_SUPPORTED              1
 #define SOC_CACHE_CNT_SUPPORTED                 1
 #define SOC_CACHE_CNT_UNITS_NUM                 4   //Number of cache profile counter units
+#define SOC_CACHE_HAS_ARBITER_LIVELOCK_BUG      1
 
 /*-------------------------- CPU CAPS ----------------------------------------*/
 #define SOC_CPU_CORES_NUM               (2U)
@@ -268,6 +272,7 @@
                                                 */
 #define SOC_RTCIO_HOLD_SUPPORTED            1
 #define SOC_RTCIO_WAKE_SUPPORTED            1
+#define SOC_RTC_GPIO_EDGE_WAKEUP_SUPPORTED  1
 
 /*-------------------------- Sigma Delta Modulator CAPS -----------------*/
 #define SOC_SDM_SUPPORT_SLEEP_RETENTION     1
@@ -497,6 +502,9 @@
 /*-------------------------- PSRAM Encryption CAPS----------------------------*/
 #define SOC_PSRAM_ENCRYPTION_PAGE_CONFIGURABLE  1  /* PSRAM encryption can be configured on a MMU page basis */
 
+/*------------------------ Anti DPA (Security) CAPS --------------------------*/
+#define SOC_CRYPTO_DPA_PROTECTION_SUPPORTED     1
+
 /*------------------------Bootloader CAPS---------------------------------*/
 /* Support Recovery Bootloader */
 #define SOC_RECOVERY_BOOTLOADER_SUPPORTED             (1)
@@ -534,8 +542,6 @@
 #define SOC_MODEM_CLOCK_SOC_PLL_SOURCE_CG_SUPPORTED (1)
 #define SOC_MODEM_CLOCK_WIFI_BB_80X1_AS_APB       (1)
 #define SOC_RNG_CLOCK_IS_INDEPENDENT              (1)
-
-#define SOC_CLK_RC_FAST_SUPPORT_CALIBRATION       (1)
 
 #define SOC_CLK_APLL_SUPPORTED                    (1)     /*!< Support Audio PLL */
 #define SOC_CLK_MPLL_SUPPORTED                    (1)     /*!< Support MSPI PLL */
@@ -595,6 +601,8 @@
 #define SOC_PM_CACHE_RETENTION_BY_PAU       (1)
 #define SOC_EXT_MEM_CACHE_TAG_IN_CPU_DOMAIN (1)
 
+#define SOC_PM_CNNT_RETENTION_BY_REGDMA     (1)
+
 #define SOC_PM_PAU_LINK_NUM                 (5)
 #define SOC_PM_PAU_REGDMA_LINK_CONFIGURABLE (1)
 #define SOC_PM_PAU_REGDMA_COMMON_PHY_LINK_ENTRY (1)
@@ -606,9 +614,10 @@
 #define SOC_PM_SUPPORT_REGDMA_TRIGGERED_PHY        (1)
 #define SOC_PM_SUPPORT_PMU_MODEM_STATE             (1)
 #define MAC_SUPPORT_PMU_MODEM_STATE                SOC_PM_SUPPORT_PMU_MODEM_STATE
-#define SOC_PM_REGDMA_MODEM_LINK_PROTECT           (1)
-/* Since SOC APB and MODEM APB on ESP32-S31 are decoupled, XTAL can be used as SOC clock in modem state */
+/* SOC APB and MODEM APB are decoupled, so the digital system runs from XTAL in
+ * PMU modem state instead of a PLL */
 #define SOC_PM_MODEM_STATE_USE_XTAL                (1)
+#define SOC_PM_REGDMA_MODEM_LINK_PROTECT           (1)
 
 /*
  * min_slp_val is derived from slow clock period (450us / slow_clk).

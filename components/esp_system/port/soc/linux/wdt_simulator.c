@@ -17,9 +17,10 @@
  * (task_wdt.c + task_wdt_impl_esp_timer.c) and is NOT simulated here.
  */
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdbool.h>
-#include <unistd.h>
+#include <time.h>
 #include <pthread.h>
 
 #include "sdkconfig.h"
@@ -41,9 +42,13 @@ static void *int_wdt_runner(void *arg)
 {
     (void)arg;
     while (1) {
-        /* sleep for the required amount of time */
-        const int sleep_time_us = CONFIG_ESP_INT_WDT_TIMEOUT_MS * 1000;
-        usleep(sleep_time_us);
+        /* sleep for the required amount of time, resuming after any signal so a period is never short */
+        struct timespec period = {
+            .tv_sec = CONFIG_ESP_INT_WDT_TIMEOUT_MS / 1000,
+            .tv_nsec = (CONFIG_ESP_INT_WDT_TIMEOUT_MS % 1000) * 1000000L,
+        };
+        while (nanosleep(&period, &period) == -1 && errno == EINTR) {
+        }
 
         /* check that the tick hook toggled the variable */
         pthread_mutex_lock(&s_int_wdt_mutex);

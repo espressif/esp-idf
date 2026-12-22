@@ -7,6 +7,7 @@
 // The HAL layer for SPI (common part, in iram)
 // make these functions in a separate file to make sure all LL functions are in the IRAM.
 
+#include <sys/param.h>
 #include "hal/spi_hal.h"
 #include "hal/log.h"
 #include "hal/assert.h"
@@ -42,6 +43,16 @@ void spi_hal_setup_device(spi_hal_context_t *hal, const spi_hal_dev_config_t *de
 #endif
 }
 
+/**
+ * The 'K_SCT_DMA_SETUP_TIME_NS' is the approx time required between conf_buffer phase and data phase.
+ * It depends on engineering test and wave analysis, otherwise the first data byte may be corrupted.
+ *
+ * | spi_speed  | 1MHz | 10MHz | 20MHz | 40MHz | 80MHz |
+ * | dummy_bits |   1  |   8   |  16   |  32   |  64   |
+ */
+#define K_SCT_DMA_SETUP_TIME_NS     800
+#define SCT_SETUP_BITS_REQUIRED(clk_speed_hz) MAX(1, (K_SCT_DMA_SETUP_TIME_NS / (1000000000/(clk_speed_hz))))
+
 esp_err_t spi_hal_cal_clock_conf(const spi_hal_timing_param_t *timing_param, spi_hal_timing_conf_t *timing_conf)
 {
     spi_ll_clock_val_t reg_val;
@@ -74,6 +85,7 @@ esp_err_t spi_hal_cal_clock_conf(const spi_hal_timing_param_t *timing_param, spi
         timing_conf->real_freq = timing_param->use_ddr_clk ? eff_clk_n / 2 : eff_clk_n;
         timing_conf->timing_dummy = dummy;
         timing_conf->timing_miso_delay = miso_delay;
+        timing_conf->seg_setup_time = SCT_SETUP_BITS_REQUIRED(eff_clk_n);
     }
     return ESP_OK;
 }
@@ -183,13 +195,15 @@ void spi_hal_setup_trans(spi_hal_context_t *hal, const spi_hal_dev_config_t *dev
     // enable tx data wait only when tx is used, otherwise rx only trans will hang on start
     spi_ll_master_enable_fd_wait_dma_tx_data(hw, trans->send_buffer && trans->tx_bitlen);
 #endif
+
+    // Set half duplex mode based on real transaction mode
+    bool reg_half_duplex = dev->half_duplex || !(trans->send_buffer && trans->rcv_buffer);
+    spi_ll_set_half_duplex(hw, reg_half_duplex);
+
     spi_ll_set_mosi_bitlen(hw, trans->tx_bitlen);
-    if (dev->half_duplex) {
-        spi_ll_set_miso_bitlen(hw, trans->rx_bitlen);
-    } else {
-        //rxlength is not used in full-duplex mode
-        spi_ll_set_miso_bitlen(hw, trans->tx_bitlen);
-    }
+    //rxlength is not used in full-duplex mode
+    //got length follow user config dev->half_duplex not reg_half_duplex
+    spi_ll_set_miso_bitlen(hw, dev->half_duplex ? trans->rx_bitlen : trans->tx_bitlen);
 
     //Configure bit sizes, load addr and command
     int cmdlen = trans->cmd_bits;
@@ -209,10 +223,10 @@ void spi_hal_setup_trans(spi_hal_context_t *hal, const spi_hal_dev_config_t *dev
     spi_ll_set_address(hw, trans->addr, addrlen, dev->tx_lsbfirst);
 
     //Configure keep active CS
-    spi_ll_master_keep_cs(hw, trans->cs_keep_active);
-
-    //Save the transaction attributes for internal usage.
-    memcpy(&hal->trans_config, trans, sizeof(spi_hal_trans_config_t));
+    //For sct split long trans, cs_keep must be true during SCT
+    //Set it first before sct start, to avoid CS breaking from previous cs_keep in the sct conf phase.
+    bool sct_long_trans = !!(trans->tx_bitlen > SPI_LL_DMA_MAX_BIT_LEN);
+    spi_ll_master_keep_cs(hw, trans->cs_keep_active || sct_long_trans);
 }
 
 void spi_hal_enable_data_line(spi_dev_t *hw, bool mosi_ena, bool miso_ena)
@@ -235,8 +249,11 @@ void spi_hal_hw_prepare_tx(spi_dev_t *hw)
     spi_ll_dma_tx_enable(hw, 1);
 }
 
-void spi_hal_user_start(const spi_hal_context_t *hal)
+void spi_hal_user_start(const spi_hal_context_t *hal, const bool start_sct)
 {
+#ifdef SPI_LL_PERIPH_HAS_SCT
+    spi_ll_enable_conf_phase(hal->hw, start_sct);
+#endif
     spi_ll_apply_config(hal->hw);
     spi_ll_user_start(hal->hw);
 }
@@ -246,7 +263,6 @@ bool spi_hal_usr_is_done(const spi_hal_context_t *hal)
     return spi_ll_usr_is_done(hal->hw);
 }
 
-#if SOC_SPI_SUPPORT_SLAVE_HD_VER2
 bool spi_hal_get_intr_mask(spi_hal_context_t *hal, uint32_t mask)
 {
     return spi_ll_get_intr(hal->hw, mask);
@@ -256,7 +272,6 @@ void spi_hal_clear_intr_mask(spi_hal_context_t *hal, uint32_t mask)
 {
     spi_ll_clear_intr(hal->hw, mask);
 }
-#endif
 
 void spi_hal_push_tx_buffer(const spi_hal_context_t *hal, const spi_hal_trans_config_t *hal_trans)
 {
@@ -266,13 +281,11 @@ void spi_hal_push_tx_buffer(const spi_hal_context_t *hal, const spi_hal_trans_co
     //No need to setup anything for RX, we'll copy the result out of the work registers directly later.
 }
 
-void spi_hal_fetch_result(const spi_hal_context_t *hal)
+void spi_hal_get_result(const spi_hal_context_t *hal, uint8_t *rx_buffer, size_t bitlen)
 {
-    const spi_hal_trans_config_t *trans = &hal->trans_config;
-
-    if (trans->rcv_buffer) {
+    if (rx_buffer) {
         //Need to copy from SPI regs to result buffer.
-        spi_ll_read_buffer(hal->hw, trans->rcv_buffer, trans->rx_bitlen);
+        spi_ll_read_buffer(hal->hw, rx_buffer, bitlen);
     }
 }
 
@@ -285,24 +298,49 @@ void spi_hal_sct_set_conf_bits_len(spi_hal_context_t *hal, uint32_t conf_len)
     spi_ll_set_conf_phase_bitlen(hal->hw, conf_len);
 }
 
-void spi_hal_sct_init_conf_buffer(spi_hal_context_t *hal, uint32_t *conf_buffer)
+void spi_hal_sct_init_conf_buffer(spi_hal_context_t *hal, spi_ll_sct_full_reg_t *conf_buffer)
 {
     spi_sct_ll_init_conf_buffer(hal->hw, (spi_ll_sct_full_reg_t *)conf_buffer);
 }
 
-void spi_hal_sct_format_conf_buffer(spi_hal_context_t *hal, const spi_hal_seg_config_t *config, const spi_hal_dev_config_t *dev, uint32_t *conf_buffer)
+void spi_hal_setup_sct_trans(spi_ll_sct_full_reg_t * sct_cfg, const spi_hal_dev_config_t *devcfg, const spi_hal_trans_config_t *config)
 {
-    spi_ll_sct_full_reg_t *sct_cfg = (spi_ll_sct_full_reg_t *)conf_buffer;
+    int extra_dummy = config->dummy_bits;
+    // Same rule as spi_hal_setup_trans: HD RX may need timing dummy compensation.
+    if (config->rcv_buffer && !devcfg->no_compensate && devcfg->half_duplex) {
+        extra_dummy += devcfg->timing_conf.timing_dummy;
+    }
 
-    spi_sct_ll_set_line_mode(sct_cfg, hal->trans_config.line_mode);
+    int cmdlen = config->cmd_bits;
+    int addrlen = config->addr_bits;
+    if (!devcfg->half_duplex && devcfg->cs_setup != 0) {
+        /* Same as spi_hal_setup_trans: cmd/addr incompatible with cs_ena_pretrans in FD. */
+        cmdlen = 0;
+        addrlen = 0;
+    }
+
+    // when tx or rx only, SCT hardware don't work under full-duplex mode, so set to half-duplex
+    bool half_duplex = devcfg->half_duplex || !(config->send_buffer && config->rcv_buffer);
+
+    // Same as spi_hal_setup_trans: rxlength is not used in full-duplex mode
+    int rx_bitlen = half_duplex ? config->rx_bitlen : config->tx_bitlen;
+
+    // SCT trans requires a dma setup time before the first data byte, see `SCT_SETUP_BITS_REQUIRED`
+    // Set it to dummy phase and close dummy clock out in full-duplex mode
+    // For half-duplex mode, it usually enough setup time during cmd/addr phase
+    int dummy_bits = devcfg->half_duplex ? extra_dummy : devcfg->timing_conf.seg_setup_time;
+
+    spi_sct_ll_set_line_mode(sct_cfg, config->line_mode);
+    spi_sct_ll_set_duplex(sct_cfg, half_duplex);
     spi_sct_ll_set_cs_setup(sct_cfg, config->cs_setup);
+    spi_sct_ll_set_cs_keep(sct_cfg, config->cs_keep_active);
     spi_sct_ll_set_cs_hold(sct_cfg, config->cs_hold);
-    spi_sct_ll_set_command(sct_cfg, config->cmd, config->cmd_bits, dev->tx_lsbfirst);
-    spi_sct_ll_set_addr(sct_cfg, config->addr, config->addr_bits, dev->tx_lsbfirst);
-    spi_sct_ll_set_dummy(sct_cfg, config->dummy_bits);
+    spi_sct_ll_set_command(sct_cfg, config->cmd, cmdlen, devcfg->tx_lsbfirst);
+    spi_sct_ll_set_addr(sct_cfg, config->addr, addrlen, devcfg->tx_lsbfirst);
+    spi_sct_ll_set_dummy(sct_cfg, dummy_bits, !devcfg->half_duplex); // where silent dummy still using user duplex config
     spi_sct_ll_set_mosi_bitlen(sct_cfg, config->tx_bitlen);
-    spi_sct_ll_set_miso_bitlen(sct_cfg, config->rx_bitlen);
-    spi_sct_ll_mark_sct_end(sct_cfg, config->seg_end);
+    spi_sct_ll_set_miso_bitlen(sct_cfg, rx_bitlen);
+    spi_sct_ll_mark_sct_end(sct_cfg, config->is_seg_end);
 }
 
 #endif  //#ifdef SPI_LL_PERIPH_HAS_SCT

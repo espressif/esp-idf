@@ -39,12 +39,14 @@
 
 static const tBTA_SYS_REG bta_dm_reg = {
     bta_dm_sm_execute,
-    bta_dm_sm_disable
+    bta_dm_sm_disable,
+    NULL
 };
 
 static const tBTA_SYS_REG bta_dm_search_reg = {
     bta_dm_search_sm_execute,
-    bta_dm_search_sm_disable
+    bta_dm_search_sm_disable,
+    NULL
 };
 
 /*******************************************************************************
@@ -408,6 +410,40 @@ void BTA_DmSetMinEncKeySize(UINT8 key_size, tBTM_CMPL_CB *p_cb)
         p_msg->set_min_enc_key_size_cb = p_cb;
 
         bta_sys_sendmsg(p_msg);
+    }
+}
+
+/*******************************************************************************
+**
+** Function         BTA_DmSetSniffAllowed
+**
+** Description      Allow or disallow sniff mode on one ACL connection.
+**
+**
+** Returns          void
+**
+*******************************************************************************/
+void BTA_DmSetSniffAllowed(BD_ADDR remote_bda, BOOLEAN allowed, tBTM_CMPL_CB *p_cb)
+{
+    tBTA_DM_API_SET_SNIFF_ALLOWED *p_msg;
+
+    if ((p_msg = (tBTA_DM_API_SET_SNIFF_ALLOWED *) osi_malloc(sizeof(tBTA_DM_API_SET_SNIFF_ALLOWED))) != NULL) {
+        p_msg->hdr.event = BTA_DM_API_SET_SNIFF_ALLOWED_EVT;
+        bdcpy(p_msg->remote_bda, remote_bda);
+        p_msg->allowed = allowed;
+        p_msg->set_sniff_allowed_cb = p_cb;
+
+        bta_sys_sendmsg(p_msg);
+    } else {
+        APPL_TRACE_ERROR("%s malloc failed", __func__);
+
+        if (p_cb != NULL) {
+            tBTA_SET_SNIFF_ALLOWED_RESULTS results;
+            results.status = BTM_NO_RESOURCES;
+            bdcpy(results.rem_bda, remote_bda);
+            results.allowed = allowed;
+            (*p_cb)(&results);
+        }
     }
 }
 #endif /// CLASSIC_BT_INCLUDED == TRUE
@@ -1122,7 +1158,7 @@ void BTA_GetEirService( UINT8 *p_eir, tBTA_SERVICE_MASK *p_services )
 *******************************************************************************/
 UINT16 BTA_DmGetConnectionState( BD_ADDR bd_addr )
 {
-    tBTA_DM_PEER_DEVICE *p_dev = bta_dm_find_peer_device(bd_addr);
+    tBTA_DM_PEER_DEVICE *p_dev = bta_dm_find_peer_device(bd_addr, BT_TRANSPORT_INVALID);
     return (p_dev && p_dev->conn_state == BTA_DM_CONNECTED);
 }
 
@@ -3506,7 +3542,7 @@ void BTA_DmBleGapUtpSend(UINT8 data_len, const UINT8 *p_data)
 #endif // #if (BLE_FEAT_LE_UTP == TRUE)
 
 #if (BLE_FEAT_ISO_EN == TRUE)
-#if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 void BTA_DmBleGapIsoBigCreate(tBTA_DM_BLE_BIG_CREATE_PARAMS *p_big_creat_param)
 {
     tBTA_DM_API_BIG_CREATE *p_msg;
@@ -3534,6 +3570,7 @@ void BTA_DmBleGapIsoBigCreate(tBTA_DM_BLE_BIG_CREATE_PARAMS *p_big_creat_param)
 
 }
 
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
 void BTA_DmBleGapIsoBigCreateTest(tBTA_DM_BLE_BIG_CREATE_TEST_PARAMS *p_big_creat_test_param)
 {
     tBTA_DM_API_BIG_CREATE_TEST *p_msg;
@@ -3564,6 +3601,7 @@ void BTA_DmBleGapIsoBigCreateTest(tBTA_DM_BLE_BIG_CREATE_TEST_PARAMS *p_big_crea
         APPL_TRACE_ERROR("%s malloc failed", __func__);
     }
 }
+#endif /* (BLE_FEAT_ISO_TEST_EN == TRUE) */
 
 void BTA_DmBleGapIsoBigTerminate(tBTA_DM_BLE_BIG_TERMINATE_PARAMS *p_big_terminate_param)
 {
@@ -3581,9 +3619,9 @@ void BTA_DmBleGapIsoBigTerminate(tBTA_DM_BLE_BIG_TERMINATE_PARAMS *p_big_termina
         APPL_TRACE_ERROR("%s malloc failed", __func__);
     }
 }
-#endif // #if (BLE_FEAT_ISO_BIG_BROADCASTER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_BROADCASTER_EN == TRUE)
 
-#if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 void BTA_DmBleGapIsoBigSyncCreate(tBTA_DM_BLE_BIG_SYNC_CREATE_PARAMS *p_big_sync_param)
 {
     tBTA_DM_API_BIG_SYNC_CREATE *p_msg;
@@ -3624,7 +3662,7 @@ void BTA_DmBleGapIsoBigSyncTerminate(tBTA_DM_BLE_BIG_SYNC_TERMINATE_PARAMS *p_bi
         APPL_TRACE_ERROR("%s malloc failed", __func__);
     }
 }
-#endif // #if (BLE_FEAT_ISO_BIG_SYNCER_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_SYNC_RECEIVER_EN == TRUE)
 void BTA_DmBleGapIsoDataPathSet(tBTA_DM_BLE_ISO_SET_DATA_PATH_PARAMS *p_iso_data_path_param)
 {
     tBTA_DM_API_ISO_DATA_PATH *p_msg;
@@ -3702,7 +3740,7 @@ void BTA_DmBleGapIsoReadLinkQuality(uint16_t iso_handle)
     }
 }
 
-#if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 void BTA_DmBleIsoSetCigParams(uint8_t cig_id, uint32_t sdu_int_c_to_p, uint32_t sdu_int_p_to_c, uint8_t worse_case_SCA, uint8_t packing,
                             uint8_t framing, uint16_t mtl_c_to_p, uint16_t mtl_p_to_c, uint8_t cis_cnt, uint8_t *cis_params)
 {
@@ -3725,6 +3763,7 @@ void BTA_DmBleIsoSetCigParams(uint8_t cig_id, uint32_t sdu_int_c_to_p, uint32_t 
     return;
 }
 
+#if (BLE_FEAT_ISO_TEST_EN == TRUE)
 void BTA_DmBleIsoSetCigParamsTest(uint8_t cig_id, uint32_t sdu_int_c_to_p, uint32_t sdu_int_p_to_c, uint8_t ft_c_to_p, uint8_t ft_p_to_c,
                                  uint16_t iso_interval, uint8_t worse_case_SCA, uint8_t packing, uint8_t framing, uint8_t cis_cnt, uint8_t *cis_params_test)
 {
@@ -3747,6 +3786,7 @@ void BTA_DmBleIsoSetCigParamsTest(uint8_t cig_id, uint32_t sdu_int_c_to_p, uint3
     }
     return;
 }
+#endif /* (BLE_FEAT_ISO_TEST_EN == TRUE) */
 
 void BTA_DmBleIsoCreateCis(uint8_t cig_count, uint8_t *cis_hdl_info)
 {
@@ -3779,9 +3819,9 @@ void BTA_DmBleIsoRemoveCig(uint8_t cig_id)
     return;
 }
 
-#endif // #if (BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_CENTRAL_EN == TRUE)
 
-#if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 void BTA_DmBleIsoAcceptCisReq(uint16_t cis_handle)
 {
     tBTA_DM_API_ACCEPT_CIS_REQ_PARAM *p_buf;
@@ -3804,7 +3844,7 @@ void BTA_DmBleIsoRejectCisReq(uint16_t cis_handle, uint8_t reason)
     }
     return;
 }
-#endif // #if (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE)
+#endif // #if (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE)
 
 #if (BLE_FEAT_ISO_CIG_EN == TRUE)
 void BTA_DmBleIsoDisconCis(uint16_t cis_handle, uint8_t reason)

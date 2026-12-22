@@ -120,9 +120,9 @@ entries:
         #   - Critical section functions are frequently called.
         #   - Yielding functions related to context switching.
         #   - vPortSetStackWatchpoint is called from vTaskSwitchContext, which is in IRAM.
+        #   - xPortInIsrContext is called from the *_SAFE critical section wrappers.
         # - The following functions are called from an ISR context, thus are placed in IRAM unless ISR functions are
         #   placed into flash.
-        #   - xPortInIsrContext
         #   - vPortAssertIfInISR
         #   - xPortInterruptedFromISRContext
         # - The following functions directly call portasm functions which are always in IRAM
@@ -134,11 +134,11 @@ entries:
             port:vPortExitCritical (noflash_text)
             port:vPortYieldOtherCore (noflash_text)
             port:vPortSetStackWatchpoint (noflash_text)
+            port:xPortInIsrContext (noflash_text)
             if FREERTOS_CHECK_PORT_CRITICAL_COMPLIANCE = y:
                 port:xPortEnterCriticalTimeoutCompliance (noflash_text)
                 port:vPortExitCriticalCompliance (noflash_text)
             if FREERTOS_PLACE_ISR_FUNCTIONS_INTO_FLASH = n:
-                port:xPortInIsrContext (noflash_text)
                 port:vPortAssertIfInISR (noflash_text)
                 port:xPortInterruptedFromISRContext (noflash_text)
 
@@ -152,9 +152,9 @@ entries:
         #   may be too far when placed in Flash. Hence, it is always placed in internal RAM
         # - pxPortGetCoprocArea is called by rtos_int_enter to save the HWLP context of the interrupted task, so it
         #   must be in IRAM for interrupts that run while the cache is disabled.
+        # - xPortInIsrContext is called from the *_SAFE critical section wrappers.
         # - The following functions are called from an ISR context, thus are placed in IRAM unless ISR functions are
         #   placed into flash.
-        #   - xPortInIsrContext
         #   - vPortAssertIfInISR
         #   - xPortInterruptedFromISRContex
         # --------------------------------------------------------------------------------------------------------------
@@ -168,6 +168,7 @@ entries:
             port:vPortYieldOtherCore (noflash_text)
             port:vPortSetStackWatchpoint (noflash_text)
             port:vPortCoprocUsedInISR (noflash_text)
+            port:xPortInIsrContext (noflash_text)
             if SOC_CPU_COPROC_NUM > 0:
                 port:pxPortGetCoprocArea (noflash_text)
             if FREERTOS_UNICORE = n:
@@ -177,7 +178,6 @@ entries:
                 port:xPortEnterCriticalTimeoutCompliance (noflash_text)
                 port:vPortExitCriticalCompliance (noflash_text)
             if FREERTOS_PLACE_ISR_FUNCTIONS_INTO_FLASH = n:
-                port:xPortInIsrContext (noflash_text)
                 port:vPortAssertIfInISR (noflash_text)
                 port:xPortInterruptedFromISRContext (noflash_text)
             if (SOC_CPU_COPROC_NUM > 0) && SOC_CPU_HAS_FPU && SOC_PM_FPU_RETENTION_BY_SW:

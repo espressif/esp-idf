@@ -71,15 +71,21 @@ def traverse_folder_tree(
 
     for i in range(entries_count_):
         obj_address_: int = FATDefaults.ENTRY_SIZE * i
-        try:
-            obj_: dict = Entry.ENTRY_FORMAT_SHORT_NAME.parse(
-                directory_bytes_[obj_address_ : obj_address_ + FATDefaults.ENTRY_SIZE]
-            )
-        except (construct.core.ConstError, UnicodeDecodeError, construct.core.StringError):
+        entry_bytes_: bytes = directory_bytes_[obj_address_ : obj_address_ + FATDefaults.ENTRY_SIZE]
+        if entry_bytes_[0] == Entry.DELETED_ENTRY_MARKER:
+            continue
+        if entry_bytes_[Entry.DIR_ATTR_IDX] == Entry.ATTR_LONG_NAME:
             enable_long_names = True
+            continue
+        try:
+            obj_: dict = Entry.ENTRY_FORMAT_SHORT_NAME.parse(entry_bytes_)
+        except (construct.core.ConstError, UnicodeDecodeError, construct.core.StringError):
+            log.warn(f'Skipping unparsable directory entry {i} in "{name}"')
             continue
 
         if obj_['DIR_Attr'] == 0:  # empty entry
+            continue
+        if obj_['DIR_Attr'] & Entry.ATTR_VOLUME_ID:  # volume label
             continue
 
         obj_name_: str = get_obj_name(
@@ -89,13 +95,14 @@ def traverse_folder_tree(
             lfn_checksum_=lfn_checksum(obj_['DIR_Name'] + obj_['DIR_Name_ext']),
             long_name_support=enable_long_names,
         )
-        if obj_['DIR_Attr'] == Entry.ATTR_ARCHIVE:
+        # Read-only, hidden, system and archive bits do not change how the entry is extracted
+        if not obj_['DIR_Attr'] & Entry.ATTR_DIRECTORY:
             content_ = b''
             if obj_['DIR_FileSize'] > 0:
                 content_ = fat_.get_chained_content(cluster_id_=Entry.get_cluster_id(obj_), size=obj_['DIR_FileSize'])
             with open(os.path.join(name, obj_name_), 'wb') as new_file:
                 new_file.write(content_)
-        elif obj_['DIR_Attr'] == Entry.ATTR_DIRECTORY:
+        else:
             # avoid creating symlinks to itself and parent folder
             if obj_name_ in ('.', '..'):
                 continue

@@ -906,6 +906,14 @@ typedef struct {
     UINT16      pkt_types;
 } tBTM_SET_ACL_PKT_TYPES_RESULTS;
 
+/* Structure returned with set sniff allowed event (in tBTM_CMPL_CB callback function).
+*/
+typedef struct {
+    tBTM_STATUS status;
+    BD_ADDR     rem_bda;
+    BOOLEAN     allowed;
+} tBTM_SET_SNIFF_ALLOWED_RESULTS;
+
 /* Structure returned with set minimal encryption key size event (in tBTM_CMPL_CB callback function)
 ** in response to BTM_SetMinEncKeySize call.
 */
@@ -1790,6 +1798,9 @@ typedef UINT8 tBTM_LE_AUTH_REQ;
 #define BTM_LE_AUTH_REQ_SC_MITM         SMP_AUTH_SC_MITM_NB     /* 1100 */
 #define BTM_LE_AUTH_REQ_SC_MITM_BOND    SMP_AUTH_SC_MITM_GB     /* 1101 */
 #define BTM_LE_AUTH_REQ_MASK            SMP_AUTH_MASK           /* 0x1D */
+#if BTM_BLE_CONFORMANCE_TESTING == TRUE
+#define BTM_LE_AUTH_REQ_MASK_KEEP_RFU   0xFF
+#endif
 
 /* LE security level */
 #define BTM_LE_SEC_NONE             SMP_SEC_NONE
@@ -1819,6 +1830,8 @@ typedef struct {
     /* Mirrors tSMP_CMPL.keep_bond; layouts must stay identical because
        btm_proc_smp_cback casts tSMP_EVT_DATA to tBTM_LE_EVT_DATA. */
     BOOLEAN keep_bond;
+    /* Mirrors tSMP_CMPL.stored_ltk_cmpl. */
+    BOOLEAN stored_ltk_cmpl;
 } tBTM_LE_COMPLT;
 #endif
 
@@ -2660,6 +2673,7 @@ tBTM_STATUS BTM_SetInquiryScanType (UINT16 scan_type);
 //extern
 tBTM_STATUS BTM_SetPageScanType (UINT16 scan_type);
 
+#if (CLASSIC_BT_INCLUDED == TRUE)
 /*******************************************************************************
 **
 ** Function         BTM_ReadRemoteDeviceName
@@ -2680,6 +2694,7 @@ tBTM_STATUS BTM_SetPageScanType (UINT16 scan_type);
 **                  BTM_UNKNOWN_ADDR if device address is bad
 **                  BTM_NO_RESOURCES if could not allocate resources to start the command
 **                  BTM_WRONG_MODE if the device is not up.
+**                  BTM_MODE_UNSUPPORTED if transport is BT_TRANSPORT_LE.
 **
 *******************************************************************************/
 //extern
@@ -2706,6 +2721,7 @@ tBTM_STATUS  BTM_ReadRemoteDeviceName (BD_ADDR remote_bda,
 *******************************************************************************/
 //extern
 tBTM_STATUS  BTM_CancelRemoteDeviceName (void);
+#endif /* CLASSIC_BT_INCLUDED == TRUE */
 
 /*******************************************************************************
 **
@@ -4510,6 +4526,10 @@ tBTM_STATUS BTM_BleSetChannels (BLE_CHANNELS channels);
 **
 *******************************************************************************/
 void BTM_PktStatNumsGet(UINT16 sync_conn_handle, tBTM_SCO_PKT_STAT_NUMS *pkt_nums);
+
+#if (BT_CLASSIC_BQB_INCLUDED == TRUE)
+void btm_bqb_keep_acl_on_key_missing_ctrl(BOOLEAN enable);
+#endif
 
 #ifdef __cplusplus
 }

@@ -45,8 +45,7 @@ void app_main(void)
     esp_console_register_help_command();
     register_io_wakeup_cmd();
 
-    esp_console_dev_uart_config_t hw_config = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_console_new_repl_uart(&hw_config, &repl_config, &repl));
+    ESP_ERROR_CHECK(esp_console_new_repl_stdio(&repl_config, &repl));
 
     ESP_ERROR_CHECK(esp_console_start_repl(repl));
 }

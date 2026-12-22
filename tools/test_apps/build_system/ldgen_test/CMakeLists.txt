@@ -20,6 +20,10 @@ if(CONFIG_SOC_MEM_NON_CONTIGUOUS_SRAM)
     set(args "--non-contiguous-sram")
 endif()
 
+if(CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY)
+    list(APPEND args "--check-extram-bss")
+endif()
+
 add_custom_command(
     TARGET ${elf}
     POST_BUILD

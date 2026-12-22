@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 #include <inttypes.h>
@@ -144,9 +145,26 @@ esp_err_t protocomm_remove_endpoint(protocomm_t *pc, const char *ep_name)
     return ESP_ERR_NOT_FOUND;
 }
 
+/* PROTOCOMM_NO_SESSION_ID means "no session" to the transports, and security
+ * 1 and 2 mark their empty session slot with the same value. A caller passing
+ * it would act on a slot that no session owns, so it is refused for every
+ * scheme. */
+static bool session_id_is_reserved(uint32_t session_id)
+{
+    if (session_id != PROTOCOMM_NO_SESSION_ID) {
+        return false;
+    }
+    ESP_LOGE(TAG, "Session ID %" PRIu32 " is reserved", session_id);
+    return true;
+}
+
 esp_err_t protocomm_open_session(protocomm_t *pc, uint32_t session_id)
 {
     if (!pc) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (session_id_is_reserved(session_id)) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -187,6 +205,10 @@ esp_err_t protocomm_req_handle(protocomm_t *pc, const char *ep_name, uint32_t se
 
     *outbuf = NULL;
     *outlen = 0;
+
+    if (session_id_is_reserved(session_id)) {
+        return ESP_ERR_INVALID_ARG;
+    }
 
     protocomm_ep_t *ep = search_endpoint(pc, ep_name);
     if (!ep) {

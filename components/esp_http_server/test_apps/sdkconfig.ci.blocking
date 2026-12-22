@@ -1,0 +1,3 @@
+# httpd_queue_work() waits for a free slot in the control queue, except on the
+# HTTP server task
+CONFIG_HTTPD_QUEUE_WORK_BLOCKING=y

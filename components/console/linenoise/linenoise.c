@@ -121,6 +121,7 @@
 #include <sys/types.h>
 #include <sys/fcntl.h>
 #include <sys/time.h>
+#include <time.h>
 #include <sys/param.h>
 #include <assert.h>
 #include "linenoise.h"
@@ -266,6 +267,16 @@ __attribute__((weak)) void linenoiseSetReadCharacteristics(void)
     linenoiseSetReadFunction(read);
 }
 
+/* Milliseconds elapsed since `start` on the monotonic clock. Timeout loops use
+ * this instead of adding up their sleep durations, because usleep() may sleep
+ * longer than asked (e.g. rounded up to whole FreeRTOS ticks). */
+static int64_t elapsedMs(const struct timespec *start) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (int64_t)(now.tv_sec - start->tv_sec) * 1000 +
+           (now.tv_nsec - start->tv_nsec) / 1000000;
+}
+
 /* Use the ESC [6n escape sequence to query the horizontal cursor position
  * and return it. On error -1 is returned, on success the position of the
  * cursor. */
@@ -274,6 +285,7 @@ static int getCursorPosition(void) {
     int cols = 0;
     int rows = 0;
     int i = 0;
+    bool received_response = false;
     const int out_fd = fileno(stdout);
     const int in_fd = fileno(stdin);
     /* The following ANSI escape sequence is used to get from the TTY the
@@ -291,18 +303,30 @@ static int getCursorPosition(void) {
     /* For USB CDC, it is required to flush the output. */
     flushWrite();
 
+    int old_flags = fcntl(in_fd, F_GETFL);
+    if (old_flags == -1 || fcntl(in_fd, F_SETFL, old_flags | O_NONBLOCK) == -1) {
+        return -1;
+    }
+
     /* The other end will send its response which format is ESC [ rows ; cols R
      * We don't know exactly how many bytes we have to read, thus, perform a
      * read for each byte.
      * Stop right before the last character of the buffer, to be able to NULL
      * terminate it. */
-    while (i < sizeof(buf)-1) {
-        /* Keep using unistd's functions. Here, using `read` instead of `fgets`
-         * or `fgets` guarantees us that we we can read a byte regardless on
-         * whether the sender sent end of line character(s) (CR, CRLF, LF). */
-        if (read_func(in_fd, buf + i, 1) != 1 || buf[i] == 'R') {
-            /* If we couldn't read a byte from STDIN or if 'R' was received,
-             * the transmission is finished. */
+    const int timeout_ms = 500;
+    const int retry_ms = 10;
+    struct timespec start;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    while (elapsedMs(&start) < timeout_ms && i < sizeof(buf)-1) {
+        /* Read directly so this nonblocking attempt cannot wait in read_func's
+         * select() before the timeout loop can retry. */
+        if (read(in_fd, buf + i, 1) != 1) {
+            usleep(retry_ms * 1000);
+            continue;
+        }
+        if (buf[i] == 'R') {
+            /* 'R' marks the end of the cursor position response. */
+            received_response = true;
             break;
         }
 
@@ -314,18 +338,21 @@ static int getCursorPosition(void) {
         }
     }
 
+    if (fcntl(in_fd, F_SETFL, old_flags) == -1) {
+        return -1;
+    }
+
     /* NULL-terminate the buffer, this is required by `sscanf`. */
     buf[i] = '\0';
 
     /* Parse the received data to get the position of the cursor. */
-    if (buf[0] != ESC || buf[1] != '[' || sscanf(buf+2,"%d;%d",&rows,&cols) != 2) {
+    if (!received_response || buf[0] != ESC || buf[1] != '[' || sscanf(buf+2,"%d;%d",&rows,&cols) != 2) {
         return -1;
     }
     return cols;
 }
 
-/* Try to get the number of columns in the current terminal, or assume 80
- * if it fails. */
+/* Try to get the number of columns in the current terminal. */
 static int getColumns(void) {
     int start = 0;
     int cols = 0;
@@ -380,7 +407,7 @@ static int getColumns(void) {
     return cols;
 
 failed:
-    return 80;
+    return -1;
 }
 
 /* Clear the screen. Used to handle ctrl+l */
@@ -1133,12 +1160,13 @@ int linenoiseProbe(void) {
     flushWrite();
 
     /* Try to read response */
-    int timeout_ms = 500;
+    const int timeout_ms = 500;
     const int retry_ms = 10;
     size_t read_bytes = 0;
-    while (timeout_ms > 0 && read_bytes < 4) { // response is ESC[0n or ESC[3n
+    struct timespec start;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    while (elapsedMs(&start) < timeout_ms && read_bytes < 4) { // response is ESC[0n or ESC[3n
         usleep(retry_ms * 1000);
-        timeout_ms -= retry_ms;
         char c;
         int cb = read(stdin_fileno, &c, 1);
         if (cb < 0) {

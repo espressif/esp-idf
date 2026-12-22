@@ -76,7 +76,6 @@ static inline bool modem_syscon_ll_ieee802154_mac_clock_is_enabled(modem_syscon_
 __attribute__((always_inline))
 static inline void modem_syscon_ll_enable_modem_sec_clock(modem_syscon_dev_t *hw, bool en)
 {
-    hw->clk_conf.clk_modem_sec_en = en;
     hw->clk_conf.clk_modem_sec_ecb_en = en;
     hw->clk_conf.clk_modem_sec_ccm_en = en;
     hw->clk_conf.clk_modem_sec_bah_en = en;
@@ -85,8 +84,7 @@ static inline void modem_syscon_ll_enable_modem_sec_clock(modem_syscon_dev_t *hw
 __attribute__((always_inline))
 static inline bool modem_syscon_ll_modem_sec_clock_is_enabled(modem_syscon_dev_t *hw)
 {
-    return hw->clk_conf.clk_modem_sec_en &&
-           hw->clk_conf.clk_modem_sec_ecb_en &&
+    return hw->clk_conf.clk_modem_sec_ecb_en &&
            hw->clk_conf.clk_modem_sec_ccm_en &&
            hw->clk_conf.clk_modem_sec_bah_en;
 }
@@ -94,13 +92,14 @@ static inline bool modem_syscon_ll_modem_sec_clock_is_enabled(modem_syscon_dev_t
 __attribute__((always_inline))
 static inline void modem_syscon_ll_enable_modem_sec_apb_clock(modem_syscon_dev_t *hw, bool en)
 {
-    hw->clk_conf.clk_modem_sec_apb_en = en;
+    /* Workaround: The clk_modem_sec_en bit controls both modem sec and modem sec APB clock. */
+    hw->clk_conf.clk_modem_sec_en = en;
 }
 
 __attribute__((always_inline))
 static inline bool modem_syscon_ll_modem_sec_apb_clock_is_enabled(modem_syscon_dev_t *hw)
 {
-    return hw->clk_conf.clk_modem_sec_apb_en;
+    return hw->clk_conf.clk_modem_sec_en;
 }
 
 __attribute__((always_inline))

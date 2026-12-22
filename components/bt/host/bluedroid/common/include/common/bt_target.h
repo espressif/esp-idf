@@ -101,6 +101,13 @@
 #define BTA_AV_CODEC_AAC_INCLUDED   TRUE
 #define A2D_AV_CODEC_AAC_INCLUDED   TRUE
 #endif
+#if (UC_BT_A2DP_CODEC_VENDOR_ENABLED == TRUE)
+#define BTC_AV_CODEC_VENDOR_INCLUDED TRUE
+#define BTA_AV_CODEC_VENDOR_INCLUDED TRUE
+#define A2D_AV_CODEC_VENDOR_INCLUDED TRUE
+/* LOSC + media type + codec type + vendor ID (4) + codec ID (2) + value octets */
+#define AVDT_CODEC_SIZE             (9 + UC_BT_A2DP_CODEC_VENDOR_VALUE_LEN_MAX)
+#endif
 #if UC_BT_AVRCP_CT_COVER_ART_ENABLED
 #define BTA_AV_CA_INCLUDED          TRUE
 #define BTC_AV_CA_INCLUDED          TRUE
@@ -356,6 +363,14 @@
 #define BLE_42_SCAN_EN       FALSE
 #endif
 
+/* Scan own address type isolated from global addr_mgnt_cb. Default FALSE
+ * keeps the legacy behavior: set_scan_params overwrites own_addr_type. */
+#if (UC_BT_BLE_SCAN_OWN_ADDR_SEPARATE == TRUE)
+#define BLE_SCAN_OWN_ADDR_SEPARATE   TRUE
+#else
+#define BLE_SCAN_OWN_ADDR_SEPARATE   FALSE
+#endif
+
 #if (UC_BT_BLE_50_EXTEND_ADV_EN == TRUE)
 #define BLE_50_EXTEND_ADV_EN       TRUE
 #else
@@ -416,52 +431,78 @@
 #define BLE_FEAT_ISO_EN     FALSE
 #endif
 
+#if (UC_BT_BLE_FEAT_ISO_TEST == TRUE)
+#define BLE_FEAT_ISO_TEST_EN     TRUE
+#else
+#define BLE_FEAT_ISO_TEST_EN     FALSE
+#endif
+
 #if (UC_BT_BLE_FEAT_ISO_60_EN == TRUE)
 #define BLE_FEAT_ISO_60_EN     TRUE
 #else
 #define BLE_FEAT_ISO_60_EN     FALSE
 #endif
 
-#if (UC_BT_BLE_FEAT_ISO_BIG_BROADCASTER == TRUE)
-#define BLE_FEAT_ISO_BIG_BROADCASTER_EN   TRUE
+#if (UC_BT_BLE_FEAT_ISO_BROADCASTER == TRUE)
+#define BLE_FEAT_ISO_BROADCASTER_EN   TRUE
 #else
-#define BLE_FEAT_ISO_BIG_BROADCASTER_EN   FALSE
+#define BLE_FEAT_ISO_BROADCASTER_EN   FALSE
 #endif
 
-#if (UC_BT_BLE_FEAT_ISO_BIG_SYNCER == TRUE)
-#define BLE_FEAT_ISO_BIG_SYNCER_EN   TRUE
+#if (UC_BT_BLE_FEAT_ISO_SYNC_RECEIVER == TRUE)
+#define BLE_FEAT_ISO_SYNC_RECEIVER_EN   TRUE
 #else
-#define BLE_FEAT_ISO_BIG_SYNCER_EN   FALSE
+#define BLE_FEAT_ISO_SYNC_RECEIVER_EN   FALSE
 #endif
 
-#if (UC_BT_BLE_FEAT_ISO_CIG_CENTRAL == TRUE)
-#define BLE_FEAT_ISO_CIG_CENTRAL_EN   TRUE
+#if (UC_BT_BLE_FEAT_ISO_CENTRAL == TRUE)
+#define BLE_FEAT_ISO_CENTRAL_EN   TRUE
 #else
-#define BLE_FEAT_ISO_CIG_CENTRAL_EN   FALSE
+#define BLE_FEAT_ISO_CENTRAL_EN   FALSE
 #endif
 
-#if (UC_BT_BLE_FEAT_ISO_CIG_PERIPHERAL == TRUE)
-#define BLE_FEAT_ISO_CIG_PERIPHERAL_EN   TRUE
+#if (UC_BT_BLE_FEAT_ISO_PERIPHERAL == TRUE)
+#define BLE_FEAT_ISO_PERIPHERAL_EN   TRUE
 #else
-#define BLE_FEAT_ISO_CIG_PERIPHERAL_EN   FALSE
+#define BLE_FEAT_ISO_PERIPHERAL_EN   FALSE
 #endif
 
-#if ((BLE_FEAT_ISO_CIG_CENTRAL_EN == TRUE) || (BLE_FEAT_ISO_CIG_PERIPHERAL_EN == TRUE))
+#if (BLE_FEAT_ISO_EN == TRUE) && \
+    (BLE_FEAT_ISO_BROADCASTER_EN != TRUE) && (BLE_FEAT_ISO_SYNC_RECEIVER_EN != TRUE) && \
+    (BLE_FEAT_ISO_CENTRAL_EN != TRUE) && (BLE_FEAT_ISO_PERIPHERAL_EN != TRUE)
+#error "BT_BLE_FEAT_ISO_EN requires at least one of BT_BLE_FEAT_ISO_BROADCASTER, BT_BLE_FEAT_ISO_SYNC_RECEIVER, BT_BLE_FEAT_ISO_CENTRAL or BT_BLE_FEAT_ISO_PERIPHERAL"
+#endif
+
+#if ((BLE_FEAT_ISO_CENTRAL_EN == TRUE) || (BLE_FEAT_ISO_PERIPHERAL_EN == TRUE))
 #define BLE_FEAT_ISO_CIG_EN             TRUE
 #else
 #define BLE_FEAT_ISO_CIG_EN             FALSE
 #endif
 
-#ifdef UC_BT_BLE_ISO_CIS_MAX_COUNT
-#define BLE_ISO_CIS_MAX_COUNT   UC_BT_BLE_ISO_CIS_MAX_COUNT
+/* Total number of CISes / BISes handled by the Host. */
+#ifdef UC_BT_BLE_ISO_CIS
+#define BLE_ISO_CIS_MAX_COUNT         UC_BT_BLE_ISO_CIS
 #else
-#define BLE_ISO_CIS_MAX_COUNT   (0)
+#define BLE_ISO_CIS_MAX_COUNT         (0)
 #endif
 
-#ifdef UC_BT_BLE_ISO_BIS_MAX_COUNT
-#define BLE_ISO_BIS_MAX_COUNT   UC_BT_BLE_ISO_BIS_MAX_COUNT
+#ifdef UC_BT_BLE_ISO_BIS
+#define BLE_ISO_BIS_MAX_COUNT         UC_BT_BLE_ISO_BIS
 #else
-#define BLE_ISO_BIS_MAX_COUNT   (0)
+#define BLE_ISO_BIS_MAX_COUNT         (0)
+#endif
+
+/* Largest number of CISes in one CIG / BISes in one BIG. */
+#ifdef UC_BT_BLE_ISO_CIS_PER_CIG
+#define BLE_ISO_CIS_PER_CIG_MAX_COUNT UC_BT_BLE_ISO_CIS_PER_CIG
+#else
+#define BLE_ISO_CIS_PER_CIG_MAX_COUNT (0)
+#endif
+
+#ifdef UC_BT_BLE_ISO_BIS_PER_BIG
+#define BLE_ISO_BIS_PER_BIG_MAX_COUNT UC_BT_BLE_ISO_BIS_PER_BIG
+#else
+#define BLE_ISO_BIS_PER_BIG_MAX_COUNT (0)
 #endif
 
 #ifdef UC_BT_BLE_ISO_STD_FLOW_CTRL
@@ -1416,7 +1457,13 @@
 #endif
 
 #if BTA_AV_CA_INCLUDED
-#define BTM_AC_VA_SEC_SERVICE_RECORDS 1
+/* One BTM security record per simultaneous outgoing Cover Art (BIP/OBEX)
+ * L2CAP client, which is BTA_AV_NUM_SNK_CONN. Each client registers a distinct
+ * virtual PSM, and btm_sec_l2cap_access_req looks the record up by that PSM.
+ * One extra record covers a reconnect while another client is still up: the
+ * old virtual PSM is freed only when L2CA_Deregister() runs, so the new open
+ * can occupy a record before the old one is released. */
+#define BTM_AC_VA_SEC_SERVICE_RECORDS (BTA_AV_NUM_SNK_CONN + 1)
 #else
 #define BTM_AC_VA_SEC_SERVICE_RECORDS 0
 #endif
@@ -1671,6 +1718,12 @@
 /* Default LE CoC/ECFC MPS from CONFIG_BT_BLE_L2CAP_COC_MPS. */
 #ifndef L2CAP_LE_COC_MPS
 #define L2CAP_LE_COC_MPS                UC_BT_BLE_L2CAP_COC_MPS
+#endif
+
+/* Maximum number of SDUs held for transmission on one LE CoC channel from
+ * CONFIG_BT_BLE_L2CAP_COC_MAX_XMIT_SDU. */
+#ifndef L2CAP_LE_COC_MAX_XMIT_SDU
+#define L2CAP_LE_COC_MAX_XMIT_SDU       UC_BT_BLE_L2CAP_COC_MAX_XMIT_SDU
 #endif
 
 #ifndef BLE_L2CAP_COC_CLIENT_INCLUDED
@@ -2532,9 +2585,13 @@
 #define BNEP_MAX_XMITQ_DEPTH        20
 #endif
 
-/* Maximum number BNEP of connections supported. */
+/* Maximum number of BNEP connections. One per ACL link. */
 #ifndef BNEP_MAX_CONNECTIONS
-#define BNEP_MAX_CONNECTIONS        7
+#ifdef MAX_ACL_CONNECTIONS
+#define BNEP_MAX_CONNECTIONS        MAX_ACL_CONNECTIONS
+#else
+#define BNEP_MAX_CONNECTIONS        3
+#endif
 #endif
 
 
@@ -2655,9 +2712,18 @@
 #define PAN_SUPPORTS_DEBUG_DUMP             FALSE
 #endif
 
-/* Maximum number of PAN connections allowed */
+/* Maximum number of PAN connections. One per ACL link. */
 #ifndef MAX_PAN_CONNS
-#define MAX_PAN_CONNS                    7
+#ifdef MAX_ACL_CONNECTIONS
+#define MAX_PAN_CONNS               MAX_ACL_CONNECTIONS
+#else
+#define MAX_PAN_CONNS               3
+#endif
+#endif
+
+/* BTA and BTC connection slots. Same limit as the PAN and BNEP control blocks. */
+#ifndef BTA_PAN_NUM_CONN
+#define BTA_PAN_NUM_CONN            MAX_PAN_CONNS
 #endif
 
 /* Default service name for NAP role */
@@ -2736,6 +2802,11 @@
 /* The maximum number of simultaneous GAP L2CAP connections. */
 #ifndef GAP_MAX_CONNECTIONS
 #define GAP_MAX_CONNECTIONS         10 // 30
+#endif
+
+/* Drop further GAP RX payload once this many bytes are queued on one connection. */
+#ifndef GAP_RX_QUEUE_HIGH_WATERMARK
+#define GAP_RX_QUEUE_HIGH_WATERMARK (L2CAP_MTU_SIZE * 10)
 #endif
 
 /* keep the raw data received from SDP server in database. */
@@ -2900,11 +2971,13 @@
  *
  * BTA AV keeps a global ACP listener from A2DP registration, then allocates
  * another ACP CCB when each AVDT signaling channel comes up, and may still
- * open an INT CCB after AVRCP SDP. Dual-sink therefore needs:
+ * open an INT CCB after AVRCP SDP. Two peers therefore need:
  *   1 global ACP + N per-link ACP + N INT
- * The old (AVCT_NUM_LINKS + 2) pool is 4, which is enough for one peer but
- * overflows on the second ("Out of ccbs"). Size for that worst case plus a
- * spare slot. */
+ * plus one spare slot, which is (AVCT_NUM_LINKS * 2 + 2). AVCT_NUM_LINKS is
+ * fixed at 2, so this is 6 in every build, including a single sink connection.
+ * The previous CCB pool was the literal 3 (the old RCB pool was
+ * BTA_AV_NUM_STRS + 2 = 4). Three CCBs overflow on the second peer
+ * ("Out of ccbs"). */
 #ifndef AVCT_NUM_CONN
 #define AVCT_NUM_CONN               (AVCT_NUM_LINKS * 2 + 2)
 #endif

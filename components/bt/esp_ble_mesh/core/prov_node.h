@@ -2,7 +2,7 @@
 
 /*
  * SPDX-FileCopyrightText: 2017 Intel Corporation
- * SPDX-FileContributor: 2018-2021 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileContributor: 2018-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -35,6 +35,8 @@ void bt_mesh_prov_complete(uint16_t net_idx, const uint8_t net_key[16],
 void bt_mesh_prov_reset(void);
 
 struct bt_mesh_prov_link *bt_mesh_prov_node_get_link(void);
+
+void bt_mesh_prov_node_nppi_pdu_len_set(uint8_t type, uint16_t length);
 
 void bt_mesh_rpr_srv_reset_prov_link(struct bt_mesh_prov_link *link, uint8_t reason);
 

@@ -28,11 +28,66 @@
 
 #if CONFIG_BLE_MESH_NODE
 
-#if CONFIG_BLE_MESH_PB_ADV && !CONFIG_BLE_MESH_PB_GATT
+#if CONFIG_BLE_MESH_PB_ADV
 NET_BUF_SIMPLE_DEFINE_STATIC(rx_buf, PROV_RX_BUF_SIZE);
 #endif
 
 static struct bt_mesh_prov_link prov_link;
+
+/* Node session-local ECDH keypair (big-endian) isolated from the shared global
+ * keypair in crypto_*.c so per-session generation and OOB key installation never
+ * invalidate a concurrent Provisioner or RPR Client provisioning link.
+ */
+static struct {
+    bool valid;
+    uint8_t priv_key[PRIV_KEY_SIZE];
+    uint8_t pub_key[PUB_KEY_SIZE];
+} prov_key;
+
+#if CONFIG_BLE_MESH_RPR_SRV
+/* Length of the last provisioning PDU that bt_mesh_ext_prov_pdu_check()
+ * accepted while PB_NPPI was active.
+ *
+ * That shim cannot tell which link its caller is validating: the pinned
+ * prebuilt library calls it both for this node's own NPPI link (just before
+ * bt_mesh_rpr_srv_nppi_pdu_recv()) and as a pre-check for a different RPR
+ * client link (whose authoritative per-link check is bt_mesh_rpr_cli_pdu_recv()).
+ * Applying this node link's Algorithm in the shim would reject valid RPR client
+ * PDUs; the length is instead handed over here and validated per-link by
+ * bt_mesh_rpr_srv_nppi_pdu_recv().
+ */
+static struct {
+    uint8_t  type;
+    uint16_t length;
+    bool     valid;
+} nppi_rx_len;
+
+void bt_mesh_prov_node_nppi_pdu_len_set(uint8_t type, uint16_t length)
+{
+    nppi_rx_len.type = type;
+    nppi_rx_len.length = length;
+    nppi_rx_len.valid = true;
+}
+
+/* Consumes the record: it describes exactly one received PDU. */
+static bool nppi_rx_len_is_valid(uint8_t type)
+{
+    uint16_t expected_len = (type == PROV_CONFIRM) ?
+                            PROV_CONF_SIZE(&prov_link) : PROV_RAND_SIZE(&prov_link);
+    bool valid = nppi_rx_len.valid && nppi_rx_len.type == type &&
+                 nppi_rx_len.length == expected_len;
+
+    nppi_rx_len.valid = false;
+
+    return valid;
+}
+#endif /* CONFIG_BLE_MESH_RPR_SRV */
+
+static void prov_key_clear(void)
+{
+    (void)memset(&prov_key, 0, sizeof(prov_key));
+    __asm__ __volatile__("" : : "r"(&prov_key) : "memory");
+}
 
 #if CONFIG_BLE_MESH_PB_ADV
 static void reset_adv_link(struct bt_mesh_prov_link *link, uint8_t reason);
@@ -84,21 +139,22 @@ static void reset_state(void)
     }
 #endif /* CONFIG_BLE_MESH_PB_GATT */
 
+    prov_key_clear();
+#if CONFIG_BLE_MESH_RPR_SRV
+    (void)memset(&nppi_rx_len, 0, sizeof(nppi_rx_len));
+#endif /* CONFIG_BLE_MESH_RPR_SRV */
+
+#if CONFIG_BLE_MESH_PB_ADV
     /* Clear everything except the retransmit and protocol timer
      * delayed work objects.
      */
     (void)memset(&prov_link, 0, offsetof(struct bt_mesh_prov_link, tx.retransmit));
 
-#if CONFIG_BLE_MESH_PB_ADV
     prov_link.pending_ack = PROV_XACT_NVAL;
 
     prov_link.rx.prev_id = PROV_XACT_NVAL;
-#if CONFIG_BLE_MESH_PB_GATT
-    prov_link.rx.buf = bt_mesh_proxy_server_get_buf();
-#else
     net_buf_simple_reset(&rx_buf);
     prov_link.rx.buf = &rx_buf;
-#endif /* CONFIG_BLE_MESH_PB_GATT */
 
     prov_link.next_xact_id = node_next_xact_id;
     prov_link.reset_adv_link = reset_adv_link;
@@ -438,19 +494,30 @@ static void prov_start(const uint8_t *data)
 
     prov_link.expect = PROV_PUB_KEY;
 
+    if (prov_auth(data[2], data[3], data[4])) {
+        BT_ERR("Invalid authentication method: 0x%02x; "
+               "action: 0x%02x; size: 0x%02x",
+               data[2], data[3], data[4]);
+        close_link(PROV_ERR_NVAL_FMT);
+        return;
+    }
+
     /* If Provisioning Start PDU indicates that provisioner chooses
      * OOB public key, then callback to the application layer to let
      * users input public & private key pair.
      */
     if (prov_link.public_key == PROV_OOB_PUB_KEY) {
         bt_mesh_prov_get()->oob_pub_key_cb();
-    }
-
-    if (prov_auth(data[2], data[3], data[4])) {
-        BT_ERR("Invalid authentication method: 0x%02x; "
-               "action: 0x%02x; size: 0x%02x",
-               data[2], data[3], data[4]);
-        close_link(PROV_ERR_NVAL_FMT);
+    } else {
+        prov_key_clear();
+        if (bt_mesh_pub_key_gen_pair(prov_key.pub_key, prov_key.priv_key)) {
+            prov_key_clear();
+            BT_ERR("Failed to generate ephemeral public key");
+            close_link(PROV_ERR_UNEXP_ERR);
+            return;
+        }
+        memcpy(&prov_link.conf_inputs[81], prov_key.pub_key, PUB_KEY_SIZE);
+        prov_key.valid = true;
     }
 }
 
@@ -622,19 +689,24 @@ int bt_mesh_input_string(const char *str)
 
 static void send_pub_key(void)
 {
-    uint8_t pub_key[64] = {0};
     uint8_t dhkey[32] = {0};
     PROV_BUF(buf, 65);
 
-    /* Copy remote key in little-endian for generating DHKey.
-     * X and Y halves are swapped independently. Use response
+    if (!prov_key.valid) {
+        BT_ERR("No public key available");
+        close_link(PROV_ERR_UNEXP_ERR);
+        return;
+    }
+
+    /* Copy remote key in big-endian for generating DHKey.
+     * X and Y halves are kept in conf_inputs. Use response
      * buffer as a temporary storage location. The validating
      * of the remote public key is finished when it is received.
      */
     memcpy(buf.data, &prov_link.conf_inputs[17], 32);
     memcpy(&buf.data[32], &prov_link.conf_inputs[49], 32);
 
-    if (bt_mesh_dh_key_gen(buf.data, dhkey)) {
+    if (bt_mesh_dhkey_gen(buf.data, prov_key.priv_key, dhkey)) {
         BT_ERR("Unable to generate DHKey");
         (void)memset(dhkey, 0, sizeof(dhkey));
         close_link(PROV_ERR_UNEXP_ERR);
@@ -648,21 +720,12 @@ static void send_pub_key(void)
 
     bt_mesh_atomic_set_bit(prov_link.flags, HAVE_DHKEY);
 
-    if (bt_mesh_pub_key_copy(pub_key)) {
-        BT_ERR("No public key available");
-        (void)memset(pub_key, 0, sizeof(pub_key));
-        close_link(PROV_ERR_UNEXP_ERR);
-        return;
-    }
-
-    BT_DBG("Local Public Key: %s", bt_hex(pub_key, 64));
+    BT_DBG("Local Public Key: %s", bt_hex(prov_key.pub_key, PUB_KEY_SIZE));
 
     bt_mesh_prov_buf_init(&buf, PROV_PUB_KEY);
 
-    /* Public key is already in big-endian format from bt_mesh_pub_key_copy() */
-    memcpy(net_buf_simple_add(&buf, 32), pub_key, 32);
-    memcpy(net_buf_simple_add(&buf, 32), &pub_key[32], 32);
-    (void)memset(pub_key, 0, sizeof(pub_key));
+    memcpy(net_buf_simple_add(&buf, 32), prov_key.pub_key, 32);
+    memcpy(net_buf_simple_add(&buf, 32), &prov_key.pub_key[32], 32);
 
     memcpy(&prov_link.conf_inputs[81], &buf.data[1], 64);
 
@@ -679,19 +742,33 @@ static int bt_mesh_calc_dh_key(void)
     uint8_t pub_key[64] = {0};
     uint8_t dhkey[32] = {0};
 
-    /* Copy remote key in little-endian for generating DHKey.
-     * X and Y halves are swapped independently.
+    if (!memcmp(&prov_link.conf_inputs[17], &prov_link.conf_inputs[81], 64)) {
+        BT_ERR("Remote public key is identical to ours, rejecting");
+        close_link(PROV_ERR_NVAL_FMT);
+        return -EINVAL;
+    }
+
+    if (!prov_key.valid) {
+        BT_ERR("No OOB private key available");
+        close_link(PROV_ERR_UNEXP_ERR);
+        return -EIO;
+    }
+
+    /* Copy remote key in big-endian for generating DHKey.
+     * X and Y halves are copied independently.
      */
     memcpy(&pub_key[0], &prov_link.conf_inputs[17], 32);
     memcpy(&pub_key[32], &prov_link.conf_inputs[49], 32);
 
-    if (bt_mesh_dh_key_gen(pub_key, dhkey)) {
+    if (bt_mesh_dhkey_gen(pub_key, prov_key.priv_key, dhkey)) {
         BT_ERR("Unable to generate DHKey");
+        (void)memset(dhkey, 0, sizeof(dhkey));
         close_link(PROV_ERR_UNEXP_ERR);
         return -EIO;
     }
 
     memcpy(prov_link.dhkey, dhkey, 32);
+    (void)memset(dhkey, 0, sizeof(dhkey));
 
     BT_DBG("DHkey: %s", bt_hex(prov_link.dhkey, 32));
 
@@ -713,8 +790,6 @@ int bt_mesh_set_oob_pub_key(const uint8_t pub_key_x[32],
                             const uint8_t pub_key_y[32],
                             const uint8_t pri_key[32])
 {
-    uint8_t privkey[32] = {0};
-
     if (!pub_key_x || !pub_key_y || !pri_key) {
         BT_ERR("%s, Invalid parameter", __func__);
         return -EINVAL;
@@ -722,12 +797,13 @@ int bt_mesh_set_oob_pub_key(const uint8_t pub_key_x[32],
 
     /* Copy OOB public key in big-endian to Provisioning ConfirmationInputs,
      * X and Y halves are swapped independently.
-     * And set input private key to mesh_bearer_adapt.c
+     * Keep OOB keypair in node-local storage so the shared global keypair is untouched.
      */
     sys_memcpy_swap(&prov_link.conf_inputs[81], pub_key_x, 32);
     sys_memcpy_swap(&prov_link.conf_inputs[81] + 32, pub_key_y, 32);
-    sys_memcpy_swap(privkey, pri_key, 32);
-    bt_mesh_set_private_key(privkey);
+    memcpy(prov_key.pub_key, &prov_link.conf_inputs[81], PUB_KEY_SIZE);
+    sys_memcpy_swap(prov_key.priv_key, pri_key, PRIV_KEY_SIZE);
+    prov_key.valid = true;
 
     bt_mesh_atomic_set_bit(prov_link.flags, OOB_PUB_KEY);
 
@@ -756,6 +832,25 @@ static void prov_pub_key(const uint8_t *data)
         return;
     }
 
+    if (prov_link.public_key == PROV_NO_OOB_PUB_KEY) {
+        if (!prov_key.valid) {
+            BT_ERR("No public key available");
+            close_link(PROV_ERR_UNEXP_ERR);
+            return;
+        }
+
+        if (!memcmp(data, prov_key.pub_key, PUB_KEY_SIZE)) {
+            BT_ERR("Remote public key is identical to ours, rejecting");
+            close_link(PROV_ERR_NVAL_FMT);
+            return;
+        }
+    } else if (bt_mesh_atomic_test_bit(prov_link.flags, OOB_PUB_KEY) &&
+               !memcmp(data, &prov_link.conf_inputs[81], 64)) {
+        BT_ERR("Remote public key is identical to ours, rejecting");
+        close_link(PROV_ERR_NVAL_FMT);
+        return;
+    }
+
     memcpy(&prov_link.conf_inputs[17], data, 64);
     bt_mesh_atomic_set_bit(prov_link.flags, REMOTE_PUB_KEY);
 
@@ -772,6 +867,13 @@ static void prov_input_complete(const uint8_t *data)
 static void prov_confirm(const uint8_t *data)
 {
     uint8_t conf_val_size = 0;
+
+    if (bt_mesh_atomic_test_bit(prov_link.flags, WAIT_NUMBER) ||
+        bt_mesh_atomic_test_bit(prov_link.flags, WAIT_STRING)) {
+        BT_ERR("Input OOB not completed, rejecting premature confirmation");
+        close_link(PROV_ERR_UNEXP_PDU);
+        return;
+    }
 
     conf_val_size = PROV_CONF_SIZE(&prov_link);
 
@@ -802,7 +904,7 @@ static void prov_random(const uint8_t *data)
 
     rand_val_size = PROV_RAND_SIZE(&prov_link);
     conf_val_size = PROV_CONF_SIZE(&prov_link);
-    PROV_BUF(rnd, rand_val_size);
+    PROV_BUF(rnd, (rand_val_size + 1));
 
     BT_INFO("Remote Random: %s", bt_hex(data, rand_val_size));
 
@@ -883,6 +985,7 @@ static void prov_data(const uint8_t *data)
     uint8_t pdu[25] = {0};
     uint16_t addr = 0U;
     uint8_t flags = 0U;
+    uint8_t elem_count = 0U;
     PROV_BUF(msg, 1);
     int err = 0;
 
@@ -930,6 +1033,15 @@ static void prov_data(const uint8_t *data)
         }
     }
 #endif /* CONFIG_BLE_MESH_RPR_SRV */
+
+    elem_count = bt_mesh_elem_count();
+    if (!BLE_MESH_ADDR_IS_UNICAST(addr) || !elem_count ||
+        (uint32_t)addr + elem_count - 1 > 0x7FFF) {
+        BT_ERR("Invalid unicast address 0x%04x (elem_count %u)",
+               addr, elem_count);
+        close_link(PROV_ERR_ADDR);
+        return;
+    }
 
     err = bt_mesh_dev_key(prov_link.dhkey, prov_link.prov_salt, dev_key);
     if (err) {
@@ -1246,9 +1358,19 @@ static void prov_msg_recv(void)
         }
     }
 
-    if (!bt_mesh_prov_pdu_check(type, prov_link.rx.buf->len, &err_code)) {
-        close_link(err_code);
-        return;
+    {
+        const struct bt_mesh_prov_link *check_link = &prov_link;
+
+#if CONFIG_BLE_MESH_RPR_SRV
+        if (bt_mesh_atomic_test_bit(prov_link.flags, PB_REMOTE)) {
+            check_link = NULL;
+        }
+#endif /* CONFIG_BLE_MESH_RPR_SRV */
+
+        if (!bt_mesh_prov_pdu_check_link(check_link, type, prov_link.rx.buf->len, &err_code)) {
+            close_link(err_code);
+            return;
+        }
     }
 
     bt_mesh_gen_prov_ack_send(&prov_link, prov_link.rx.id);
@@ -1367,6 +1489,20 @@ void bt_mesh_pb_adv_recv(struct net_buf_simple *buf)
 {
     struct prov_rx rx = {0};
 
+#if CONFIG_BLE_MESH_PB_GATT
+    if (prov_link.conn) {
+        BT_DBG("Ignoring PB-ADV PDU - PB-GATT link active");
+        return;
+    }
+#endif /* CONFIG_BLE_MESH_PB_GATT */
+
+#if CONFIG_BLE_MESH_RPR_SRV
+    if (bt_mesh_atomic_test_bit(prov_link.flags, PB_NPPI)) {
+        BT_DBG("Ignoring PB-ADV PDU - NPPI link active");
+        return;
+    }
+#endif /* CONFIG_BLE_MESH_RPR_SRV */
+
     if (!bt_mesh_atomic_test_bit(prov_link.flags, LINK_ACTIVE) &&
         bt_mesh_is_provisioned()) {
         BT_DBG("Ignoring provisioning PDU - already provisioned");
@@ -1451,9 +1587,19 @@ int bt_mesh_pb_gatt_recv(struct bt_mesh_conn *conn, struct net_buf_simple *buf)
         }
     }
 
-    if (!bt_mesh_prov_pdu_check(type, buf->len, &err_code)) {
-        close_link(err_code);
-        return -EINVAL;
+    {
+        const struct bt_mesh_prov_link *check_link = &prov_link;
+
+#if CONFIG_BLE_MESH_RPR_SRV
+        if (bt_mesh_atomic_test_bit(prov_link.flags, PB_REMOTE)) {
+            check_link = NULL;
+        }
+#endif /* CONFIG_BLE_MESH_RPR_SRV */
+
+        if (!bt_mesh_prov_pdu_check_link(check_link, type, buf->len, &err_code)) {
+            close_link(err_code);
+            return -EINVAL;
+        }
     }
 
     k_delayed_work_submit(&prov_link.prot_timer, PROTOCOL_TIMEOUT);
@@ -1655,6 +1801,10 @@ int bt_mesh_prov_deinit(void)
 #endif /* CONFIG_BLE_MESH_CERT_BASED_PROV */
 
     (void)memset(&prov_link, 0, sizeof(prov_link));
+    prov_key_clear();
+#if CONFIG_BLE_MESH_RPR_SRV
+    (void)memset(&nppi_rx_len, 0, sizeof(nppi_rx_len));
+#endif /* CONFIG_BLE_MESH_RPR_SRV */
 
     return 0;
 }
@@ -1690,8 +1840,25 @@ void bt_mesh_rpr_srv_reset_prov_link(struct bt_mesh_prov_link *link, uint8_t rea
 
 int bt_mesh_rpr_srv_nppi_pdu_recv(uint8_t type, const uint8_t *data)
 {
+    bool rx_len_ok = true;
+
     if (!bt_mesh_atomic_test_bit(prov_link.flags, PB_NPPI)) {
         BT_ERR("Not a NPPI provisioning link");
+        return -EINVAL;
+    }
+
+    if (type == PROV_CONFIRM || type == PROV_RANDOM) {
+        rx_len_ok = nppi_rx_len_is_valid(type);
+    }
+
+    if (bt_mesh_atomic_test_bit(prov_link.flags, LINK_INVALID)) {
+        BT_WARN("NPPI, unexpected msg 0x%02x on invalidated link", type);
+        close_link(PROV_ERR_UNEXP_PDU);
+        return -EINVAL;
+    }
+
+    if (bt_mesh_atomic_test_bit(prov_link.flags, LINK_CLOSING)) {
+        BT_WARN("NPPI, link is closing, ignoring msg 0x%02x", type);
         return -EINVAL;
     }
 
@@ -1702,6 +1869,14 @@ int bt_mesh_rpr_srv_nppi_pdu_recv(uint8_t type, const uint8_t *data)
 
     if (type != prov_link.expect) {
         BT_ERR("NPPI, unexpected msg 0x%02x != 0x%02x", type, prov_link.expect);
+        return -EINVAL;
+    }
+
+    if (!rx_len_ok) {
+        BT_ERR("NPPI, invalid length for msg 0x%02x (expected %u)", type,
+               (type == PROV_CONFIRM) ? PROV_CONF_SIZE(&prov_link) :
+                                        PROV_RAND_SIZE(&prov_link));
+        close_link(PROV_ERR_NVAL_FMT);
         return -EINVAL;
     }
 
