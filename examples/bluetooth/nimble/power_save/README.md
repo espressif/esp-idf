@@ -90,15 +90,7 @@ Supported chips: ESP32C6,ESP32C5,ESP32C61,ESP32S31,ESP32H4
 
 Supported chips: ESP32S31, ESP32H4
 
-* `CONFIF_BT_CTRL_SLEEP_ETM_TRIGGERED_RF`
-
-#### Enable CPU-Offloaded Mode
-
-Supported chips: ESP32H4
-
-* `CONFIF_BT_CTRL_CPU_OFFLOADED_ENABLED`
-
-Note: This feature is disabled by default. When enabled, it allows BLE advertising events to run without keeping the CPU powered on, reducing power consumption. It is experimental and increases RAM and Flash usage by approximately 13 KB. Its implementation may change in future ESP-IDF releases.
+* `CONFIG_BT_CTRL_SLEEP_ETM_TRIGGERED_RF`
 
 ## How to use example
 

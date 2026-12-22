@@ -73,10 +73,7 @@ entries:
     else:
         sleep_text_conn->flash_text
 
-    if BT_CTRL_LE_CPU_OFFLOADED_CODE_IN_IRAM = y:
-        sleep_text_cpu_offloaded->iram0_text
-    else:
-        sleep_text_cpu_offloaded->flash_text
+    sleep_text_cpu_offloaded->flash_text
 
     if BT_CTRL_SLEEP_RELATED_CODE_IN_IRAM = y || BT_CTRL_RUN_IN_FLASH_ONLY = n:
         sleep_single_sleep->iram0_text
