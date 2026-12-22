@@ -71,9 +71,10 @@ I (...) NimBLE: sync_handle : 0
 I (...) NimBLE: tx_power : 127
 I (...) NimBLE: rssi : -..
 I (...) NimBLE: data_status : 0
-I (...) NimBLE: data_length : 16
+I (...) NimBLE: data_length : 18
 I (...) NimBLE: data :
-I (...) NimBLE: 45 53 50 5f 50 45 52 49 4f 44 49 43 5f 41 44 56
+I (...) NimBLE: 11 09 45 53 50 5f 50 45 52 49 4f 44 49 43 5f 41
+I (...) NimBLE: 44 56
 I (...) NimBLE:
 
 I (...) NimBLE: Periodic adv report event:
