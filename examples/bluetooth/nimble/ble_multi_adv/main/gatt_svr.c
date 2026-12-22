@@ -53,14 +53,14 @@ static const struct ble_gatt_svc_def gatt_svr_svcs[] = {
         /*** Service ***/
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
         .uuid = &gatt_svr_svc_uuid.u,
-        .characteristics = (struct ble_gatt_chr_def[])
+        .characteristics = (const struct ble_gatt_chr_def[])
         { {
                 /*** This characteristic can be subscribed to by writing 0x00 and 0x01 to the CCCD ***/
                 .uuid = &gatt_svr_chr_uuid.u,
                 .access_cb = gatt_svc_access,
                 .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_NOTIFY | BLE_GATT_CHR_F_INDICATE,
                 .val_handle = &gatt_svr_chr_val_handle,
-                .descriptors = (struct ble_gatt_dsc_def[]) {
+                .descriptors = (struct ble_gatt_dsc_def *)(const struct ble_gatt_dsc_def[]) {
                     {
                         .uuid = &gatt_svr_dsc_uuid.u,
                         .att_flags = BLE_ATT_F_READ,
