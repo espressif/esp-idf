@@ -96,7 +96,7 @@ static esp_ble_gap_ext_adv_params_t ext_adv_params = {
     .secondary_phy = ESP_BLE_GAP_PHY_2M,
     .sid = 0,
     .scan_req_notif = false,
-    .own_addr_type = BLE_ADDR_TYPE_RANDOM,
+    .own_addr_type = BLE_ADDR_TYPE_PUBLIC,
     .tx_power = EXT_ADV_TX_PWR_NO_PREFERENCE,
 };
 
@@ -296,9 +296,9 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param
                             peer_addr[5] = rsp_info->data[2];
                             uint8_t adv_handle = param->pa_rsp_rpt_evt.adv_handle;
                             uint8_t subevent = param->pa_rsp_rpt_evt.subevt;
-                            uint8_t phy_mask = ESP_BLE_PHY_1M_PREF_MASK;
+                            uint8_t phy_mask = ESP_BLE_PHY_2M_PREF_MASK;
 
-                            // Connect using PAwR synced connection
+                            // Connect using PAwR synced connection. The subevent is on 2M.
                             esp_ble_gatt_pawr_conn_params_t pawr_conn_params = {0};
                             memcpy(pawr_conn_params.remote_bda, peer_addr, ESP_BD_ADDR_LEN);
                             pawr_conn_params.remote_addr_type = BLE_ADDR_TYPE_PUBLIC;
@@ -306,7 +306,7 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param
                             pawr_conn_params.adv_handle = adv_handle;
                             pawr_conn_params.subevent = subevent;
                             pawr_conn_params.phy_mask = phy_mask;
-                            pawr_conn_params.phy_1m_conn_params = &conn_params;
+                            pawr_conn_params.phy_2m_conn_params = &conn_params;
                             // Create PAwR synced connection
                             esp_err_t ret = esp_ble_gattc_aux_open_with_pawr_synced(gl_profile_tab[PROFILE_A_APP_ID].gattc_if, &pawr_conn_params);
                             if (ret != ESP_OK) {
@@ -592,16 +592,9 @@ static void gattc_profile_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
  */
 static void start_periodic_adv(void)
 {
-    // Create static random address
-    esp_bd_addr_t rand_addr;
-    esp_ble_gap_addr_create_static(rand_addr);
-
-    ESP_LOG_BUFFER_HEX(TAG, rand_addr, ESP_BD_ADDR_LEN);
-
     // Set extended advertising parameters
     ESP_LOGI(TAG, "Set extended advertising params...");
     FUNC_SEND_WAIT_SEM(esp_ble_gap_ext_adv_set_params(EXT_ADV_HANDLE, &ext_adv_params), test_sem);
-    FUNC_SEND_WAIT_SEM(esp_ble_gap_ext_adv_set_rand_addr(EXT_ADV_HANDLE, rand_addr), test_sem);
 
     // Set extended advertising data
     ESP_LOGI(TAG, "Set extended advertising data...");
