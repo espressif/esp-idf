@@ -371,6 +371,7 @@ static int check_n_add_wps_sta(struct hostapd_data *hapd, struct sta_info *sta_i
     if (wps_type == WPS_TYPE_PBC) {
         if (esp_wps_registrar_check_pbc_overlap(hapd->wps)) {
             wpa_printf(MSG_DEBUG, "WPS: PBC session overlap detected");
+            wpabuf_free(wps_ie);
             return -1;
         }
     }
