@@ -280,8 +280,10 @@ int bootloader_utility_tee_get_selected_boot_partition(const bootloader_state_t 
         ESP_LOGE(TAG, "TEE app secure version check failed");
         return -1;
     }
-    /* Anti FI check */
+#if CONFIG_SECURE_TEE_ANTI_ROLLBACK
+    /* Anti FI check (without anti-rollback, check_tee_anti_rollback() always returns true) */
     ESP_FAULT_ASSERT(check_tee_anti_rollback(boot_part_pos));
+#endif
 
     return boot_partition;
 }

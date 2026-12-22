@@ -15,6 +15,6 @@ idf_build_get_property(elf EXECUTABLE)
 add_custom_command(
     TARGET ${elf} POST_BUILD
     COMMAND ${python} "${CMAKE_CURRENT_SOURCE_DIR}/check_fault_asserts.py"
-            "$<TARGET_FILE:${elf}>" "${CMAKE_OBJDUMP}"
+            "$<TARGET_FILE:${elf}>" "${CMAKE_OBJDUMP}" "${CMAKE_C_COMPILER_ID}"
     COMMENT "Verifying ESP_FAULT_ASSERT() survived optimization"
     VERBATIM)

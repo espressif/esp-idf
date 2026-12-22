@@ -336,7 +336,7 @@ static esp_err_t image_load(esp_image_load_mode_t mode, const esp_partition_pos_
         }
     }
     /* Ensure that the security version check passes for image loading scenario */
-    ESP_FAULT_ASSERT(!do_load || sec_ver == true);
+    ESP_FAULT_ASSERT(!do_load || check_image_secure_version(data));
 #endif // CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK || CONFIG_SECURE_TEE_ANTI_ROLLBACK
 
 #endif // BOOTLOADER_BUILD

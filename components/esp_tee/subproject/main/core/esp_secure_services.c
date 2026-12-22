@@ -72,7 +72,10 @@ int _ss_esp_aes_crypt_cbc(esp_aes_context *ctx,
     if (!valid_addr) {
         return -1;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(ctx, sizeof(esp_aes_context)) &&
+                     esp_tee_buf_in_ree(iv, 16) &&
+                     esp_tee_buf_in_ree(input, length) &&
+                     esp_tee_buf_in_ree(output, length));
 
     esp_aes_context ctx_local = *ctx;
     return esp_aes_crypt_cbc(&ctx_local, mode, length, iv, input, output);
@@ -95,7 +98,11 @@ int _ss_esp_aes_crypt_cfb128(esp_aes_context *ctx,
     if (!valid_addr) {
         return -1;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(ctx, sizeof(esp_aes_context)) &&
+                     esp_tee_buf_in_ree(iv_off, sizeof(size_t)) &&
+                     esp_tee_buf_in_ree(iv, 16) &&
+                     esp_tee_buf_in_ree(input, length) &&
+                     esp_tee_buf_in_ree(output, length));
 
     esp_aes_context ctx_local = *ctx;
     return esp_aes_crypt_cfb128(&ctx_local, mode, length, iv_off, iv, input, output);
@@ -116,7 +123,10 @@ int _ss_esp_aes_crypt_cfb8(esp_aes_context *ctx,
     if (!valid_addr) {
         return -1;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(ctx, sizeof(esp_aes_context)) &&
+                     esp_tee_buf_in_ree(iv, 16) &&
+                     esp_tee_buf_in_ree(input, length) &&
+                     esp_tee_buf_in_ree(output, length));
 
     esp_aes_context ctx_local = *ctx;
     return esp_aes_crypt_cfb8(&ctx_local, mode, length, iv, input, output);
@@ -140,7 +150,12 @@ int _ss_esp_aes_crypt_ctr(esp_aes_context *ctx,
     if (!valid_addr) {
         return -1;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(ctx, sizeof(esp_aes_context)) &&
+                     esp_tee_buf_in_ree(nc_off, sizeof(size_t)) &&
+                     esp_tee_buf_in_ree(nonce_counter, 16) &&
+                     esp_tee_buf_in_ree(stream_block, 16) &&
+                     esp_tee_buf_in_ree(input, length) &&
+                     esp_tee_buf_in_ree(output, length));
 
     esp_aes_context ctx_local = *ctx;
     return esp_aes_crypt_ctr(&ctx_local, length, nc_off, nonce_counter, stream_block, input, output);
@@ -158,7 +173,9 @@ int _ss_esp_aes_crypt_ecb(esp_aes_context *ctx,
     if (!valid_addr) {
         return -1;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(ctx, sizeof(esp_aes_context)) &&
+                     esp_tee_buf_in_ree(input, 16) &&
+                     esp_tee_buf_in_ree(output, 16));
 
     esp_aes_context ctx_local = *ctx;
     return esp_aes_crypt_ecb(&ctx_local, mode, input, output);
@@ -181,7 +198,9 @@ int _ss_esp_aes_crypt_ecb_blocks(esp_aes_context *ctx,
     if (!valid_addr) {
         return -1;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(ctx, sizeof(esp_aes_context)) &&
+                     esp_tee_buf_in_ree(input, length) &&
+                     esp_tee_buf_in_ree(output, length));
 
     esp_aes_context ctx_local = *ctx;
     return esp_aes_crypt_ecb_blocks(&ctx_local, mode, length, input, output);
@@ -203,7 +222,11 @@ int _ss_esp_aes_crypt_ofb(esp_aes_context *ctx,
     if (!valid_addr) {
         return -1;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(ctx, sizeof(esp_aes_context)) &&
+                     esp_tee_buf_in_ree(iv_off, sizeof(size_t)) &&
+                     esp_tee_buf_in_ree(iv, 16) &&
+                     esp_tee_buf_in_ree(input, length) &&
+                     esp_tee_buf_in_ree(output, length));
 
     esp_aes_context ctx_local = *ctx;
     return esp_aes_crypt_ofb(&ctx_local, length, iv_off, iv, input, output);
@@ -274,7 +297,8 @@ void _ss_esp_sha(esp_sha_type sha_type, const unsigned char *input, size_t ilen,
     if (!valid_addr) {
         return;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(input, ilen) &&
+                     esp_tee_buf_in_ree(output, digest_size));
 
     esp_sha(sha_type, input, ilen, output);
 }
@@ -282,15 +306,13 @@ void _ss_esp_sha(esp_sha_type sha_type, const unsigned char *input, size_t ilen,
 int _ss_esp_sha_dma(esp_sha_type sha_type, const void *input, uint32_t ilen,
                     const void *buf, uint32_t buf_len, bool is_first_block)
 {
-    bool valid_addr = esp_tee_buf_in_ree(input, ilen);
-    if (buf_len) {
-        valid_addr &= esp_tee_buf_in_ree(buf, buf_len);
-    }
-
+    bool valid_addr = (esp_tee_buf_in_ree(input, ilen) &&
+                       (buf_len == 0 || esp_tee_buf_in_ree(buf, buf_len)));
     if (!valid_addr) {
         return -1;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(input, ilen) &&
+                     (buf_len == 0 || esp_tee_buf_in_ree(buf, buf_len)));
 
     return esp_sha_dma(sha_type, input, ilen, buf, buf_len, is_first_block);
 }
@@ -307,7 +329,7 @@ void _ss_esp_sha_read_digest_state(esp_sha_type sha_type, void *digest_state)
     if (!valid_addr) {
         return;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(digest_state, state_sz));
 
     sha_hal_read_digest(sha_type, digest_state);
 }
@@ -324,7 +346,7 @@ void _ss_esp_sha_write_digest_state(esp_sha_type sha_type, void *digest_state)
     if (!valid_addr) {
         return;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(digest_state, state_sz));
 
     sha_hal_write_digest(sha_type, digest_state);
 }
@@ -341,7 +363,7 @@ void _ss_esp_sha_block(esp_sha_type sha_type, const void *data_block, bool is_fi
     if (!valid_addr) {
         return;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(data_block, block_sz));
 
     esp_sha_block(sha_type, data_block, is_first_block);
 }
@@ -366,6 +388,19 @@ int _ss_esp_sha_512_t_init_hash(uint16_t t)
 
 /* ---------------------------------------------- HMAC ------------------------------------------------- */
 
+#if SOC_HMAC_SUPPORTED || SOC_DIG_SIGN_SUPPORTED
+/* Keys reserved for the TEE (secure storage, PBKDF2) cannot be used through these services */
+static bool hmac_key_id_allowed(uint32_t key_id)
+{
+#if CONFIG_SECURE_TEE_SEC_STG_MODE_RELEASE
+    if (key_id == (uint32_t)CONFIG_SECURE_TEE_SEC_STG_EFUSE_HMAC_KEY_ID) {
+        return false;
+    }
+#endif
+    return key_id != (uint32_t)CONFIG_SECURE_TEE_PBKDF2_EFUSE_HMAC_KEY_ID;
+}
+#endif
+
 #if SOC_HMAC_SUPPORTED
 void _ss_esp_crypto_hmac_enable_periph_clk(bool enable)
 {
@@ -375,34 +410,27 @@ void _ss_esp_crypto_hmac_enable_periph_clk(bool enable)
 esp_err_t _ss_esp_hmac_calculate(hmac_key_id_t key_id, const void *message, size_t message_len, uint8_t *hmac)
 {
     bool valid_addr = (esp_tee_buf_in_ree(message, message_len) &&
-                       esp_tee_buf_in_ree(hmac, 32));
-
-#if CONFIG_SECURE_TEE_SEC_STG_MODE_RELEASE
-    valid_addr &= (key_id != (hmac_key_id_t)CONFIG_SECURE_TEE_SEC_STG_EFUSE_HMAC_KEY_ID);
-#endif
-    valid_addr &= (key_id != (hmac_key_id_t)CONFIG_SECURE_TEE_PBKDF2_EFUSE_HMAC_KEY_ID);
-
+                       esp_tee_buf_in_ree(hmac, 32) &&
+                       hmac_key_id_allowed(key_id));
     if (!valid_addr) {
         return ESP_ERR_INVALID_ARG;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(message, message_len) &&
+                     esp_tee_buf_in_ree(hmac, 32) &&
+                     hmac_key_id_allowed(key_id));
 
     return esp_hmac_calculate(key_id, message, message_len, hmac);
 }
 
 esp_err_t _ss_esp_hmac_jtag_enable(hmac_key_id_t key_id, const uint8_t *token)
 {
-    bool valid_addr = esp_tee_buf_in_ree((void *)token, 32);
-
-#if CONFIG_SECURE_TEE_SEC_STG_MODE_RELEASE
-    valid_addr &= (key_id != (hmac_key_id_t)CONFIG_SECURE_TEE_SEC_STG_EFUSE_HMAC_KEY_ID);
-#endif
-    valid_addr &= (key_id != (hmac_key_id_t)CONFIG_SECURE_TEE_PBKDF2_EFUSE_HMAC_KEY_ID);
-
+    bool valid_addr = (esp_tee_buf_in_ree((void *)token, 32) &&
+                       hmac_key_id_allowed(key_id));
     if (!valid_addr) {
         return ESP_ERR_INVALID_ARG;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree((void *)token, 32) &&
+                     hmac_key_id_allowed(key_id));
 
     return esp_hmac_jtag_enable(key_id, token);
 }
@@ -416,6 +444,13 @@ esp_err_t _ss_esp_hmac_jtag_disable(void)
 /* ---------------------------------------------- DS ------------------------------------------------- */
 
 #if SOC_DIG_SIGN_SUPPORTED
+static bool hmac_key_purpose_is_ds(uint32_t key_id)
+{
+    esp_efuse_purpose_t purpose = esp_efuse_get_key_purpose((esp_efuse_block_t)(EFUSE_BLK_KEY0 + key_id));
+    return (purpose == ESP_EFUSE_KEY_PURPOSE_HMAC_DOWN_DIGITAL_SIGNATURE ||
+            purpose == ESP_EFUSE_KEY_PURPOSE_HMAC_DOWN_ALL);
+}
+
 void _ss_esp_crypto_ds_enable_periph_clk(bool enable)
 {
     esp_crypto_ds_enable_periph_clk(enable);
@@ -423,23 +458,14 @@ void _ss_esp_crypto_ds_enable_periph_clk(bool enable)
 
 uint32_t _ss_hmac_hal_config_key(hmac_hal_output_t config, uint32_t key_id)
 {
-    bool valid_arg = (config == HMAC_OUTPUT_DS) && (key_id < HMAC_KEY_MAX);
-#if CONFIG_SECURE_TEE_SEC_STG_MODE_RELEASE
-    valid_arg &= (key_id != (uint32_t)CONFIG_SECURE_TEE_SEC_STG_EFUSE_HMAC_KEY_ID);
-#endif
-    valid_arg &= (key_id != (uint32_t)CONFIG_SECURE_TEE_PBKDF2_EFUSE_HMAC_KEY_ID);
-
     /* NOTE: Key Manager is not supported with ESP-TEE, so HMAC_KEY_KM fails the eFuse purpose check */
-    if (valid_arg) {
-        esp_efuse_purpose_t purpose = esp_efuse_get_key_purpose((esp_efuse_block_t)(EFUSE_BLK_KEY0 + key_id));
-        valid_arg &= (purpose == ESP_EFUSE_KEY_PURPOSE_HMAC_DOWN_DIGITAL_SIGNATURE ||
-                      purpose == ESP_EFUSE_KEY_PURPOSE_HMAC_DOWN_ALL);
-    }
-
+    bool valid_arg = ((config == HMAC_OUTPUT_DS) && (key_id < HMAC_KEY_MAX) &&
+                      hmac_key_id_allowed(key_id) && hmac_key_purpose_is_ds(key_id));
     if (!valid_arg) {
         return 1;
     }
-    ESP_FAULT_ASSERT(valid_arg);
+    ESP_FAULT_ASSERT((config == HMAC_OUTPUT_DS) && (key_id < HMAC_KEY_MAX) &&
+                     hmac_key_id_allowed(key_id) && hmac_key_purpose_is_ds(key_id));
 
     return hmac_hal_config_key(config, key_id);
 }
@@ -465,15 +491,14 @@ void _ss_esp_crypto_mpi_enable_periph_clk(bool enable)
 int _ss_esp_ecc_point_multiply(const ecc_point_t *point, const uint8_t *scalar, ecc_point_t *result, bool verify_first)
 {
     bool valid_addr = (esp_tee_buf_in_ree(point, sizeof(ecc_point_t)) &&
-                       esp_tee_buf_in_ree(result, sizeof(ecc_point_t)));
-    if (valid_addr) {
-        valid_addr = esp_tee_buf_in_ree(scalar, MAX_SIZE);
-    }
-
+                       esp_tee_buf_in_ree(result, sizeof(ecc_point_t)) &&
+                       esp_tee_buf_in_ree(scalar, MAX_SIZE));
     if (!valid_addr) {
         return -1;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(point, sizeof(ecc_point_t)) &&
+                     esp_tee_buf_in_ree(result, sizeof(ecc_point_t)) &&
+                     esp_tee_buf_in_ree(scalar, MAX_SIZE));
 
     return esp_ecc_point_multiply(point, scalar, result, verify_first);
 }
@@ -485,7 +510,7 @@ int _ss_esp_ecc_point_verify(const ecc_point_t *point)
     if (!valid_addr) {
         return -1;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(point, sizeof(ecc_point_t)));
 
     return esp_ecc_point_verify(point);
 }
@@ -517,7 +542,7 @@ int _ss_esp_tee_ota_write(uint32_t rel_offset, void *data, size_t size)
     if (!valid_addr) {
         return -1;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(data, size));
 
     return esp_tee_ota_write(rel_offset, data, size);
 }
@@ -536,11 +561,17 @@ esp_err_t _ss_esp_tee_sec_storage_clear_key(const char *key_id)
         return ESP_ERR_INVALID_ARG;
     }
 
-    bool valid_arg = (key_id != NULL && !esp_tee_sec_storage_is_key_tee_owned(key_id));
-    if (!valid_arg) {
+    if (key_id == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    ESP_FAULT_ASSERT(valid_arg);
+
+    /* esp_tee_sec_storage_is_key_tee_owned() reads secure storage, so evaluate it once; volatile keeps
+     * its real result in memory for the assert below */
+    volatile bool key_tee_owned = esp_tee_sec_storage_is_key_tee_owned(key_id);
+    if (key_tee_owned) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    ESP_FAULT_ASSERT(key_id != NULL && !key_tee_owned);
 
     return esp_tee_sec_storage_clear_key(key_id);
 }
@@ -557,12 +588,14 @@ esp_err_t _ss_esp_tee_sec_storage_gen_key(const esp_tee_sec_storage_key_cfg_t *c
         return ESP_ERR_INVALID_ARG;
     }
 
-    bool valid_arg = !(cfg_local.flags & SEC_STORAGE_FLAG_TEE_ONLY) &&
-                     !esp_tee_sec_storage_is_key_tee_owned(cfg_local.id);
+    /* esp_tee_sec_storage_is_key_tee_owned() reads secure storage, so evaluate it once; volatile keeps
+     * its real result in memory for the assert below */
+    volatile bool key_tee_owned = esp_tee_sec_storage_is_key_tee_owned(cfg_local.id);
+    bool valid_arg = !(cfg_local.flags & SEC_STORAGE_FLAG_TEE_ONLY) && !key_tee_owned;
     if (!valid_arg) {
         return ESP_ERR_INVALID_ARG;
     }
-    ESP_FAULT_ASSERT(valid_arg);
+    ESP_FAULT_ASSERT(!(cfg_local.flags & SEC_STORAGE_FLAG_TEE_ONLY) && !key_tee_owned);
 
     return esp_tee_sec_storage_gen_key(&cfg_local);
 }
@@ -594,7 +627,9 @@ psa_status_t _ss_psa_initial_attest_get_token(const uint8_t *auth_challenge, siz
     if (!valid_addr) {
         return PSA_ERROR_INVALID_ARGUMENT;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(auth_challenge, challenge_size) &&
+                     esp_tee_buf_in_ree(token_buf, token_buf_size) &&
+                     esp_tee_buf_in_ree(token_size, sizeof(size_t)));
 
     return esp_err_to_psa_status(esp_att_generate_token(auth_challenge, challenge_size, token_buf, token_buf_size, token_size));
 #else
@@ -610,7 +645,7 @@ psa_status_t _ss_psa_initial_attest_get_token_size(size_t challenge_size, size_t
     if (!valid_addr) {
         return PSA_ERROR_INVALID_ARGUMENT;
     }
-    ESP_FAULT_ASSERT(valid_addr);
+    ESP_FAULT_ASSERT(esp_tee_buf_in_ree(token_size, sizeof(size_t)));
 
     return esp_err_to_psa_status(esp_att_get_token_size(challenge_size, token_size));
 #else

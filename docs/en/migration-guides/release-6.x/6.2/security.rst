@@ -27,3 +27,15 @@ Image verification and secure-boot signature checking moved from
 - Builds enabling :ref:`CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT` must include the ``esp_image_verify`` component, which provides the startup check that verifies the running app's signature.
   Apps using OTA get it automatically through ``app_update``; apps that trim the component graph (e.g. ``MINIMAL_BUILD``) must add ``esp_image_verify`` (or ``app_update``) to a ``PRIV_REQUIRES`` list or the project ``COMPONENTS``. Such builds fail with a ``#error`` instead of silently skipping the configured check.
 - The Kconfig option ``CONFIG_SECURE_SIGNED_DATA_PARTITION`` was renamed to ``CONFIG_APP_UPDATE_SECURE_SIGNED_DATA_PARTITION`` (old name still accepted via ``sdkconfig.rename``).
+
+
+Build error for constant ``ESP_FAULT_ASSERT()`` conditions
+----------------------------------------------------------
+
+``ESP_FAULT_ASSERT()`` now evaluates its condition in a separate function, so each of its three checks reads the condition's inputs from memory. Previously, when the condition was a value that a preceding check had already tested, GCC compiled the three checks as tests of a constant, and a fault that skipped the preceding check was not detected.
+
+The separate function is placed with the object file that contains the assert, and does not inherit ``IRAM_ATTR`` from the function that contains it. For code that runs while the flash cache is disabled, place the whole object file in IRAM with a linker fragment (``noflash``). Do not use ``ESP_FAULT_ASSERT()`` in a function that is placed in IRAM on its own, with ``IRAM_ATTR`` or with a linker fragment entry for that function, in an object file that is otherwise placed in flash. C code built with Clang has no nested functions, so it keeps the previous inline evaluation and the problem described above.
+
+With GCC and optimization enabled, the build now fails with ``ESP_FAULT_ASSERT(): CONDITION is known at compile time here`` when the condition is constant without depending on any variable of the calling function, for example ``ESP_FAULT_ASSERT(1)`` or a check of a feature that is disabled in the current configuration. Such a check cannot detect a fault. Build the assert only when its condition is computed at run time, for example under the same ``#if`` as the feature it checks.
+
+The build check does not find every assert that tests a proven value. If the preceding check fully determines a variable, for example a ``bool`` built with ``&&``, the compiler can store the proven value for the assert to read. Write the check itself in the assert, for example ``ESP_FAULT_ASSERT(a && b)``. See :component_file:`esp_common/include/esp_fault.h`.
