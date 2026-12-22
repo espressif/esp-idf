@@ -454,7 +454,7 @@ static bool ledc_speed_mode_ctx_create(ledc_mode_t speed_mode)
     return new_ctx;
 }
 
-static inline uint32_t ledc_calculate_divisor(uint32_t src_clk_freq, int freq_hz, uint32_t precision)
+static inline uint32_t ledc_calculate_divisor(uint32_t src_clk_freq, uint32_t freq_hz, uint32_t precision)
 {
     /**
      * In order to find the right divisor, we need to divide the source clock
@@ -479,10 +479,12 @@ static inline uint32_t ledc_calculate_divisor(uint32_t src_clk_freq, int freq_hz
      * high.
      *
      * NOTE: We are also going to round up the value when necessary, thanks to:
-     * (freq_hz * precision / 2)
+     * (ticks_per_sec / 2)
+     *
+     * The product of the frequency and the precision can exceed 32 bits.
      */
-    return (((uint64_t) src_clk_freq << LEDC_LL_FRACTIONAL_BITS) + freq_hz * precision / 2)
-           / (freq_hz * precision);
+    const uint64_t ticks_per_sec = (uint64_t) freq_hz * precision;
+    return (((uint64_t) src_clk_freq << LEDC_LL_FRACTIONAL_BITS) + ticks_per_sec / 2) / ticks_per_sec;
 }
 
 static inline uint32_t ledc_auto_global_clk_divisor(int freq_hz, uint32_t precision, ledc_slow_clk_sel_t *clk_target)

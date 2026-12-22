@@ -146,6 +146,41 @@ TEST_CASE("LEDC timer config basic parameter test", "[ledc]")
     TEST_ESP_OK(ledc_timer_config(&ledc_time_config));
 }
 
+// At the highest duty resolution, the product of these frequencies and 2^duty_resolution does not fit in 32 bits.
+// No clock source can reach them.
+static const uint32_t s_too_high_freqs[] = {
+    // The low 32 bits of the product are 0
+    (1UL << (32 - SOC_LEDC_TIMER_BIT_WIDTH)),
+    // The low 32 bits of the product are 2^22, which is a rate that the clock source can reach
+    (1UL << (32 - SOC_LEDC_TIMER_BIT_WIDTH)) + (1UL << (22 - SOC_LEDC_TIMER_BIT_WIDTH)),
+};
+
+TEST_CASE("LEDC timer config rejects too high frequency at max duty resolution", "[ledc]")
+{
+    ledc_timer_config_t ledc_time_config = create_default_timer_config();
+    ledc_time_config.duty_resolution = (ledc_timer_bit_t)SOC_LEDC_TIMER_BIT_WIDTH;
+    for (int i = 0; i < LEDC_SPEED_MODE_MAX; i++) {
+        ledc_time_config.speed_mode = (ledc_mode_t)i;
+        for (uint32_t freq_hz : s_too_high_freqs) {
+            ledc_time_config.freq_hz = freq_hz;
+            TEST_ASSERT_EQUAL(ESP_FAIL, ledc_timer_config(&ledc_time_config));
+        }
+    }
+}
+
+TEST_CASE("LEDC set frequency rejects too high frequency at max duty resolution", "[ledc]")
+{
+    ledc_timer_config_t ledc_time_config = create_default_timer_config();
+    ledc_time_config.duty_resolution = (ledc_timer_bit_t)SOC_LEDC_TIMER_BIT_WIDTH;
+    ledc_time_config.freq_hz = 10;
+    TEST_ESP_OK(ledc_timer_config(&ledc_time_config));
+    for (uint32_t freq_hz : s_too_high_freqs) {
+        TEST_ASSERT_EQUAL(ESP_FAIL, ledc_set_freq(ledc_time_config.speed_mode, ledc_time_config.timer_num, freq_hz));
+    }
+    // The timer keeps its frequency
+    TEST_ASSERT_EQUAL(10, ledc_get_freq(ledc_time_config.speed_mode, ledc_time_config.timer_num));
+}
+
 TEST_CASE("LEDC output idle level test", "[ledc]")
 {
     const ledc_mode_t test_speed_mode = TEST_SPEED_MODE;
