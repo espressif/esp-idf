@@ -181,6 +181,13 @@ TEST_CASE("LEDC set frequency rejects too high frequency at max duty resolution"
     TEST_ASSERT_EQUAL(10, ledc_get_freq(ledc_time_config.speed_mode, ledc_time_config.timer_num));
 }
 
+TEST_CASE("LEDC set frequency rejects zero frequency", "[ledc]")
+{
+    ledc_timer_config_t ledc_time_config = create_default_timer_config();
+    TEST_ESP_OK(ledc_timer_config(&ledc_time_config));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, ledc_set_freq(ledc_time_config.speed_mode, ledc_time_config.timer_num, 0));
+}
+
 TEST_CASE("LEDC output idle level test", "[ledc]")
 {
     const ledc_mode_t test_speed_mode = TEST_SPEED_MODE;
