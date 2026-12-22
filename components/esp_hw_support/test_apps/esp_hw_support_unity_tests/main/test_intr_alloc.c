@@ -253,6 +253,39 @@ TEST_CASE("Intr_alloc test, shared interrupts custom level cleared", "[intr_allo
     TEST_ESP_OK(esp_intr_free(handle));
 }
 
+/**
+ * On targets that have flexible interrupt levels, make sure that a shared interrupt keeps its level when another
+ * source that also allows lower levels is mapped to the same interrupt line.
+ */
+TEST_CASE("Intr_alloc test, shared interrupt keeps its level when another source joins", "[intr_alloc]")
+{
+    for (int level = 1; level <= 3; level++) {
+        intr_handle_t handle_1;
+        intr_handle_t handle_2;
+
+        const int level_flag = esp_intr_level_to_flags(level);
+        TEST_ESP_OK(esp_intr_alloc(SYS_CPU_INTR_FROM_CPU_2_SOURCE, level_flag | ESP_INTR_FLAG_SHARED,
+                                   test_isr, NULL, &handle_1));
+        const int intno = esp_intr_get_intno(handle_1);
+        TEST_ASSERT_EQUAL(level, esp_cpu_intr_get_priority(intno));
+
+        /* Map a source that allows any low or medium level to the same interrupt line */
+        TEST_ESP_OK(esp_intr_alloc_bind(SYS_CPU_INTR_FROM_CPU_3_SOURCE, ESP_INTR_FLAG_LOWMED | ESP_INTR_FLAG_SHARED,
+                                        test_isr, NULL, handle_1, &handle_2));
+        TEST_ASSERT_EQUAL(intno, esp_intr_get_intno(handle_2));
+        TEST_ASSERT_EQUAL(level, esp_cpu_intr_get_priority(intno));
+
+        /* The allocator must still know the level of the line: a source that needs exactly this level can join */
+        TEST_ESP_OK(esp_intr_free(handle_2));
+        TEST_ESP_OK(esp_intr_alloc_bind(SYS_CPU_INTR_FROM_CPU_3_SOURCE, level_flag | ESP_INTR_FLAG_SHARED,
+                                        test_isr, NULL, handle_1, &handle_2));
+        TEST_ASSERT_EQUAL(level, esp_cpu_intr_get_priority(intno));
+
+        TEST_ESP_OK(esp_intr_free(handle_2));
+        TEST_ESP_OK(esp_intr_free(handle_1));
+    }
+}
+
 #endif
 
 
