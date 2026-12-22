@@ -698,7 +698,8 @@ static bool esp_partition_hook_write(const void *dstAddr, size_t *size)
             ESP_PARTITION_FAIL_AFTER_MODE_WRITE) {
 
         // check if power down happens during this call
-        if (s_esp_partition_emulated_power_off_counter > write_cycles) {
+        if (s_esp_partition_emulated_power_off_counter > 0 &&
+                s_esp_partition_emulated_power_off_counter >= write_cycles) {
             // OK
             s_esp_partition_emulated_power_off_counter -= write_cycles;
         } else {
@@ -752,7 +753,8 @@ static bool esp_partition_hook_erase(const void *dstAddr, size_t *size)
             ESP_PARTITION_FAIL_AFTER_MODE_ERASE) {
 
         // check if power down happens during this call
-        if (s_esp_partition_emulated_power_off_counter > sector_count) {
+        if (s_esp_partition_emulated_power_off_counter > 0 &&
+                s_esp_partition_emulated_power_off_counter >= sector_count) {
             // OK
             s_esp_partition_emulated_power_off_counter -= sector_count;
         } else {
