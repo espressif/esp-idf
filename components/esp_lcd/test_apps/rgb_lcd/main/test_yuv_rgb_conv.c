@@ -26,7 +26,7 @@ TEST_CASE("lcd_rgb_panel_yuv422_conversion", "[lcd]")
 {
     esp_lcd_panel_handle_t panel_handle = NULL;
     esp_lcd_rgb_panel_config_t panel_config = {
-        .data_width = 16,
+        .bus_width = 16,
         .dma_burst_size = 64,
         .in_color_format = LCD_COLOR_FMT_YUV422_UYVY,
         .out_color_format = LCD_COLOR_FMT_RGB565,
