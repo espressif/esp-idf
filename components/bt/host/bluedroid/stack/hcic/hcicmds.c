@@ -30,6 +30,7 @@
 #include "stack/hcidefs.h"
 #include "stack/btu.h"
 
+#include <assert.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -1320,23 +1321,34 @@ BOOLEAN btsnd_hcic_read_tx_power (UINT16 handle, UINT8 type)
 }
 
 BOOLEAN btsnd_hcic_host_num_xmitted_pkts (UINT8 num_handles, UINT16 *handle,
-        UINT16 *num_pkts)
+        UINT16 *num_pkts, BT_HDR *static_buf)
 {
     BT_HDR *p;
     UINT8 *pp;
     int j;
+    hci_cmd_metadata_t *metadata;
 
-    if ((p = HCI_GET_CMD_BUF(1 + (num_handles * 4))) == NULL) {
+    if (static_buf != NULL) {
+        p = static_buf;
+    } else if ((p = HCI_GET_CMD_BUF(1 + (num_handles * 4))) == NULL) {
         return (FALSE);
     }
 
-    pp = (UINT8 *)(p + 1);
+    metadata = HCI_GET_CMD_METAMSG(p);
+    if (static_buf != NULL) {
+        hci_cmd_free_cb free_cb = metadata->command_free_cb;
 
+        memset(metadata, 0, offsetof(hci_cmd_metadata_t, command));
+        metadata->command_free_cb = free_cb;
+        assert(metadata->command_free_cb != NULL);
+    }
+
+    metadata->flags_src = HCI_CMD_MSG_F_SRC_NOACK;
+    p->layer_specific = HCI_CMD_BUF_TYPE_METADATA;
     p->len    = HCIC_PREAMBLE_SIZE + 1 + (num_handles * 4);
     p->offset = 0;
 
-    hci_cmd_metadata_t *metadata = HCI_GET_CMD_METAMSG(p);
-    metadata->flags_src |= HCI_CMD_MSG_F_SRC_NOACK;
+    pp = (UINT8 *)(p + 1);
 
     UINT16_TO_STREAM (pp, HCI_HOST_NUM_PACKETS_DONE);
     UINT8_TO_STREAM  (pp, p->len - HCIC_PREAMBLE_SIZE);
