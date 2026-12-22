@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2019-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2019-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -44,6 +44,10 @@ static const char *TAG = "esp.emac";
 #define EMAC_ALLOW_INTR_PRIORITY_MASK   ESP_INTR_FLAG_LOWMED
 
 #define RMII_CLK_HZ                     (50000000)
+#if CONFIG_IDF_TARGET_ESP32P4
+// MPLL VCO tuning range is about 260M ~ 550M; use 300 MHz so 50 MHz RMII CLK uses divider 6
+#define EMAC_MPLL_DEFAULT_FREQ_HZ       (300000000)
+#endif
 #define RMII_10M_SPEED_RX_TX_CLK_DIV    (19)
 #define RMII_100M_SPEED_RX_TX_CLK_DIV   (1)
 
@@ -510,7 +514,7 @@ static esp_err_t emac_config_pll_clock(emac_esp32_t *emac)
     // the RMII reference comes from the MPLL
     periph_rtc_mpll_acquire();
     emac->use_pll = true;
-    esp_err_t ret = periph_rtc_mpll_freq_set(expt_freq * 2, &real_freq); // cannot set 50MHz at MPLL, the nearest possible freq is 100 MHz
+    esp_err_t ret = periph_rtc_mpll_freq_set(EMAC_MPLL_DEFAULT_FREQ_HZ, &real_freq);
     if (ret == ESP_ERR_INVALID_STATE) {
         ESP_LOGW(TAG, "MPLL is occupied already, it is working at %" PRIu32 " Hz", real_freq);
     }
