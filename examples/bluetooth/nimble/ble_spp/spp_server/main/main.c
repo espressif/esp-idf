@@ -280,16 +280,19 @@ static int  ble_svc_gatt_handler(uint16_t conn_handle, uint16_t attr_handle, str
     return 0;
 }
 
+static const ble_uuid16_t uuid_svc_spp = BLE_UUID16_INIT(BLE_SVC_SPP_UUID16);
+static const ble_uuid16_t uuid_chr_spp = BLE_UUID16_INIT(BLE_SVC_SPP_CHR_UUID16);
+
 /* Define new custom service */
 static const struct ble_gatt_svc_def new_ble_svc_gatt_defs[] = {
     {
         /*** Service: SPP */
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
-        .uuid = BLE_UUID16_DECLARE(BLE_SVC_SPP_UUID16),
-        .characteristics = (struct ble_gatt_chr_def[])
+        .uuid = &uuid_svc_spp.u,
+        .characteristics = (const struct ble_gatt_chr_def[])
         { {
                 /* Support SPP service */
-                .uuid = BLE_UUID16_DECLARE(BLE_SVC_SPP_CHR_UUID16),
+                .uuid = &uuid_chr_spp.u,
                 .access_cb = ble_svc_gatt_handler,
                 .val_handle = &ble_spp_svc_gatt_read_val_handle,
                 .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_NOTIFY,

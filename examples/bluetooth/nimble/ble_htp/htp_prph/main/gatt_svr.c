@@ -20,25 +20,30 @@ static int
 gatt_svr_chr_access_device_info(uint16_t conn_handle, uint16_t attr_handle,
                                 struct ble_gatt_access_ctxt *ctxt, void *arg);
 
+static const ble_uuid16_t uuid_svc_dev_info = BLE_UUID16_INIT(GATT_DIS_DEVICE_INFO_UUID);
+static const ble_uuid16_t uuid_chr_manuf_name = BLE_UUID16_INIT(GATT_DIS_CHR_UUID16_MFC_NAME);
+static const ble_uuid16_t uuid_chr_model_num = BLE_UUID16_INIT(GATT_DIS_CHR_UUID16_MODEL_NO);
+static const ble_uuid16_t uuid_chr_system_id = BLE_UUID16_INIT(GATT_DIS_CHR_UUID16_SYS_ID);
+
 static const struct ble_gatt_svc_def gatt_svr_svcs[] = {
     {
         /* Service: Device Information */
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
-        .uuid = BLE_UUID16_DECLARE(GATT_DIS_DEVICE_INFO_UUID),
-        .characteristics = (struct ble_gatt_chr_def[])
+        .uuid = &uuid_svc_dev_info.u,
+        .characteristics = (const struct ble_gatt_chr_def[])
         { {
                 /* Characteristic: * Manufacturer name */
-                .uuid = BLE_UUID16_DECLARE(GATT_DIS_CHR_UUID16_MFC_NAME),
+                .uuid = &uuid_chr_manuf_name.u,
                 .access_cb = gatt_svr_chr_access_device_info,
                 .flags = BLE_GATT_CHR_F_READ,
             }, {
                 /* Characteristic: Model number string */
-                .uuid = BLE_UUID16_DECLARE(GATT_DIS_CHR_UUID16_MODEL_NO),
+                .uuid = &uuid_chr_model_num.u,
                 .access_cb = gatt_svr_chr_access_device_info,
                 .flags = BLE_GATT_CHR_F_READ,
             }, {
                 /* Characteristic: System ID */
-                .uuid = BLE_UUID16_DECLARE(GATT_DIS_CHR_UUID16_SYS_ID),
+                .uuid = &uuid_chr_system_id.u,
                 .access_cb = gatt_svr_chr_access_device_info,
                 .flags = BLE_GATT_CHR_F_READ,
             }, {
