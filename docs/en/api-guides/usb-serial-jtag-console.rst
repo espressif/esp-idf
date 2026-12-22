@@ -58,6 +58,12 @@ Uploading the Application
 
 The USB Serial/JTAG Controller is able to put the {IDF_TARGET_NAME} into download mode automatically. Simply flash as usual, but specify the USB Serial/JTAG Controller port on your system: ``idf.py flash -p PORT``, where ``PORT`` is the name of the proper port.
 
+.. only:: esp32s31
+
+    .. note::
+
+        When the flash is empty (e.g., on a new chip), the chip may repeatedly reboot under the default SPI Boot mode, causing the USB Serial/JTAG port to appear and disappear on the host. To reliably flash for the first time, manually enter Joint Download Boot mode by holding GPIO61 low and GPIO60 high while resetting the chip.
+
 .. note::
 
     The USB Serial/JTAG Controller's serial port usually appears:

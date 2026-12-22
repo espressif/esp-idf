@@ -148,6 +148,12 @@ Sometimes the USB-to-UART bridge is external. This is often used in small develo
 
     The USB on the {IDF_TARGET_NAME} uses the **{IDF_TARGET_USB_PIN_DP}** for **D+** and **{IDF_TARGET_USB_PIN_DM}** for **D-**.
 
+    .. only:: esp32s31
+
+        .. note::
+
+            {IDF_TARGET_NAME} has two independent USB interfaces. **GPIO33** (D-) and **GPIO34** (D+) connect to the USB Serial/JTAG Controller, the default USB port for flashing and debugging. The dedicated **USB_DP** and **USB_DM** pins connect to a separate USB 2.0 High-Speed OTG controller, which a USB host does not recognize by default in SPI Boot mode unless the application initializes it. ROM flashing through this interface requires Joint Download Boot mode.
+
     .. only:: SOC_USB_SERIAL_JTAG_SUPPORTED
 
         .. only:: not SOC_USB_OTG_SUPPORTED
