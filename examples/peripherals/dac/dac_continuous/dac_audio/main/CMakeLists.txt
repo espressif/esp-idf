@@ -13,7 +13,8 @@ idf_build_get_property(project_dir PROJECT_DIR)
 add_custom_command(
     OUTPUT ${audio_header}
     COMMAND ${python} ${audio_gen_script}
-            --bitwidth ${CONFIG_EXAMPLE_DAC_AUDIO_BITWIDTH}
+            --channels 2
+            --bitwidth ${CONFIG_SOC_DAC_RESOLUTION}
             -o ${audio_header}
             ${audio_wav}
     DEPENDS ${audio_gen_script} ${audio_wav} ${project_dir}/sdkconfig

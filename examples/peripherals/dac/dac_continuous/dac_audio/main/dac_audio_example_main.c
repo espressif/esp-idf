@@ -15,7 +15,15 @@
 
 static const char *TAG = "dac_audio";
 
+#define DAC_DMA_DESC_NUM 4
+
 #if CONFIG_EXAMPLE_DAC_WRITE_ASYNC
+#if SOC_DAC_RESOLUTION > 8
+typedef uint16_t dac_example_sample_t;
+#else
+typedef uint8_t dac_example_sample_t;
+#endif
+
 static bool IRAM_ATTR example_on_convert_done_callback(dac_continuous_handle_t handle, const dac_event_data_t *event, void *user_data)
 {
     QueueHandle_t que = (QueueHandle_t)user_data;
@@ -33,7 +41,7 @@ static bool IRAM_ATTR example_on_convert_done_callback(dac_continuous_handle_t h
 static void example_write_data_asynchronously(dac_continuous_handle_t handle, QueueHandle_t que)
 {
     size_t num_samples = sizeof(audio_table) / sizeof(audio_table[0]);
-    ESP_LOGI(TAG, "Audio size %d samples, played at frequency %d Hz asynchronously", num_samples, AUDIO_SAMPLE_RATE_HZ);
+    ESP_LOGI(TAG, "Audio size 2 channels x %zu samples, played at %d Hz asynchronously", num_samples / 2, AUDIO_SAMPLE_RATE_HZ);
     uint32_t cnt = 1;
     while (1) {
         printf("Play count: %"PRIu32"\n", cnt++);
@@ -48,23 +56,26 @@ static void example_write_data_asynchronously(dac_continuous_handle_t handle, Qu
             samples_written += samples_loaded;
         }
         /* Clear the legacy data in DMA, clear times equal to the 'dac_continuous_config_t::desc_num' */
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < DAC_DMA_DESC_NUM; i++) {
             xQueueReceive(que, &evt_data, portMAX_DELAY);
             /**
-             * NOTE: Directly manipulating the buffer is allowed, but please be aware of data layout and offset.
-             * Therefore, it is generally discouraged except in simple clearing cases.
-             * In this example, the audio data has a global offset of 0x80, so we write 0x80 to clear the buffer.
+             * NOTE: Directly manipulating the buffer is allowed but discouraged.
+             *       Please pay attention to the actual layout of DAC samples.
              */
-            memset(evt_data.buf, 0x80, evt_data.buf_size);
+            dac_example_sample_t *buf = evt_data.buf;
+            for (size_t j = 0; j < evt_data.buf_size / sizeof(*buf); j++) {
+                buf[j] = 1U << (SOC_DAC_RESOLUTION - 1);  // Fill the buffer with the mid-scale value
+            }
         }
         vTaskDelay(pdMS_TO_TICKS(1000));
+        xQueueReset(que);
     }
 }
 #else
 static void example_write_data_synchronously(dac_continuous_handle_t handle)
 {
     size_t num_samples = sizeof(audio_table) / sizeof(audio_table[0]);
-    ESP_LOGI(TAG, "Audio size %d samples, played at frequency %d Hz synchronously", num_samples, AUDIO_SAMPLE_RATE_HZ);
+    ESP_LOGI(TAG, "Audio size 2 channels x %zu samples, played at %d Hz synchronously", num_samples / 2, AUDIO_SAMPLE_RATE_HZ);
     uint32_t cnt = 1;
     while (1) {
         printf("Play count: %"PRIu32"\n", cnt++);
@@ -83,9 +94,12 @@ void app_main(void)
     dac_continuous_handle_t dac_handle;
     dac_continuous_config_t cont_cfg = {
         .chan_mask = DAC_CHANNEL_MASK_ALL,
-        .desc_num = 4,
+        .chan_cfg = {
+            .output_mode = DAC_CHANNEL_OUTPUT_VOLTAGE,
+        },
+        .desc_num = DAC_DMA_DESC_NUM,
         .buf_size = 2048,
-        .freq_hz = AUDIO_SAMPLE_RATE_HZ,
+        .freq_hz = AUDIO_SAMPLE_RATE_HZ,  // Defined in audio_example_file.h
         /* Assume the data in buffer is 'A B C D E F'
          * DAC_CHANNEL_MODE_SIMUL:
          *      - channel 0: A B C D E F
@@ -94,16 +108,13 @@ void app_main(void)
          *      - channel 0: A C E
          *      - channel 1: B D F
          */
-        .chan_mode = DAC_CHANNEL_MODE_SIMUL,
+        .chan_mode = DAC_CHANNEL_MODE_ALTER,
     };
     ESP_ERROR_CHECK(dac_continuous_new_channels(&cont_cfg, &dac_handle));
 
-    /* Ensure that the bit width configured in menuconfig matches that of the DAC channel */
-    assert(CONFIG_EXAMPLE_DAC_AUDIO_BITWIDTH == dac_continuous_get_bitwidth(dac_handle));
-
 #if CONFIG_EXAMPLE_DAC_WRITE_ASYNC
     /* Create a queue to transport the interrupt event data */
-    QueueHandle_t que = xQueueCreate(10, sizeof(dac_event_data_t));
+    QueueHandle_t que = xQueueCreate(DAC_DMA_DESC_NUM, sizeof(dac_event_data_t));
     assert(que);
     dac_event_callbacks_t cbs = {
         .on_convert_done = example_on_convert_done_callback,
