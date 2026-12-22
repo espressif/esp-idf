@@ -673,30 +673,45 @@ TEST(partition_api, test_partition_power_off_emulation)
     err = esp_partition_erase_range(partition_data, offset, size);
     TEST_ESP_OK(err);
 
-    // --- power-off on, write ---
-    // ensure power-off emulation is on, below the limit for size
-    // esp_partition_write consumes one power off failure cycle per 4 bytes written
+    // --- power-off on, write has just enough cycles ---
+    // esp_partition_write consumes one cycle per 4 bytes written.
+    // A budget equal to the write succeeds and leaves the counter at 0.
     esp_partition_fail_after(size / 4, ESP_PARTITION_FAIL_AFTER_MODE_BOTH);
 
-    // write data - should fail
+    err = esp_partition_write(partition_data, offset, test_data_ptr, size);
+    TEST_ESP_OK(err);
+
+    // Counter is now 0, so the next write must fail (and resets counter to SIZE_MAX).
+    err = esp_partition_write(partition_data, offset, test_data_ptr, 4);
+    TEST_ASSERT_EQUAL(ESP_ERR_FLASH_OP_FAIL, err);
+
+    // Re-arm at 0 to verify sub-word writes (write_cycles == 0) also fail.
+    esp_partition_fail_after(0, ESP_PARTITION_FAIL_AFTER_MODE_BOTH);
+
+    err = esp_partition_write(partition_data, offset, test_data_ptr, 1);
+    TEST_ASSERT_EQUAL(ESP_ERR_FLASH_OP_FAIL, err);
+
+    // --- power-off on, write is one cycle short ---
+    esp_partition_fail_after(size / 4 - 1, ESP_PARTITION_FAIL_AFTER_MODE_BOTH);
+
     err = esp_partition_write(partition_data, offset, test_data_ptr, size);
     TEST_ASSERT_EQUAL(ESP_ERR_FLASH_OP_FAIL, err);
 
-    // --- power-off on, erase has just enough power off failure cycles available---
-    // ensure power-off emulation is on, at the limit for size
-    // esp_partition_erase_range consumes one power-off emulation cycle per one virtual sector erased
-    esp_partition_fail_after(size / ESP_PARTITION_EMULATED_SECTOR_SIZE + 1, ESP_PARTITION_FAIL_AFTER_MODE_BOTH);
-
-    // write data - should be ok
-    err = esp_partition_erase_range(partition_data, offset, size);
-    TEST_ASSERT_EQUAL(ESP_OK, err);
-
-    // --- power-off on, erase has one cycle less than required---
-    // ensure power-off emulation is on, below the limit for size
-    // esp_partition_erase_range consumes one power-off emulation cycle per one virtual sector erased
+    // --- power-off on, erase has just enough cycles ---
+    // esp_partition_erase_range consumes one cycle per virtual sector erased.
+    // A budget equal to the erase succeeds and leaves the counter at 0.
     esp_partition_fail_after(size / ESP_PARTITION_EMULATED_SECTOR_SIZE, ESP_PARTITION_FAIL_AFTER_MODE_BOTH);
 
-    // write data - should fail
+    err = esp_partition_erase_range(partition_data, offset, size);
+    TEST_ESP_OK(err);
+
+    // Counter is now 0, so the next erase must fail.
+    err = esp_partition_erase_range(partition_data, offset, ESP_PARTITION_EMULATED_SECTOR_SIZE);
+    TEST_ASSERT_EQUAL(ESP_ERR_FLASH_OP_FAIL, err);
+
+    // --- power-off on, erase is one cycle short ---
+    esp_partition_fail_after(size / ESP_PARTITION_EMULATED_SECTOR_SIZE - 1, ESP_PARTITION_FAIL_AFTER_MODE_BOTH);
+
     err = esp_partition_erase_range(partition_data, offset, size);
     TEST_ASSERT_EQUAL(ESP_ERR_FLASH_OP_FAIL, err);
 
