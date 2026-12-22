@@ -567,11 +567,12 @@ class TEESerial(IdfSerial):
         tmp_dir = self.TMP_DIR
         tmp_dir.mkdir(parents=True, exist_ok=True)
 
+        input_paths = {}
         for entry in self.KEY_DEFS:
             if entry['input']:
                 input_path = tmp_dir / entry['input']
                 self.write_keys_to_file(entry['b64'], input_path)
-                entry['input'] = str(input_path)
+                input_paths[entry['key']] = str(input_path)
 
         ESP_TEE_SEC_STG_KEYGEN = os.path.join(
             os.environ['IDF_PATH'],
@@ -587,7 +588,7 @@ class TEESerial(IdfSerial):
 
         cmds = [
             [sys.executable, ESP_TEE_SEC_STG_KEYGEN, '-k', entry['type'], '-o', str(tmp_dir / f'{entry["key"]}.bin')]
-            + (['-i', entry['input']] if entry['input'] else [])
+            + (['-i', input_paths[entry['key']]] if entry['input'] else [])
             + (['--write-once'] if entry['write_once'] else [])
             + (['--tee-only'] if entry.get('tee_only') else [])
             for entry in self.KEY_DEFS

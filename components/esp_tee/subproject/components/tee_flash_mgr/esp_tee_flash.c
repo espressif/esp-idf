@@ -8,6 +8,7 @@
 #include <sys/queue.h>
 
 #include "esp_err.h"
+#include "esp_fault.h"
 #include "esp_log.h"
 
 #include "bootloader_flash_priv.h"
@@ -150,6 +151,30 @@ esp_partition_info_t *esp_tee_flash_get_running_tee_partition(void)
     return &tee_running;
 }
 
+static bool is_tee_protected_part(const esp_partition_info_t *part)
+{
+    if (part->type == PART_TYPE_APP) {
+        return (part->subtype == PART_SUBTYPE_TEE_0 || part->subtype == PART_SUBTYPE_TEE_1);
+    }
+    if (part->type == PART_TYPE_DATA) {
+        if (part->subtype == PART_SUBTYPE_DATA_TEE_OTA) {
+            return true;
+        }
+        if (part->subtype == PART_SUBTYPE_DATA_WIFI) {
+            return (strncmp((const char *)part->label, ESP_TEE_SEC_STG_PART_LABEL, sizeof(part->label)) == 0);
+        }
+    }
+    return false;
+}
+
+static bool prange_within_tee_region(uint32_t paddr, uint32_t len)
+{
+    uint32_t paddr_end = paddr + len;
+    return ((paddr < paddr_end) &&
+            (paddr >= tee_prot_ctx.flash_reg_start_paddr) &&
+            (paddr_end <= tee_prot_ctx.flash_reg_end_paddr));
+}
+
 esp_err_t esp_tee_flash_setup_prot_ctx(uint8_t tee_boot_part)
 {
     static bool is_first_call = true;
@@ -169,32 +194,30 @@ esp_err_t esp_tee_flash_setup_prot_ctx(uint8_t tee_boot_part)
     SLIST_FOREACH(partition_entry, &partition_table_list, next) {
         const uint32_t start_addr = partition_entry->partition.pos.offset;
         const uint32_t end_addr = start_addr + partition_entry->partition.pos.size;
-        const uint8_t type = partition_entry->partition.type;
-        const uint8_t subtype = partition_entry->partition.subtype;
 
-        bool needs_protection = false;
-        if (type == PART_TYPE_APP) {
-            needs_protection = (subtype == PART_SUBTYPE_TEE_0 || subtype == PART_SUBTYPE_TEE_1);
-        } else if (type == PART_TYPE_DATA) {
-            if (subtype == PART_SUBTYPE_DATA_TEE_OTA) {
-                needs_protection = true;
-            } else if (subtype == PART_SUBTYPE_DATA_WIFI) {
-                if (strncmp((const char *)partition_entry->partition.label, ESP_TEE_SEC_STG_PART_LABEL,
-                            sizeof(partition_entry->partition.label)) == 0) {
-                    needs_protection = true;
-                }
-            }
-        }
-
-        if (needs_protection) {
+        if (is_tee_protected_part(&partition_entry->partition)) {
             tee_prot_ctx.flash_reg_start_paddr = MIN(tee_prot_ctx.flash_reg_start_paddr, start_addr);
             tee_prot_ctx.flash_reg_end_paddr = MAX(tee_prot_ctx.flash_reg_end_paddr, end_addr);
         }
 
-        if (type == PART_TYPE_APP && subtype == tee_boot_part) {
+        if (partition_entry->partition.type == PART_TYPE_APP && partition_entry->partition.subtype == tee_boot_part) {
             tee_prot_ctx.active_part_start_paddr = start_addr;
             tee_prot_ctx.active_part_end_paddr = end_addr;
             memcpy(&tee_running, &partition_entry->partition, sizeof(esp_partition_info_t));
+        }
+    }
+
+    const uint32_t active_part_len = tee_prot_ctx.active_part_end_paddr - tee_prot_ctx.active_part_start_paddr;
+    if (!prange_within_tee_region(tee_prot_ctx.active_part_start_paddr, active_part_len)) {
+        return ESP_FAIL;
+    }
+    ESP_FAULT_ASSERT(prange_within_tee_region(tee_prot_ctx.active_part_start_paddr, active_part_len));
+
+    /* NOTE: re-walk the table so that a skipped range update resets the chip */
+    SLIST_FOREACH(partition_entry, &partition_table_list, next) {
+        const esp_partition_info_t *part = &partition_entry->partition;
+        if (is_tee_protected_part(part)) {
+            ESP_FAULT_ASSERT(prange_within_tee_region(part->pos.offset, part->pos.size));
         }
     }
 
@@ -202,55 +225,42 @@ esp_err_t esp_tee_flash_setup_prot_ctx(uint8_t tee_boot_part)
     return ESP_OK;
 }
 
+/* NOTE: a range that wraps around the address space counts as overlapping */
+static bool range_overlaps(size_t addr, size_t len, size_t start, size_t end)
+{
+    size_t addr_end = addr + len;
+    return ((addr_end < addr) || ((addr < end) && (addr_end > start)));
+}
+
 bool esp_tee_flash_check_vaddr_in_tee_region(const size_t vaddr)
 {
-    bool prot_reg1_chk = (vaddr >= SOC_S_DROM_LOW) && (vaddr < SOC_S_IROM_HIGH);
-    bool prot_reg2_chk = (vaddr >= SOC_S_MMU_MMAP_RESV_START_VADDR) && (vaddr < SOC_MMU_END_VADDR);
-
-    return (prot_reg1_chk || prot_reg2_chk);
+    return esp_tee_flash_check_vrange_in_tee_region(vaddr, 1);
 }
 
 bool esp_tee_flash_check_paddr_in_tee_region(const size_t paddr)
 {
-    return ((paddr >= tee_prot_ctx.flash_reg_start_paddr) && (paddr < tee_prot_ctx.flash_reg_end_paddr));
+    return esp_tee_flash_check_prange_in_tee_region(paddr, 1);
 }
 
 bool esp_tee_flash_check_paddr_in_active_tee_part(const size_t paddr)
 {
-    return ((paddr >= tee_prot_ctx.active_part_start_paddr) && (paddr < tee_prot_ctx.active_part_end_paddr));
+    return esp_tee_flash_check_prange_in_active_tee_part(paddr, 1);
 }
 
 bool esp_tee_flash_check_vrange_in_tee_region(const size_t vaddr, const size_t len)
 {
-    size_t vaddr_end = vaddr + len;
-    if (vaddr_end < vaddr) {
-        return true;
-    }
-
-    bool prot_reg1_overlap = ((vaddr < SOC_S_IROM_HIGH) && (vaddr_end > SOC_S_DROM_LOW));
-    bool prot_reg2_overlap = ((vaddr < SOC_MMU_END_VADDR) && (vaddr_end > SOC_S_MMU_MMAP_RESV_START_VADDR));
-
-    return (prot_reg1_overlap || prot_reg2_overlap);
+    return (range_overlaps(vaddr, len, SOC_S_DROM_LOW, SOC_S_IROM_HIGH) ||
+            range_overlaps(vaddr, len, SOC_S_MMU_MMAP_RESV_START_VADDR, SOC_MMU_END_VADDR));
 }
 
 bool esp_tee_flash_check_prange_in_tee_region(const size_t paddr, const size_t len)
 {
-    size_t paddr_end = paddr + len;
-    if (paddr_end < paddr) {
-        return true;
-    }
-
-    return ((paddr < tee_prot_ctx.flash_reg_end_paddr) && (paddr_end > tee_prot_ctx.flash_reg_start_paddr));
+    return range_overlaps(paddr, len, tee_prot_ctx.flash_reg_start_paddr, tee_prot_ctx.flash_reg_end_paddr);
 }
 
 bool esp_tee_flash_check_prange_in_active_tee_part(const size_t paddr, const size_t len)
 {
-    size_t paddr_end = paddr + len;
-    if (paddr_end < paddr) {
-        return true;
-    }
-
-    return ((paddr < tee_prot_ctx.active_part_end_paddr) && (paddr_end > tee_prot_ctx.active_part_start_paddr));
+    return range_overlaps(paddr, len, tee_prot_ctx.active_part_start_paddr, tee_prot_ctx.active_part_end_paddr);
 }
 
 bool esp_tee_flash_check_prange_write_protected(const size_t paddr, const size_t len)
@@ -259,23 +269,13 @@ bool esp_tee_flash_check_prange_write_protected(const size_t paddr, const size_t
     if (len == FLASH_SECTOR_SIZE || len == FLASH_BLOCK_SIZE) {
         paddr_start &= ~(len - 1);
     }
-
-    size_t paddr_end = paddr_start + len;
-    if (paddr_end < paddr_start) {
-        return true;
-    }
-
-    const size_t ptb_start = CONFIG_PARTITION_TABLE_OFFSET;
-    const size_t ptb_end   = ESP_ALIGN_UP(CONFIG_PARTITION_TABLE_OFFSET + ESP_PARTITION_TABLE_MAX_LEN, FLASH_SECTOR_SIZE);
-    bool ptb_overlap = (paddr_start < ptb_end) && (paddr_end > ptb_start);
-
-    /* Bootloader: write-protected unless dangerous writes are explicitly allowed. */
-    bool btl_overlap = false;
-#if !CONFIG_SPI_FLASH_DANGEROUS_WRITE_ALLOWED
-    const size_t btl_start = CONFIG_BOOTLOADER_OFFSET_IN_FLASH;
-    const size_t btl_end   = CONFIG_PARTITION_TABLE_OFFSET;
-    btl_overlap = (paddr_start < btl_end) && (paddr_end > btl_start);
+    /* Bootloader (right before the partition table): write-protected unless dangerous writes are explicitly allowed. */
+#if CONFIG_SPI_FLASH_DANGEROUS_WRITE_ALLOWED
+    const size_t wp_start = CONFIG_PARTITION_TABLE_OFFSET;
+#else
+    const size_t wp_start = CONFIG_BOOTLOADER_OFFSET_IN_FLASH;
 #endif
+    const size_t wp_end = ESP_ALIGN_UP(CONFIG_PARTITION_TABLE_OFFSET + ESP_PARTITION_TABLE_MAX_LEN, FLASH_SECTOR_SIZE);
 
-    return (ptb_overlap || btl_overlap);
+    return range_overlaps(paddr_start, len, wp_start, wp_end);
 }

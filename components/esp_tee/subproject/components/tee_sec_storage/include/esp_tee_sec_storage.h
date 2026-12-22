@@ -112,6 +112,8 @@ esp_err_t esp_tee_sec_storage_init(void);
  *     "squatting" the ID before the TEE creates the key, or
  *   - the stored key carries the ::SEC_STORAGE_FLAG_TEE_ONLY flag.
  *
+ * A NULL ID, or a stored key that cannot be read, is also treated as TEE-owned.
+ *
  * @param key_id  NULL-terminated key identifier string (may be NULL)
  *
  * @return true if the key is TEE-owned (REE access must be denied), false otherwise
