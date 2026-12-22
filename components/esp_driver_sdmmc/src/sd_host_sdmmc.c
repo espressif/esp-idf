@@ -29,6 +29,7 @@
 #include "esp_private/esp_clk_tree_common.h"
 #include "esp_private/periph_ctrl.h"
 #include "esp_private/esp_cache_private.h"
+#include "esp_private/esp_gpio_reserve.h"
 #include "esp_private/gpio.h"
 #include "esp_private/sd_host_private.h"
 #include "freertos/FreeRTOS.h"
@@ -57,6 +58,9 @@ static int sd_host_calc_freq(soc_periph_sdmmc_clk_src_t src, const int host_div,
 static void sd_host_slot_get_clk_dividers(sd_host_sdmmc_slot_t *slot, uint32_t freq_khz, int *host_div, int *card_div, soc_periph_sdmmc_clk_src_t *src);
 //IO
 static void configure_pin(uint8_t gpio_num, uint8_t gpio_matrix_sig, gpio_mode_t mode, const char *name, bool use_gpio_matrix);
+static void sd_host_slot_release_gpio_reservations(sd_host_sdmmc_slot_t *slot);
+static void sd_host_slot_reserve_gpios(sd_host_sdmmc_slot_t *slot, uint64_t gpio_mask);
+static uint64_t s_gpio_bit(int gpio_num);
 static esp_err_t sdmmc_slot_io_config(sd_host_sdmmc_slot_t *slot, const sd_host_slot_sdmmc_init_cfg_t *slot_init_config);
 //Public APIs
 static esp_err_t sd_host_slot_sdmmc_configure(sd_host_slot_handle_t slot, const sd_host_slot_cfg_t *config);
@@ -207,6 +211,7 @@ err:
         ctlr_ctx->registered_slot_nums -= 1;
         portEXIT_CRITICAL(&ctlr_ctx->spinlock);
     }
+    sd_host_slot_release_gpio_reservations(slot);
     xSemaphoreGive(ctlr_ctx->mutex);
     free(slot);
 
@@ -374,11 +379,16 @@ static esp_err_t sd_host_controller_remove_sdmmc_slot(sd_host_slot_handle_t slot
         return ESP_ERR_INVALID_STATE;
     }
 
+    // gpio_output_disable() also switches IO MUX pins back to the GPIO function.
+    // Matrix-routed inputs still need to be disconnected from their peripheral signals explicitly.
     if (slot_ctx->io_config.clk_io != GPIO_NUM_NC) {
         gpio_output_disable(slot_ctx->io_config.clk_io);
     }
     if (slot_ctx->io_config.cmd_io != GPIO_NUM_NC) {
         gpio_output_disable(slot_ctx->io_config.cmd_io);
+        if (slot_ctx->use_gpio_matrix) {
+            gpio_matrix_input(GPIO_MATRIX_CONST_ONE_INPUT, sdmmc_slot_gpio_sig[slot_ctx->slot_id].cmd, false);
+        }
     }
     if (slot_ctx->io_config.cd_io != GPIO_NUM_NC) {
         gpio_output_disable(slot_ctx->io_config.cd_io);
@@ -386,20 +396,43 @@ static esp_err_t sd_host_controller_remove_sdmmc_slot(sd_host_slot_handle_t slot
     if (slot_ctx->io_config.wp_io != GPIO_NUM_NC) {
         gpio_output_disable(slot_ctx->io_config.wp_io);
     }
+
+    // Disconnect the slot status inputs routed in sdmmc_slot_io_config() as well,
+    // and park them at their idle level.
+    const sdmmc_slot_info_t *slot_info = &sdmmc_slot_info[slot_ctx->slot_id];
+    gpio_matrix_input(GPIO_MATRIX_CONST_ONE_INPUT, slot_info->card_int, false);
+    gpio_matrix_input(GPIO_MATRIX_CONST_ZERO_INPUT, slot_info->card_detect, false);
+    gpio_matrix_input(GPIO_MATRIX_CONST_ONE_INPUT, slot_info->write_protect, false);
+
     if (slot_ctx->io_config.width >= 1) {
         gpio_output_disable(slot_ctx->io_config.d0_io);
+        if (slot_ctx->use_gpio_matrix) {
+            gpio_matrix_input(GPIO_MATRIX_CONST_ONE_INPUT, sdmmc_slot_gpio_sig[slot_ctx->slot_id].d0, false);
+        }
     }
     if (slot_ctx->io_config.width >= 4) {
         gpio_output_disable(slot_ctx->io_config.d1_io);
         gpio_output_disable(slot_ctx->io_config.d2_io);
         gpio_output_disable(slot_ctx->io_config.d3_io);
+        if (slot_ctx->use_gpio_matrix) {
+            gpio_matrix_input(GPIO_MATRIX_CONST_ONE_INPUT, sdmmc_slot_gpio_sig[slot_ctx->slot_id].d1, false);
+            gpio_matrix_input(GPIO_MATRIX_CONST_ONE_INPUT, sdmmc_slot_gpio_sig[slot_ctx->slot_id].d2, false);
+            gpio_matrix_input(GPIO_MATRIX_CONST_ONE_INPUT, sdmmc_slot_gpio_sig[slot_ctx->slot_id].d3, false);
+        }
     }
     if (slot_ctx->io_config.width == 8) {
         gpio_output_disable(slot_ctx->io_config.d4_io);
         gpio_output_disable(slot_ctx->io_config.d5_io);
         gpio_output_disable(slot_ctx->io_config.d6_io);
         gpio_output_disable(slot_ctx->io_config.d7_io);
+        if (slot_ctx->use_gpio_matrix) {
+            gpio_matrix_input(GPIO_MATRIX_CONST_ONE_INPUT, sdmmc_slot_gpio_sig[slot_ctx->slot_id].d4, false);
+            gpio_matrix_input(GPIO_MATRIX_CONST_ONE_INPUT, sdmmc_slot_gpio_sig[slot_ctx->slot_id].d5, false);
+            gpio_matrix_input(GPIO_MATRIX_CONST_ONE_INPUT, sdmmc_slot_gpio_sig[slot_ctx->slot_id].d6, false);
+            gpio_matrix_input(GPIO_MATRIX_CONST_ONE_INPUT, sdmmc_slot_gpio_sig[slot_ctx->slot_id].d7, false);
+        }
     }
+    sd_host_slot_release_gpio_reservations(slot_ctx);
 
     // release the pads so that they can be used as normal GPIOs
     PERIPH_RCC_ATOMIC() {
@@ -682,14 +715,15 @@ esp_err_t sd_host_slot_set_bus_width(sd_host_sdmmc_slot_t *slot)
 
     if (width == 1) {
         sdmmc_ll_set_card_width(slot->ctlr->hal.dev, slot->slot_id, SD_BUS_WIDTH_1_BIT);
-    } else if (width == 4) {
-        sdmmc_ll_set_card_width(slot->ctlr->hal.dev, slot->slot_id, SD_BUS_WIDTH_4_BIT);
+    } else if (width == 4 || width == 8) {
+        sdmmc_ll_set_card_width(slot->ctlr->hal.dev, slot->slot_id, width == 4 ? SD_BUS_WIDTH_4_BIT : SD_BUS_WIDTH_8_BIT);
         // D3 was set to GPIO high to force slave into SD mode, until 4-bit mode is set
         configure_pin(slot_gpio->d3_io, sdmmc_slot_gpio_sig[slot->slot_id].d3, GPIO_MODE_INPUT_OUTPUT, "d3", slot->use_gpio_matrix);
-    } else if (width == 8) {
-        sdmmc_ll_set_card_width(slot->ctlr->hal.dev, slot->slot_id, SD_BUS_WIDTH_8_BIT);
-        // D3 was set to GPIO high to force slave into SD mode, until 4-bit mode is set
-        configure_pin(slot_gpio->d3_io, sdmmc_slot_gpio_sig[slot->slot_id].d3, GPIO_MODE_INPUT_OUTPUT, "d3", slot->use_gpio_matrix);
+        uint64_t d3_bit = s_gpio_bit(slot_gpio->d3_io);
+        // Reserve D3 only when it is free, a reservation made by others is kept and not reported on every transaction
+        if (d3_bit && !esp_gpio_is_reserved(d3_bit)) {
+            sd_host_slot_reserve_gpios(slot, d3_bit);
+        }
     } else {
         return ESP_ERR_INVALID_ARG;
     }
@@ -1225,12 +1259,16 @@ static int sd_host_calc_freq(soc_periph_sdmmc_clk_src_t src, const int host_div,
 /*---------------------------------------------------------------
                     Static: IO
 ---------------------------------------------------------------*/
-static void configure_pin_iomux(uint8_t gpio_num)
+static void configure_pin_iomux(uint8_t gpio_num, uint8_t gpio_matrix_sig, gpio_mode_t mode)
 {
     assert(gpio_num != (uint8_t) GPIO_NUM_NC);
     gpio_pulldown_dis(gpio_num);
-    gpio_input_enable(gpio_num);
-    gpio_iomux_output(gpio_num, SDMMC_LL_IOMUX_FUNC);
+    if (mode & GPIO_MODE_INPUT) {
+        gpio_iomux_input(gpio_num, SDMMC_LL_IOMUX_FUNC, gpio_matrix_sig);
+    }
+    if (mode & GPIO_MODE_OUTPUT) {
+        gpio_iomux_output(gpio_num, SDMMC_LL_IOMUX_FUNC);
+    }
 #if !CONFIG_IDF_TARGET_ESP32
     /**
      * On ESP32, the default pin drive value (2) works
@@ -1243,15 +1281,12 @@ static void configure_pin_gpio_matrix(uint8_t gpio_num, uint8_t gpio_matrix_sig,
 {
     assert(gpio_num != (uint8_t) GPIO_NUM_NC);
     ESP_LOGD(TAG, "using GPIO%d as %s pin", gpio_num, name);
-    //todo: IDF-11125
-    gpio_reset_pin(gpio_num);
-    gpio_set_direction(gpio_num, mode);
     gpio_pulldown_dis(gpio_num);
-    if (mode == GPIO_MODE_INPUT || mode == GPIO_MODE_INPUT_OUTPUT) {
-        esp_rom_gpio_connect_in_signal(gpio_num, gpio_matrix_sig, false);
+    if (mode & GPIO_MODE_INPUT) {
+        gpio_matrix_input(gpio_num, gpio_matrix_sig, false);
     }
-    if (mode == GPIO_MODE_OUTPUT || mode == GPIO_MODE_INPUT_OUTPUT) {
-        esp_rom_gpio_connect_out_signal(gpio_num, gpio_matrix_sig, false, false);
+    if (mode & GPIO_MODE_OUTPUT) {
+        gpio_matrix_output(gpio_num, gpio_matrix_sig, false, false);
     }
 }
 
@@ -1260,8 +1295,38 @@ static void configure_pin(uint8_t gpio_num, uint8_t gpio_matrix_sig, gpio_mode_t
     if (use_gpio_matrix) {
         configure_pin_gpio_matrix(gpio_num, gpio_matrix_sig, mode, name);
     } else {
-        configure_pin_iomux(gpio_num);
+        configure_pin_iomux(gpio_num, gpio_matrix_sig, mode);
     }
+}
+
+static void sd_host_slot_release_gpio_reservations(sd_host_sdmmc_slot_t *slot)
+{
+    if (slot->reserved_gpio_mask) {
+        esp_gpio_revoke(slot->reserved_gpio_mask);
+        slot->reserved_gpio_mask = 0;
+    }
+}
+
+// Bit of a GPIO in a mask, 0 if the GPIO is not set
+static uint64_t s_gpio_bit(int gpio_num)
+{
+    return (gpio_num > GPIO_NUM_NC) ? BIT64(gpio_num) : 0;
+}
+
+// Reserve GPIOs for this slot in one call. Only the GPIOs which were free before are recorded, so pre-existing reservations are kept.
+static void sd_host_slot_reserve_gpios(sd_host_sdmmc_slot_t *slot, uint64_t gpio_mask)
+{
+    // GPIOs already reserved by this slot don't need to be reserved again
+    gpio_mask &= ~slot->reserved_gpio_mask;
+    if (gpio_mask == 0) {
+        return;
+    }
+    uint64_t previously_reserved = esp_gpio_reserve(gpio_mask);
+    uint64_t busy_mask = previously_reserved & gpio_mask;
+    if (busy_mask) {
+        ESP_LOGW(TAG, "GPIO mask 0x%llx is already reserved by others, keep their state", (unsigned long long)busy_mask);
+    }
+    slot->reserved_gpio_mask |= gpio_mask & ~busy_mask;
 }
 
 //True: pins are all not set; False: one or more pins are set
@@ -1435,17 +1500,15 @@ static esp_err_t sdmmc_slot_io_config(sd_host_sdmmc_slot_t *slot, const sd_host_
             configure_pin(slot_gpio->d3_io, sdmmc_slot_gpio_sig[slot_id].d3, GPIO_MODE_INPUT_OUTPUT, "d3", use_gpio_matrix);
         } else {
             // Force D3 high to make slave enter SD mode.
-            // Connect to peripheral after width configuration.
+            // D3 is only borrowed as a GPIO here, so it is not reserved and its output is kept after the borrowing.
+            // It is connected to the peripheral and reserved in sd_host_slot_set_bus_width().
             if (slot_gpio->d3_io > GPIO_NUM_NC) {
-                gpio_config_t gpio_conf = {
-                    .pin_bit_mask = BIT64(slot_gpio->d3_io),
-                    .mode = GPIO_MODE_OUTPUT,
-                    .pull_up_en = GPIO_PULLUP_DISABLE,
-                    .pull_down_en = GPIO_PULLDOWN_DISABLE,
-                    .intr_type = GPIO_INTR_DISABLE,
-                };
-                gpio_config(&gpio_conf);
+                if (esp_gpio_is_reserved(BIT64(slot_gpio->d3_io))) {
+                    ESP_LOGW(TAG, "GPIO%d (D3) is already reserved by others, keep its state", slot_gpio->d3_io);
+                }
                 gpio_set_level(slot_gpio->d3_io, 1);
+                gpio_func_sel(slot_gpio->d3_io, PIN_FUNC_GPIO);
+                gpio_output_enable(slot_gpio->d3_io);
             }
         }
     }
@@ -1456,29 +1519,43 @@ static esp_err_t sdmmc_slot_io_config(sd_host_sdmmc_slot_t *slot, const sd_host_
         configure_pin(slot_gpio->d7_io, sdmmc_slot_gpio_sig[slot_id].d7, GPIO_MODE_INPUT_OUTPUT, "d7", use_gpio_matrix);
     }
 
+    // Reserve the GPIOs used by the peripheral in one call. The reservation is kept until the slot is removed.
+    // D3 in non-UHS-I mode is reserved only when it is connected to the peripheral, see sd_host_slot_set_bus_width().
+    // CD and WP are not reserved: they are only routed to the peripheral as GPIO matrix inputs, and a
+    // matrix input path can be shared with other peripherals, so it does not occupy the pad exclusively.
+    uint64_t gpio_mask = s_gpio_bit(slot_gpio->clk_io) | s_gpio_bit(slot_gpio->cmd_io) | s_gpio_bit(slot_gpio->d0_io);
+    if (slot_width >= 4) {
+        gpio_mask |= s_gpio_bit(slot_gpio->d1_io) | s_gpio_bit(slot_gpio->d2_io);
+        if (slot->sd_mode == SD_MODE_UHS1) {
+            gpio_mask |= s_gpio_bit(slot_gpio->d3_io);
+        }
+    }
+    if (slot_width == 8) {
+        gpio_mask |= s_gpio_bit(slot_gpio->d4_io) | s_gpio_bit(slot_gpio->d5_io) | s_gpio_bit(slot_gpio->d6_io) | s_gpio_bit(slot_gpio->d7_io);
+    }
+    sd_host_slot_reserve_gpios(slot, gpio_mask);
+
     // SDIO slave interrupt is edge sensitive to ~(int_n | card_int | card_detect)
     // set this and card_detect to high to enable sdio interrupt
-    esp_rom_gpio_connect_in_signal(GPIO_MATRIX_CONST_ONE_INPUT, slot_info->card_int, false);
+    gpio_matrix_input(GPIO_MATRIX_CONST_ONE_INPUT, slot_info->card_int, false);
 
     // Set up Card Detect input
     int matrix_in_cd = 0;
     if (io_config->cd_io != GPIO_NUM_NC) {
         ESP_LOGD(TAG, "using GPIO%d as CD pin", io_config->cd_io);
-        esp_rom_gpio_pad_select_gpio(io_config->cd_io);
-        gpio_set_direction(io_config->cd_io, GPIO_MODE_INPUT);
+        gpio_func_sel(io_config->cd_io, PIN_FUNC_GPIO);
         matrix_in_cd = io_config->cd_io;
     } else {
         // if not set, default to CD low (card present)
         matrix_in_cd = GPIO_MATRIX_CONST_ZERO_INPUT;
     }
-    esp_rom_gpio_connect_in_signal(matrix_in_cd, slot_info->card_detect, false);
+    gpio_matrix_input(matrix_in_cd, slot_info->card_detect, false);
 
     // Set up Write Protect input
     int matrix_in_wp;
     if (io_config->wp_io != GPIO_NUM_NC) {
         ESP_LOGD(TAG, "using GPIO%d as WP pin", io_config->wp_io);
-        esp_rom_gpio_pad_select_gpio(io_config->wp_io);
-        gpio_set_direction(io_config->wp_io, GPIO_MODE_INPUT);
+        gpio_func_sel(io_config->wp_io, PIN_FUNC_GPIO);
         matrix_in_wp = io_config->wp_io;
     } else {
         // if not set, default to WP high (not write protected)
@@ -1487,7 +1564,7 @@ static esp_err_t sdmmc_slot_io_config(sd_host_sdmmc_slot_t *slot, const sd_host_
     // As hardware expects an active-high signal,
     // if WP signal is active low, then invert it in GPIO matrix,
     // else keep it in its default state
-    esp_rom_gpio_connect_in_signal(matrix_in_wp, slot_info->write_protect, (gpio_wp_polarity ? false : true));
+    gpio_matrix_input(matrix_in_wp, slot_info->write_protect, (gpio_wp_polarity ? false : true));
 
     return ESP_OK;
 }
