@@ -200,7 +200,9 @@ typedef struct esp_tls_cfg {
     int timeout_ms;                         /*!< Network timeout in milliseconds.
                                                  Note: If this value is not set, by default the timeout is
                                                  set to 10 seconds. If you wish that the session should wait
-                                                 indefinitely then please use a larger value e.g., INT32_MAX */
+                                                 indefinitely then please use a larger value e.g., INT32_MAX.
+                                                 If the host resolves to several addresses, they are tried in turn
+                                                 and the timeout applies to each connection attempt. */
 
     bool use_global_ca_store;               /*!< Use a global ca_store for all the connections in which
                                                  this bool is set. */
@@ -459,6 +461,12 @@ esp_tls_t *esp_tls_init(void);
  *             On timeout, the function returns -1 and records
  *             ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT in the error handle.
  *
+ * @note       If the host resolves to several addresses, they are tried in the order returned by
+ *             the resolver until a TCP connection succeeds, and the timeout applies to each attempt.
+ *             No other address is tried once the TCP connection is established, e.g. if the TLS
+ *             handshake fails. lwIP returns more than one address only if
+ *             CONFIG_LWIP_DNS_MAX_HOST_IP is greater than 1.
+ *
  * @return
  *             - -1      If connection establishment fails (including timeout).
  *             -  1      If connection establishment is successful.
@@ -496,6 +504,17 @@ int esp_tls_conn_http_new_sync(const char *url, const esp_tls_cfg_t *cfg, esp_tl
  * @param[in]  cfg       TLS configuration as esp_tls_cfg_t. `non_block` member of
  *                       this structure should be set to be true.
  * @param[in]  tls       pointer to esp-tls as esp-tls handle.
+ *
+ * @note       While the TCP connection is in progress, each call waits up to cfg->timeout_ms
+ *             (indefinitely if it is 0 or less) and returns 0 if the connection is not complete yet.
+ *             If the connection attempt fails and the host resolved to several addresses, the next
+ *             address is tried and the socket descriptor changes, so get it again with
+ *             esp_tls_get_conn_sockfd() after each call. No other address is tried once the TCP
+ *             connection is established.
+ *
+ * @note       With cfg->is_plain_tcp set, 1 is returned as soon as the TCP connection is started,
+ *             as before. Another address is tried only if the connection fails right away; a
+ *             connection which fails later is reported by the subsequent socket operations.
  *
  * @return
  *             - -1      If connection establishment fails.
@@ -826,15 +845,18 @@ void esp_tls_server_session_delete(esp_tls_t *tls);
 /**
  * @brief Creates a plain TCP connection, returning a valid socket fd on success or an error handle
  *
- * This function waits for TCP connection establishment even when `cfg->non_block` is set. In that
- * case, the returned socket is configured as non-blocking for subsequent I/O.
- *
  * @param[in]  host      Hostname of the host.
  * @param[in]  hostlen   Length of hostname.
  * @param[in]  port      Port number of the host.
  * @param[in]  cfg       ESP-TLS configuration as esp_tls_cfg_t.
  * @param[out] error_handle ESP-TLS error handle holding potential errors occurred during connection
  * @param[out] sockfd    Socket descriptor if successfully connected on TCP layer
+ *
+ * @note       If the host resolves to several addresses, they are tried in turn and the
+ *             timeout applies to each attempt. If cfg->non_block is set, ESP_OK is returned
+ *             with a socket whose connection is still in progress, as before; only a connection
+ *             which fails right away moves on to the next address.
+ *
  * @return     ESP_OK   on success
  *             ESP_ERR_INVALID_ARG if invalid output parameters
  *             ESP-TLS based error codes on failure
