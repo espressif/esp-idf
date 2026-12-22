@@ -20,6 +20,7 @@ typedef struct {
     soc_module_clk_t clk_id;
     int32_t step_hz;
     int16_t max_steps;
+    uint32_t search_from_hz; /*!< Lowest grid frequency to try. 0 starts at one step. */
     const char *clk_name;
 } emac_clk_info_t;
 
