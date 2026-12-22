@@ -50,6 +50,11 @@ rtc_io_dev_t *rtc_io_dev = &RTCIO;
 /* RTC I2C lock */
 static portMUX_TYPE rtc_i2c_lock = portMUX_INITIALIZER_UNLOCKED;
 
+#if CONFIG_IDF_TARGET_ESP32S3
+/* Protects the SENS clock gate and reset registers, which RTC I2C shares with other RTC peripherals */
+extern portMUX_TYPE rtc_spinlock;
+#endif // CONFIG_IDF_TARGET_ESP32S3
+
 static esp_err_t i2c_gpio_is_cfg_valid(gpio_num_t sda_io_num, gpio_num_t scl_io_num)
 {
     /* Verify that the SDA and SCL GPIOs are valid RTC I2C io pins */
@@ -506,11 +511,15 @@ esp_err_t ulp_riscv_i2c_master_init(const ulp_riscv_i2c_cfg_t *cfg)
     esp_rom_delay_us(20);
     i2c_dev->ctrl.i2c_reset = 0;
 #elif CONFIG_IDF_TARGET_ESP32S3
+    portENTER_CRITICAL(&rtc_spinlock);
     SET_PERI_REG_MASK(SENS_SAR_PERI_RESET_CONF_REG, SENS_RTC_I2C_RESET);
+    portEXIT_CRITICAL(&rtc_spinlock);
     i2c_dev->i2c_ctrl.i2c_i2c_reset = 1;
     esp_rom_delay_us(20);
     i2c_dev->i2c_ctrl.i2c_i2c_reset = 0;
+    portENTER_CRITICAL(&rtc_spinlock);
     CLEAR_PERI_REG_MASK(SENS_SAR_PERI_RESET_CONF_REG, SENS_RTC_I2C_RESET);
+    portEXIT_CRITICAL(&rtc_spinlock);
 #endif // CONFIG_IDF_TARGET_ESP32S2
 
     /* Enable internal open-drain mode for SDA and SCL lines */
@@ -530,7 +539,9 @@ esp_err_t ulp_riscv_i2c_master_init(const ulp_riscv_i2c_cfg_t *cfg)
     i2c_dev->ctrl.i2c_ctrl_clk_gate_en = 1;
 #elif CONFIG_IDF_TARGET_ESP32S3
     /* For esp32s3, we need to enable the rtc_i2c clock gate before accessing rtc i2c registers */
+    portENTER_CRITICAL(&rtc_spinlock);
     SET_PERI_REG_MASK(SENS_SAR_PERI_CLK_GATE_CONF_REG, SENS_RTC_I2C_CLK_EN);
+    portEXIT_CRITICAL(&rtc_spinlock);
 
     /* Configure the RTC I2C controller in master mode */
     i2c_dev->i2c_ctrl.i2c_ms_mode = 1;
