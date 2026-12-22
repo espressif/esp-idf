@@ -2329,6 +2329,18 @@ esp_err_t uart_get_collision_flag(uart_port_t uart_num, bool *collision_flag)
     return ESP_OK;
 }
 
+esp_err_t uart_enable_rs485_turnaround_delay(uart_port_t uart_num, bool before_start_bit, bool after_stop_bit)
+{
+    ESP_RETURN_ON_FALSE((uart_num < UART_NUM_MAX), ESP_ERR_INVALID_ARG, UART_TAG, "uart_num error");
+    ESP_RETURN_ON_FALSE((p_uart_obj[uart_num]), ESP_FAIL, UART_TAG, "uart driver error");
+    ESP_RETURN_ON_FALSE((UART_IS_MODE_SET(uart_num, UART_MODE_RS485_HALF_DUPLEX) || UART_IS_MODE_SET(uart_num, UART_MODE_RS485_COLLISION_DETECT) || UART_IS_MODE_SET(uart_num, UART_MODE_RS485_APP_CTRL)),
+                        ESP_ERR_INVALID_ARG, UART_TAG, "wrong mode");
+    UART_ENTER_CRITICAL(&(uart_context[uart_num].spinlock));
+    uart_hal_enable_rs485_turnaround_delay(&(uart_context[uart_num].hal), before_start_bit, after_stop_bit);
+    UART_EXIT_CRITICAL(&(uart_context[uart_num].spinlock));
+    return ESP_OK;
+}
+
 esp_err_t uart_set_wakeup_threshold(uart_port_t uart_num, int wakeup_threshold)
 {
     ESP_RETURN_ON_FALSE((uart_num < UART_NUM_MAX), ESP_ERR_INVALID_ARG, UART_TAG, "uart_num error");

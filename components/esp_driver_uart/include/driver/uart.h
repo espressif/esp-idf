@@ -802,6 +802,19 @@ esp_err_t uart_set_rx_timeout(uart_port_t uart_num, const uint8_t tout_thresh);
 esp_err_t uart_get_collision_flag(uart_port_t uart_num, bool* collision_flag);
 
 /**
+ * @brief Enable the turnaround delay for RS485 mode
+ *
+ * @param uart_num Uart number to configure the max port number is (UART_NUM_MAX -1).
+ * @param before_start_bit Set to true to add a turnaround delay of one cycle before the start bit.
+ * @param after_stop_bit Set to true to add a turnaround delay of one cycle after the stop bit.
+ *
+ * @return
+ *     - ESP_OK Success
+ *     - ESP_ERR_INVALID_ARG Parameter error
+ */
+esp_err_t uart_enable_rs485_turnaround_delay(uart_port_t uart_num, bool before_start_bit, bool after_stop_bit);
+
+/**
  * @brief Set the number of RX pin signal edges for light sleep wakeup
  *
  * UART can be used to wake up the system from light sleep. This feature works

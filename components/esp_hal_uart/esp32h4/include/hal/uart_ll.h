@@ -1030,8 +1030,6 @@ FORCE_INLINE_ATTR void uart_ll_set_mode_rs485_app_ctrl(uart_dev_t *hw)
     hw->conf0_sync.irda_en = 0;
     hw->conf0_sync.sw_rts = 0;
     hw->conf0_sync.irda_en = 0;
-    hw->rs485_conf_sync.dl0_en = 1;
-    hw->rs485_conf_sync.dl1_en = 1;
     hw->rs485_conf_sync.rs485_en = 1;
     uart_ll_update(hw);
 }
@@ -1047,14 +1045,11 @@ FORCE_INLINE_ATTR void uart_ll_set_mode_rs485_half_duplex(uart_dev_t *hw)
 {
     // Enable receiver, sw_rts = 1  generates low level on RTS pin
     hw->conf0_sync.sw_rts = 1;
-    // Half duplex mode
+    // No receiving while transmitting, this automatically remove echo
     hw->rs485_conf_sync.rs485tx_rx_en = 0;
-    // Setting this bit will allow data to be transmitted while receiving data(full-duplex mode).
-    // But note that this full-duplex mode has no conflict detection function
-    hw->rs485_conf_sync.rs485rxby_tx_en = 0;
+    // Allow transmitting while receiving, this is to avoid collision
+    hw->rs485_conf_sync.rs485rxby_tx_en = 1;
     hw->conf0_sync.irda_en = 0;
-    hw->rs485_conf_sync.dl0_en = 1;
-    hw->rs485_conf_sync.dl1_en = 1;
     hw->rs485_conf_sync.rs485_en = 1;
     uart_ll_update(hw);
 }
@@ -1070,11 +1065,10 @@ FORCE_INLINE_ATTR void uart_ll_set_mode_collision_detect(uart_dev_t *hw)
 {
     hw->conf0_sync.irda_en = 0;
     // Enable full-duplex mode
+    // Allow receiving while transmitting, so that collision can be detected
     hw->rs485_conf_sync.rs485tx_rx_en = 1;
     // Transmitter should send data when the receiver is busy,
     hw->rs485_conf_sync.rs485rxby_tx_en = 1;
-    hw->rs485_conf_sync.dl0_en = 1;
-    hw->rs485_conf_sync.dl1_en = 1;
     hw->conf0_sync.sw_rts = 0;
     hw->rs485_conf_sync.rs485_en = 1;
     uart_ll_update(hw);
@@ -1129,6 +1123,22 @@ FORCE_INLINE_ATTR void uart_ll_set_mode(uart_dev_t *hw, uart_mode_t mode)
         uart_ll_set_mode_irda(hw);
         break;
     }
+}
+
+/**
+ * @brief  Enable the RS485 turnaround delay.
+ *
+ * @param  hw Beginning address of the peripheral registers.
+ * @param  before_start_bit True to add a turnaround delay of one cycle before the start bit.
+ * @param  after_stop_bit True to add a turnaround delay of one cycle after the stop bit.
+ *
+ * @return None.
+ */
+FORCE_INLINE_ATTR void uart_ll_enable_rs485_turnaround_delay(uart_dev_t *hw, bool before_start_bit, bool after_stop_bit)
+{
+    hw->rs485_conf_sync.dl0_en = before_start_bit;
+    hw->rs485_conf_sync.dl1_en = after_stop_bit;
+    uart_ll_update(hw);
 }
 
 /**
