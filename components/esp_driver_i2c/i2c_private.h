@@ -56,9 +56,9 @@ extern "C" {
 
 // I2C driver object is per-mode, the interrupt source is shared between modes
 #if CONFIG_I2C_ISR_IRAM_SAFE
-#define I2C_INTR_ALLOC_FLAG     (ESP_INTR_FLAG_SHARED | ESP_INTR_FLAG_IRAM | ESP_INTR_FLAG_LOWMED)
+#define I2C_INTR_ALLOC_FLAG     (ESP_INTR_FLAG_SHARED | ESP_INTR_FLAG_IRAM)
 #else
-#define I2C_INTR_ALLOC_FLAG     (ESP_INTR_FLAG_SHARED | ESP_INTR_FLAG_LOWMED)
+#define I2C_INTR_ALLOC_FLAG     (ESP_INTR_FLAG_SHARED)
 #endif
 
 // Use retention link only when the target supports sleep retention and PM is enabled

@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2023-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2023-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -193,6 +193,10 @@ esp_err_t i2c_new_slave_device(const i2c_slave_config_t *slave_config, i2c_slave
 #endif
     ESP_RETURN_ON_FALSE(slave_config->i2c_port < SOC_HP_I2C_NUM || slave_config->i2c_port == -1, ESP_ERR_INVALID_ARG, TAG, "invalid i2c port number");
     ESP_RETURN_ON_FALSE((slave_config->send_buf_depth > 0), ESP_ERR_INVALID_ARG, TAG, "invalid SCL speed");
+    if (slave_config->intr_priority) {
+        ESP_RETURN_ON_FALSE(slave_config->intr_priority > 0 && slave_config->intr_priority < 32 && ((1 << slave_config->intr_priority) & I2C_ALLOW_INTR_PRIORITY_MASK),
+                            ESP_ERR_INVALID_ARG, TAG, "invalid interrupt priority:%d", slave_config->intr_priority);
+    }
 #if SOC_I2C_SLAVE_SUPPORT_BROADCAST
     ESP_RETURN_ON_FALSE(((slave_config->addr_bit_len != I2C_ADDR_BIT_LEN_10) || (!slave_config->flags.broadcast_en)), ESP_ERR_INVALID_STATE, TAG, "10bits address cannot used together with broadcast");
 #endif
@@ -229,10 +233,7 @@ esp_err_t i2c_new_slave_device(const i2c_slave_config_t *slave_config, i2c_slave
     i2c_slave->slv_evt_queue = xQueueCreateWithCaps(1, sizeof(i2c_slave_evt_t), I2C_MEM_ALLOC_CAPS);
     ESP_GOTO_ON_FALSE((i2c_slave->slv_evt_queue != NULL), ESP_ERR_INVALID_STATE, err, TAG, "queue create failed");
 
-    int isr_flags = I2C_INTR_ALLOC_FLAG;
-    if (slave_config->intr_priority) {
-        isr_flags |= 1 << (slave_config->intr_priority);
-    }
+    int isr_flags = I2C_INTR_ALLOC_FLAG | (slave_config->intr_priority ? (1 << slave_config->intr_priority) : I2C_ALLOW_INTR_PRIORITY_MASK);
     ret = esp_intr_alloc_intrstatus(i2c_periph_signal[i2c_port_num].irq, isr_flags, (uint32_t)i2c_ll_get_interrupt_status_reg(hal->dev), I2C_LL_SLAVE_EVENT_INTR, s_slave_isr_handle_default, i2c_slave, &i2c_slave->base->intr_handle);
     ESP_GOTO_ON_ERROR(ret, err, TAG, "install i2c slave interrupt failed");
 
