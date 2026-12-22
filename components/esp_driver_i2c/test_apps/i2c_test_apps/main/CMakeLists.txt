@@ -1,5 +1,6 @@
 set(srcs "test_app_main.c"
          "test_i2c_common.cpp"
+         "test_i2c_intr_priority.c"
     )
 
 if(CONFIG_SOC_I2C_SUPPORT_SLAVE AND CONFIG_SOC_I2C_SLAVE_CAN_GET_STRETCH_CAUSE)
@@ -31,5 +32,5 @@ if(NOT CONFIG_I2C_MASTER_ISR_HANDLER_IN_IRAM)
 endif()
 
 idf_component_register(SRCS ${srcs}
-                       PRIV_REQUIRES esp_driver_i2c unity esp_driver_uart test_utils esp_pm esp_driver_gptimer esp_psram
+                       PRIV_REQUIRES esp_driver_i2c unity esp_driver_uart test_utils esp_pm esp_driver_gptimer esp_psram esp_ringbuf
                        WHOLE_ARCHIVE)
