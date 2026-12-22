@@ -43,6 +43,13 @@ static uint16_t s_cached_conn_handle;
 
 #define PROTOCOMM_NIMBLE_MAX_PAYLOAD_LEN    BLE_ATT_ATTR_MAX_LEN
 
+#if MYNEWT_VAL(BLE_EXT_ADV)
+#define PROTOCOMM_NIMBLE_EXT_ADV            1
+#define PROTOCOMM_NIMBLE_EXT_ADV_INSTANCE   0
+#else
+#define PROTOCOMM_NIMBLE_EXT_ADV            0
+#endif
+
 /********************************************************
 *       Maintain database for Attribute specific data   *
 ********************************************************/
@@ -197,6 +204,30 @@ static int simple_ble_gatts_get_attr_value(uint16_t attr_handle, ssize_t
 /*****************************************************************************************/
 /*                             SIMPLE BLE INTEGRATION                                    */
 /*****************************************************************************************/
+#if PROTOCOMM_NIMBLE_EXT_ADV
+static struct os_mbuf *
+protocomm_nimble_adv_fields_to_mbuf(const struct ble_hs_adv_fields *fields)
+{
+    struct os_mbuf *data;
+    int rc;
+
+    data = os_msys_get_pkthdr(BLE_HS_ADV_MAX_SZ, 0);
+    if (data == NULL) {
+        ESP_LOGE(TAG, "Failed to allocate mbuf for advertising data");
+        return NULL;
+    }
+
+    rc = ble_hs_adv_set_fields_mbuf(fields, data);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "Error encoding advertising fields; rc = %d", rc);
+        os_mbuf_free_chain(data);
+        return NULL;
+    }
+
+    return data;
+}
+#endif
+
 static void
 simple_ble_advertise(void)
 {
@@ -221,6 +252,79 @@ simple_ble_advertise(void)
     adv_data.num_uuids128 = 1;
     adv_data.uuids128_is_complete = 1;
 
+#if PROTOCOMM_NIMBLE_EXT_ADV
+    struct ble_gap_ext_adv_params params;
+    struct os_mbuf *data;
+
+    if (ble_gap_ext_adv_active(PROTOCOMM_NIMBLE_EXT_ADV_INSTANCE)) {
+        return;
+    }
+
+    memset(&params, 0, sizeof(params));
+    params.connectable = 1;
+    params.scannable = 1;
+    params.legacy_pdu = 1;
+    params.own_addr_type = own_addr_type;
+    params.primary_phy = BLE_HCI_LE_PHY_1M;
+    params.secondary_phy = BLE_HCI_LE_PHY_1M;
+    params.itvl_min = 0x100;
+    params.itvl_max = 0x100;
+    params.sid = 0;
+    /* 127: no preference, keep the controller's default advertising power. */
+    params.tx_power = 127;
+
+    rc = ble_gap_ext_adv_configure(PROTOCOMM_NIMBLE_EXT_ADV_INSTANCE, &params,
+                                   NULL, simple_ble_gap_event, NULL);
+    if (rc != 0) {
+        if (rc == BLE_HS_EDISABLED) {
+            ESP_LOGD(TAG, "BLE Host is disabled !!");
+        } else {
+            ESP_LOGE(TAG, "Error configuring extended advertisement; rc = %d", rc);
+        }
+        return;
+    }
+
+    /* A custom random address needs no per-instance setup here:
+     * ble_gap_ext_adv_start() applies the host's random address. */
+    data = protocomm_nimble_adv_fields_to_mbuf(&adv_data);
+    if (data == NULL) {
+        return;
+    }
+    /* ble_gap_ext_adv_set_data always frees the mbuf. */
+    rc = ble_gap_ext_adv_set_data(PROTOCOMM_NIMBLE_EXT_ADV_INSTANCE, data);
+    if (rc != 0) {
+        if (rc == BLE_HS_EDISABLED) {
+            ESP_LOGD(TAG, "BLE Host is disabled !!");
+        } else {
+            ESP_LOGE(TAG, "Error setting advertisement data; rc = %d", rc);
+        }
+        return;
+    }
+
+    data = protocomm_nimble_adv_fields_to_mbuf(&resp_data);
+    if (data == NULL) {
+        return;
+    }
+    rc = ble_gap_ext_adv_rsp_set_data(PROTOCOMM_NIMBLE_EXT_ADV_INSTANCE, data);
+    if (rc != 0) {
+        if (rc == BLE_HS_EDISABLED) {
+            ESP_LOGD(TAG, "BLE Host is disabled !!");
+        } else {
+            ESP_LOGE(TAG, "Error in setting scan response; rc = %d", rc);
+        }
+        return;
+    }
+
+    rc = ble_gap_ext_adv_start(PROTOCOMM_NIMBLE_EXT_ADV_INSTANCE, 0, 0);
+    if (rc != 0) {
+        if (rc == BLE_HS_EDISABLED) {
+            ESP_LOGD(TAG, "BLE Host is disabled !!");
+        } else {
+            ESP_LOGE(TAG, "Error enabling advertisement; rc = %d", rc);
+        }
+        return;
+    }
+#else
     rc = ble_gap_adv_set_fields(&adv_data);
     if (rc != 0) {
         if (rc == BLE_HS_EDISABLED) {
@@ -258,6 +362,7 @@ simple_ble_advertise(void)
         }
         return;
     }
+#endif
     /*   Take note of free heap space  */
     ESP_LOGD(TAG, "Minimum free heap size = %" PRIu32 ", free Heap size = %" PRIu32,
              esp_get_minimum_free_heap_size(), esp_get_free_heap_size());
@@ -296,6 +401,15 @@ simple_ble_gap_event(struct ble_gap_event *event, void *arg)
         return 0;
 
     case BLE_GAP_EVENT_ADV_COMPLETE:
+#if PROTOCOMM_NIMBLE_EXT_ADV
+        /* Extended advertising also reports completion (reason 0) when a
+         * client connects. Do not advertise again while that connection is up;
+         * the disconnect event resumes advertising. */
+        if (event->adv_complete.reason == 0 &&
+                ble_gap_conn_find(event->adv_complete.conn_handle, &desc) == 0) {
+            return 0;
+        }
+#endif
         simple_ble_advertise();
         return 0;
 
@@ -1261,7 +1375,20 @@ esp_err_t protocomm_ble_stop(protocomm_t *pc)
 
     protoble_internal->pc_ble = NULL;
 
-    esp_err_t rc = ble_gap_adv_stop();
+#if PROTOCOMM_NIMBLE_EXT_ADV
+    int rc = ble_gap_ext_adv_stop(PROTOCOMM_NIMBLE_EXT_ADV_INSTANCE);
+
+    /* Release the instance even if it was already inactive, for example after
+     * a client connected. It would otherwise stay configured when the BLE
+     * stack is kept on. */
+    int remove_rc = ble_gap_ext_adv_remove(PROTOCOMM_NIMBLE_EXT_ADV_INSTANCE);
+    if (remove_rc != 0 && remove_rc != BLE_HS_EALREADY) {
+        ESP_LOGD(TAG, "Error in removing advertising instance with err code = %d",
+                 remove_rc);
+    }
+#else
+    int rc = ble_gap_adv_stop();
+#endif
     if (rc) {
         ESP_LOGD(TAG, "Error in stopping advertisement with err code = %d",
                  rc);
