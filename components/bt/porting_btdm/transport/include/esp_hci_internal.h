@@ -17,7 +17,7 @@ extern "C" {
 struct ble_mbuf;
 
 /* The leadingspace in user info header for ACL data */
-#define ESP_HCI_INTERNAL_ACL_MBUF_LEADINGSPCAE  (4)
+#define ESP_HCI_INTERNAL_ACL_MBUF_LEADINGSPCAE  (8)
 
 #define ESP_HCI_INTERNAL_BUF_CMD                (3)
 

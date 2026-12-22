@@ -277,9 +277,9 @@ extern int r_ble_ll_conn_hci_wr_auth_pyld_tmo(const uint8_t *cmdbuf, uint8_t len
 extern int r_ble_ll_hci_cb_cfg_data_path(const uint8_t *cmdbuf, uint8_t len);
 
 #if UC_BT_CTRL_LE_FLUSHABLE_ACL_DATA
-extern int flushableAclData_hci_readAutoFlushTmo(const uint8_t *cmdbuf, uint8_t len,
+extern int api_flushableAclData_hci_readAutoFlushTmo(const uint8_t *cmdbuf, uint8_t len,
                                                  uint8_t *rspbuf, uint8_t *rsplen);
-extern int flushableAclData_hci_writeAutoFlushTmo(const uint8_t *cmdbuf, uint8_t len,
+extern int api_flushableAclData_hci_writeAutoFlushTmo(const uint8_t *cmdbuf, uint8_t len,
                                                   uint8_t *rspbuf, uint8_t *rsplen);
 #endif // UC_BT_CTRL_LE_FLUSHABLE_ACL_DATA
 
@@ -570,7 +570,7 @@ extern int api_bisSync_hci_bigTerminateSync(const uint8_t *cmdbuf, uint8_t len, 
 
 extern int api_base_hci_setHostSuppFeat(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
                                         uint8_t *rsplen);
-extern int extFeat_hci_setHostSuppFeat(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
+extern int api_extFeat_hci_setHostSuppFeat(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
                                        uint8_t *rsplen);
 extern int r_ble_ll_adv_set_data_related_addr_change(const uint8_t *cmdbuf, uint8_t len,
                                                      uint8_t *rspbuf, uint8_t *rsplen);
@@ -599,10 +599,12 @@ extern int ble_ll_conn_hci_set_default_subrate(const uint8_t *cmdbuf, uint8_t le
 extern int ble_ll_conn_hci_subrate_req(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
                                        uint8_t *rsplen);
 #if UC_BT_CTRL_LE_LL_EXT_FEAT_SET
-extern int extFeat_hci_readAllLocalSuppFeat(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
+extern int api_extFeat_hci_readAllLocalSuppFeat(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
                                             uint8_t *rsplen);
-extern int extFeat_hci_readAllRemoteSuppFeat(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
+#if UC_BLE_CTRL_CONN_ENABLED
+extern int api_extFeatConn_hci_readAllRemoteSuppFeat(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
                                              uint8_t *rsplen);
+#endif // UC_BLE_CTRL_CONN_ENABLED
 #endif // UC_BT_CTRL_LE_LL_EXT_FEAT_SET
 #if UC_BT_CTRL_LE_SHORTER_CONN_ITVL
 extern int sci_hci_connRateReq(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
@@ -719,6 +721,14 @@ extern int api_extAdv_hci_setExtAdvConstantDidVsHandler(const uint8_t *cmdbuf, u
                                                         uint8_t *rspbuf, uint8_t *rsplen);
 extern int api_scan_hci_setScanADIOnlyFilterVsHandler(const uint8_t *cmdbuf, uint8_t len,
                                                       uint8_t *rspbuf, uint8_t *rsplen);
+#if UC_BT_CTRL_LE_SPECIFY_SCAN_CHANNEL
+extern int api_scan_hci_specifyScanChan(const uint8_t *cmdbuf, uint8_t len, uint8_t *rspbuf,
+                                        uint8_t *rsplen);
+#endif // UC_BT_CTRL_LE_SPECIFY_SCAN_CHANNEL
+#if UC_BT_CTRL_LE_VS_LINK_QUALITY
+extern int api_vsLinkQuality_hci_getLinkQuality(const uint8_t *cmdbuf,  uint8_t len, uint8_t *rspbuf,
+                                                uint8_t *rsplen);
+#endif // UC_BT_CTRL_LE_VS_LINK_QUALITY
 #endif // UC_BT_CTRL_LE_VS_CMD_EVT_ENABLED
 
 /*
@@ -844,7 +854,7 @@ hci_cmd_proc_controller_baseband_cmds(uint16_t ocf, const uint8_t *cmdbuf, uint8
     case HCI_CMD_OCF_BB_READ_AUTO_FLUSH_TOUT:
         conn_handle = btdm_get_le16(cmdbuf);
         if (HCI_INTERNAL_CONN_IS_BLE_ACL(conn_handle)) {
-            rc = flushableAclData_hci_readAutoFlushTmo(cmdbuf, len, rspbuf, rsplen);
+            rc = api_flushableAclData_hci_readAutoFlushTmo(cmdbuf, len, rspbuf, rsplen);
             break;
         }
         rc = HCI_CMD_RET_COMPLETE(HCI_CMD_ERR_UNKNOWN_CONN_ID);
@@ -853,7 +863,7 @@ hci_cmd_proc_controller_baseband_cmds(uint16_t ocf, const uint8_t *cmdbuf, uint8
     case HCI_CMD_OCF_BB_WRITE_AUTO_FLUSH_TOUT:
         conn_handle = btdm_get_le16(cmdbuf);
         if (HCI_INTERNAL_CONN_IS_BLE_ACL(conn_handle)) {
-            rc = flushableAclData_hci_writeAutoFlushTmo(cmdbuf, len, rspbuf, rsplen);
+            rc = api_flushableAclData_hci_writeAutoFlushTmo(cmdbuf, len, rspbuf, rsplen);
             break;
         }
         rc = HCI_CMD_RET_COMPLETE(HCI_CMD_ERR_UNKNOWN_CONN_ID);
@@ -1333,7 +1343,7 @@ hci_cmd_proc_le_cmds(uint16_t ocf, const uint8_t *cmdbuf, uint8_t len, uint8_t *
         break;
 #if UC_BT_CTRL_LE_LL_EXT_FEAT_SET
     case HCI_CMD_OCF_LE_SET_HOST_FEATURE_V2:
-        rc = extFeat_hci_setHostSuppFeat(cmdbuf, len, rspbuf, rsplen);
+        rc = api_extFeat_hci_setHostSuppFeat(cmdbuf, len, rspbuf, rsplen);
         break;
 #endif // UC_BT_CTRL_LE_LL_EXT_FEAT_SET
     case HCI_CMD_OCF_LE_SET_DATA_ADDR_CHANGE:
@@ -1369,21 +1379,23 @@ hci_cmd_proc_le_cmds(uint16_t ocf, const uint8_t *cmdbuf, uint8_t len, uint8_t *
     case HCI_CMD_OCF_LE_SET_PATH_LOSS_REPORT_ENABLE:
         rc = r_ble_ll_conn_hci_set_path_loss_en(cmdbuf, len, rspbuf, rsplen);
         break;
-#if UC_BLE_CTRL_SUBRATE_ENABLED
+#if UC_BT_CTRL_LE_SUBRATE_ENABLED
     case HCI_CMD_OCF_LE_SET_DEFAULT_SUBRATE:
         rc = ble_ll_conn_hci_set_default_subrate(cmdbuf, len, rspbuf, rsplen);
         break;
     case HCI_CMD_OCF_LE_SUBRATE_REQ:
         rc = ble_ll_conn_hci_subrate_req(cmdbuf, len, rspbuf, rsplen);
         break;
-#endif /* UC_BLE_CTRL_SUBRATE_ENABLED */
+#endif /* UC_BT_CTRL_LE_SUBRATE_ENABLED */
 #if UC_BT_CTRL_LE_LL_EXT_FEAT_SET
     case HCI_CMD_OCF_LE_RD_ALL_LOCAL_SUP_FEAT:
-        rc = extFeat_hci_readAllLocalSuppFeat(cmdbuf, len, rspbuf, rsplen);
+        rc = api_extFeat_hci_readAllLocalSuppFeat(cmdbuf, len, rspbuf, rsplen);
         break;
+#if UC_BLE_CTRL_CONN_ENABLED
     case HCI_CMD_OCF_LE_RD_ALL_REMOTE_SUP_FEAT:
-        rc = extFeat_hci_readAllRemoteSuppFeat(cmdbuf, len, rspbuf, rsplen);
+        rc = api_extFeatConn_hci_readAllRemoteSuppFeat(cmdbuf, len, rspbuf, rsplen);
         break;
+#endif // UC_BLE_CTRL_CONN_ENABLED
 #endif // UC_BT_CTRL_LE_LL_EXT_FEAT_SET
 #if UC_BT_CTRL_LE_SHORTER_CONN_ITVL
     case HCI_CMD_OCF_LE_CONN_RATE_REQ:
@@ -1556,6 +1568,16 @@ hci_cmd_proc_vendor_specific_cmds(uint16_t ocf, const uint8_t *cmdbuf, uint8_t l
         rc = api_scan_hci_setScanADIOnlyFilterVsHandler(cmdbuf, len, rspbuf, rsplen);
         break;
 #endif // UC_BT_CTRL_LE_VS_ADI_FILTER_ENABLED
+#if UC_BT_CTRL_LE_SPECIFY_SCAN_CHANNEL
+    case ESP_BT_VS_SPECIFY_SCAN_CHANNEL_OCF:
+        rc = api_scan_hci_specifyScanChan(cmdbuf, len, rspbuf, rsplen);
+        break;
+#endif // UC_BT_CTRL_LE_SPECIFY_SCAN_CHANNEL
+#if UC_BT_CTRL_LE_VS_LINK_QUALITY
+    case ESP_BT_VS_GET_CONN_LINK_QUALITY_OCF:
+        rc = api_vsLinkQuality_hci_getLinkQuality(cmdbuf, len, rspbuf, rsplen);
+        break;
+#endif // UC_BT_CTRL_LE_VS_LINK_QUALITY
 #endif // UC_BT_CTRL_LE_VS_CMD_EVT_ENABLED
 #if CONFIG_SW_COEXIST_ENABLE
     case ESP_BT_VS_SET_COEX_STATUS_OCF:
