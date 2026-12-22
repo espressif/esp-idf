@@ -366,7 +366,7 @@ static void ext0_wakeup_prepare(void);
 #if SOC_PM_SUPPORT_EXT1_WAKEUP
 static void ext1_wakeup_prepare(void);
 #endif
-static esp_err_t timer_wakeup_prepare(int64_t sleep_duration);
+static esp_err_t timer_wakeup_prepare(int64_t sleep_duration, bool allow_sleep_rejection);
 #if SOC_TOUCH_SENSOR_SUPPORTED
 static void touch_wakeup_prepare(void);
 #endif
@@ -1165,7 +1165,7 @@ static esp_err_t SLEEP_FN_ATTR esp_sleep_start(uint32_t sleep_flags, esp_sleep_m
     // Configure timer wakeup
     bool timer_wakeup_armed = false;
     if (!should_skip_sleep && (s_config.wakeup_triggers & RTC_TIMER_TRIG_EN)) {
-        if (timer_wakeup_prepare(sleep_duration) != ESP_OK) {
+        if (timer_wakeup_prepare(sleep_duration, allow_sleep_rejection) != ESP_OK) {
             should_skip_sleep = allow_sleep_rejection ? true : false;
         } else {
             timer_wakeup_armed = true;
@@ -2081,7 +2081,7 @@ esp_err_t esp_sleep_enable_vddbat_recover_wakeup(void)
 }
 #endif
 
-static SLEEP_FN_ATTR esp_err_t timer_wakeup_prepare(int64_t sleep_duration)
+static SLEEP_FN_ATTR esp_err_t timer_wakeup_prepare(int64_t sleep_duration, bool allow_sleep_rejection)
 {
     if (sleep_duration < 0) {
         sleep_duration = 0;
@@ -2090,15 +2090,24 @@ static SLEEP_FN_ATTR esp_err_t timer_wakeup_prepare(int64_t sleep_duration)
     int64_t ticks = rtc_time_us_to_slowclk(sleep_duration, s_config.rtc_clk_cal_period);
     int64_t target_wakeup_tick = s_config.rtc_ticks_at_sleep_start + ticks;
 
+    /* The anchor is sampled before steps that may block unboundedly (e.g. a console UART
+     * flush), so the target can already be in the past. Arming it then makes the prepare
+     * time count as sleep, and the tick compensation steps past xNextTaskUnblockTime.
+     * Checked in software for every target, so no per-chip capability is needed here. */
+    int64_t earliest_tick = rtc_time_get() + SLEEP_TIMER_ALARM_TO_SLEEP_TICKS;
 #if CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
-    int64_t backup_cost_ticks = rtc_time_us_to_slowclk(((pmu_sleep_machine_constant_t *)PMU_instance()->mc)->hp.regdma_a2s_work_time_us, s_config.rtc_clk_cal_period);
-    // Last timer wake-up validity check
-    if ((sleep_duration == 0) || \
-        (target_wakeup_tick < rtc_time_get() + SLEEP_TIMER_ALARM_TO_SLEEP_TICKS + backup_cost_ticks)) {
-        // Treat too short sleep duration setting as timer reject
-        return ESP_ERR_SLEEP_REJECT;
-    }
+    /* REGDMA restores the peripheral context before the CPU resumes, so account for it */
+    earliest_tick += rtc_time_us_to_slowclk(((pmu_sleep_machine_constant_t *)PMU_instance()->mc)->hp.regdma_a2s_work_time_us, s_config.rtc_clk_cal_period);
 #endif
+    if (target_wakeup_tick < earliest_tick) {
+        /* Light sleep and esp_deep_sleep_try_to_start() both return the rejection to the
+         * caller. esp_deep_sleep_start() drops it and never returns, so it still needs a
+         * programmed comparator rather than an unarmed one. */
+        if (allow_sleep_rejection) {
+            return ESP_ERR_SLEEP_REJECT;
+        }
+        target_wakeup_tick = earliest_tick;
+    }
     rtc_timer_hal_set_wakeup_time(0, target_wakeup_tick);
     return ESP_OK;
 }
