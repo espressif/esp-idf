@@ -24,8 +24,8 @@ const uint8_t device_name[3] = {'k', 'e', 'y'};
 #if MYNEWT_VAL(BLE_EXT_ADV)
 static uint8_t ext_adv_pattern[] = {
     0x02, BLE_HS_ADV_TYPE_FLAGS, 0x06,
-    0x03, BLE_HS_ADV_TYPE_COMP_UUIDS16, 0xab, 0xcd,
-    0x03, BLE_HS_ADV_TYPE_COMP_UUIDS16, 0x2C, 0x01,
+    /* Custom UUID 0x2C01, little-endian */
+    0x03, BLE_HS_ADV_TYPE_COMP_UUIDS16, 0x01, 0x2C,
 };
 #endif
 

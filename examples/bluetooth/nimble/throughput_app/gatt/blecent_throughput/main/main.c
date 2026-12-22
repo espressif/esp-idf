@@ -967,10 +967,12 @@ ext_blecent_should_connect(const struct ble_gap_ext_disc_desc *disc)
             }
         }
 
-        /* Search if LE PHY UUID is advertised */
+        /* Search if LE PHY UUID is advertised (little-endian). Older versions of the
+         * peripheral example send the UUID bytes swapped. */
         if (disc->data[offset] == 0x03 && disc->data[offset + 1] == 0x03 &&
             offset + 3 < (int)disc->length_data &&
-            disc->data[offset + 2] == 0xAB && disc->data[offset + 3] == 0xF2) {
+            ((disc->data[offset + 2] == 0xF2 && disc->data[offset + 3] == 0xAB) ||
+             (disc->data[offset + 2] == 0xAB && disc->data[offset + 3] == 0xF2))) {
             phy_uuid_found = 1;
         }
 

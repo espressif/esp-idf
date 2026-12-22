@@ -20,7 +20,9 @@
 #include "modlog/modlog.h"
 #include "esp_peripheral.h"
 
-static uint8_t periodic_adv_raw_data[] = {'E', 'S', 'P', '_', 'P', 'E', 'R', 'I', 'O', 'D', 'I', 'C', '_', 'A', 'D', 'V'};
+static uint8_t periodic_adv_raw_data[] = {
+    0x11, BLE_HS_ADV_TYPE_COMP_NAME, 'E', 'S', 'P', '_', 'P', 'E', 'R', 'I', 'O', 'D', 'I', 'C', '_', 'A', 'D', 'V',
+};
 
 static const char *tag = "NimBLE_BLE_PERIODIC_ADV";
 static char device_name[32] = "Periodic ADV";

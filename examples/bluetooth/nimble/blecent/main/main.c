@@ -557,10 +557,12 @@ ext_blecent_should_connect(const struct ble_gap_ext_disc_desc *disc)
             break;
         }
 
-        /* Search if ANS UUID (0x1811) is advertised */
+        /* Search if ANS UUID (0x1811) is advertised (little-endian) */
         if (ad_struct_len >= 3 && (disc->data[offset + 1] == 0x02 || disc->data[offset + 1] == 0x03)) {
             for (int i = 2; i + 1 <= ad_struct_len; i += 2) {
-                if (disc->data[offset + i] == 0x18 && disc->data[offset + i + 1] == 0x11) {
+                /* Older versions of the peripheral example send the UUID bytes swapped */
+                if ((disc->data[offset + i] == 0x11 && disc->data[offset + i + 1] == 0x18) ||
+                    (disc->data[offset + i] == 0x18 && disc->data[offset + i + 1] == 0x11)) {
                     return 1;
                 }
             }
