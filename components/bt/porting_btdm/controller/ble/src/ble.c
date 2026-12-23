@@ -210,8 +210,6 @@ ble_controller_init(esp_bt_controller_config_t *cfg)
     r_ble_ll_customize_peer_sca_set(CONFIG_BT_LE_LL_PEER_SCA);
 #endif // CONFIG_BT_LE_LL_PEER_SCA_SET_ENABLE
 
-    ble_controller_scan_duplicate_config();
-
     ret = ble_msys_init();
     if (ret != ESP_OK) {
         ESP_LOGW(TAG, "msys_init failed %d", ret);
@@ -273,6 +271,9 @@ ble_stack_init(esp_bt_controller_config_t *cfg)
         ESP_LOGW(TAG, "r_base_stack_initEnv failed %d", rc);
         return rc;
     }
+
+    /* Must follow r_base_stack_initEnv(): the scan module init resets the duplicate filter mode */
+    ble_controller_scan_duplicate_config();
 
 #if UC_BLE_CTRL_PAWR_SUPPORTED || CONFIG_BT_LE_ERROR_SIM_ENABLED || UC_BT_CTRL_LE_DECISION_ADV ||  \
     UC_BT_CTRL_LE_DECISION_SCAN
