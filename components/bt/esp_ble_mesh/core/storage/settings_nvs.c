@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2017-2021 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2017-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -424,7 +424,12 @@ static struct net_buf_simple *settings_get_item(bt_mesh_nvs_handle_t handle, con
         return NULL;
     }
 
-    buf = bt_mesh_alloc_buf(length);
+    if (length > UINT16_MAX || (length % SETTINGS_ITEM_SIZE) != 0U) {
+        BT_ERR("Invalid settings item length %u for %s", (unsigned)length, key);
+        return NULL;
+    }
+
+    buf = bt_mesh_alloc_buf((uint16_t)length);
     if (!buf) {
         BT_ERR("%s, Out of memory", __func__);
         /* TODO: in this case, erase all related settings? */
@@ -526,9 +531,16 @@ static int settings_add_item(bt_mesh_nvs_handle_t handle, const char *key, const
         return 0;
     }
 
-    length = (buf ? buf->len : 0) + sizeof(val);
+    size_t cur_len = buf ? buf->len : 0U;
+    if (cur_len > UINT16_MAX - sizeof(val)) {
+        BT_ERR("Settings item list %s full (%u bytes)", key, (unsigned)cur_len);
+        bt_mesh_free_buf(buf);
+        return -EFBIG;
+    }
 
-    store = bt_mesh_alloc_buf(length);
+    length = cur_len + sizeof(val);
+
+    store = bt_mesh_alloc_buf((uint16_t)length);
     if (!store) {
         BT_ERR("%s, Out of memory", __func__);
         bt_mesh_free_buf(buf);
