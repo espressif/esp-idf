@@ -231,6 +231,13 @@ static int esp_crt_check_signature(const mbedtls_x509_crt* child, const uint8_t*
 
     size_t hash_len = 0;
     status = psa_hash_compute(psa_hash_alg, child->tbs.p, child->tbs.len, hash, sizeof(hash), &hash_len);
+    if (unlikely(status != PSA_SUCCESS)) {
+        ESP_LOGE(TAG, "Failed to compute certificate hash with PSA error 0x%x (decimal: %d)",
+                 (unsigned int)status, (int)status);
+        // ret is still 0 from the key import; returning it would accept the certificate
+        ret = MBEDTLS_ERR_X509_FATAL_ERROR;
+        goto cleanup;
+    }
 
     unsigned char *sig_ptr = child->MBEDTLS_PRIVATE(sig).p;
     size_t sig_len = child->MBEDTLS_PRIVATE(sig).len;
