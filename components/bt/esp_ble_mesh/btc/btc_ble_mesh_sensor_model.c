@@ -246,22 +246,6 @@ void btc_ble_mesh_sensor_client_arg_deep_copy(btc_msg_t *msg, void *p_dest, void
                 if (!dst->sensor_client_set_state.set_state->setting_set.sensor_setting_raw) {
                     BT_ERR("%s, Out of memory, act %d", __func__, msg->act);
                     /* Free the previously allocated resources */
-                    if (dst->sensor_client_set_state.set_state->cadence_set.status_trigger_delta_down) {
-                        bt_mesh_free_buf(dst->sensor_client_set_state.set_state->cadence_set.status_trigger_delta_down);
-                        dst->sensor_client_set_state.set_state->cadence_set.status_trigger_delta_down = NULL;
-                    }
-                    if (dst->sensor_client_set_state.set_state->cadence_set.status_trigger_delta_up) {
-                        bt_mesh_free_buf(dst->sensor_client_set_state.set_state->cadence_set.status_trigger_delta_up);
-                        dst->sensor_client_set_state.set_state->cadence_set.status_trigger_delta_up = NULL;
-                    }
-                    if (dst->sensor_client_set_state.set_state->cadence_set.fast_cadence_low) {
-                        bt_mesh_free_buf(dst->sensor_client_set_state.set_state->cadence_set.fast_cadence_low);
-                        dst->sensor_client_set_state.set_state->cadence_set.fast_cadence_low = NULL;
-                    }
-                    if (dst->sensor_client_set_state.set_state->cadence_set.fast_cadence_high) {
-                        bt_mesh_free_buf(dst->sensor_client_set_state.set_state->cadence_set.fast_cadence_high);
-                        dst->sensor_client_set_state.set_state->cadence_set.fast_cadence_high = NULL;
-                    }
                     bt_mesh_free(dst->sensor_client_set_state.params);
                     dst->sensor_client_set_state.params = NULL;
                     bt_mesh_free(dst->sensor_client_set_state.set_state);
@@ -743,6 +727,10 @@ static void btc_ble_mesh_sensor_server_copy_req_data(btc_msg_t *msg, void *p_des
     case ESP_BLE_MESH_SENSOR_SERVER_STATE_CHANGE_EVT:
         if (p_src_data->ctx.recv_op == ESP_BLE_MESH_MODEL_OP_SENSOR_CADENCE_SET ||
                 p_src_data->ctx.recv_op == ESP_BLE_MESH_MODEL_OP_SENSOR_CADENCE_SET_UNACK) {
+            p_dest_data->value.state_change.sensor_cadence_set.trigger_delta_down = NULL;
+            p_dest_data->value.state_change.sensor_cadence_set.trigger_delta_up = NULL;
+            p_dest_data->value.state_change.sensor_cadence_set.fast_cadence_low = NULL;
+            p_dest_data->value.state_change.sensor_cadence_set.fast_cadence_high = NULL;
             if (p_src_data->value.state_change.sensor_cadence_set.trigger_delta_down) {
                 length = p_src_data->value.state_change.sensor_cadence_set.trigger_delta_down->len;
                 p_dest_data->value.state_change.sensor_cadence_set.trigger_delta_down = bt_mesh_alloc_buf(length);
