@@ -9,6 +9,7 @@
 #include <stdbool.h>
 #include "test_shared.h"
 #include "ulp_lp_core_utils.h"
+#include "riscv/csr.h"
 
 volatile lp_core_test_commands_t main_cpu_command = LP_CORE_NO_COMMAND;
 volatile lp_core_test_command_reply_t main_cpu_reply = LP_CORE_COMMAND_INVALID;
@@ -58,6 +59,30 @@ static void run_delay_calibration_test(lp_core_test_commands_t calibration_cmd, 
     }
 }
 
+static void run_delay_wrap_test(lp_core_test_commands_t wrap_cmd, bool use_cycles_delay)
+{
+    uint32_t start, end;
+    const uint32_t requested_delay = test_data_in;
+
+    RV_WRITE_CSR(mcycle, LP_CORE_DELAY_WRAP_MCYCLE_START);
+    if (use_cycles_delay) {
+        start = ulp_lp_core_get_cpu_cycles();
+        ulp_lp_core_delay_cycles(requested_delay);
+        end = ulp_lp_core_get_cpu_cycles();
+    } else {
+        start = ulp_lp_core_get_cpu_cycles();
+        ulp_lp_core_delay_us(requested_delay);
+        end = ulp_lp_core_get_cpu_cycles();
+    }
+
+    delay_start_cycles = start;
+    delay_end_cycles = end;
+
+    command_resp = wrap_cmd;
+    main_cpu_reply = LP_CORE_COMMAND_OK;
+    main_cpu_command = LP_CORE_NO_COMMAND;
+}
+
 void handle_commands(lp_core_test_commands_t cmd)
 {
 
@@ -90,6 +115,14 @@ void handle_commands(lp_core_test_commands_t cmd)
 
     case LP_CORE_DELAY_US_CALIBRATION_TEST:
         run_delay_calibration_test(LP_CORE_DELAY_US_CALIBRATION_TEST, false);
+        break;
+
+    case LP_CORE_DELAY_CYCLES_WRAP_TEST:
+        run_delay_wrap_test(LP_CORE_DELAY_CYCLES_WRAP_TEST, true);
+        break;
+
+    case LP_CORE_DELAY_US_WRAP_TEST:
+        run_delay_wrap_test(LP_CORE_DELAY_US_WRAP_TEST, false);
         break;
 
     case LP_CORE_DEEP_SLEEP_WAKEUP_SHORT_DELAY_TEST:

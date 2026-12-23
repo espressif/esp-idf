@@ -10,6 +10,9 @@
 
 #define XOR_MASK 0xDEADBEEF
 
+/* mcycle value set by the LP core before a delay that must cross the 32-bit counter wrap */
+#define LP_CORE_DELAY_WRAP_MCYCLE_START (UINT32_MAX - 1000U)
+
 /* I2C test params */
 #define I2C_SLAVE_ADDRESS 0x28
 #define DATA_LENGTH 200
@@ -54,6 +57,8 @@ typedef enum {
     LP_CORE_DELAY_TEST,
     LP_CORE_DELAY_CYCLES_CALIBRATION_TEST,
     LP_CORE_DELAY_US_CALIBRATION_TEST,
+    LP_CORE_DELAY_CYCLES_WRAP_TEST,
+    LP_CORE_DELAY_US_WRAP_TEST,
     LP_CORE_DEEP_SLEEP_WAKEUP_SHORT_DELAY_TEST,
     LP_CORE_DEEP_SLEEP_WAKEUP_LONG_DELAY_TEST,
     LP_CORE_HALT_TEST,
