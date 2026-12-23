@@ -600,17 +600,6 @@ static BOOLEAN btc_av_state_opening_handler(btc_sm_event_t event, void *p_data)
 
     case BTC_AV_CONFIG_EVT: {
         esp_a2d_cb_param_t param;
-        esp_a2d_mcc_t *p_mcc = (esp_a2d_mcc_t *)p_data;
-#if (BTC_AV_EXT_CODEC == FALSE)
-        /* Same task as SBC decode. */
-        if (p_mcc->type == ESP_A2D_MCT_SBC) {
-            UINT8 codec_info[AVDT_CODEC_SIZE];
-            if (A2D_BldSbcInfo(A2D_MEDIA_TYPE_AUDIO, (tA2D_SBC_CIE *)&p_mcc->cie.sbc_info,
-                               codec_info) == A2D_SUCCESS) {
-                btc_a2dp_sink_reset_decoder(codec_info);
-            }
-        }
-#endif
         param.audio_cfg.conn_hdl = btc_av_cb.bta_handle;
         memcpy(param.audio_cfg.remote_bda, &btc_av_cb.peer_bda, sizeof(esp_bd_addr_t));
         memcpy(&param.audio_cfg.mcc, p_data, sizeof(esp_a2d_mcc_t));
@@ -2035,6 +2024,21 @@ void btc_a2dp_cb_handler(btc_msg_t *msg)
     /* BTA events may already be queued when clean_up() releases the control
      * block. Drop them instead of dispatching through a stale state machine. */
     if (btc_av_is_alive()) {
+#if (BTC_AV_SINK_INCLUDED == TRUE) && (BTC_AV_EXT_CODEC == FALSE)
+        /* Same task as SBC decode; cover opening and later reconfigure. */
+        if (msg->act == BTC_AV_CONFIG_EVT &&
+                btc_av_cb.service_id == BTA_A2DP_SINK_SERVICE_ID) {
+            esp_a2d_mcc_t *p_mcc = (esp_a2d_mcc_t *)(msg->arg);
+            if (p_mcc != NULL && p_mcc->type == ESP_A2D_MCT_SBC) {
+                UINT8 codec_info[AVDT_CODEC_SIZE] = {0};
+                codec_info[0] = A2D_SBC_INFO_LEN;
+                codec_info[1] = A2D_MEDIA_TYPE_AUDIO;
+                codec_info[2] = A2D_MEDIA_CT_SBC;
+                memcpy(&codec_info[3], &p_mcc->cie.sbc_info, ESP_A2D_CIE_LEN_SBC);
+                btc_a2dp_sink_reset_decoder(codec_info);
+            }
+        }
+#endif
         btc_sm_dispatch(btc_av_cb.sm_handle, msg->act, (void *)(msg->arg));
     } else {
         BTC_TRACE_WARNING("%s: drop event %u after A2DP deinit", __func__, msg->act);
