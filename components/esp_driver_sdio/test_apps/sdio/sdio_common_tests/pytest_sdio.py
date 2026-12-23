@@ -6,6 +6,8 @@ from typing import Tuple
 
 import pytest
 from pytest_embedded_idf import IdfDut
+from pytest_embedded_idf.utils import idf_parametrize
+from pytest_embedded_idf.utils import soc_filtered_targets
 
 
 def parameter_expand(existing_parameters: List[List[str]], value_list: List[str]) -> List[List[str]]:
@@ -164,6 +166,15 @@ def test_sdio_speed_tohost_esp32_esp32c6(dut: Tuple[IdfDut, IdfDut]) -> None:
 @pytest.mark.parametrize('app_path, target, config', esp32_param_default, indirect=True)
 def test_sdio_speed_tohost_esp32_esp32(dut: Tuple[IdfDut, IdfDut]) -> None:
     test_sdio_speed_tohost_flow(dut, 12200, 4000)
+
+
+# Standalone tests, no host required
+@pytest.mark.generic
+@pytest.mark.parametrize('app_path', [os.path.join(os.path.dirname(__file__), 'sdio')], indirect=True)
+@pytest.mark.parametrize('config', ['default', 'opt_perf'], indirect=True)
+@idf_parametrize('target', soc_filtered_targets('SOC_SDIO_SLAVE_SUPPORTED == 1'), indirect=['target'])
+def test_sdio_slave_standalone(dut: IdfDut) -> None:
+    dut.run_all_single_board_cases(group='sdio_standalone')
 
 
 # Retention tests
