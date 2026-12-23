@@ -236,6 +236,7 @@ typedef struct
 typedef struct
 {
     bool                               initialized;
+    bool                               deinitializing; /* BTA_AgDisable pending */
     tBTA_SERVICE_MASK                  services;
     int                                hf_idx;
     btc_hf_cb_t                       *btc_hf_cb;
@@ -268,7 +269,7 @@ void btc_hf_arg_deep_free(btc_msg_t *msg);
 
 bt_status_t btc_hf_ci_sco_data(void);
 
-bt_status_t btc_hf_ag_audio_data_send(uint16_t sync_conn_hdl, uint8_t *p_buff_start, uint8_t *p_data, uint8_t data_len);
+bt_status_t btc_hf_ag_audio_data_send(uint16_t sync_conn_hdl, uint8_t *p_buff_start, uint8_t *p_data, uint16_t data_len);
 
 void btc_hf_get_profile_status(esp_hf_profile_status_t *param);
 

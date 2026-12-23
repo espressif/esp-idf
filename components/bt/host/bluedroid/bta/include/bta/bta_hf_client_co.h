@@ -65,7 +65,7 @@ tBTA_HFP_SCO_ROUTE_TYPE bta_hf_client_sco_co_init(UINT32 rx_bw, UINT32 tx_bw,
 ** Returns          void
 **
 *******************************************************************************/
-void bta_hf_client_sco_co_open(UINT16 handle, UINT8 air_mode, UINT8 inout_pkt_size, UINT16 event);
+void bta_hf_client_sco_co_open(UINT16 sco_idx, UINT8 air_mode, UINT8 inout_pkt_size, UINT16 event);
 
 /*******************************************************************************
 **
@@ -78,6 +78,17 @@ void bta_hf_client_sco_co_open(UINT16 handle, UINT8 air_mode, UINT8 inout_pkt_si
 **
 *******************************************************************************/
 void bta_hf_client_sco_co_close(void);
+
+/*******************************************************************************
+**
+** Function         bta_hf_client_sco_co_is_open
+**
+** Description      TRUE if the HCI codec path is armed for this BTM SCO index.
+**
+** Returns          BOOLEAN
+**
+*******************************************************************************/
+BOOLEAN bta_hf_client_sco_co_is_open(UINT16 sco_idx);
 
 /*******************************************************************************
 **

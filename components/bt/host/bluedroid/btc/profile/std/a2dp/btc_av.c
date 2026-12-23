@@ -2560,14 +2560,7 @@ static void bte_av_media_sink_cback_impl(UINT8 idx, tBTA_AV_EVT event, tBTA_AV_M
         btc_msg_t msg;
         btc_av_args_t arg;
 
-#if (BTC_AV_EXT_CODEC == FALSE)
-        /* re-configuring the decoder would cut off the connection that is being
-         * rendered, it is done on hand over instead */
-        if (btc_av_common.active_idx == BTC_AV_IDX_INVALID || btc_av_common.active_idx == (int)idx) {
-            /* send a command to BT Media Task */
-            btc_a2dp_sink_reset_decoder((UINT8 *)p_data);
-        }
-#endif
+        /* Decoder reset runs on BTC with CONFIG_EVT (same task as decode). */
 
         msg.sig = BTC_SIG_API_CB;
         msg.pid = BTC_PID_A2DP;
@@ -3266,6 +3259,13 @@ BOOLEAN btc_av_set_active_peer(esp_a2d_conn_hdl_t conn_hdl)
     btc_sm_state_t state;
     esp_bt_status_t status;
 
+    /* Sink-only API */
+    if (btc_av_get_service_id() != BTA_A2DP_SINK_SERVICE_ID) {
+        BTC_TRACE_WARNING("local service is not the sink role, reject set-active");
+        status = ESP_BT_STATUS_FAIL;
+        goto _error;
+    }
+
     if (conn_hdl == ESP_A2D_INVALID_CONN_HDL) {
         status = ESP_BT_STATUS_PARM_INVALID;
         goto _error;
@@ -3757,6 +3757,13 @@ void btc_a2dp_cb_handler(btc_msg_t *msg)
             if (arg->config.has_codec) {
                 memcpy(p_cb->codec_info, arg->config.codec_info, AVDT_CODEC_SIZE);
                 p_cb->codec_info_valid = TRUE;
+#if (BTC_AV_EXT_CODEC == FALSE)
+                /* Same task as SBC decode; skip non-active peers. */
+                if (btc_av_common.active_idx == BTC_AV_IDX_INVALID ||
+                    btc_av_common.active_idx == (int)p_cb->idx) {
+                    btc_a2dp_sink_reset_decoder(p_cb->codec_info);
+                }
+#endif
             }
         }
 #endif
@@ -4050,7 +4057,7 @@ bt_status_t btc_a2d_src_audio_data_send(esp_a2d_conn_hdl_t conn_hdl, esp_a2d_aud
         return BT_STATUS_FAIL;
     }
     BT_HDR *p_buf = (BT_HDR *)audio_buf;
-    uint8_t buf_offset = BTC_AUDIO_BUFF_OFFSET;
+    uint16_t buf_offset = BTC_AUDIO_BUFF_OFFSET;
     uint16_t data_len = 0;
     tBTC_AV_CODEC_INFO cur_codec_info;
 
@@ -4071,20 +4078,26 @@ bt_status_t btc_a2d_src_audio_data_send(esp_a2d_conn_hdl_t conn_hdl, esp_a2d_aud
             uintptr_t data_addr = (uintptr_t)audio_buf->data;
             uintptr_t latm_addr = (uintptr_t)p_latm_buf;
             uint16_t latm_hdr_cap;
+            uint16_t latm_hdr_len;
+            uint8_t *p_latm_hdr;
 
             if (data_addr <= latm_addr || (data_addr - latm_addr) > UINT16_MAX) {
                 return BT_STATUS_FAIL;
             }
-            latm_hdr_cap = (uint16_t)(data_addr - latm_addr);
-
             data_len = audio_buf->data_len;
-            if (data_len + latm_hdr_cap > btc_av_cb.mtu) {
+            /* Right-align LATM prefix against AAC when the alloc gap is larger than
+             * this frame's header so unused reserved bytes stay before offset. */
+            latm_hdr_cap = (uint16_t)(data_addr - latm_addr);
+            latm_hdr_len = btc_a2dp_latm_au_prefix_bytes(cur_codec_info.info, data_len);
+            if (latm_hdr_len == 0U || latm_hdr_len > latm_hdr_cap || data_len + latm_hdr_len > btc_av_cb.mtu) {
                 return BT_STATUS_FAIL;
             }
-            if (!btc_a2dp_latm_build_hdr(cur_codec_info.info, data_len, p_latm_buf, latm_hdr_cap)) {
+            p_latm_hdr = audio_buf->data - latm_hdr_len;
+            buf_offset = (uint16_t)(p_latm_hdr - (uint8_t *)(p_buf + 1));
+            if (!btc_a2dp_latm_build_hdr(cur_codec_info.info, data_len, p_latm_hdr, latm_hdr_len)) {
                 return BT_STATUS_FAIL;
             }
-            data_len += latm_hdr_cap;
+            data_len += latm_hdr_len;
             break;
         }
 #endif

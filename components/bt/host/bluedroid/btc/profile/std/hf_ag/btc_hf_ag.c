@@ -24,6 +24,7 @@
 #include "btc/btc_util.h"
 #include "btc/btc_common.h"
 #include "bta/bta_ag_api.h"
+#include "bta/bta_sys.h"
 #include "bt_common.h"
 #include "common/bt_target.h"
 #include "common/bt_trace.h"
@@ -422,40 +423,71 @@ bt_status_t btc_hf_execute_service(BOOLEAN b_enable)
 /************************************************************************************
 **  Initialization and Connection Handle
 ************************************************************************************/
+static void btc_hf_complete_deinit(BOOLEAN notify)
+{
+    btc_hf_cb_t *p_cb = hf_local_param.btc_hf_cb;
+
+    hf_local_param.initialized = false;
+    hf_local_param.deinitializing = false;
+    hf_local_param.services = 0;
+    hf_local_param.btc_hf_cb = NULL;
+    if (p_cb) {
+        osi_free(p_cb);
+    }
+    if (notify) {
+        esp_hf_cb_param_t param = {0};
+        param.prof_stat.state = ESP_HF_DEINIT_SUCCESS;
+        btc_hf_cb_to_app(ESP_HF_PROF_STATE_EVT, &param);
+    }
+}
+
 bt_status_t btc_hf_init(uint8_t service_mask)
 {
     tBTA_SERVICE_MASK services;
+    bt_status_t status = BT_STATUS_SUCCESS;
+    esp_hf_cb_param_t param = {0};
+
+    if (hf_local_param.deinitializing) {
+        /* Stuck if DISABLE_EVT never arrives (AG never registered). */
+        if (!bta_sys_is_register(BTA_ID_AG)) {
+            /* Notify pending deinit before starting a fresh enable. */
+            btc_hf_complete_deinit(TRUE);
+        } else {
+            param.prof_stat.state = ESP_HF_INIT_FAIL;
+            status = BT_STATUS_FAIL;
+            goto report;
+        }
+    }
 
     if (hf_local_param.initialized) {
-        esp_hf_cb_param_t param = {
-            .prof_stat.state = ESP_HF_INIT_ALREADY,
-        };
-        btc_hf_cb_to_app(ESP_HF_PROF_STATE_EVT, &param);
-        return BT_STATUS_SUCCESS;
+        param.prof_stat.state = ESP_HF_INIT_ALREADY;
+        goto report;
+    }
+
+    /* Drop leftover CB from a failed/incomplete enable so init can retry. */
+    if (hf_local_param.btc_hf_cb != NULL) {
+        osi_free(hf_local_param.btc_hf_cb);
+        hf_local_param.btc_hf_cb = NULL;
     }
 
     services = btc_hf_service_to_bta_mask(service_mask);
     BTC_TRACE_DEBUG("%s - max_hf_clients=%d service_mask=0x%x", __func__, btc_max_hf_clients, service_mask);
     if (services == 0) {
-        esp_hf_cb_param_t param = {
-            .prof_stat.state = ESP_HF_INIT_FAIL,
-        };
-        btc_hf_cb_to_app(ESP_HF_PROF_STATE_EVT, &param);
-        return BT_STATUS_FAIL;
+        param.prof_stat.state = ESP_HF_INIT_FAIL;
+        status = BT_STATUS_FAIL;
+        goto report;
     }
 
-    if (hf_local_param.btc_hf_cb == NULL) {
-        hf_local_param.btc_hf_cb = (btc_hf_cb_t *)osi_malloc(BTC_HF_NUM_CB * sizeof(btc_hf_cb_t));
-        if (hf_local_param.btc_hf_cb == NULL) {
-            BTC_TRACE_ERROR("%s malloc failed!", __func__);
-            return BT_STATUS_NOMEM;
-        }
+    btc_hf_cb_t *cb = (btc_hf_cb_t *)osi_malloc(BTC_HF_NUM_CB * sizeof(btc_hf_cb_t));
+    if (cb == NULL) {
+        BTC_TRACE_ERROR("%s malloc failed!", __func__);
+        return BT_STATUS_NOMEM;
     }
-
-    memset(hf_local_param.btc_hf_cb, 0, BTC_HF_NUM_CB * sizeof(btc_hf_cb_t));
+    memset(cb, 0, BTC_HF_NUM_CB * sizeof(btc_hf_cb_t));
     for (int i = 0; i < BTC_HF_NUM_CB; i++) {
-        hf_local_param.btc_hf_cb[i].sync_conn_hdl = ESP_INVALID_CONN_HANDLE;
+        cb[i].sync_conn_hdl = ESP_INVALID_CONN_HANDLE;
     }
+    hf_local_param.btc_hf_cb = cb;
     hf_local_param.hf_idx = BTC_HF_INVALID_IDX;
     hf_local_param.services = services;
 
@@ -474,27 +506,43 @@ bt_status_t btc_hf_init(uint8_t service_mask)
 #endif
 
     return BT_STATUS_SUCCESS;
+
+report:
+    btc_hf_cb_to_app(ESP_HF_PROF_STATE_EVT, &param);
+    return status;
 }
 
 void btc_hf_deinit(void)
 {
     BTC_TRACE_EVENT("%s", __FUNCTION__);
 
-    if (!hf_local_param.initialized) {
-        esp_hf_cb_param_t param = {
-            .prof_stat.state = ESP_HF_DEINIT_ALREADY,
-        };
+    if (!hf_local_param.initialized && hf_local_param.btc_hf_cb == NULL &&
+            !hf_local_param.deinitializing) {
+        esp_hf_cb_param_t param = {0};
+        param.prof_stat.state = ESP_HF_DEINIT_ALREADY;
         btc_hf_cb_to_app(ESP_HF_PROF_STATE_EVT, &param);
         return;
     }
 
-    btc_dm_disable_service(BTA_HFP_SERVICE_ID);
-}
+    if (hf_local_param.deinitializing) {
+        if (!bta_sys_is_register(BTA_ID_AG)) {
+            btc_hf_complete_deinit(TRUE);
+            return;
+        }
+        /* Retry disable if the previous message was dropped. */
+        btc_dm_disable_service(BTA_HFP_SERVICE_ID);
+        return;
+    }
 
-static void btc_hf_cb_release(void)
-{
-    osi_free(hf_local_param.btc_hf_cb);
-    hf_local_param.btc_hf_cb = NULL;
+    /* Mark deinitializing before disable; DISABLE_EVT finishes cleanup. */
+    hf_local_param.initialized = false;
+    hf_local_param.deinitializing = true;
+
+    if (!bta_sys_is_register(BTA_ID_AG)) {
+        btc_hf_complete_deinit(TRUE);
+        return;
+    }
+    btc_dm_disable_service(BTA_HFP_SERVICE_ID);
 }
 
 static bt_status_t connect_init(bt_bdaddr_t *bd_addr, uint16_t uuid)
@@ -1048,7 +1096,7 @@ bt_status_t btc_hf_ci_sco_data(void)
     return status;
 }
 
-bt_status_t btc_hf_ag_audio_data_send(uint16_t sync_conn_hdl, uint8_t *p_buff_start, uint8_t *p_data, uint8_t data_len)
+bt_status_t btc_hf_ag_audio_data_send(uint16_t sync_conn_hdl, uint8_t *p_buff_start, uint8_t *p_data, uint16_t data_len)
 {
 #if (BTM_SCO_HCI_INCLUDED == TRUE) && (BTA_HFP_EXT_CODEC == TRUE)
     int idx = btc_hf_latest_connected_idx();
@@ -1415,12 +1463,8 @@ void btc_hf_cb_handler(btc_msg_t *msg)
             break;
         case BTA_AG_DISABLE_EVT:
         {
-            if (hf_local_param.initialized) {
-                hf_local_param.initialized = false;
-                hf_local_param.services = 0;
-                btc_hf_cb_release();
-                param.prof_stat.state = ESP_HF_DEINIT_SUCCESS;
-                btc_hf_cb_to_app(ESP_HF_PROF_STATE_EVT, &param);
+            if (hf_local_param.initialized || hf_local_param.deinitializing) {
+                btc_hf_complete_deinit(TRUE);
             }
             break;
         }
@@ -1428,6 +1472,9 @@ void btc_hf_cb_handler(btc_msg_t *msg)
         {
             idx = p_data->hdr.handle - 1;
             CHECK_HF_IDX(idx);
+            if (hf_local_param.deinitializing || hf_local_param.btc_hf_cb == NULL) {
+                break;
+            }
             hf_local_param.btc_hf_cb[idx].handle = p_data->reg.hdr.handle;
             BTC_TRACE_DEBUG("%s: BTA_AG_REGISTER_EVT," "hf_hf_cb[%d].btc_hf_cb.handle = %d",
                             __FUNCTION__, idx, hf_local_param.btc_hf_cb[idx].handle);

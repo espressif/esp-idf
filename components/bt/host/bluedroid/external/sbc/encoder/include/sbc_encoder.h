@@ -189,6 +189,12 @@ typedef struct SBC_ENC_PARAMS_TAG {
 
     SINT16 as16Bits[SBC_MAX_NUM_OF_CHANNELS * SBC_MAX_NUM_OF_SUBBANDS];
 
+    /* Per-instance analysis delay line. */
+    SINT16 s16ShiftCounter;
+    SINT16 s16MaxShiftCounter;
+    SINT32 as32AnalysisX[ENC_VX_BUFFER_SIZE / 2];
+    SINT32 as32DctY[16];
+
     UINT8  *pu8Packet;
     UINT8  *pu8NextPacket;
     UINT16 FrameHeader;
