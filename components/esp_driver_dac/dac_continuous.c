@@ -822,6 +822,7 @@ skip_cas:
             int index_take;
             BaseType_t r = xQueueReceive(handle->free_desc_queue, &index_take, 0);
             assert(r == pdTRUE && index == index_take);  // same as the index peeked above
+            (void)r;  // unused when assertions are disabled
             if (!atomic_load(&handle->dma_running)) {
                 atomic_store(&handle->dma_running, true);
                 dac_priv_dma_trans_start(gdma_link_get_item_addr(handle->link, index));
