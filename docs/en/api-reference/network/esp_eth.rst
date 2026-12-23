@@ -2,27 +2,27 @@ Ethernet
 ========
 
 {IDF_TARGET_SOC_DMA_DESC_SIZE:default="", esp32="32 bytes", esp32p4=" 32 bytes (64 bytes in fact due to the need for proper memory alignment)", esp32s31="32 bytes"}
-{IDF_TARGET_SOC_REF_CLK_IN_GPIO:default="", esp32="GPIO0", esp32p4="GPIO32, GPIO44 or GPIO50", esp32s31="GPIO13 or GPIO43"}
-{IDF_TARGET_SOC_REF_CLK_OUT_GPIO:default="", esp32="GPIO0, GPIO16 or GPIO17", esp32p4="", esp32s31="GPIO13 or GPIO43"}
+{IDF_TARGET_SOC_REF_CLK_IN_GPIO:default="", esp32="GPIO0", esp32p4="GPIO32, GPIO44 or GPIO50", esp32s31="GPIO13"}
+{IDF_TARGET_SOC_REF_CLK_OUT_GPIO:default="", esp32="GPIO0, GPIO16 or GPIO17", esp32p4="", esp32s31="GPIO13"}
 {IDF_TARGET_SOC_INTERNAL_CLK_OUT_SRC:default="", esp32s31="MPLL, CPLL or APLL"}
-{IDF_TARGET_SOC_RMII_TX_EN:default="", esp32="GPIO21", esp32p4="GPIO33, GPIO40 or GPIO49", esp32s31="GPIO12 or GPIO37"}
-{IDF_TARGET_SOC_RMII_TXD0:default="", esp32="GPIO19", esp32p4="GPIO34 or GPIO41", esp32s31="GPIO8 or GPIO44"}
-{IDF_TARGET_SOC_RMII_TXD1:default="", esp32="GPIO22", esp32p4="GPIO35 or GPIO42", esp32s31="GPIO9 or GPIO45"}
-{IDF_TARGET_SOC_RMII_CRS_DV:default="", esp32="GPIO27", esp32p4="GPIO28, GPIO45 or GPIO51", esp32s31="GPIO15 or GPIO36"}
+{IDF_TARGET_SOC_RMII_TX_EN:default="", esp32="GPIO21", esp32p4="GPIO33, GPIO40 or GPIO49", esp32s31="GPIO12"}
+{IDF_TARGET_SOC_RMII_TXD0:default="", esp32="GPIO19", esp32p4="GPIO34 or GPIO41", esp32s31="GPIO8"}
+{IDF_TARGET_SOC_RMII_TXD1:default="", esp32="GPIO22", esp32p4="GPIO35 or GPIO42", esp32s31="GPIO9"}
+{IDF_TARGET_SOC_RMII_CRS_DV:default="", esp32="GPIO27", esp32p4="GPIO28, GPIO45 or GPIO51", esp32s31="GPIO15"}
 {IDF_TARGET_SOC_RMII_RXD0:default="", esp32="GPIO25", esp32p4="GPIO29, GPIO46 or GPIO52", esp32s31="GPIO19"}
-{IDF_TARGET_SOC_RMII_RXD1:default="", esp32="GPIO26", esp32p4="GPIO30, GPIO47 or GPIO53", esp32s31="GPIO18 or GPIO40"}
-{IDF_TARGET_SOC_RGMII_TX_CLK:default="", esp32s31="GPIO13 or GPIO43"}
-{IDF_TARGET_SOC_RGMII_TX_CTL:default="", esp32s31="GPIO12 or GPIO37"}
-{IDF_TARGET_SOC_RGMII_TXD0:default="", esp32s31="GPIO8 or GPIO44"}
-{IDF_TARGET_SOC_RGMII_TXD1:default="", esp32s31="GPIO9 or GPIO45"}
-{IDF_TARGET_SOC_RGMII_TXD2:default="", esp32s31="GPIO10 or GPIO46"}
-{IDF_TARGET_SOC_RGMII_TXD3:default="", esp32s31="GPIO11 or GPIO47"}
-{IDF_TARGET_SOC_RGMII_RX_CLK:default="", esp32s31="GPIO14 or GPIO42"}
-{IDF_TARGET_SOC_RGMII_RX_CTL:default="", esp32s31="GPIO15 or GPIO36"}
+{IDF_TARGET_SOC_RMII_RXD1:default="", esp32="GPIO26", esp32p4="GPIO30, GPIO47 or GPIO53", esp32s31="GPIO18"}
+{IDF_TARGET_SOC_RGMII_TX_CLK:default="", esp32s31="GPIO13"}
+{IDF_TARGET_SOC_RGMII_TX_CTL:default="", esp32s31="GPIO12"}
+{IDF_TARGET_SOC_RGMII_TXD0:default="", esp32s31="GPIO8"}
+{IDF_TARGET_SOC_RGMII_TXD1:default="", esp32s31="GPIO9"}
+{IDF_TARGET_SOC_RGMII_TXD2:default="", esp32s31="GPIO10"}
+{IDF_TARGET_SOC_RGMII_TXD3:default="", esp32s31="GPIO11"}
+{IDF_TARGET_SOC_RGMII_RX_CLK:default="", esp32s31="GPIO14"}
+{IDF_TARGET_SOC_RGMII_RX_CTL:default="", esp32s31="GPIO15"}
 {IDF_TARGET_SOC_RGMII_RXD0:default="", esp32s31="GPIO19"}
-{IDF_TARGET_SOC_RGMII_RXD1:default="", esp32s31="GPIO18 or GPIO40"}
-{IDF_TARGET_SOC_RGMII_RXD2:default="", esp32s31="GPIO17 or GPIO39"}
-{IDF_TARGET_SOC_RGMII_RXD3:default="", esp32s31="GPIO16 or GPIO38"}
+{IDF_TARGET_SOC_RGMII_RXD1:default="", esp32s31="GPIO18"}
+{IDF_TARGET_SOC_RGMII_RXD2:default="", esp32s31="GPIO17"}
+{IDF_TARGET_SOC_RGMII_RXD3:default="", esp32s31="GPIO16"}
 {IDF_TARGET_SOC_PHY_REF_CLK_GPIO:default="", esp32p4="GPIO23 or GPIO39", esp32s31="GPIO35"}
 {IDF_TARGET_SOC_PHY_REF_CLK_SRC:default="", esp32p4="MPLL", esp32s31="CPLL or MPLL"}
 {IDF_TARGET_SOC_CNNT_GPIO_RANGE:default="", esp32s31="GPIO13 to GPIO19"}
@@ -815,7 +815,7 @@ Advanced Topics
     .. only:: esp32s31
 
         .. note::
-            :cpp:enumerator:`EMAC_SLEEP_MODE_MAC_WAKE_ON_LAN` can receive the magic packet only on {IDF_TARGET_SOC_CNNT_GPIO_RANGE}. Light-sleep powers down the TOP domain, so the alternate IO MUX pins for the receive path are not operational. Assign the receive signals to this range: RMII ``REF_CLK``, ``CRS_DV``, ``RXD0`` and ``RXD1``, or RGMII ``RX_CLK``, ``RX_CTL`` and ``RXD0`` to ``RXD3``.
+            :cpp:enumerator:`EMAC_SLEEP_MODE_MAC_WAKE_ON_LAN` can receive the magic packet only on {IDF_TARGET_SOC_CNNT_GPIO_RANGE}. These pins remain operational when Light-sleep powers down the TOP domain. The receive signals in this range are RMII ``REF_CLK``, ``CRS_DV``, ``RXD0`` and ``RXD1``, or RGMII ``RX_CLK``, ``RX_CTL`` and ``RXD0`` to ``RXD3``.
 
     :c:macro:`ETH_ESP32_EMAC_DEFAULT_CONFIG` selects ``NO_SLEEP`` by default. Applications can explicitly select another supported mode::
 
