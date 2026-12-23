@@ -1044,6 +1044,9 @@ bool bt_mesh_proxy_client_beacon_send(struct bt_mesh_subnet *sub, bool private)
     return send;
 }
 
+#define BLE_MESH_PROXY_CFG_MAX_ADDR_NUM \
+    ((UINT16_MAX - (1U + BLE_MESH_NET_HDR_LEN + sizeof(uint8_t) + 8U)) / 2U)
+
 static int send_proxy_cfg(struct bt_mesh_conn *conn, uint16_t net_idx, struct bt_mesh_proxy_cfg_pdu *cfg)
 {
     struct bt_mesh_msg_ctx ctx = {
@@ -1080,8 +1083,9 @@ static int send_proxy_cfg(struct bt_mesh_conn *conn, uint16_t net_idx, struct bt
         break;
 
     case BLE_MESH_PROXY_CFG_FILTER_ADD:
-        if (cfg->add.addr == NULL || cfg->add.addr_num == 0) {
-            BT_ERR("Empty proxy addr list to add");
+        if (cfg->add.addr == NULL || cfg->add.addr_num == 0 ||
+            cfg->add.addr_num > BLE_MESH_PROXY_CFG_MAX_ADDR_NUM) {
+            BT_ERR("Invalid proxy addr list to add (%u)", cfg->add.addr_num);
             return -EINVAL;
         }
 
@@ -1089,8 +1093,9 @@ static int send_proxy_cfg(struct bt_mesh_conn *conn, uint16_t net_idx, struct bt
         break;
 
     case BLE_MESH_PROXY_CFG_FILTER_REMOVE:
-        if (cfg->remove.addr == NULL || cfg->remove.addr_num == 0) {
-            BT_ERR("Empty proxy addr list to remove");
+        if (cfg->remove.addr == NULL || cfg->remove.addr_num == 0 ||
+            cfg->remove.addr_num > BLE_MESH_PROXY_CFG_MAX_ADDR_NUM) {
+            BT_ERR("Invalid proxy addr list to remove (%u)", cfg->remove.addr_num);
             return -EINVAL;
         }
 
