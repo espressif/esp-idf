@@ -1,9 +1,10 @@
 /*
- * SPDX-FileCopyrightText: 2022-2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  */
 #include <errno.h>
+#include <stdatomic.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -317,6 +318,65 @@ TEST_CASE("pthread mutex trylock timedlock", "[pthread]")
 
     if (mutex_created) {
         pthread_mutex_destroy(&mutex);
+    }
+}
+
+static pthread_mutex_t past_deadline_mutex;
+static atomic_bool past_deadline_lock_returned;
+static int past_deadline_lock_res;
+static pthread_t past_deadline_thread;
+
+static void *timedlock_past_deadline_thread(void *arg)
+{
+    const struct timespec past_deadline = { .tv_sec = 0, .tv_nsec = 0 };
+
+    past_deadline_lock_res = pthread_mutex_timedlock(&past_deadline_mutex, &past_deadline);
+    atomic_store(&past_deadline_lock_returned, true);
+    if (past_deadline_lock_res == 0) {
+        pthread_mutex_unlock(&past_deadline_mutex);
+    }
+    return NULL;
+}
+
+TEST_CASE("pthread mutex timedlock with a past deadline", "[pthread]")
+{
+    const struct timespec past_deadline = { .tv_sec = 0, .tv_nsec = 0 };
+    volatile bool mutex_created = false;
+    volatile bool mutex_locked = false;
+    volatile bool thread_created = false;
+    int res;
+
+    atomic_store(&past_deadline_lock_returned, false);
+    past_deadline_lock_res = -1;
+
+    if (TEST_PROTECT()) {
+        TEST_ASSERT_EQUAL_INT(0, pthread_mutex_init(&past_deadline_mutex, NULL));
+        mutex_created = true;
+
+        /* A free mutex is taken even though the deadline has passed */
+        TEST_ASSERT_EQUAL_INT(0, pthread_mutex_timedlock(&past_deadline_mutex, &past_deadline));
+        mutex_locked = true;
+
+        TEST_ASSERT_EQUAL_INT(0, pthread_create(&past_deadline_thread, NULL, timedlock_past_deadline_thread, NULL));
+        thread_created = true;
+
+        for (int i = 0; i < 100 && !atomic_load(&past_deadline_lock_returned); i++) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+        TEST_ASSERT_TRUE_MESSAGE(atomic_load(&past_deadline_lock_returned),
+                                 "pthread_mutex_timedlock() blocked on a deadline in the past");
+        TEST_ASSERT_EQUAL_INT(ETIMEDOUT, past_deadline_lock_res);
+    }
+
+    if (mutex_locked) {
+        res = pthread_mutex_unlock(&past_deadline_mutex);
+        TEST_ASSERT_EQUAL_INT(0, res);
+    }
+    if (thread_created) {
+        pthread_join(past_deadline_thread, NULL);
+    }
+    if (mutex_created) {
+        pthread_mutex_destroy(&past_deadline_mutex);
     }
 }
 
