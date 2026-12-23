@@ -146,6 +146,10 @@ Once the :cpp:type:`rmt_rx_channel_config_t` structure is populated with mandato
 
     When multiple RMT channels are allocated at the same time, the group’s prescale is determined based on the resolution of the first channel. The driver then selects the appropriate prescale from low to high. To avoid prescale conflicts when allocating multiple channels, allocate channels in order of their target resolution, either from highest to lowest or lowest to highest.
 
+.. note::
+
+    The real resolution of a channel may differ from its configured ``resolution_hz``. Use :cpp:func:`rmt_get_channel_resolution` to query the actual clock resolution of a channel before converting tick counts to time.
+
 .. only:: SOC_HP_CPU_HAS_MULTIPLE_CORES
 
     .. note::
