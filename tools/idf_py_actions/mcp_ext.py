@@ -10,6 +10,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from enum import Enum
+from enum import auto
 from pathlib import Path
 from typing import Annotated
 from typing import Any
@@ -84,6 +86,29 @@ MONITOR_TAIL_CHARS = 1500
 # to kilobytes have their message at the start: a C++ error followed by template types, the
 # FAILED line of a CMake re-run followed by paths, cmakev2's list of available components.
 IDF_PY_LINE_CHARS = 500
+# Protocol version spoken in requests to kconfserver. Startup snapshots may use a newer version.
+KCONFSERVER_PROTOCOL_VERSION = 3
+
+# With FORCE_COLOR or TTY_COMPATIBLE in the environment, idf.py and kconfserver colour
+# their lines even when captured.
+_ANSI_ESCAPE_RE = re.compile(r'\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])')
+# Anchored kconfiglib stderr diagnostics for ignored symbol assignments.
+_KCONFIG_INVALID_VALUE_RE = re.compile(
+    r'^(?:NOTE:\s+)?the value .+ is invalid for (?P<name>[A-Za-z0-9_]+)'
+    r'(?: \(defined at .+\))?, which has type \w+ -- assignment ignored$'
+)
+_KCONFIG_OUT_OF_RANGE_RE = re.compile(
+    r'^(?:NOTE:\s+)?user value \S+ on the \w+ symbol (?P<name>[A-Za-z0-9_]+)'
+    r'(?: \(defined at .+\))? ignored due to being outside the active range\b'
+)
+
+KconfigValue = bool | int | float | str
+
+
+class _KconfigMatchStatus(Enum):
+    MATCHED = auto()
+    NOT_APPLIED = auto()
+    UNCONFIRMED = auto()
 
 
 def _is_valid_project_dir(directory: str) -> bool:
@@ -323,7 +348,7 @@ def _ninja_failures(lines: list[str]) -> str:
         # Keep the FAILED line and the command's output, without the command line.
         block = _cut_long_lines([lines[i], *_trim_note_chains(lines[i + 2 : end])])
         if len(block) > BLOCK_CHARS:
-            # The first error is usually the root cause; later ones follow from it.
+            # The first error is usually the root cause. Later errors follow from it.
             cut = block.rfind('\n', 0, BLOCK_CHARS)
             block = f'{block[:cut]}\n[...truncated...]'
         blocks.append(block)
@@ -469,6 +494,241 @@ def assemble_monitor_script_from_agent_commands(
     return '\n'.join(lines) + '\n', effective_timeout
 
 
+def _kconfserver_messages(stdout: str) -> list[dict[str, Any]]:
+    """Filter kconfserver JSON objects out of mixed idf.py / CMake / ninja stdout.
+
+    confserver prints build noise and one JSON object per protocol message on the
+    same stream. Keep messages regardless of protocol version: kconfserver emits
+    its startup snapshot in its newest version, but replies to our request in the
+    version we asked for (``KCONFSERVER_PROTOCOL_VERSION``). The caller validates
+    only the reply's version.
+    """
+    messages = []
+    for line in stdout.splitlines():
+        if not line.startswith('{'):
+            continue
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(message, dict):
+            continue
+        version = message.get('version')
+        if not isinstance(version, int) or isinstance(version, bool):
+            continue
+        if not any(key in message for key in ('values', 'ranges', 'error')):
+            continue
+        messages.append(message)
+    return messages
+
+
+def _kconfserver_stderr_diagnostics(stderr: str, response_errors: list[str]) -> list[str]:
+    """Return non-routine diagnostic lines printed by kconfserver while handling a request."""
+    clean = _ANSI_ESCAPE_RE.sub('', stderr)
+    lines = [line.strip() for line in clean.splitlines() if line.strip()]
+    # Ignore CMake / startup output printed before kconfserver begins reading requests.
+    ready_marker = 'Server running, waiting for requests on stdin...'
+    if ready_marker in lines:
+        lines = lines[lines.index(ready_marker) + 1 :]
+    reported = {f'ERROR: {err}' for err in response_errors}
+    diagnostics: list[str] = []
+    for line in lines:
+        if line in reported:
+            continue
+        if line.startswith(('Set ', 'Loading config from ', 'Saving config to ')) or (
+            line.startswith('Reset ') and line.endswith(('to default value', 'to default values'))
+        ):
+            continue
+        diagnostics.append(line)
+    return list(dict.fromkeys(diagnostics))
+
+
+def _kconfig_stderr_rejected_symbol(diagnostics: list[str], name: str) -> bool:
+    """Return True if kconfiglib reported *name* as ignored on stderr."""
+    return any(
+        match.group('name') == name
+        for line in diagnostics
+        if (match := _KCONFIG_INVALID_VALUE_RE.match(line) or _KCONFIG_OUT_OF_RANGE_RE.match(line))
+    )
+
+
+def _parse_int(text: str, base: int) -> int | None:
+    try:
+        return int(text, base)
+    except ValueError:
+        return None
+
+
+def _kconfig_value_match(requested: KconfigValue, value: KconfigValue | None) -> _KconfigMatchStatus:
+    """Compare the requested and resulting Kconfig values.
+
+    Returns ``UNCONFIRMED`` only when an unprefixed numeric string could be parsed
+    as either decimal or hexadecimal with different values and matches one of them.
+    """
+    if isinstance(value, bool) or isinstance(requested, bool):
+        # True and False must not match 1 and 0.
+        return _KconfigMatchStatus.MATCHED if value is requested else _KconfigMatchStatus.NOT_APPLIED
+    if isinstance(value, int):
+        # An INT and a HEX both come back as integers, but accept different string forms.
+        if isinstance(requested, int):
+            return _KconfigMatchStatus.MATCHED if requested == value else _KconfigMatchStatus.NOT_APPLIED
+        if not isinstance(requested, str):
+            return _KconfigMatchStatus.NOT_APPLIED
+        dec_val = _parse_int(requested, 10)
+        raw_hex = _parse_int(requested, 16)
+        hex_val = raw_hex if raw_hex is not None and raw_hex >= 0 else None
+        if value not in (dec_val, hex_val):
+            return _KconfigMatchStatus.NOT_APPLIED
+        if dec_val is not None and hex_val is not None and dec_val != hex_val:
+            return _KconfigMatchStatus.UNCONFIRMED
+        return _KconfigMatchStatus.MATCHED
+    if isinstance(value, float):
+        try:
+            parsed_float = float(requested)
+        except (OverflowError, TypeError, ValueError):
+            return _KconfigMatchStatus.NOT_APPLIED
+        return (
+            _KconfigMatchStatus.MATCHED
+            if math.isfinite(parsed_float) and parsed_float == value
+            else _KconfigMatchStatus.NOT_APPLIED
+        )
+    return _KconfigMatchStatus.MATCHED if value is not None and value == requested else _KconfigMatchStatus.NOT_APPLIED
+
+
+def assemble_kconfserver_request_from_agent_options(
+    options: dict[str, KconfigValue] | None, reset: list[str] | None
+) -> str:
+    """Turn the agent's options/reset into one kconfserver protocol request line.
+
+    Strips a mistaken ``CONFIG_`` prefix if present, rejects empty input, and ends
+    with ``save: null`` so kconfserver writes the sdkconfig it already loaded.
+    """
+    if not options and not reset:
+        raise ValueError('Pass at least one Kconfig symbol in options or reset.')
+
+    request: dict[str, Any] = {'version': KCONFSERVER_PROTOCOL_VERSION}
+    if options:
+        request['set'] = {name.removeprefix('CONFIG_'): value for name, value in options.items()}
+    if reset:
+        names = [name.removeprefix('CONFIG_') for name in reset]
+        # kconfserver also accepts 'all' and menu IDs, which would reset whole groups of options.
+        if any(name == 'all' or '-' in name for name in names):
+            raise ValueError('Pass only individual Kconfig symbol names in reset, not "all" or menu IDs.')
+        request['reset'] = names
+    request['save'] = None  # Reuse the path kconfserver loaded, including any SDKCONFIG override.
+    return json.dumps(request) + '\n'
+
+
+def describe_kconfserver_result(
+    initial: dict[str, Any],
+    response: dict[str, Any],
+    options: dict[str, KconfigValue] | None,
+    reset: list[str] | None,
+    stderr: str = '',
+) -> str:
+    """Report Kconfig changes using the startup snapshot and the reply to the request.
+
+    At startup, kconfserver loads the project's sdkconfig and reports the
+    symbol values, ranges, visibility, and default status before any edits.
+    The reply lists changes from that snapshot but omits removed entries.
+    Use visibility to avoid reporting a hidden symbol's old value as saved.
+    """
+    # Cap how many dependency/choice side effects appear in the tool result.
+    # Setting one option can change dozens of related symbols. List only the
+    # first N side effects and summarize the rest with a count.
+    SIDE_EFFECTS_SHOWN = 30
+
+    initial_values = initial.get('values', {})
+    changes = response.get('values', {})
+    values = {**initial_values, **changes}
+    prior_ranges = initial.get('ranges', {})
+    ranges = response.get('ranges', {})
+    visibility = response.get('visible', {})
+    hidden = {
+        name: 'no longer visible' if name in visibility else 'not visible'
+        for name, visible in {**initial.get('visible', {}), **visibility}.items()
+        if not visible
+    }
+    defaults = {**initial.get('defaults', {}), **response.get('defaults', {})}
+    errors = response.get('error', [])
+    diagnostics = _kconfserver_stderr_diagnostics(stderr, errors)
+    not_applied = bool(errors)
+    requested_names = set()
+    reset_names = dict.fromkeys(key.removeprefix('CONFIG_') for key in reset or [])
+    lines = []
+    for key, requested in (options or {}).items():
+        name = key.removeprefix('CONFIG_')
+        requested_names.add(name)
+        if name in reset_names:
+            continue  # The reply only shows the final state after the reset.
+        if name in hidden:
+            not_applied = True
+            lines.append(f'{name}: {hidden[name]}, cannot confirm saved value for request {json.dumps(requested)}')
+            continue
+        value = values.get(name)
+        line = f'{name}: {json.dumps(value)}'
+        match_status = (
+            _KconfigMatchStatus.NOT_APPLIED
+            if _kconfig_stderr_rejected_symbol(diagnostics, name)
+            else _kconfig_value_match(requested, value)
+        )
+        if match_status is not _KconfigMatchStatus.MATCHED:
+            not_applied = True
+            if match_status is _KconfigMatchStatus.UNCONFIRMED:
+                line += f', requested {json.dumps(requested)}, acceptance not confirmed'
+            else:
+                line += f', not applied, requested {json.dumps(requested)}'
+            if name in changes and name in initial_values:
+                line += f', previous value was {json.dumps(initial_values[name])}'
+            if name in ranges:
+                low, high = ranges[name]
+                line += f', allowed range {low}..{high}'
+            elif name in prior_ranges:
+                # Protocol v3 does not say when a conditional range disappears.
+                low, high = prior_ranges[name]
+                line += f', prior range {low}..{high}'
+        lines.append(line)
+
+    for name in reset_names:
+        if defaults.get(name):
+            value_desc = hidden.get(name) or (json.dumps(values[name]) if name in values else 'value not reported')
+            detail = f'{value_desc} (using default)'
+        elif name in hidden:
+            not_applied = True
+            detail = f'{hidden[name]}, cannot confirm reset'
+        else:
+            not_applied = True
+            detail = f'{json.dumps(values.get(name))}, reset not applied'
+        if name in requested_names:
+            detail += ', reset requested after set'
+        lines.append(f'{name}: {detail}')
+        requested_names.add(name)
+    if reset:
+        lines.append('Project defaults in sdkconfig.defaults can change these values on the next build.')
+
+    newly_hidden = [name for name in visibility if name in hidden and name in initial_values]
+    others = [name for name in dict.fromkeys([*changes, *newly_hidden]) if name not in requested_names]
+    if others:
+        lines.append('Other options changed:')
+        for name in others[:SIDE_EFFECTS_SHOWN]:
+            value_desc = 'no longer visible' if name in hidden and name in visibility else json.dumps(changes[name])
+            lines.append(f'{name}: {value_desc}')
+        if len(others) > SIDE_EFFECTS_SHOWN:
+            lines.append(f'[...{len(others) - SIDE_EFFECTS_SHOWN} more]')
+
+    # A failed save is a protocol error, not a non-zero process exit.
+    if any(error.startswith('Failed to save to ') for error in errors):
+        status = 'Failed to save sdkconfig. The values below are from the unsaved configuration.'
+    elif not_applied:
+        status = 'Some requested changes were not applied or could not be confirmed. Confserver saved sdkconfig.'
+    else:
+        status = 'Changes saved to sdkconfig.'
+    output_lines = [status, *lines, *errors]
+    if not_applied and diagnostics:
+        output_lines.extend(diagnostics)
+    return '\n'.join(output_lines)
+
+
 def decode_stream(stream: Any) -> str:
     """Decode a subprocess stream that may be bytes even in text mode.
 
@@ -509,16 +769,13 @@ def idf_py_failure_output(result: subprocess.CompletedProcess[str]) -> str:
         r', output of the command is in the (?P<stderr>.+idf_py_stderr_output_\d+)'
         r' and (?P<stdout>.+idf_py_stdout_output_\d+)$'
     )
-    # With FORCE_COLOR or TTY_COMPATIBLE in the environment, idf.py colours its own lines,
-    # such as 'HINT:' and 'ERROR:', even though its output is captured.
-    ANSI_ESCAPE_RE = re.compile(r'\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])')
-    lines = ANSI_ESCAPE_RE.sub('', decode_stream(result.stdout)).splitlines()
+    lines = _ANSI_ESCAPE_RE.sub('', decode_stream(result.stdout)).splitlines()
     parts = []
     if failures := _ninja_failures(lines):
         parts.append(f'Failed build steps:\n{failures}')
     if hints := _idf_py_hints(lines):
         parts.append(hints)
-    stderr = ANSI_ESCAPE_RE.sub('', decode_stream(result.stderr)).strip()
+    stderr = _ANSI_ESCAPE_RE.sub('', decode_stream(result.stderr)).strip()
     if log_files := LOG_FILES_RE.search(stderr):
         # Leaves 'ERROR: ninja failed with exit code 1'.
         stderr = stderr[: log_files.start()]
@@ -535,11 +792,20 @@ def idf_py_failure_output(result: subprocess.CompletedProcess[str]) -> str:
     return '\n'.join(parts)
 
 
+def _tool_subprocess_env() -> dict[str, str]:
+    """Environment for MCP tool child processes that run idf.py (or confserver).
+
+    Forces ninja's default status format (``_ninja_failures`` depends on it) and
+    unbuffered Python output so idf.py lines stay in order with ninja's.
+    """
+    return {**os.environ, 'NINJA_STATUS': '[%f/%t] ', 'PYTHONUNBUFFERED': '1'}
+
+
 def _run_cmd(cmd: list[str]) -> subprocess.CompletedProcess[str]:
     """Run a tool handler's command and capture its output as text.
 
     stdin is DEVNULL because the MCP server's stdin is the long-lived JSON-RPC
-    transport pipe; a child that inherits it can hang instead of exiting.
+    transport pipe. A child that inherits it can hang instead of exiting.
     Tool output is not guaranteed to be UTF-8, and a strict decode would lose
     the exit code, so undecodable bytes are replaced.
     """
@@ -549,10 +815,7 @@ def _run_cmd(cmd: list[str]) -> subprocess.CompletedProcess[str]:
         text=True,
         errors='replace',
         stdin=subprocess.DEVNULL,
-        # The server's environment, with ninja's default status format, which
-        # _ninja_failures() relies on, and unbuffered output, which keeps idf.py's
-        # lines in order with ninja's.
-        env={**os.environ, 'NINJA_STATUS': '[%f/%t] ', 'PYTHONUNBUFFERED': '1'},
+        env=_tool_subprocess_env(),
     )
 
 
@@ -676,6 +939,112 @@ def action_extensions(base_actions: dict, project_path: str) -> dict:
             except Exception as e:
                 log.err(escape(f'Failed to set target: {e}'))
                 return f'Error setting target: {str(e)}'
+
+        @mcp.tool(
+            description=(
+                'Set ESP-IDF Kconfig options or reset them to their defaults (runs `idf.py confserver`). '
+                'Saves applied changes to sdkconfig and reports the resulting values and any changes it '
+                f'could not apply or confirm. {bound_hint}'
+            )
+        )
+        def set_config_options(
+            options: Annotated[
+                dict[str, KconfigValue] | None,
+                Field(
+                    description=(
+                        'Kconfig symbol names without the CONFIG_ prefix, mapped to new values. '
+                        'Use true/false for booleans, numbers for integers and floats, a number or hex string '
+                        '("0x8000") for hex, and single-line strings for text. Select a choice by setting the desired '
+                        'option to true. You can enable a dependency and set its dependent options together.'
+                    )
+                ),
+            ] = None,
+            reset: Annotated[
+                list[str] | None,
+                Field(
+                    description=(
+                        'Kconfig symbol names without the CONFIG_ prefix, to restore to defaults after options.'
+                    )
+                ),
+            ] = None,
+            project_dir: str | None = None,
+        ) -> str:
+            """Apply Kconfig changes to the selected project and report the resulting values."""
+            effective_dir, error = resolve_tool_project_dir(project_dir, project_path)
+            if error:
+                return error
+            assert effective_dir is not None  # mypy narrowing
+
+            supplied_options = {}
+            rejected = []
+            for name, value in (options or {}).items():
+                if isinstance(value, str) and ('\n' in value or '\r' in value):
+                    rejected.append(f'{name.removeprefix("CONFIG_")}: not sent. Kconfig strings must be single-line.')
+                else:
+                    supplied_options[name] = value
+            if rejected and not supplied_options and not reset:
+                return '\n'.join(['No Kconfig changes made.', *rejected])
+            try:
+                request = assemble_kconfserver_request_from_agent_options(supplied_options, reset)
+            except ValueError as e:
+                return '\n'.join([str(e), *rejected])
+
+            try:
+                cmd = [
+                    sys.executable,
+                    os.path.join(os.environ['IDF_PATH'], 'tools', 'idf.py'),
+                    '-C',
+                    effective_dir,
+                    'confserver',
+                ]
+                log.note(escape(f'Running kconfserver: {" ".join(cmd)}\nRequest: {request.strip()}'))
+                # With input set, run() opens stdin as a pipe. Do not pass DEVNULL here.
+                result = subprocess.run(
+                    cmd,
+                    input=request,
+                    capture_output=True,
+                    text=True,
+                    errors='replace',
+                    env=_tool_subprocess_env(),
+                )
+            except Exception as e:
+                log.err(escape(f'Failed to set config options: {e}'))
+                return '\n'.join([f'Failed to set config options: {e}', *rejected])
+
+            if result.returncode != 0:
+                output = idf_py_failure_output(result)
+                log.err(escape(f'Failed to set config options:\n{output}'))
+                return '\n'.join([f'Failed to set config options:\n{output}', *rejected])
+
+            stderr = decode_stream(result.stderr).strip()
+            messages = _kconfserver_messages(decode_stream(result.stdout))
+            if len(messages) < 2:
+                # confserver stderr is short status / errors, not a long serial dump.
+                message = 'Failed to set config options: kconfserver did not answer.'
+                if stderr:
+                    message += f'\n{stderr}'
+                log.err(escape(message))
+                return '\n'.join([message, *rejected])
+
+            # Startup snapshot (any version) followed by the reply (must be KCONFSERVER_PROTOCOL_VERSION).
+            initial, response = messages[-2:]
+            response_errors = response.get('error', [])
+            for message in response_errors:
+                log.err(escape(message))
+            if any(err.startswith('Unsupported request version') for err in response_errors):
+                return '\n'.join(
+                    ['Failed to set config options. Nothing was saved to sdkconfig.', *response_errors, *rejected]
+                )
+            if response.get('version') != KCONFSERVER_PROTOCOL_VERSION:
+                message = (
+                    f'Failed to set config options: kconfserver replied with protocol version '
+                    f'{response.get("version")}, expected {KCONFSERVER_PROTOCOL_VERSION}.'
+                )
+                log.err(escape(message))
+                return '\n'.join([message, *([stderr] if stderr else []), *response_errors, *rejected])
+            if rejected:
+                response['error'] = [*response_errors, *rejected]
+            return describe_kconfserver_result(initial, response, supplied_options, reset, stderr=stderr)
 
         @mcp.tool(
             description=(f'Flash the built ESP-IDF project to a connected device (runs `idf.py flash`). {bound_hint}')
