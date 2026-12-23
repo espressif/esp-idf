@@ -2,7 +2,7 @@
 
 /*
  * SPDX-FileCopyrightText: 2017 Intel Corporation
- * SPDX-FileContributor: 2018-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileContributor: 2018-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -121,9 +121,6 @@ static void ble_adv_send_end(int err, void *cb_data)
     BT_DBG("Count %u Period %u", tx->param.count, tx->param.period);
 
     if (tx->param.count) {
-        bt_mesh_atomic_set(&BLE_MESH_ADV_BUSY(tx->buf), 0);
-        net_buf_unref(tx->buf);
-
         if (tx->param.period) {
             k_delayed_work_submit(&tx->resend, tx->param.period);
         } else {
@@ -265,14 +262,10 @@ int bt_mesh_start_ble_advertising(const struct bt_mesh_ble_adv_param *param,
             BT_WARN("Send BLE adv packet only once");
 
             tx->param.count = 0;
-            net_buf_unref(buf);
             return 0;
         }
 
         bt_mesh_atomic_set_bit(tx->flags, TIMER_INIT);
-    } else {
-        /* Send the BLE advertising packet only once */
-        net_buf_unref(buf);
     }
 
     return 0;

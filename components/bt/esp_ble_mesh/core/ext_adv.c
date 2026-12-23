@@ -147,35 +147,42 @@ static int adv_send(struct bt_mesh_adv_inst *inst, int32_t *adv_duration)
     break;
 
 #if CONFIG_BLE_MESH_SUPPORT_BLE_ADV
-    case BLE_MESH_ADV_BLE:
+    case BLE_MESH_ADV_BLE: {
         struct bt_mesh_ble_adv_data data = {0};
         struct bt_mesh_ble_adv_tx *tx = cb_data;
 
-        if (tx == NULL || tx->buf == NULL || tx->buf->len < 2) {
+        if (tx == NULL) {
             BT_ERR("Invalid adv user data");
-            net_buf_unref(buf);
             return -EINVAL;
+        }
+
+        if (tx->buf == NULL || tx->buf->len == 1) {
+            BT_ERR("Invalid adv user data");
+            err = -EINVAL;
+            break;
         }
 
         BT_DBG("interval %dms, duration %dms, period %dms, count %d",
                ADV_SCAN_INT(tx->param.interval), tx->param.duration,
                tx->param.period, tx->param.count);
 
-        data.adv_data_len = MIN(tx->buf->data[0], sizeof(data.adv_data));
-        if (data.adv_data_len && tx->buf->len >= 1 + data.adv_data_len) {
-            memcpy(data.adv_data, tx->buf->data + 1, data.adv_data_len);
-        } else {
-            data.adv_data_len = 0;
-        }
-        if (tx->buf->len >= data.adv_data_len + 2) {
-            data.scan_rsp_data_len = MIN(tx->buf->data[data.adv_data_len + 1], sizeof(data.scan_rsp_data));
-            if (data.scan_rsp_data_len && tx->buf->len >= data.adv_data_len + 2 + data.scan_rsp_data_len) {
-                memcpy(data.scan_rsp_data, tx->buf->data + data.adv_data_len + 2, data.scan_rsp_data_len);
+        if (tx->buf->len >= 2) {
+            data.adv_data_len = MIN(tx->buf->data[0], sizeof(data.adv_data));
+            if (data.adv_data_len && tx->buf->len >= 1 + data.adv_data_len) {
+                memcpy(data.adv_data, tx->buf->data + 1, data.adv_data_len);
+            } else {
+                data.adv_data_len = 0;
+            }
+            if (tx->buf->len >= data.adv_data_len + 2) {
+                data.scan_rsp_data_len = MIN(tx->buf->data[data.adv_data_len + 1], sizeof(data.scan_rsp_data));
+                if (data.scan_rsp_data_len && tx->buf->len >= data.adv_data_len + 2 + data.scan_rsp_data_len) {
+                    memcpy(data.scan_rsp_data, tx->buf->data + data.adv_data_len + 2, data.scan_rsp_data_len);
+                } else {
+                    data.scan_rsp_data_len = 0;
+                }
             } else {
                 data.scan_rsp_data_len = 0;
             }
-        } else {
-            data.scan_rsp_data_len = 0;
         }
         duration = tx->param.duration;
 
@@ -183,6 +190,7 @@ static int adv_send(struct bt_mesh_adv_inst *inst, int32_t *adv_duration)
 
         err = bt_mesh_ble_ext_adv_start(inst->id, &tx->param, &data);
         break;
+    }
 #endif /* CONFIG_BLE_MESH_SUPPORT_BLE_ADV */
 
     default:
@@ -205,6 +213,8 @@ static int adv_send(struct bt_mesh_adv_inst *inst, int32_t *adv_duration)
 static int find_valid_msg_from_queue(bt_mesh_queue_t *msg_queue, bt_mesh_msg_t *msg)
 {
     BT_DBG("FindValidMsgFromQueue");
+
+    msg->arg = NULL;
 
     while(uxQueueMessagesWaiting(msg_queue->handle)) {
         xQueueReceive(msg_queue->handle, msg, K_WAIT(K_FOREVER));
@@ -320,6 +330,7 @@ static int activate_idle_adv_instance(uint32_t *update_evts, int32_t *min_durati
             }
 
             instance->sending_buf = (struct net_buf *)msg.arg;
+            msg.arg = NULL;
 
             if (adv_send(instance, &duration)) {
                 /* When this adv instance fails to broadcast, it could be due to some
