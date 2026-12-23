@@ -152,6 +152,19 @@ Memory allocated with ``MALLOC_CAP_32BIT`` can **only** be accessed via 32-bit r
 
     ``MALLOC_CAP_SIMD`` flag can be used to allocate memory which is accessible by SIMD (Single Instruction Multiple Data) instructions. The use of this flag also aligns the memory to a SIMD preferred data alignment size ({IDF_TARGET_SIMD_PREFERRED_DATA_ALIGNMENT}-byte) for a better performance.
 
+Fast Memory
+^^^^^^^^^^^
+
+Use the ``MALLOC_CAP_FAST`` flag to allocate memory whose average access time, including cache effects, is within 10 times of the access time of the main internal RAM. This flag can be combined with other capabilities to refine the request. For example, ``MALLOC_CAP_FAST | MALLOC_CAP_INTERNAL`` returns internal memory while excluding internal memory regions which are significantly slower to access.
+
+.. only:: esp32p4 or esp32s31
+
+    On {IDF_TARGET_NAME}, RTC FAST memory does not have the ``MALLOC_CAP_FAST`` capability, as it is accessed by the CPU through the LP bus and is more than 10 times slower to access than the main internal RAM. See :ref:`memory-layout` for more details.
+
+.. only:: esp32
+
+    On ESP32, IRAM does not have the ``MALLOC_CAP_FAST`` capability when ``CONFIG_ESP32_IRAM_AS_8BIT_ACCESSIBLE_MEMORY`` is enabled, as 8-bit and 16-bit accesses to it are emulated in software.
+
 Thread Safety
 -------------
 
