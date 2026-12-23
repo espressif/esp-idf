@@ -1073,6 +1073,103 @@ TEST_CASE("Test xTaskResumeAll yields to a task notified from the other core", "
 #endif  // !CONFIG_FREERTOS_UNICORE
 
 /* ---------------------------------------------------------------------------------------------------------------------
+Test xTaskResumeAll yields to a task notified from the same core
+
+Purpose:
+    - When the scheduler is suspended on a particular core, test that a task pinned to that core and unblocked by the
+      task that suspended the scheduler runs as soon as the scheduler is resumed.
+    - A task unblocked from task context goes directly on the ready list. xTaskResumeAll() must still yield to the
+      unblocked task.
+
+Procedure:
+    Test for each core
+        - Create a blocked task pinned to the core
+        - Create a lower priority task pinned to the core, which suspends the scheduler and unblocks the blocked task
+          with xTaskNotifyGive()
+        - Resume the scheduler
+        - Cleanup
+
+Expected:
+    - The unblocked task does not run while its core's scheduler is suspended.
+    - When the scheduler is resumed, the unblocked task runs right away, without waiting for the task that resumed the
+      scheduler to block.
+--------------------------------------------------------------------------------------------------------------------- */
+
+typedef struct {
+    TaskHandle_t main_task_hdl;
+    TaskHandle_t blkd_task_hdl;
+    volatile bool blkd_has_run;
+    // Results, recorded by the suspending task and checked by the test case
+    bool ran_while_suspended;
+    bool resume_yielded;
+    bool ran_after_resume;
+} test_same_core_notify_arg_t;
+
+static void test_same_core_notify_blkd_task(void *arg)
+{
+    test_same_core_notify_arg_t *test_arg = (test_same_core_notify_arg_t *)arg;
+
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    test_arg->blkd_has_run = true;
+    vTaskSuspend(NULL);
+}
+
+static void test_same_core_notify_susp_task(void *arg)
+{
+    test_same_core_notify_arg_t *test_arg = (test_same_core_notify_arg_t *)arg;
+
+    // Unblock the task from task context while this core's scheduler is suspended
+    vTaskSuspendAll();
+    xTaskNotifyGive(test_arg->blkd_task_hdl);
+    test_arg->ran_while_suspended = test_arg->blkd_has_run;
+
+    // Resume the scheduler. The unblocked task has a higher priority, so xTaskResumeAll() yields to it before it
+    // returns.
+    test_arg->resume_yielded = (xTaskResumeAll() == pdTRUE);
+    test_arg->ran_after_resume = test_arg->blkd_has_run;
+
+    xTaskNotifyGive(test_arg->main_task_hdl);
+    vTaskSuspend(NULL);
+}
+
+TEST_CASE("Test xTaskResumeAll yields to a task notified from the same core", "[freertos]")
+{
+    // Run the test with the scheduler suspended on each core
+    for (int i = 0; i < CONFIG_FREERTOS_NUMBER_OF_CORES; i++) {
+        // The tasks keep a pointer to test_arg. A static test_arg stays valid when a failed case leaves the tasks
+        // running.
+        static test_same_core_notify_arg_t test_arg;
+        TaskHandle_t susp_task_hdl;
+
+        test_arg = (test_same_core_notify_arg_t) {
+            .main_task_hdl = xTaskGetCurrentTaskHandle(),
+        };
+        TEST_ASSERT_EQUAL(pdTRUE, xTaskCreatePinnedToCore(test_same_core_notify_blkd_task, "blkd", 4096, (void *)&test_arg, UNITY_FREERTOS_PRIORITY + 2, &test_arg.blkd_task_hdl, i));
+        for (int j = 0; j < 1000 && eTaskGetState(test_arg.blkd_task_hdl) != eBlocked; j++) {
+            vTaskDelay(1);
+        }
+        TEST_ASSERT_EQUAL(eBlocked, eTaskGetState(test_arg.blkd_task_hdl));
+        TEST_ASSERT_EQUAL(false, test_arg.blkd_has_run);
+
+        // Create the task that suspends the scheduler on core i and unblocks the blocked task
+        TEST_ASSERT_EQUAL(pdTRUE, xTaskCreatePinnedToCore(test_same_core_notify_susp_task, "susp", 4096, (void *)&test_arg, UNITY_FREERTOS_PRIORITY + 1, &susp_task_hdl, i));
+
+        // Wait for the suspending task to record its results
+        TEST_ASSERT_NOT_EQUAL(0, ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(2000)));
+
+        vTaskSuspend(susp_task_hdl);
+        vTaskSuspend(test_arg.blkd_task_hdl);
+        TEST_ASSERT_EQUAL(pdPASS, xTestDeleteSuspendedTask(susp_task_hdl, TEST_DELETE_TIMEOUT));
+        TEST_ASSERT_EQUAL(pdPASS, xTestDeleteSuspendedTask(test_arg.blkd_task_hdl, TEST_DELETE_TIMEOUT));
+
+        // The unblocked task cannot run while its core's scheduler is suspended
+        TEST_ASSERT_EQUAL(false, test_arg.ran_while_suspended);
+        TEST_ASSERT_TRUE(test_arg.resume_yielded);
+        TEST_ASSERT_EQUAL(true, test_arg.ran_after_resume);
+    }
+}
+
+/* ---------------------------------------------------------------------------------------------------------------------
 Test vTaskSuspendAll pinned task scheduling
 
 Purpose:
