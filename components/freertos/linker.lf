@@ -312,6 +312,8 @@ entries:
         #   also always placed in internal RAM
         #   - vApplicationStackOverflowHook
         #   - vPortSetStackWatchpoint
+        # - xPortInIsrContext stays in IRAM. The *_SAFE critical section wrappers are inlined into IRAM callers
+        #   that run with the cache frozen, so this function must not be placed in flash.
         # --------------------------------------------------------------------------------------------------------------
         if IDF_TARGET_ARCH_XTENSA = y:
             port:xPortStartScheduler (default)
@@ -330,7 +332,6 @@ entries:
                 port:vPortCleanUpCoprocArea (default)
             port:vPortTCBPreDeleteHook (default)
             if FREERTOS_PLACE_ISR_FUNCTIONS_INTO_FLASH = y:
-                port:xPortInIsrContext (default)
                 port:vPortAssertIfInISR (default)
                 port:xPortInterruptedFromISRContext (default)
                 port:vPortYieldOtherCore (default)
@@ -348,6 +349,8 @@ entries:
         #   may be too far when placed in Flash. Hence, it is always placed in internal RAM
         # - pxPortGetCoprocArea is called by rtos_int_enter to save the HWLP context of the interrupted task, so it
         #   must be in internal RAM for interrupts that run while the cache is disabled.
+        # - xPortInIsrContext stays in IRAM. The *_SAFE critical section wrappers are inlined into IRAM callers
+        #   that run with the cache frozen, so this function must not be placed in flash.
         # --------------------------------------------------------------------------------------------------------------
         if IDF_TARGET_ARCH_RISCV = y:
             port:xPortStartScheduler (default)
@@ -370,7 +373,6 @@ entries:
                 port:vPortTLSPointersDelCb (default)
             port:vPortTCBPreDeleteHook (default)
             if FREERTOS_PLACE_ISR_FUNCTIONS_INTO_FLASH = y:
-                port:xPortInIsrContext (default)
                 port:vPortAssertIfInISR (default)
                 port:xPortInterruptedFromISRContext (default)
                 port:vPortYieldFromISR (default)
