@@ -16,6 +16,7 @@
 #include <sys/wait.h>
 #include <string.h>
 #include <string>
+#include <vector>
 #include <random>
 #include "test_fixtures.hpp"
 #include "spi_flash_mmap.h"
@@ -2551,6 +2552,208 @@ TEST_CASE("duplicate items are removed", "[nvs][dupes]")
         TEST_ESP_OK(p.load(f.part(), 0));
         CHECK(p.getErasedEntryCount() == 2);
         CHECK(p.getUsedEntryCount() == 1);
+    }
+}
+
+TEST_CASE("blob update keeps one version across every emulated power cut", "[nvs][dupes]")
+{
+    // Page/chunk geometry used to force the three layouts below.
+    //
+    // A page holds Page::ENTRY_COUNT (126) entries of Page::ENTRY_SIZE (32 B).
+    // A BLOB_DATA chunk occupies 1 header entry + ceil(chunkSize / 32) payload
+    // entries, and the single-entry BLOB_IDX is written on the page holding the
+    // last chunk (unless that chunk exactly fills the page, in which case the
+    // code first moves to a new page). The room for a chunk on a page -- its
+    // "tailroom" -- is (ENTRY_COUNT - usedEntries - 1) * ENTRY_SIZE, the "-1"
+    // being the chunk's header entry, so a chunk on an empty page can hold at
+    // most Page::CHUNK_MAX_SIZE (4000 B).
+    //
+    // This test talks to nvs::Storage directly with nsIndex 1 and never creates
+    // a namespace entry, so on a freshly erased storage the first item starts
+    // at entry 0 of page 0. All sizes are multiples of ENTRY_SIZE, which keeps
+    // the entry arithmetic exact. Old and new blob have the same size in every
+    // case, so one fixed-size buffer is enough to check that either the old or
+    // the new value survived whole.
+    //
+    // Where a layout cannot be reached by the blob size alone (Case 2), an
+    // unrelated string item ("filler") is written before the first blob. It
+    // only shifts where the blob's first chunk starts; it is never touched
+    // again and the blob check below does not read it back.
+
+    struct BlobScenario {
+        const char *name;
+        uint32_t sectorCount;  // pages handed to Storage::init (incl. the spare page NVS always keeps)
+        size_t fillerSize;     // size of the "filler" string written before the blob, 0 for none
+        size_t blobSize;       // size of both the old and the new blob value
+    };
+
+    const BlobScenario scenarios[] = {
+        {
+            // Case 1: one chunk on the first page, update spills to the second.
+            // Old blob (2944 B): one chunk of 1 + 92 entries plus the BLOB_IDX
+            // use 94 entries of page 0, leaving a tailroom of
+            // (126 - 94 - 1) * 32 = 992 B. The new blob's first chunk takes
+            // exactly those 992 B and fills page 0, the remaining
+            // 2944 - 992 = 1952 B go to page 1 as the second chunk, followed
+            // by the new BLOB_IDX on page 1.
+            "Case 1: single-chunk blob on page 0, update fills page 0 and spills to page 1",
+            3, 0, 2944,
+        },
+        {
+            // Case 2: two chunks, update fits into the rest of the second page.
+            // Without help this is impossible with equal-sized blobs: a first
+            // chunk filling page 0 holds 4000 B, so the blob is larger than
+            // the whole tailroom any second page could ever offer. The filler
+            // string (2048 B = 1 + 64 entries) therefore goes first: the old
+            // blob's chunk 0 is only the remaining tailroom of page 0,
+            // (126 - 65 - 1) * 32 = 1920 B, and still fills page 0. Chunk 1
+            // (2912 - 1920 = 992 B, 32 entries) and the BLOB_IDX use 33
+            // entries of page 1, leaving (126 - 33 - 1) * 32 = 2944 B there.
+            // The new blob (2912 B) fits into that: its single chunk
+            // (1 + 91 entries) plus the new BLOB_IDX -- the very last entry
+            // of page 1 -- need 93 of the 93 free entries, so no new page is
+            // requested. The filler is what makes "two chunks, then the
+            // same-size update still fits on page 1" reachable at all.
+            "Case 2: two-chunk blob over pages 0-1, update fits into rest of page 1",
+            3, 2048, 2912,
+        },
+        {
+            // Case 3: first blob fills the first page and part of the second,
+            // update fills the rest of the second and part of the third.
+            // Old blob (4992 B): chunk 0 holds the full 4000 B of page 0,
+            // chunk 1 (992 B, 32 entries) and the BLOB_IDX use 33 entries of
+            // page 1, leaving 2944 B there (same arithmetic as Case 2). The
+            // new blob's first chunk takes those 2944 B and fills page 1, the
+            // remaining 4992 - 2944 = 2048 B go to page 2 as the second chunk,
+            // followed by the new BLOB_IDX on page 2.
+            // Four pages are required: when page 1 is marked full and page 2
+            // is activated for the second chunk, NVS must still own a spare
+            // page. With only three pages it would instead have to reclaim a
+            // page holding the old value before the new one is complete.
+            "Case 3: blob over pages 0-1, update fills page 1 and spills to page 2",
+            4, 0, 4992,
+        },
+    };
+
+    for (const auto &scenario : scenarios) {
+        CAPTURE(scenario.name);
+        PartitionEmulationFixture f(0, scenario.sectorCount);
+
+        // Same size, but different content at every offset, so a blob spliced
+        // from old and new chunks cannot accidentally match either value.
+        std::vector<uint8_t> old_value(scenario.blobSize);
+        std::vector<uint8_t> new_value(scenario.blobSize);
+        for (size_t i = 0; i < scenario.blobSize; ++i) {
+            old_value[i] = static_cast<uint8_t>(i * 31 + (i >> 8));
+            new_value[i] = static_cast<uint8_t>(old_value[i] ^ 0xa5);
+        }
+        const std::vector<uint8_t> filler(scenario.fillerSize, 'f');
+
+        // Emulated-power-cut sweep: cut the flash writes at every possible
+        // point of the overwrite and check after recovery that exactly one
+        // complete version -- the old or the new one -- survived.
+        bool completed = false;
+        size_t fail_after = 1;
+
+        while (!completed) {
+            esp_partition_fail_after(SIZE_MAX, ESP_PARTITION_FAIL_AFTER_MODE_BOTH);
+            for (uint32_t sector = 0; sector < scenario.sectorCount; ++sector) {
+                CHECK(f.erase(sector));
+            }
+
+            {
+                nvs::Storage storage(f.part());
+                TEST_ESP_OK(storage.init(0, scenario.sectorCount));
+                if (scenario.fillerSize > 0) {
+                    // Unrelated item, only written to shift the first blob
+                    // chunk (see Case 2 above). Never updated or read back.
+                    TEST_ESP_OK(storage.writeItem(1, nvs::ItemType::SZ, "filler",
+                                                  filler.data(), filler.size()));
+                }
+                TEST_ESP_OK(storage.writeItem(1, nvs::ItemType::BLOB, "blob",
+                                              old_value.data(), old_value.size()));
+
+                esp_partition_fail_after(fail_after, ESP_PARTITION_FAIL_AFTER_MODE_BOTH);
+                completed = storage.writeItem(1, nvs::ItemType::BLOB, "blob",
+                                              new_value.data(), new_value.size()) == ESP_OK;
+            }
+
+            esp_partition_fail_after(SIZE_MAX, ESP_PARTITION_FAIL_AFTER_MODE_BOTH);
+
+            {
+                nvs::Storage storage(f.part());
+                TEST_ESP_OK(storage.init(0, scenario.sectorCount));
+
+                std::vector<uint8_t> value(scenario.blobSize);
+                TEST_ESP_OK(storage.readItem(1, nvs::ItemType::BLOB, "blob", value.data(), value.size()));
+
+                const bool old_survived = memcmp(value.data(), old_value.data(), old_value.size()) == 0;
+                const bool new_survived = memcmp(value.data(), new_value.data(), new_value.size()) == 0;
+                if (completed) {
+                    CHECK(new_survived);
+                } else {
+                    CHECK((old_survived || new_survived));
+                }
+            }
+
+            ++fail_after;
+            REQUIRE(fail_after < 8192);
+        }
+    }
+}
+
+TEST_CASE("repeated blob updates keep one version across every emulated power cut", "[nvs][dupes]")
+{
+    // TC validates that interrupted blob update recovery correctly
+    // cleans-up and returns either previous value or the new one
+    // the test is performed during second update of a BLOB
+    PartitionEmulationFixture f(0, 3);
+    const char value1[] = "version1";
+    const char value2[] = "version2";
+    const char value3[] = "version3";
+
+    bool completed = false;
+    size_t fail_after = 1;
+
+    while (!completed) {
+        esp_partition_fail_after(SIZE_MAX, ESP_PARTITION_FAIL_AFTER_MODE_BOTH);
+        for (uint32_t sector = 0; sector < 3; ++sector) {
+            CHECK(f.erase(sector));
+        }
+
+        {
+            nvs::Storage storage(f.part());
+            TEST_ESP_OK(storage.init(0, 3));
+            TEST_ESP_OK(storage.writeItem(1, nvs::ItemType::BLOB, "blob",
+                                          value1, sizeof(value1)));
+            TEST_ESP_OK(storage.writeItem(1, nvs::ItemType::BLOB, "blob",
+                                          value2, sizeof(value2)));
+
+            esp_partition_fail_after(fail_after, ESP_PARTITION_FAIL_AFTER_MODE_BOTH);
+            completed = storage.writeItem(1, nvs::ItemType::BLOB, "blob",
+                                          value3, sizeof(value3)) == ESP_OK;
+        }
+
+        esp_partition_fail_after(SIZE_MAX, ESP_PARTITION_FAIL_AFTER_MODE_BOTH);
+
+        {
+            nvs::Storage storage(f.part());
+            TEST_ESP_OK(storage.init(0, 3));
+
+            char value[sizeof(value3)] = {};
+            TEST_ESP_OK(storage.readItem(1, nvs::ItemType::BLOB, "blob", value, sizeof(value)));
+
+            const bool previous_survived = memcmp(value, value2, sizeof(value2)) == 0;
+            const bool new_survived = memcmp(value, value3, sizeof(value3)) == 0;
+            if (completed) {
+                CHECK(new_survived);
+            } else {
+                CHECK((previous_survived || new_survived));
+            }
+        }
+
+        ++fail_after;
+        REQUIRE(fail_after < 128);
     }
 }
 

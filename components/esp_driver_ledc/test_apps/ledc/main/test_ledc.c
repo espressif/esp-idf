@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2021-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2021-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -518,8 +518,10 @@ static void frequency_set_get(ledc_mode_t speed_mode, ledc_timer_t timer, uint32
     TEST_ESP_OK(ledc_set_freq(speed_mode, timer, desired_freq));
     vTaskDelay(10 / portTICK_PERIOD_MS);
     uint32_t cnt_duration_ms = (theoretical_freq > 5000) ? 50 : ((theoretical_freq > 2000) ? 100 : 200);
-    int pulse_cnt = wave_count(cnt_duration_ms);
-    int real_freq = pulse_cnt * 1000 / cnt_duration_ms;
+    int64_t window_us = 0;
+    int pulse_cnt = wave_count(cnt_duration_ms, &window_us);
+    // The counting window is shorter than cnt_duration_ms, so use the measured window
+    int real_freq = pulse_cnt * 1000000LL / window_us;
     TEST_ASSERT_INT16_WITHIN(error, theoretical_freq, real_freq);
     TEST_ASSERT_EQUAL_INT32(theoretical_freq, ledc_get_freq(speed_mode, timer));
 }
@@ -601,7 +603,7 @@ static void timer_set_clk_src_and_freq_test(ledc_mode_t speed_mode, ledc_clk_cfg
     } else {
         TEST_ASSERT_EQUAL_INT32(freq_hz, ledc_get_freq(speed_mode, LEDC_TIMER_0));
     }
-    int count = wave_count(200);
+    int count = wave_count(200, NULL);
     TEST_ASSERT_UINT32_WITHIN(10, freq_hz * 200 / 1000, count);
 }
 
@@ -675,28 +677,28 @@ TEST_CASE("LEDC timer pause and resume", "[ledc]")
     TEST_ESP_OK(ledc_channel_config(&ledc_ch_config));
 
     vTaskDelay(10 / portTICK_PERIOD_MS);
-    count = wave_count(200);
+    count = wave_count(200, NULL);
     TEST_ASSERT_UINT32_WITHIN(5, TEST_PWM_FREQ * 200 / 1000, count);
 
     //pause ledc timer, when pause it, will get no waveform count
     printf("Pause ledc timer\n");
     TEST_ESP_OK(ledc_timer_pause(test_speed_mode, LEDC_TIMER_0));
     vTaskDelay(10 / portTICK_PERIOD_MS);
-    count = wave_count(200);
+    count = wave_count(200, NULL);
     TEST_ASSERT_UINT32_WITHIN(5, 0, count);
 
     //resume ledc timer
     printf("Resume ledc timer\n");
     TEST_ESP_OK(ledc_timer_resume(test_speed_mode, LEDC_TIMER_0));
     vTaskDelay(10 / portTICK_PERIOD_MS);
-    count = wave_count(200);
+    count = wave_count(200, NULL);
     TEST_ASSERT_UINT32_WITHIN(5, TEST_PWM_FREQ * 200 / 1000, count);
 
     //reset ledc timer
     printf("reset ledc timer\n");
     TEST_ESP_OK(ledc_timer_rst(test_speed_mode, LEDC_TIMER_0));
     vTaskDelay(100 / portTICK_PERIOD_MS);
-    count = wave_count(200);
+    count = wave_count(200, NULL);
     TEST_ASSERT_UINT32_WITHIN(5, TEST_PWM_FREQ * 200 / 1000, count);
 }
 
@@ -716,7 +718,7 @@ static void ledc_cpu_reset_test_second_stage(void)
 {
     int count;
     TEST_ASSERT_EQUAL(ESP_RST_SW, esp_reset_reason());
-    count = wave_count(200);
+    count = wave_count(200, NULL);
     TEST_ASSERT_UINT32_WITHIN(5, TEST_PWM_FREQ * 200 / 1000, count);
 }
 

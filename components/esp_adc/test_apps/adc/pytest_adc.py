@@ -35,7 +35,7 @@ def test_adc_esp32c2_xtal_26mhz(dut: Dut) -> None:
 @pytest.mark.generic
 @pytest.mark.esp32p4_rev1
 @pytest.mark.parametrize('config', ['esp32p4_rev1'], indirect=True)
-@pytest.mark.temp_skip_ci(targets=['esp32p4'], reason='P4 REV2 adc # TODO: IDF-15005')
+@pytest.mark.disable_test(targets=['esp32p4'], reason='P4 REV2 adc # TODO: IDF-15005')
 @idf_parametrize(
     'target',
     ['esp32p4'],

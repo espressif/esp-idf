@@ -17,7 +17,7 @@ from pytest_embedded_idf.utils import idf_parametrize
     [
         (
             'supported_targets',
-            (pytest.mark.generic, pytest.mark.temp_skip(targets=['esp32c2'], reason='must have 4MB')),
+            (pytest.mark.generic, pytest.mark.disable_test(targets=['esp32c2'], reason='must have 4MB')),
         ),
         ('esp32c2', (pytest.mark.generic, pytest.mark.flash_4mb)),
     ],

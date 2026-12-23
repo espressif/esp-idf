@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2021-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2021-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  */
@@ -21,7 +21,10 @@
 #endif
 
 #include "esp_blufi_api.h"
+#include "esp_blufi.h"
 #include "blufi_example.h"
+#include "sdkconfig.h"
+#include "soc/soc_caps.h"
 
 #include "mbedtls/aes.h"
 #include "mbedtls/dhm.h"
@@ -162,6 +165,10 @@ void blufi_dh_negotiate_data_handler(uint8_t *data, int len, uint8_t **output_da
         }
 
         mbedtls_aes_setkey_enc(&blufi_sec->aes, blufi_sec->psk, PSK_LEN * 8);
+
+#if !SOC_MPI_SUPPORTED && defined(CONFIG_BT_NIMBLE_ENABLED)
+        esp_blufi_rx_worker_release();
+#endif
 
         /* alloc output data */
         *output_data = &blufi_sec->self_public_key[0];

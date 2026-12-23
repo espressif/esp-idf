@@ -66,29 +66,6 @@ esp_err_t esp_openthread_border_router_deinit(void);
  */
 esp_netif_t *esp_openthread_get_backbone_netif(void);
 
-/**
- * @brief   Sets the meshcop(e) instance name.
- *
- * @note This function can only be called before `esp_openthread_border_router_init`.
- *       If `instance_name` is NULL, then the service will use the hostname as instance name.
- *
- * @param[in]  instance_name   The instance name, can be `NULL`.
- *
- * @return
- *      - ESP_OK on success
- *      - ESP_FAIL if fail to initialize RCP
- *
- */
-esp_err_t esp_openthread_set_meshcop_instance_name(const char *instance_name);
-
-/**
- * @brief   Gets the meshcop(e) instance name.
- *
- * @return      The instance name.
- *
- */
-const char* esp_openthread_get_meshcop_instance_name(void);
-
 #ifdef __cplusplus
 }
 #endif

@@ -10,11 +10,6 @@
 #include <esp_openthread.h>
 #include <esp_openthread_types.h>
 
-#define ESP_OPENTHREAD_BORDER_ROUTER_FLAG_OF_INTEREST                                                       \
-    (OT_CHANGED_THREAD_ROLE | OT_CHANGED_THREAD_EXT_PANID | OT_CHANGED_THREAD_NETWORK_NAME |                \
-     OT_CHANGED_ACTIVE_DATASET | OT_CHANGED_THREAD_PARTITION_ID | OT_CHANGED_THREAD_BACKBONE_ROUTER_STATE | \
-     OT_CHANGED_PSKC)
-
 #ifdef __cplusplus
 extern "C" {
 #endif

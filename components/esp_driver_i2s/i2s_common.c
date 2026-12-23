@@ -600,6 +600,18 @@ uint32_t i2s_get_buf_size(i2s_chan_handle_t handle, uint32_t data_bit_width, uin
     return bufsize;
 }
 
+void i2s_reset_dma_state(i2s_chan_handle_t handle)
+{
+    if (!handle) {
+        return;
+    }
+    if (handle->msg_queue) {
+        xQueueReset(handle->msg_queue);
+    }
+    handle->dma.curr_ptr = NULL;
+    handle->dma.rw_pos = 0;
+}
+
 esp_err_t i2s_free_dma_desc(i2s_chan_handle_t handle)
 {
     I2S_NULL_POINTER_CHECK(TAG, handle);
@@ -627,6 +639,7 @@ esp_err_t i2s_free_dma_desc(i2s_chan_handle_t handle)
         handle->dma.bufs = NULL;
     }
 
+    i2s_reset_dma_state(handle);
     return ESP_OK;
 }
 
@@ -712,25 +725,17 @@ static uint32_t i2s_set_get_apll_freq(uint32_t mclk_freq_hz)
 #if CONFIG_PM_ENABLE
 esp_pm_lock_type_t i2s_select_pm_lock_type(bool dma_buf_in_psram, i2s_clock_src_t clk_src)
 {
+    if (dma_buf_in_psram) {
+        /* Keep the CPU at its maximum frequency to ensure PSRAM availability and
+         * sufficient DMA bandwidth during DFS. */
+        return ESP_PM_CPU_FREQ_MAX;
+    }
 #ifdef I2S_LL_DEFAULT_CLK_SRC
     if (clk_src == I2S_CLK_SRC_DEFAULT) {
         clk_src = I2S_LL_DEFAULT_CLK_SRC;
     }
 #endif
-    if (dma_buf_in_psram || i2s_clk_src_requires_cpu_lock(clk_src)) {
-        /* Keep the CPU at its maximum frequency when the DMA buffer is in PSRAM,
-         * or when the target requires a fixed CPU frequency for this clock source. */
-        return ESP_PM_CPU_FREQ_MAX;
-    }
-    if (i2s_clk_src_requires_apb_lock(clk_src)) {
-        /* Keep APB fixed for target-specific clock sources that cannot tolerate
-         * APB frequency scaling. An APB frequency change can cause timing issues
-         * because the DMA and I2S operate in different clock domains. */
-        return ESP_PM_APB_FREQ_MAX;
-    }
-    /* DFS-safe clock sources only require the peripheral and its source clock
-     * to remain active while the channel is enabled. */
-    return ESP_PM_NO_LIGHT_SLEEP;
+    return i2s_clk_src_select_pm_lock(clk_src);
 }
 #endif
 

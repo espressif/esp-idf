@@ -12,7 +12,3 @@ examples/lowpower/power_management:
 examples/lowpower/vbat:
   enable:
     - if: SOC_VBAT_SUPPORTED == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h2"]
-      temporary: true
-      reason: not supported yet

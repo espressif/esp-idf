@@ -229,6 +229,10 @@ def get_grouped_cases(paths: t.List[str]) -> t.Dict[str, t.Dict[str, t.Set[str]]
 
     grouped_cases = {}
     for case in pytest_cases:
+        # disabled cases are kept by `--collect-only`, but never run
+        if case.is_disabled:
+            continue
+
         for pytest_app in case.apps:
             app_dir = idf_relpath(pytest_app.path)
             if app_dir not in grouped_cases:
@@ -258,26 +262,30 @@ def check_test_scripts(
         if app_dir not in grouped_cases:
             continue
 
-        # manifest defined ones
-        manifest_targets = sorted(
-            {
-                target
-                for app in apps
-                for target in (
-                    App.MANIFEST.enable_test_targets(app_dir)
-                    + App.MANIFEST.enable_test_targets(app_dir, config_name=app.config_name)
-                )
-            }
+        # targets the manifest allows this app to be built for
+        build_targets = {
+            target
+            for app in apps
+            for target in (
+                App.MANIFEST.enable_build_targets(app_dir)
+                + App.MANIFEST.enable_build_targets(app_dir, config_name=app.config_name)
+            )
+        }
+
+        # targets that have a pytest case defined
+        defined_targets = set(grouped_cases[app_dir]['targets'])
+
+        missing_builds = defined_targets - build_targets - set(bypass_targets or [])
+        if not missing_builds:
+            continue
+
+        print(f'Test case without a build!!!: {app_dir}')
+        print_diff_table(sorted(build_targets), sorted(defined_targets), 'Manifest', 'Test Scripts', bypass_targets)
+        print(
+            f'Target(s) {sorted(missing_builds)} have test cases defined for {app_dir}, '
+            f'but the manifest does NOT build the app for them, so those tests can never run! '
+            f'Either enable the target in the manifest, or drop it from the test.'
         )
-        actual_targets = sorted(grouped_cases[app_dir]['targets'])
-
-        if manifest_targets == actual_targets:
-            continue
-        if not ((set(manifest_targets) ^ set(actual_targets)) - set(bypass_targets or [])):
-            continue
-
-        print(f'Test target MISMATCH!!!: {app_dir}')
-        print_diff_table(manifest_targets, actual_targets, 'Manifest', 'Test Scripts', bypass_targets)
         print(f'Corresponding manifest file: {App.MANIFEST.most_suitable_rule(app_dir).by_manifest_file}')
         print('Corresponding test scripts:')
         for script_path in grouped_cases[app_dir]['script_paths']:

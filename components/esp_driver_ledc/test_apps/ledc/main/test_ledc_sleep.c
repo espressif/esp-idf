@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2021-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2021-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -38,7 +38,7 @@ static void test_ledc_sleep_retention(bool allow_pd)
 
     vTaskDelay(50 / portTICK_PERIOD_MS);
 
-    pulse_count = wave_count(200);
+    pulse_count = wave_count(200, NULL);
     TEST_ASSERT_UINT32_WITHIN(5, TEST_PWM_FREQ * 200 / 1000, pulse_count);
 
     esp_sleep_context_t sleep_ctx;
@@ -70,7 +70,7 @@ static void test_ledc_sleep_retention(bool allow_pd)
         TEST_ASSERT_EQUAL(4000, ledc_get_duty(TEST_SPEED_MODE, LEDC_CHANNEL_0));
     }
 
-    pulse_count = wave_count(200);
+    pulse_count = wave_count(200, NULL);
     TEST_ASSERT_UINT32_WITHIN(5, TEST_PWM_FREQ * 200 / 1000, pulse_count);
 }
 
@@ -106,7 +106,7 @@ static void ledc_output_monitor(void)
     for (int i = 0; i < test_clks_num; i++) {
         unity_wait_for_signal("Go to light sleep for 3 seconds");
         vTaskDelay(500 / portTICK_PERIOD_MS);
-        int pulse_count = wave_count(200);
+        int pulse_count = wave_count(200, NULL);
         uint32_t acceptable_delta = (test_ledc_clk_in_slp[i] == (ledc_clk_src_t)LEDC_USE_RC_FAST_CLK) ? 20 : 5; // RC_FAST as the clk src has a bigger error range is reasonable
         TEST_ASSERT_UINT32_WITHIN(acceptable_delta, TEST_PWM_LOW_FREQ * 200 / 1000, pulse_count);
         unity_wait_for_signal("Waked up!");

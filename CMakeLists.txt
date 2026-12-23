@@ -1,4 +1,10 @@
 cmake_minimum_required(VERSION 3.16)
+# cmake_minimum_required() unsets the policies added after CMake 3.16, so CMP0135 set by
+# tools/cmake/project.cmake does not reach the components added from this directory. See
+# tools/cmake/project.cmake for what the policy changes.
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
 
 if(CMAKE_CURRENT_LIST_DIR STREQUAL CMAKE_SOURCE_DIR)
     message(FATAL_ERROR "Current directory '${CMAKE_CURRENT_LIST_DIR}' is not buildable. "

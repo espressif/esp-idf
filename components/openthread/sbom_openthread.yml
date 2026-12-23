@@ -1,11 +1,11 @@
 name: 'openthread'
-version: '2026-11-18'
+version: '2026-12-10'
 cpe: cpe:2.3:o:google:openthread:{}:*:*:*:*:*:*:*
 supplier: 'Organization: Espressif Systems (Shanghai) CO LTD'
 originator: 'Organization: Google LLC'
 description: OpenThread released by Google is an open-source implementation of the Thread networking
 url: https://github.com/espressif/openthread
-hash: f68b169415a074bb7e18caf8c2c30a52b70654ef
+hash: 7b676d38d1aad8866f776641dc15453110c5075c
 cve-exclude-list:
   - cve: CVE-2026-8369
     reason: We use Espressif’s NAT64 implementation and hence this CVE from the upstream NAT64 implementation is not applicable.

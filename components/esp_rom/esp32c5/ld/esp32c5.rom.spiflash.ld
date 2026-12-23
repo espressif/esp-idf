@@ -36,7 +36,7 @@ rom_spi_flash_mmap = 0x40000220;
 rom_spi_flash_mmap_pages = 0x40000224;
 rom_spi_flash_munmap = 0x40000228;
 spi_flash_mmap_dump = 0x4000022c;
-spi_flash_check_and_flush_cache = 0x40000230;
+PROVIDE( spi_flash_check_and_flush_cache = 0x40000230 );
 spi_flash_mmap_get_free_pages = 0x40000234;
 PROVIDE(spi_flash_cache2phys = 0x40000238); /* patched when XIP */
 PROVIDE(spi_flash_phys2cache = 0x4000023c); /* patched when XIP */
@@ -121,7 +121,7 @@ spi_flash_encryption = 0x4085ffdc;
 /* Functions */
 memspi_host_read_id_hs = 0x40000310;
 memspi_host_read_status_hs = 0x40000314;
-memspi_host_flush_cache = 0x40000318;
+PROVIDE( memspi_host_flush_cache = 0x40000318 );
 memspi_host_erase_chip = 0x4000031c;
 memspi_host_erase_sector = 0x40000320;
 memspi_host_erase_block = 0x40000324;

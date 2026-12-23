@@ -2,7 +2,8 @@
 dependencies:
   espressif/esp_ot_cli_extension:
     version: "~2.0.0"
-  espressif/mdns: "^1.0.3"
+  espressif/mdns:
+    version: "^1.16.0"
   ## Required IDF version
   idf:
     version: ">=5.0"

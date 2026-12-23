@@ -1,8 +1,9 @@
 ## IDF Component Manager Manifest File
 dependencies:
   espressif/esp_ot_cli_extension:
-    version: "~2.1.0"
-  espressif/mdns: "^1.0.3"
+    version: "~2.1.3"
+  espressif/mdns:
+    version: "^1.16.0"
   idf:
     version: ">=4.1.0"
   protocol_examples_common:

@@ -14,13 +14,13 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
-#include "mdns.h"
 #include "esp_netif_ip_addr.h"
 #include "esp_openthread.h"
 #include "esp_openthread_border_router.h"
 #include "esp_openthread_common.h"
 #include "esp_openthread_common_macro.h"
 #include "esp_openthread_lock.h"
+#include "esp_openthread_netif_glue.h"
 #include "esp_openthread_platform.h"
 #include "esp_openthread_radio.h"
 #include "esp_vfs_eventfd.h"
@@ -32,9 +32,6 @@
 
 static esp_netif_t *s_trel_netif = NULL;
 static otPlatTrelCounters s_trel_counters;
-
-#define TREL_MDNS_TYPE "_trel"
-#define TREL_MDNS_PROTO "_udp"
 
 typedef struct {
     uint16_t port;
@@ -55,71 +52,10 @@ typedef struct {
 } ot_trel_send_task_t;
 
 static ot_trel_t s_ot_trel = {CONFIG_OPENTHREAD_TREL_PORT, NULL};
-static bool s_is_service_registered = false;
 static ot_trel_recv_task_t s_trel_receive_buffer[CONFIG_OPENTHREAD_TREL_BUFFER_SIZE];
 static esp_openthread_circular_queue_info_t s_recv_queue = {.head = 0, .tail = 0, .used = 0};
 static const char *s_trel_workflow = "trel";
 static int s_trel_event_fd = -1;
-
-static void trel_browse_notifier(mdns_result_t *result)
-{
-    while (result) {
-        mdns_ip_addr_t *addr = result->addr;
-        while (addr && addr->addr.type != IPADDR_TYPE_V6) {
-            addr = addr->next;
-        }
-
-        if (addr) {
-            otPlatTrelPeerInfo info;
-            uint8_t *trel_txt = NULL;
-            size_t trel_txt_len = 0;
-
-            if (!s_trel_netif) {
-                s_trel_netif = result->esp_netif;
-            } else if (s_trel_netif != result->esp_netif) {
-                result = result->next;
-                continue;
-            }
-
-            for (size_t index = 0; index < result->txt_count; index++) {
-                size_t key_len = strlen(result->txt[index].key);
-                size_t value_len = result->txt_value_len[index];
-                trel_txt_len += 1 + key_len + 1 + value_len; // txt_len + key + `=` + value
-            }
-
-            if (trel_txt_len == 0) {
-                result = result->next;
-                continue;
-            }
-            trel_txt = calloc(1, trel_txt_len);
-            ESP_RETURN_ON_FALSE(trel_txt != NULL, , OT_PLAT_LOG_TAG, "Failed to malloc buffer for TREL TXT");
-
-            size_t offset = 0;
-            for (size_t index = 0; index < result->txt_count; index++) {
-                size_t key_len = strlen(result->txt[index].key);
-                size_t value_len = result->txt_value_len[index];
-
-                trel_txt[offset++] = key_len + value_len + 1;
-                memcpy(trel_txt + offset, result->txt[index].key, key_len);
-                offset += key_len;
-                trel_txt[offset++] = '=';
-                memcpy(trel_txt + offset, result->txt[index].value, value_len);
-                offset += value_len;
-            }
-            info.mTxtData = trel_txt;
-            info.mTxtLength = trel_txt_len;
-            info.mSockAddr.mPort = result->port;
-            memcpy(info.mSockAddr.mAddress.mFields.m32, addr->addr.u_addr.ip6.addr, OT_IP6_ADDRESS_SIZE);
-            info.mRemoved = (result->ttl == 0);
-            ESP_LOGI(OT_PLAT_LOG_TAG, "%s TREL peer: address: %s, port:%d", info.mRemoved ? "Remove" : "Found", ip6addr_ntoa((ip6_addr_t*)(&addr->addr.u_addr.ip6)), info.mSockAddr.mPort);
-            esp_openthread_task_switching_lock_acquire(portMAX_DELAY);
-            otPlatTrelHandleDiscoveredPeerInfo(esp_openthread_get_instance(), &info);
-            esp_openthread_task_switching_lock_release();
-            free(trel_txt);
-        }
-        result = result->next;
-    }
-}
 
 static void handle_trel_udp_recv(void *ctx, struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *addr, uint16_t port)
 {
@@ -210,6 +146,22 @@ esp_err_t esp_openthread_trel_process(otInstance *aInstance, const esp_openthrea
     return ESP_OK;
 }
 
+esp_err_t esp_openthread_set_trel_netif(esp_netif_t *netif)
+{
+    ESP_RETURN_ON_FALSE(netif != NULL, ESP_ERR_INVALID_ARG, OT_PLAT_LOG_TAG, "TREL netif cannot be NULL");
+    ESP_RETURN_ON_FALSE(netif != esp_openthread_get_netif(), ESP_ERR_INVALID_ARG, OT_PLAT_LOG_TAG, "TREL netif cannot use OpenThread netif");
+    s_trel_netif = netif;
+    return ESP_OK;
+}
+
+static esp_netif_t *get_trel_netif(void)
+{
+#if CONFIG_OPENTHREAD_BORDER_ROUTER
+    s_trel_netif = s_trel_netif ? s_trel_netif : esp_openthread_get_backbone_netif();
+#endif
+    return s_trel_netif;
+}
+
 void otPlatTrelEnable(otInstance *aInstance, uint16_t *aUdpPort)
 {
     ESP_RETURN_ON_FALSE(s_trel_event_fd == -1, , OT_PLAT_LOG_TAG, "ot trel has been initialized.");
@@ -218,7 +170,6 @@ void otPlatTrelEnable(otInstance *aInstance, uint16_t *aUdpPort)
     *aUdpPort = s_ot_trel.port;
     esp_openthread_task_switching_lock_release();
     ESP_ERROR_CHECK(esp_netif_tcpip_exec(ot_new_trel, NULL));
-    mdns_browse_new(TREL_MDNS_TYPE, TREL_MDNS_PROTO, trel_browse_notifier);
     esp_openthread_task_switching_lock_acquire(portMAX_DELAY);
     ESP_ERROR_CHECK(esp_openthread_platform_workflow_register(&esp_openthread_trel_update, &esp_openthread_trel_process, s_trel_workflow));
 }
@@ -253,7 +204,8 @@ void otPlatTrelSend(otInstance       *aInstance,
     esp_err_t err = ESP_OK;
     ot_trel_send_task_t task;
 
-    ESP_RETURN_ON_FALSE(s_trel_netif, , OT_PLAT_LOG_TAG, "None Thread TREL interface");
+    ESP_RETURN_ON_FALSE(s_trel_event_fd >= 0, , OT_PLAT_LOG_TAG, "ot trel is not initialized.");
+    ESP_RETURN_ON_FALSE(get_trel_netif(), , OT_PLAT_LOG_TAG, "None Thread TREL interface");
     memcpy(task.peer_addr.u_addr.ip6.addr, aDestSockAddr->mAddress.mFields.m32, OT_IP6_ADDRESS_SIZE);
     task.peer_port = aDestSockAddr->mPort;
     task.payload = aUdpPayload;
@@ -268,58 +220,6 @@ void otPlatTrelSend(otInstance       *aInstance,
         s_trel_counters.mTxFailure++;
         ESP_LOGW(OT_PLAT_LOG_TAG, "Failed to send TREL message");
     }
-}
-
-void otPlatTrelNotifyPeerSocketAddressDifference(otInstance       *aInstance,
-                                                 const otSockAddr *aPeerSockAddr,
-                                                 const otSockAddr *aRxSockAddr)
-{
-    OT_UNUSED_VARIABLE(aInstance);
-
-    char peer_string[OT_IP6_SOCK_ADDR_STRING_SIZE];
-    char rx_string[OT_IP6_SOCK_ADDR_STRING_SIZE];
-    otIp6SockAddrToString(aPeerSockAddr, peer_string, sizeof(peer_string));
-    otIp6SockAddrToString(aRxSockAddr, rx_string, sizeof(rx_string));
-
-    ESP_LOGW(OT_PLAT_LOG_TAG, "TREL packet is received from a peer (%s) using a different socket address (%s)", peer_string, rx_string);
-}
-
-void otPlatTrelRegisterService(otInstance *aInstance, uint16_t aPort, const uint8_t *aTxtData, uint8_t aTxtLength)
-{
-    esp_err_t ret = ESP_OK;
-
-    esp_openthread_task_switching_lock_release();
-    if (s_is_service_registered) {
-        mdns_service_remove(TREL_MDNS_TYPE, TREL_MDNS_PROTO);
-    }
-    mdns_service_add(NULL, TREL_MDNS_TYPE, TREL_MDNS_PROTO, aPort, NULL, 0);
-    s_is_service_registered = true;
-    uint16_t index = 0;
-    while (index < aTxtLength) {
-        uint8_t item_len = aTxtData[index];
-        ESP_GOTO_ON_FALSE(index + 1 + item_len <= aTxtLength, ESP_FAIL, exit, OT_PLAT_LOG_TAG,
-                          "Malformed _trel._udp TXT record: item exceeds data length");
-        const uint8_t *item_header = aTxtData + index + 1;
-
-        char key[UINT8_MAX + 1];
-        for (uint16_t i = 0; i < item_len; i++) {
-            if (item_header[i] == '=') {
-                ESP_GOTO_ON_FALSE(i != 0, ESP_FAIL, exit, OT_PLAT_LOG_TAG, "Wrong format of _trel._udp txt key");
-                key[i] = '\0';
-                uint16_t value_len = item_len - i - 1;
-                ESP_GOTO_ON_FALSE(value_len != 0, ESP_FAIL, exit, OT_PLAT_LOG_TAG, "Wrong format of _trel._udp txt value");
-                mdns_service_txt_item_set_with_explicit_value_len(TREL_MDNS_TYPE, TREL_MDNS_PROTO, key, (const char *)item_header + i + 1, value_len);
-                break;
-            }
-            key[i] = item_header[i];
-        }
-        index += item_len + 1;
-    }
-exit:
-    if (ret != ESP_OK) {
-        ESP_LOGE(OT_PLAT_LOG_TAG, "Registered TREL service with some errors");
-    }
-    esp_openthread_task_switching_lock_acquire(portMAX_DELAY);
 }
 
 void otPlatTrelResetCounters(otInstance *aInstance)
@@ -354,15 +254,11 @@ void otPlatTrelDisable(otInstance *aInstance)
     esp_openthread_task_switching_lock_release();
     esp_netif_tcpip_exec(trel_disable_task, s_ot_trel.trel_pcb);
     s_ot_trel.trel_pcb = NULL;
-    mdns_service_remove(TREL_MDNS_TYPE, TREL_MDNS_PROTO);
-    s_is_service_registered = false;
-    mdns_browse_delete(TREL_MDNS_TYPE, TREL_MDNS_PROTO);
     esp_openthread_task_switching_lock_acquire(portMAX_DELAY);
     esp_openthread_platform_workflow_unregister(s_trel_workflow);
     free_all_buffer();
     close(s_trel_event_fd);
     s_trel_event_fd = -1;
-    s_trel_netif = NULL;
 }
 
 const otPlatTrelCounters *otPlatTrelGetCounters(otInstance *aInstance)

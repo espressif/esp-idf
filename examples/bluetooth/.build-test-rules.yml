@@ -228,10 +228,6 @@ examples/bluetooth/esp_hid_device:
 
 examples/bluetooth/esp_hid_host:
   <<: *bt_default_depends
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      temporary: true
-      reason: temporarily test esp32
   disable:
     - if: SOC_BT_SUPPORTED != 1
   depends_components+:
@@ -274,7 +270,6 @@ examples/bluetooth/hci/controller_vhci_ble_adv:
     - esp_driver_uart
   depends_filepatterns:
     - examples/bluetooth/hci/hci_common_component/**/*
-
 
 # config BT_NIMBLE_ENABLED does not depends on any soc cap
 examples/bluetooth/nimble/ble_ancs:

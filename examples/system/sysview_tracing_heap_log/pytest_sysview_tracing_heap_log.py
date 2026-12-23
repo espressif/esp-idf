@@ -67,6 +67,10 @@ def test_examples_sysview_tracing_heap_log(openocd_dut: 'OpenOCD', idf_path: str
 
 
 @pytest.mark.parametrize('config', ['app_trace_jtag'], indirect=True)
+@pytest.mark.disable_test(
+    targets=['esp32h21', 'esp32h4'],
+    reason='not supported yet # TODO: OCD-1082 (esp32h21), OCD-1136 (esp32h4)',
+)
 @pytest.mark.usb_serial_jtag
 @idf_parametrize(
     'target',

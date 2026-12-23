@@ -7,10 +7,6 @@ examples/ethernet/basic:
     - if: IDF_TARGET in ["esp32h21", "esp32h4"]
       temporary: true
       reason: not supported yet # TODO: [ESP32H21] IDF-11581 [ESP32H4] IDF-12360
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32p4"]
-      temporary: true
-      reason: lack of runners
   depends_components:
     - esp_eth
     - esp_netif
@@ -24,10 +20,6 @@ examples/ethernet/iperf:
     - if: IDF_TARGET in ["esp32h21", "esp32h4"]
       temporary: true
       reason: not supported yet # TODO: [ESP32H21] IDF-11581 [ESP32H4] IDF-12360
-  disable_test:
-    - if: IDF_TARGET not in ["esp32", "esp32p4"]
-      temporary: true
-      reason: lack of runners
   depends_components:
     - esp_eth
     - esp_netif

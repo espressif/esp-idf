@@ -127,18 +127,15 @@ def erase_flash_after_all_cases() -> Generator[None, None, None]:
     yield
 
     serial_ports = list(dict.fromkeys(filter(None, map(os.getenv, PORT_MAPPING))))
-    failed_ports = []
     for serial_port in serial_ports:
         command = ['python', '-m', 'esptool', '--port', serial_port, 'erase_flash']
-        logging.info('Erasing flash on %s: %s', serial_port, ' '.join(command))
+        logging.info(f'Erasing flash on {serial_port}: {" ".join(command)}')
         result = subprocess.run(command, capture_output=True, text=True)
-        logging.info('Erase flash stdout on %s:\n%s', serial_port, result.stdout)
+        logging.info(f'Erase flash stdout on {serial_port}:\n{result.stdout}')
         if result.stderr:
-            logging.info('Erase flash stderr on %s:\n%s', serial_port, result.stderr)
+            logging.info(f'Erase flash stderr on {serial_port}:\n{result.stderr}')
         if result.returncode != 0:
-            failed_ports.append(serial_port)
-
-    assert not failed_ports, f'Failed to erase flash on ports: {failed_ports}'
+            logging.warning(f'Failed to erase flash on {serial_port}')
 
 
 # Case 1: Thread network formation and attaching
@@ -923,16 +920,19 @@ def test_NAT64_DNS(Init_interface: bool, dut: Tuple[IdfDut, IdfDut, IdfDut]) -> 
     ],
     indirect=True,
 )
-def test_br_meshcop(Init_interface: bool, Init_avahi: bool, dut: Tuple[IdfDut, IdfDut]) -> None:
+def test_br_meshcop(Init_interface: bool, dut: Tuple[IdfDut, IdfDut]) -> None:
     br = dut[1]
     assert Init_interface
-    assert Init_avahi
     dut[0].serial.stop_redirect_thread()
 
     result = None
     output_bytes = b''
     try:
         ocf.init_thread(br)
+        ocf.execute_command(br, 'vendor name RD:OpenThread')
+        br.expect('Done', timeout=5)
+        ocf.execute_command(br, 'vendor model BorderRouter')
+        br.expect('Done', timeout=5)
         br_wifi_para = copy.copy(default_br_wifi_para)
         ipv4_address = ocf.joinWiFiNetwork(br, br_wifi_para)[0]
         br_thread_para = copy.copy(default_br_ot_para)
@@ -942,6 +942,8 @@ def test_br_meshcop(Init_interface: bool, Init_avahi: bool, dut: Tuple[IdfDut, I
         ocf.StartThreadNetwork(br, br_thread_para)
         ocf.wait(br, 10)
         ocf.wait_for_host_ra_route(br)
+        # Start Avahi after Thread attachment to avoid stale MeshCoP records.
+        ocf.start_avahi()
         command = 'timeout 3 avahi-browse -r _meshcop._udp'
         try:
             result = subprocess.run(command, capture_output=True, check=True, shell=True)
@@ -960,7 +962,7 @@ def test_br_meshcop(Init_interface: bool, Init_avahi: bool, dut: Tuple[IdfDut, I
             assert 'tv=1.4.0' in str(output_str)
             assert ('nn=' + networkname) in str(output_str)
             assert 'mn=BorderRouter' in str(output_str)
-            assert 'vn=OpenThread' in str(output_str)
+            assert 'vn=RD:OpenThread' in str(output_str)
             assert 'rv=1' in str(output_str)
     finally:
         ocf.stop_thread(br)
