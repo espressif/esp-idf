@@ -50,7 +50,7 @@ def _run_uart_flow_ctrl_case(dut, case) -> None:  # type: ignore
     dut.expect_unity_test_output()
 
 
-@pytest.mark.temp_skip_ci(targets=['esp32s3'], reason='skip due to duplication with test_uart_single_dev_psram')
+@pytest.mark.disable_test(targets=['esp32s3'], reason='skip due to duplication with test_uart_single_dev_psram')
 @pytest.mark.generic
 @pytest.mark.parametrize(
     'config',
@@ -123,7 +123,7 @@ def test_uart_single_dev_psram(case_tester) -> None:  # type: ignore
 # ESP32 only supports uart wakeup if signal routes through IOMUX
 # ESP32S3 multi device runner has no psram IDF-12837,
 # ESP32P4 not yet supported IDF-12839.
-@pytest.mark.temp_skip_ci(targets=['esp32', 'esp32s3', 'esp32p4'], reason='no multi-dev runner')
+@pytest.mark.disable_test(targets=['esp32', 'esp32s3', 'esp32p4'], reason='no multi-dev runner')
 @pytest.mark.generic_multi_device
 @idf_parametrize('target', ['supported_targets'], indirect=['target'])
 @pytest.mark.parametrize(

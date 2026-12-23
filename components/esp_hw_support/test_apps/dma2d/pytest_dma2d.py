@@ -41,6 +41,6 @@ def test_dma2d_esp32p4_rev1(dut: Dut) -> None:
     indirect=True,
 )
 @idf_parametrize('target', ['esp32p4'], indirect=['target'])
-@pytest.mark.temp_skip_ci(targets=['esp32p4'], reason='p4 rev3 migration # TODO: IDF-14471')
+@pytest.mark.disable_test(targets=['esp32p4'], reason='p4 rev3 migration # TODO: IDF-14471')
 def test_dma2d_flash_encryption(dut: Dut) -> None:
     dut.run_all_single_board_cases()

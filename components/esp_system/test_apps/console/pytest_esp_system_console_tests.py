@@ -58,6 +58,7 @@ def test_esp_system_console_secondary_serial_jtag(dut: Dut) -> None:
     dut.expect('Hello World')
 
 
+@pytest.mark.disable_test('IDF_TARGET != "esp32"', reason='testing on esp32 is sufficient')
 @pytest.mark.generic
 @idf_parametrize('config', ['simple'], indirect=['config'])
 @idf_parametrize('target', ['supported_targets'], indirect=['target'])

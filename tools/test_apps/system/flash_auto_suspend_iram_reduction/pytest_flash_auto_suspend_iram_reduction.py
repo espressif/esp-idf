@@ -14,10 +14,11 @@ from pytest_embedded_idf.utils import soc_filtered_targets
         (
             target,
             (
-                pytest.mark.temp_skip_ci(targets=['esp32h2'], reason='flash clock lose in startup'),  # TODO: IDF-15212
-                pytest.mark.temp_skip_ci(
-                    targets=['esp32s3'], reason='memprot split addr out of range (IRAM < 16KB)'
-                ),  # TODO: IDF-16823
+                pytest.mark.disable_test(
+                    targets=['esp32h2', 'esp32s3'],
+                    reason='esp32h2: flash clock lose in startup (IDF-15212); '
+                    'esp32s3: memprot split addr out of range (IRAM < 16KB) (IDF-16823)',
+                ),
             ),
         )
         for target in soc_filtered_targets('SOC_SPI_MEM_SUPPORT_AUTO_SUSPEND == 1')

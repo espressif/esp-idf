@@ -4,10 +4,6 @@ components/mqtt/test_apps:
   disable:
     - if: IDF_TARGET not in ["esp32", "esp32c3"]
       reason: component test apps, needn't build all targets (chosen two, one for each architecture)
-  disable_test:
-    - if: IDF_TARGET != "esp32"
-      temporary: false
-      reason: Only esp32 target has ethernet runners
   depends_components:
     - mqtt
     - tcp_transport

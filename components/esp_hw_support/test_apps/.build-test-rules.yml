@@ -18,7 +18,6 @@ components/esp_hw_support/test_apps/esp_hw_support_unity_tests:
   disable:
     - if: CONFIG_NAME == "pvt" and SOC_PMU_PVT_SUPPORTED != 1
 
-
 components/esp_hw_support/test_apps/host_test_linux:
   enable:
     - if: IDF_TARGET == "linux"
@@ -61,7 +60,3 @@ components/esp_hw_support/test_apps/vad_wakeup:
 components/esp_hw_support/test_apps/wakeup_tests:
   enable:
     - if: SOC_DEEP_SLEEP_SUPPORTED == 1 and SOC_LIGHT_SLEEP_SUPPORTED == 1
-  disable_test:
-    - if: IDF_TARGET in ["esp32h21", "esp32h4"]
-      temporary: true
-      reason: lack of runners

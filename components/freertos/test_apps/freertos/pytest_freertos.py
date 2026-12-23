@@ -19,7 +19,7 @@ from pytest_embedded_idf.utils import idf_parametrize
             'smp',
             'supported_targets',
             (
-                pytest.mark.temp_skip_ci(
+                pytest.mark.disable_test(
                     targets=['esp32p4', 'esp32c5', 'esp32c61', 'esp32h21'], reason='test failed/TBD IDF-8113'
                 ),
             ),
