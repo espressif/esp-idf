@@ -95,6 +95,24 @@ ESP-IDF 默认禁用对 RTTI 的支持，可以用 :menuitem:`CONFIG_COMPILER_CX
 
 有关在 ESP-IDF 中使用 RTTI 的示例，请参阅 :example:`cxx/rtti`。该示例演示了如何在 ESP-IDF 中使用 RTTI 功能，启用编译时对 RTTI 的支持，并展示了如何打印对象和函数的去混淆类型名称，以及 dynamic_cast 在两个继承自同一基类的对象上如何表现。
 
+.. _cplusplus_static_destructors:
+
+静态对象析构函数
+-------------------------
+
+使用 GCC 构建时，ESP-IDF 会以 ``-fuse-cxa-atexit`` 选项编译 C++ 代码。因此，默认情况下，具有静态存储期且带有非平凡析构函数的对象（包括函数内的 ``static`` 对象）在构造时会通过 ``__cxa_atexit()`` 注册其析构函数。使用 newlib 时，``exit()`` 会先运行这些析构函数，再中止程序。使用默认的 picolibc 时，``exit()`` 会直接中止程序，不运行它们。:cpp:func:`esp_restart` 则始终不会运行它们。
+
+若应用程序不依赖 ``exit()`` 运行这些析构函数，可禁用 :menuitem:`CONFIG_COMPILER_CXX_STATIC_DESTRUCTORS`，这样便不再注册它们。这样可能节省静态 RAM，具体取决于所用 C 库以及是否有其他代码调用 ``atexit()``：
+
+- 使用 picolibc 时，若没有其他代码调用 ``atexit()`` 或 ``on_exit()``，可节省约 380 字节（libc 退出处理函数表），否则没有节省。
+- 使用 newlib 时，若没有其他代码调用 ``atexit()``，可节省约 420 字节，否则可节省约 260 字节。
+
+其中也包括 libstdc++ 自身的调用，例如在处理带析构函数的 ``thread_local`` 对象或使用 ``iostream`` 时。
+
+禁用此选项后，``thread_local`` 对象的析构函数仍会在其线程退出时运行。
+
+此选项仅在使用 GCC 工具链时可用。Clang 构建使用 ``-fno-use-cxa-atexit`` 选项。
+
 .. _cplusplus_filesystem:
 
 文件系统库

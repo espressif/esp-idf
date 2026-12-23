@@ -16,3 +16,14 @@ components/cxx/test_apps/atomic_lock_policy:
   disable:
     - if: IDF_TARGET != "esp32c5"
       reason: only built on ESP32-C5
+
+components/cxx/test_apps/static_destructors:
+  enable:
+    - if: IDF_TARGET in ["esp32", "esp32c3"]
+      reason: tested in QEMU
+  disable:
+    - if: IDF_TOOLCHAIN == "clang"
+      reason: COMPILER_CXX_STATIC_DESTRUCTORS is only available with GCC
+  depends_components:
+    - cxx
+    - esp_libc
