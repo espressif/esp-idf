@@ -24,6 +24,7 @@
 #include "esp_attr.h"
 #include "esp_memory_utils.h"
 #include "unity.h"
+#include "unity_test_utils.h"
 #include "math.h"
 #include "esp_rom_gpio.h"
 #include "hal/i2s_periph.h"
@@ -982,12 +983,13 @@ TEST_CASE("I2S_psram_auto_clear_rejected_with_iram_safe", "[i2s]")
 #endif
 
 #if SOC_I2S_SUPPORTS_TDM
-#define I2S_TDM_INTEGRITY_MAGIC           0xA55A5AA5UL
-#define I2S_TDM_INTEGRITY_DESC_NUM        6
-#define I2S_TDM_INTEGRITY_FRAME_NUM       32
-#define I2S_TDM_INTEGRITY_VERIFY_FRAMES   1024
-#define I2S_TDM_INTEGRITY_PREAMBLE_FRAMES 200
-#define I2S_TDM_INTEGRITY_SEND_FRAMES     (I2S_TDM_INTEGRITY_PREAMBLE_FRAMES + I2S_TDM_INTEGRITY_VERIFY_FRAMES)
+#define I2S_TDM_INTEGRITY_MAGIC            0xA55A5AA5UL
+#define I2S_TDM_INTEGRITY_DESC_NUM         6
+#define I2S_TDM_INTEGRITY_FRAME_NUM        32
+#define I2S_TDM_INTEGRITY_DMA_FRAMES       (I2S_TDM_INTEGRITY_DESC_NUM * I2S_TDM_INTEGRITY_FRAME_NUM)
+#define I2S_TDM_INTEGRITY_VERIFY_FRAMES    1024
+#define I2S_TDM_INTEGRITY_SEND_FRAMES      (I2S_TDM_INTEGRITY_VERIFY_FRAMES + I2S_TDM_INTEGRITY_FRAME_NUM)
+#define I2S_TDM_INTEGRITY_TIMEOUT_MS       2000
 
 typedef struct {
     uint32_t magic;
@@ -1025,20 +1027,24 @@ typedef struct {
     i2s_chan_handle_t tx_handle;
     const uint8_t *buf;
     size_t len;
+    SemaphoreHandle_t start_sem;
+    SemaphoreHandle_t done_sem;
     volatile esp_err_t ret;
-    volatile bool done;
 } i2s_tdm_integrity_writer_ctx_t;
 
 static void i2s_tdm_integrity_writer_task(void *args)
 {
     i2s_tdm_integrity_writer_ctx_t *ctx = (i2s_tdm_integrity_writer_ctx_t *)args;
     size_t bytes_written = 0;
-    ctx->ret = i2s_channel_write(ctx->tx_handle, ctx->buf, ctx->len, &bytes_written, 2000);
+    xSemaphoreTake(ctx->start_sem, portMAX_DELAY);
+    ctx->ret = i2s_channel_write(ctx->tx_handle, ctx->buf, ctx->len, &bytes_written,
+                                 I2S_TDM_INTEGRITY_TIMEOUT_MS);
     if (ctx->ret == ESP_OK && bytes_written != ctx->len) {
         ctx->ret = ESP_ERR_INVALID_SIZE;
     }
-    ctx->done = true;
-    vTaskDelete(NULL);
+    xSemaphoreGive(ctx->done_sem);
+    /* Suspend so the test task can delete this task synchronously and reclaim its stack/TCB before leak checks. */
+    vTaskSuspend(NULL);
 }
 
 static void i2s_tdm_integrity_loopback_test(bool dma_buffer_in_psram)
@@ -1063,12 +1069,13 @@ static void i2s_tdm_integrity_loopback_test(bool dma_buffer_in_psram)
     tdm_cfg.clk_cfg.clk_src = I2S_CLK_SRC_APLL;
 #endif
     const size_t send_bytes = I2S_TDM_INTEGRITY_SEND_FRAMES * sizeof(i2s_tdm_integrity_frame_t);
-    /* Read less than we write so TX is still feeding the bus while RX finishes. */
-    const size_t recv_frame_budget = I2S_TDM_INTEGRITY_PREAMBLE_FRAMES + I2S_TDM_INTEGRITY_VERIFY_FRAMES;
-    const size_t recv_bytes = recv_frame_budget * sizeof(i2s_tdm_integrity_frame_t);
+    const size_t recv_bytes = I2S_TDM_INTEGRITY_FRAME_NUM * sizeof(i2s_tdm_integrity_frame_t);
     i2s_tdm_integrity_frame_t *send_frames = calloc(I2S_TDM_INTEGRITY_SEND_FRAMES, sizeof(i2s_tdm_integrity_frame_t));
+    i2s_tdm_integrity_frame_t *preamble_frames = calloc(I2S_TDM_INTEGRITY_DMA_FRAMES,
+                                                        sizeof(i2s_tdm_integrity_frame_t));
     uint8_t *recv_buf = calloc(1, recv_bytes);
     TEST_ASSERT_NOT_NULL(send_frames);
+    TEST_ASSERT_NOT_NULL(preamble_frames);
     TEST_ASSERT_NOT_NULL(recv_buf);
 
     for (uint32_t i = 0; i < I2S_TDM_INTEGRITY_SEND_FRAMES; i++) {
@@ -1079,61 +1086,112 @@ static void i2s_tdm_integrity_loopback_test(bool dma_buffer_in_psram)
     TEST_ESP_OK(i2s_channel_init_tdm_mode(tx_handle, &tdm_cfg));
     TEST_ESP_OK(i2s_channel_init_tdm_mode(rx_handle, &tdm_cfg));
 
-    TEST_ESP_OK(i2s_channel_enable(tx_handle));
-    TEST_ESP_OK(i2s_channel_enable(rx_handle));
+    size_t bytes_preloaded = 0;
+    const size_t preamble_bytes = I2S_TDM_INTEGRITY_DMA_FRAMES * sizeof(i2s_tdm_integrity_frame_t);
+    TEST_ESP_OK(i2s_channel_preload_data(tx_handle, preamble_frames, preamble_bytes, &bytes_preloaded));
+    TEST_ASSERT_EQUAL(preamble_bytes, bytes_preloaded);
+    free(preamble_frames);
 
+    SemaphoreHandle_t writer_start_sem = xSemaphoreCreateBinary();
+    SemaphoreHandle_t writer_done_sem = xSemaphoreCreateBinary();
+    TEST_ASSERT_NOT_NULL(writer_start_sem);
+    TEST_ASSERT_NOT_NULL(writer_done_sem);
     i2s_tdm_integrity_writer_ctx_t writer_ctx = {
         .tx_handle = tx_handle,
         .buf = (const uint8_t *)send_frames,
         .len = send_bytes,
+        .start_sem = writer_start_sem,
+        .done_sem = writer_done_sem,
         .ret = ESP_FAIL,
-        .done = false,
     };
-    TEST_ASSERT_EQUAL(pdPASS, xTaskCreate(i2s_tdm_integrity_writer_task, "i2s_tdm_wr", 4096, &writer_ctx, 5, NULL));
+    TaskHandle_t writer_handle = NULL;
+    TEST_ASSERT_EQUAL(pdPASS, xTaskCreatePinnedToCore(i2s_tdm_integrity_writer_task, "i2s_tdm_wr", 4096,
+                                                      &writer_ctx, 5, &writer_handle, xPortGetCoreID()));
 
-    size_t bytes_read = 0;
-    TEST_ESP_OK(i2s_channel_read(rx_handle, recv_buf, recv_bytes, &bytes_read, 2000));
-    TEST_ASSERT_EQUAL(recv_bytes, bytes_read);
+    TEST_ESP_OK(i2s_channel_enable(rx_handle));
+    TEST_ESP_OK(i2s_channel_enable(tx_handle));
+    TEST_ASSERT_EQUAL(pdTRUE, xSemaphoreGive(writer_start_sem));
 
-    while (!writer_ctx.done) {
-        vTaskDelay(pdMS_TO_TICKS(1));
+    const TickType_t read_timeout_ticks = pdMS_TO_TICKS(I2S_TDM_INTEGRITY_TIMEOUT_MS);
+    const TickType_t read_start_ticks = xTaskGetTickCount();
+    bool synced = false;
+    bool frame_aligned = true;
+    bool frame_valid = true;
+    bool sequence_valid = true;
+    uint32_t expected_seq = 0;
+    uint32_t received_seq = 0;
+    uint32_t verified = 0;
+    esp_err_t read_ret = ESP_OK;
+
+    while (verified < I2S_TDM_INTEGRITY_VERIFY_FRAMES && frame_valid && sequence_valid) {
+        TickType_t elapsed_ticks = xTaskGetTickCount() - read_start_ticks;
+        if (elapsed_ticks >= read_timeout_ticks) {
+            break;
+        }
+        uint32_t remaining_ms = pdTICKS_TO_MS(read_timeout_ticks - elapsed_ticks);
+        if (remaining_ms == 0) {
+            remaining_ms = 1;
+        }
+
+        size_t bytes_read = 0;
+        read_ret = i2s_channel_read(rx_handle, recv_buf, recv_bytes, &bytes_read, remaining_ms);
+        frame_aligned = bytes_read % sizeof(i2s_tdm_integrity_frame_t) == 0;
+        if (!frame_aligned) {
+            break;
+        }
+
+        const i2s_tdm_integrity_frame_t *recv_frames = (const i2s_tdm_integrity_frame_t *)recv_buf;
+        const size_t recv_frame_count = bytes_read / sizeof(i2s_tdm_integrity_frame_t);
+        for (size_t i = 0; i < recv_frame_count && verified < I2S_TDM_INTEGRITY_VERIFY_FRAMES; i++) {
+            if (!synced) {
+                if (i2s_tdm_integrity_frame_valid(&recv_frames[i])) {
+                    expected_seq = recv_frames[i].seq;
+                    synced = true;
+                } else {    // skip non-synced preamble frames
+                    continue;
+                }
+            }
+
+            if (!i2s_tdm_integrity_frame_valid(&recv_frames[i])) {
+                frame_valid = false;
+                break;
+            }
+            received_seq = recv_frames[i].seq;
+            if (received_seq != expected_seq) {
+                sequence_valid = false;
+                break;
+            }
+            expected_seq++;
+            verified++;
+        }
+
+        if (read_ret != ESP_OK) {
+            break;
+        }
     }
-    /* Writer already called vTaskDelete; yield so idle can reclaim its TCB/stack. */
-    vTaskDelay(1);
-    TEST_ESP_OK(writer_ctx.ret);
+
+    BaseType_t writer_done = xSemaphoreTake(writer_done_sem, pdMS_TO_TICKS(I2S_TDM_INTEGRITY_TIMEOUT_MS + 1000));
+    TEST_ASSERT_EQUAL(pdTRUE, writer_done);
+    unity_utils_task_delete(writer_handle);
+    vSemaphoreDelete(writer_start_sem);
+    vSemaphoreDelete(writer_done_sem);
 
     TEST_ESP_OK(i2s_channel_disable(tx_handle));
     TEST_ESP_OK(i2s_channel_disable(rx_handle));
     TEST_ESP_OK(i2s_del_channel(tx_handle));
     TEST_ESP_OK(i2s_del_channel(rx_handle));
 
-    const i2s_tdm_integrity_frame_t *recv_frames = (const i2s_tdm_integrity_frame_t *)recv_buf;
-    const size_t recv_frame_count = bytes_read / sizeof(i2s_tdm_integrity_frame_t);
-    bool synced = false;
-    uint32_t expected_seq = 0;
-    uint32_t verified = 0;
-
-    for (size_t i = 0; i + 1 < recv_frame_count && verified < I2S_TDM_INTEGRITY_VERIFY_FRAMES; i++) {
-        if (!synced) {
-            if (i2s_tdm_integrity_frame_valid(&recv_frames[i])) {
-                expected_seq = recv_frames[i].seq;
-                synced = true;
-            } else {    // skip non-synced preamble frames
-                continue;
-            }
-        }
-
-        TEST_ASSERT_TRUE_MESSAGE(i2s_tdm_integrity_frame_valid(&recv_frames[i]),
-                                 "corrupted TDM integrity frame after sync");
-        TEST_ASSERT_EQUAL_UINT32(expected_seq, recv_frames[i].seq);
-        expected_seq++;
-        verified++;
-    }
-
-    TEST_ASSERT_TRUE_MESSAGE(synced, "failed to find TDM integrity sync frame\n");
-    TEST_ASSERT_EQUAL_UINT32(I2S_TDM_INTEGRITY_VERIFY_FRAMES, verified);
     free(send_frames);
     free(recv_buf);
+    TEST_ESP_OK(writer_ctx.ret);
+    TEST_ASSERT_TRUE_MESSAGE(read_ret == ESP_OK || read_ret == ESP_ERR_TIMEOUT, "failed to read TDM integrity frames");
+    TEST_ASSERT_TRUE_MESSAGE(frame_aligned, "received partial TDM integrity frame");
+    TEST_ASSERT_TRUE_MESSAGE(synced, "failed to find TDM integrity sync frame\n");
+    TEST_ASSERT_TRUE_MESSAGE(frame_valid, "corrupted TDM integrity frame after sync");
+    if (!sequence_valid) {
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(expected_seq, received_seq, "non-contiguous TDM integrity sequence");
+    }
+    TEST_ASSERT_EQUAL_UINT32(I2S_TDM_INTEGRITY_VERIFY_FRAMES, verified);
 }
 
 TEST_CASE("I2S_tdm_integrity_loopback_test", "[i2s]")
