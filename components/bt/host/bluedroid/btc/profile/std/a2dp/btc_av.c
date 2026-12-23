@@ -1619,8 +1619,7 @@ static void bte_av_media_callback(tBTA_AV_EVT event, tBTA_AV_MEDIA *p_data)
     }
 
     if (event == BTA_AV_MEDIA_SINK_CFG_EVT) {
-        /* send a command to BT Media Task */
-        btc_a2dp_sink_reset_decoder((UINT8 *)p_data);
+        /* Decoder reset runs on BTC with SINK_CONFIG_REQ (same task as decode). */
 
         /* currently only supports SBC */
         a2d_status = A2D_ParsSbcInfo(&sbc_cie, (UINT8 *)p_data, FALSE);
@@ -1815,6 +1814,16 @@ void btc_a2dp_call_handler(btc_msg_t *msg)
     switch (msg->act) {
 #if BTC_AV_SINK_INCLUDED
     case BTC_AV_SINK_CONFIG_REQ_EVT: {
+        esp_a2d_mcc_t *p_mcc = (esp_a2d_mcc_t *)(msg->arg);
+        /* Same task as SBC decode. */
+        if (p_mcc->type == ESP_A2D_MCT_SBC) {
+            UINT8 codec_info[AVDT_CODEC_SIZE] = {0};
+            codec_info[0] = A2D_SBC_INFO_LEN;
+            codec_info[1] = A2D_MEDIA_TYPE_AUDIO;
+            codec_info[2] = A2D_MEDIA_CT_SBC;
+            memcpy(&codec_info[3], p_mcc->cie.sbc, ESP_A2D_CIE_LEN_SBC);
+            btc_a2dp_sink_reset_decoder(codec_info);
+        }
         btc_sm_dispatch(btc_av_cb.sm_handle, msg->act, (void *)(msg->arg));
         break;
     }
