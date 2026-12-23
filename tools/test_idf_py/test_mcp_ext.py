@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Espressif Systems (Shanghai) CO LTD
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for idf_py_actions/mcp_ext.py.
+"""Tests for idf_py_actions/mcp_ext.py.
 
-No full IDF environment is required — all external imports and subprocess
-calls are mocked.
+Most tests mock external imports and subprocess calls. The protocol test uses
+the installed confserver, when available, without configuring an IDF project.
 """
 
 import importlib
@@ -169,7 +169,7 @@ def _start_server(
     mod, _ = mcp_ext_module
     ext = mod.action_extensions({}, project_path)
     callback = ext['actions']['mcp-server']['callback']
-    # ctx and args are only used inside resources; use simple stubs
+    # ctx and args are only used inside resources, so simple stubs are enough.
     fake_args = {'build_dir': os.path.join(project_path, 'build')}
     callback('mcp-server', ctx=None, args=fake_args)
     return mock_mcp_instance.tools, mock_mcp_instance.resources
@@ -591,11 +591,12 @@ _TOOLS_RUNNING_IDF_PY = pytest.mark.parametrize(
     [
         ('build_project', {}, 'Build failed:'),
         ('set_target', {'target': 'esp32s3'}, 'Failed to set target:'),
+        ('set_config_options', {'options': {'FREERTOS_HZ': 250}}, 'Failed to set config options:'),
         ('flash_project', {}, 'Flash failed:'),
         ('clean_project', {}, 'Clean failed:'),
         ('create_project', {'name': 'my_app'}, 'Failed to create project "my_app":'),
     ],
-    ids=['build', 'set_target', 'flash', 'clean', 'create_project'],
+    ids=['build', 'set_target', 'set_config_options', 'flash', 'clean', 'create_project'],
 )
 
 
@@ -1057,6 +1058,332 @@ class TestIdfPyFailureOutput:
         assert env['NINJA_STATUS'] == '[%f/%t] '
         assert env['PYTHONUNBUFFERED'] == '1'
         assert env['IDF_PATH'] == str(tmp_path)
+        assert mock_run.call_args.kwargs['stdin'] == subprocess.DEVNULL
+
+
+# ---------------------------------------------------------------------------
+# Tests: kconfserver request and set_config_options tool
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def config_tool(
+    mcp_ext: tuple[types.ModuleType, _MockMCPServer],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Callable[..., str]:
+    _, mock_mcp = mcp_ext
+    monkeypatch.setenv('IDF_MCP_WORKSPACE_FOLDER', '')
+    monkeypatch.setenv('IDF_PATH', str(tmp_path))
+    tools, _ = _start_server(mcp_ext, mock_mcp, str(_make_valid_project(tmp_path / 'proj')))
+    return tools['set_config_options']
+
+
+def _confserver_run(
+    values: dict[str, Any],
+    *,
+    initial: dict[str, Any] | None = None,
+    stderr: str = 'Saving config to sdkconfig...',
+    **response: Any,
+) -> subprocess.CompletedProcess[str]:
+    """Return a startup snapshot and a reply mixed with build output."""
+    snapshot = {
+        'version': 3,
+        'values': {'FREERTOS_HZ': 100, 'LOG_COLORS': False},
+        'ranges': {'FREERTOS_HZ': [1, 1000]},
+        'defaults': {'FREERTOS_HZ': True},
+        **(initial or {}),
+    }
+    reply = {'version': 3, 'values': values, **response}
+    stdout = (
+        f'Executing action: confserver\n{json.dumps(snapshot)}\n{{not JSON}}\n{{"version": 3}}\n{json.dumps(reply)}\n'
+    )
+    return subprocess.CompletedProcess(args=[], returncode=0, stdout=stdout, stderr=stderr)
+
+
+class TestSetConfigOptions:
+    @pytest.mark.parametrize(
+        'kwargs, expected',
+        [
+            ({}, 'Pass at least one Kconfig symbol'),
+            ({'reset': ['CONFIG_all']}, 'Pass only individual Kconfig symbol names'),
+            ({'reset': ['menu-id']}, 'Pass only individual Kconfig symbol names'),
+            ({'options': {'TEXT': 'one\ntwo'}}, 'TEXT: not sent'),
+        ],
+        ids=['empty', 'reset-all', 'reset-menu', 'multiline-only'],
+    )
+    def test_invalid_requests_do_not_run(
+        self, config_tool: Callable[..., str], kwargs: dict[str, Any], expected: str
+    ) -> None:
+        with mock.patch('subprocess.run') as mock_run:
+            assert expected in config_tool(**kwargs)
+
+        mock_run.assert_not_called()
+
+    @pytest.mark.parametrize('extra_options', [{}, {'TEXT': 'one\ntwo'}], ids=['valid', 'skip-multiline'])
+    def test_confserver_request_and_result(
+        self, config_tool: Callable[..., str], tmp_path: Path, extra_options: dict[str, str]
+    ) -> None:
+        proj = _make_valid_project(tmp_path / 'another')
+        run = _confserver_run({'LOG_COLORS': True, **{f'SIDE_EFFECT_{i}': i for i in range(31)}})
+        with mock.patch('subprocess.run', return_value=run) as mock_run:
+            result = config_tool(
+                options={'CONFIG_LOG_COLORS': True, **extra_options},
+                reset=['CONFIG_FREERTOS_HZ'],
+                project_dir=str(proj),
+            )
+
+        mock_run.assert_called_once()
+        assert mock_run.call_args.args[0] == [
+            sys.executable,
+            str(tmp_path / 'tools' / 'idf.py'),
+            '-C',
+            str(proj),
+            'confserver',
+        ]
+        request = mock_run.call_args.kwargs['input']
+        assert request.endswith('\n') and len(request.splitlines()) == 1
+        assert json.loads(request) == {
+            'version': 3,
+            'set': {'LOG_COLORS': True},
+            'reset': ['FREERTOS_HZ'],
+            'save': None,
+        }
+        if extra_options:
+            assert 'TEXT: not sent' in result
+            assert 'Confserver saved sdkconfig.' in result
+        else:
+            assert 'Changes saved to sdkconfig.' in result
+        assert 'LOG_COLORS: true' in result
+        assert 'FREERTOS_HZ: 100 (using default)' in result
+        assert 'Other options changed:' in result
+        assert result.count('SIDE_EFFECT_') == 30
+        assert '[...1 more]' in result
+
+    @pytest.mark.parametrize(
+        'symbol, requested, resulting, expected, saved_cleanly',
+        [
+            ('FREERTOS_HZ', 100, {}, '100', True),
+            ('FREERTOS_HZ', '0x9000', {'FREERTOS_HZ': 36864}, '36864', True),
+            ('FREERTOS_HZ', '5000', {}, '100, not applied, requested "5000", prior range 1..1000', False),
+            ('FREERTOS_HZ', '500ms', {}, '100, not applied, requested "500ms", prior range 1..1000', False),
+            (
+                'FREERTOS_HZ',
+                '10',
+                {'FREERTOS_HZ': 16},
+                '16, requested "10", acceptance not confirmed, previous value was 100, prior range 1..1000',
+                False,
+            ),
+            ('FREERTOS_HZ', 100.0, {}, '100, not applied, requested 100.0, prior range 1..1000', False),
+            (
+                'FREERTOS_HZ',
+                True,
+                {'FREERTOS_HZ': 1},
+                '1, not applied, requested true, previous value was 100, prior range 1..1000',
+                False,
+            ),
+            ('GAIN', '1.5', {}, '1.5', True),
+            ('GAIN', 'nan', {}, '1.5, not applied, requested "nan"', False),
+        ],
+        ids=[
+            'unchanged',
+            'hex-string',
+            'out-of-range-str',
+            'invalid-str',
+            'radix',
+            'float-for-int',
+            'bool-for-int',
+            'float-str-match',
+            'float-str-nan',
+        ],
+    )
+    def test_reports_numeric_results(
+        self,
+        config_tool: Callable[..., str],
+        symbol: str,
+        requested: Any,
+        resulting: dict[str, Any],
+        expected: str,
+        saved_cleanly: bool,
+    ) -> None:
+        run = _confserver_run(resulting, initial={'values': {'FREERTOS_HZ': 100, 'GAIN': 1.5}})
+        with mock.patch('subprocess.run', return_value=run):
+            result = config_tool(options={symbol: requested})
+
+        if saved_cleanly:
+            assert result.startswith('Changes saved to sdkconfig.')
+        else:
+            assert result.startswith('Some requested changes were not applied or could not be confirmed.')
+        assert f'{symbol}: {expected}' in result.splitlines()
+
+    def test_surfaces_kconfserver_stderr_notes_and_catches_invalid_hex_on_int(
+        self, config_tool: Callable[..., str]
+    ) -> None:
+        note = (
+            "NOTE: the value '0x64' is invalid for FREERTOS_HZ (defined at Kconfig:2), "
+            'which has type int -- assignment ignored'
+        )
+        quoted_other = (
+            "NOTE: the value 'is invalid for LOG_COLORS' is invalid for OTHER_INT (defined at Kconfig:3), "
+            'which has type int -- assignment ignored'
+        )
+        stderr = (
+            'CMake startup warning before server\n'
+            'Server running, waiting for requests on stdin...\n'
+            f'\x1b[33m{note}\x1b[0m\n'
+            f'{quoted_other}\n'
+            'Set FREERTOS_HZ\n'
+            'Saving config to sdkconfig...\n'
+        )
+        run = _confserver_run(
+            {'LOG_COLORS': True},
+            initial={'values': {'FREERTOS_HZ': 100, 'OTHER_INT': 1, 'LOG_COLORS': False}},
+            stderr=stderr,
+        )
+        with mock.patch('subprocess.run', return_value=run):
+            result = config_tool(
+                options={'FREERTOS_HZ': '0x64', 'OTHER_INT': 'is invalid for LOG_COLORS', 'LOG_COLORS': True}
+            )
+
+        assert result.startswith('Some requested changes were not applied or could not be confirmed.')
+        assert 'FREERTOS_HZ: 100, not applied, requested "0x64", prior range 1..1000' in result.splitlines()
+        assert 'LOG_COLORS: true' in result.splitlines()
+        assert note in result
+        assert 'CMake startup warning' not in result
+        assert 'Set FREERTOS_HZ' not in result
+
+    def test_float_overflow_int_reports_partial_save(self, config_tool: Callable[..., str]) -> None:
+        huge = 10**400
+        run = _confserver_run(
+            {'LOG_COLORS': True},
+            initial={'values': {'GAIN': 1.5, 'LOG_COLORS': False}},
+            error=['Float symbol GAIN requires a valid float value'],
+        )
+        with mock.patch('subprocess.run', return_value=run):
+            result = config_tool(options={'GAIN': huge, 'LOG_COLORS': True})
+
+        assert result.startswith('Some requested changes were not applied or could not be confirmed.')
+        assert f'GAIN: 1.5, not applied, requested {huge}' in result.splitlines()
+        assert 'LOG_COLORS: true' in result.splitlines()
+
+    @pytest.mark.parametrize(
+        'snapshot_ver, reply_ver, errors, expected_snippet',
+        [
+            (4, 3, [], 'Changes saved to sdkconfig.'),
+            (4, 3, ['Unsupported request version 3. Server supports versions 4-4'], 'Nothing was saved to sdkconfig.'),
+            (4, 4, [], 'replied with protocol version 4, expected 3'),
+        ],
+        ids=['newer-snapshot', 'unsupported-request-version', 'unexpected-reply-version'],
+    )
+    def test_handles_protocol_versions(
+        self,
+        config_tool: Callable[..., str],
+        snapshot_ver: int,
+        reply_ver: int,
+        errors: list[str],
+        expected_snippet: str,
+    ) -> None:
+        extra: dict[str, Any] = {'version': reply_ver}
+        if errors:
+            extra['error'] = errors
+        run = _confserver_run({'LOG_COLORS': True} if not errors else {}, initial={'version': snapshot_ver}, **extra)
+        with mock.patch('subprocess.run', return_value=run):
+            result = config_tool(options={'LOG_COLORS': True})
+
+        assert expected_snippet in result
+        if errors:
+            assert 'Confserver saved sdkconfig.' not in result
+            assert errors[0] in result
+
+    @pytest.mark.parametrize(
+        'ranges, expected', [({}, 'prior range 1..1000'), ({'FREERTOS_HZ': [10, 500]}, 'allowed range 10..500')]
+    )
+    def test_reports_previous_value_and_range_on_partial_apply(
+        self, config_tool: Callable[..., str], ranges: dict[str, list[int]], expected: str
+    ) -> None:
+        run = _confserver_run(
+            {'FREERTOS_HZ': 100, 'LOG_COLORS': True}, initial={'values': {'FREERTOS_HZ': 250}}, ranges=ranges
+        )
+        with mock.patch('subprocess.run', return_value=run):
+            result = config_tool(options={'FREERTOS_HZ': 99999, 'LOG_COLORS': True})
+
+        assert result.startswith('Some requested changes were not applied or could not be confirmed.')
+        assert f'FREERTOS_HZ: 100, not applied, requested 99999, previous value was 250, {expected}' in result
+        assert 'LOG_COLORS: true' in result
+
+    def test_saves_valid_changes_and_reports_hidden_options(
+        self, config_tool: Callable[..., str], tmp_path: Path
+    ) -> None:
+        pytest.importorskip('kconfserver')
+        kconfig = tmp_path / 'Kconfig'
+        kconfig.write_text(
+            'mainmenu "Test"\n'
+            'config PARENT\n    bool "Parent"\n'
+            'config CHILD\n    string "Child"\n    depends on PARENT\n'
+            'config FLAG\n    bool "Flag"\n'
+            'config HZ\n    int "HZ"\n    range 1 1000\n    default 100\n'
+            'config OFFSET\n    hex "Offset"\n    default 0x8000\n',
+            encoding='utf-8',
+        )
+        sdkconfig = tmp_path / 'sdkconfig'
+        sdkconfig.write_text('CONFIG_PARENT=y\nCONFIG_CHILD="before"\n', encoding='utf-8')
+        cmd = [sys.executable, '-m', 'kconfserver', '--kconfig', str(kconfig), '--config', str(sdkconfig)]
+        run = subprocess.run
+        with mock.patch('subprocess.run', side_effect=lambda _, **kwargs: run(cmd, timeout=15, **kwargs)):
+            result = config_tool(options={'PARENT': False, 'CHILD': 'before', 'FLAG': True, 'OFFSET': '0x9000'})
+
+            assert 'CHILD: no longer visible, cannot confirm saved value' in result
+            assert 'OFFSET: 36864' in result.splitlines()
+            saved = sdkconfig.read_text(encoding='utf-8')
+            assert 'CONFIG_CHILD=' not in saved
+            assert 'CONFIG_FLAG=y' in saved
+            assert 'CONFIG_OFFSET=0x9000' in saved
+
+            bad_result = config_tool(options={'HZ': '500ms'})
+            assert bad_result.startswith('Some requested changes were not applied or could not be confirmed.')
+            assert 'HZ: 100, not applied, requested "500ms", prior range 1..1000' in bad_result.splitlines()
+            assert 'which has type int' in bad_result
+
+            result = config_tool(reset=['FLAG'])
+
+        assert 'FLAG: false (using default)' in result
+        assert '# CONFIG_FLAG is not set' in sdkconfig.read_text(encoding='utf-8')
+
+    def test_save_error_does_not_claim_success(self, config_tool: Callable[..., str]) -> None:
+        error = 'Failed to save to /proj/sdkconfig: Permission denied'
+        with mock.patch('subprocess.run', return_value=_confserver_run({'FREERTOS_HZ': 250}, error=[error])):
+            result = config_tool(options={'FREERTOS_HZ': 250})
+
+        assert result.startswith('Failed to save sdkconfig.')
+        assert error in result
+
+    def test_reports_final_reset_states(self, config_tool: Callable[..., str]) -> None:
+        error = 'The following config symbol(s) were not found: BAD'
+        run = _confserver_run(
+            {'LOG_COLORS': False},
+            initial={'values': {'CHILD': 'stale', 'LOG_COLORS': True}, 'visible': {'CHILD': False}},
+            defaults={'CHILD': True, 'LOG_COLORS': True},
+            error=[error],
+        )
+        with mock.patch('subprocess.run', return_value=run):
+            result = config_tool(options={'CONFIG_LOG_COLORS': True}, reset=['LOG_COLORS', 'CHILD', 'BAD'])
+
+        assert result.count('LOG_COLORS:') == 1
+        assert 'LOG_COLORS: false (using default), reset requested after set' in result
+        assert 'CHILD: not visible (using default)' in result
+        assert 'stale' not in result
+        assert 'BAD: null, reset not applied' in result
+        assert error in result
+        assert 'sdkconfig.defaults' in result
+
+    def test_missing_reply_includes_stderr(self, config_tool: Callable[..., str]) -> None:
+        stdout = '{"version": 3, "values": {}}\n{"version":'
+        run = subprocess.CompletedProcess(args=[], returncode=0, stdout=stdout, stderr='buffer full')
+        with mock.patch('subprocess.run', return_value=run):
+            result = config_tool(options={'LOG_COLORS': True})
+
+        assert 'kconfserver did not answer' in result
+        assert 'buffer full' in result
 
 
 # ---------------------------------------------------------------------------
@@ -1292,7 +1619,7 @@ class TestMonitorDevice:
 
     def test_hard_timeout_is_twice_the_effective_timeout(self, monitor_tools: dict[str, Callable[..., Any]]) -> None:
         """The effective-timeout math itself (sum of waits plus sleeps) is covered
-        by TestBuildMonitorScript; this only checks the tool wires 2x it in."""
+        by TestBuildMonitorScript. This only checks that the tool passes twice the effective timeout."""
         with mock.patch('subprocess.run') as mock_run:
             mock_run.return_value = mock.Mock(returncode=0, stdout='', stderr='')
             monitor_tools['monitor_device'](commands='sleep 60\nexpect --timeout 20 ready')
@@ -1548,6 +1875,7 @@ class TestServerStartsOutsideProject:
         tools, _ = _start_server(mcp_ext, mock_mcp, str(invalid))
         assert 'build_project' in tools
         assert 'set_target' in tools
+        assert 'set_config_options' in tools
         assert 'flash_project' in tools
         assert 'clean_project' in tools
         assert 'monitor_device' in tools

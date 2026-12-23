@@ -305,6 +305,7 @@ Available Tools and Resources
 The MCP server provides the following tools:
 
 - ``set target``: Set the ESP-IDF target (esp32, esp32s3, esp32c6, etc.)
+- ``set config options``: Set Kconfig options or reset them to their defaults. The tool saves applied changes to ``sdkconfig`` and reports the resulting values and any changes it could not apply or confirm
 - ``build project``: Build the ESP-IDF project with the current target
 - ``flash project``: Flash the built project to a connected device. Specify it by port name
 - ``clean project``: Clean build artifacts

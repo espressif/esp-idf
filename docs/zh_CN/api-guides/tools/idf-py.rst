@@ -305,6 +305,7 @@ ESP-IDF 的 MCP（Model Context Protocol，模型上下文协议）服务器可�
 MCP 服务器提供以下工具：
 
 - ``set target``：设置 ESP-IDF 的目标芯片（esp32，esp32s3，esp32c6 等）
+- ``set config options``：设置 Kconfig 选项，或将其重置为默认值。该工具会将已应用的更改保存到 ``sdkconfig`` 中，并报告最终生效的配置值，以及无法应用或无法确认的更改
 - ``build project``：使用当前目标构建 ESP-IDF 项目
 - ``flash project``：将已构建的项目烧录到已连接的设备，通过端口名称进行指定
 - ``clean project``：清理构建产物
