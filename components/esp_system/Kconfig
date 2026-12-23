@@ -121,8 +121,15 @@ menu "ESP System Settings"
         depends on ESP_SYSTEM_RTC_FAST_MEM_AS_HEAP_DEPCHECK
         help
             This config option allows to add RTC fast memory region to system heap with capability
-            similar to that of DRAM region but without DMA. Speed wise RTC fast memory operates on
-            APB clock and hence does not have much performance impact.
+            similar to that of DRAM region but without DMA.
+
+            Access speed is target dependent. On some targets (e.g. ESP32), RTC fast memory
+            access speed is close to that of DRAM. On others (e.g. ESP32-P4, ESP32-S31), RTC fast memory
+            sits in the LP domain and is accessed through the LP bus clocked by RTC_FAST_CLK,
+            making it more than an order of magnitude slower than DRAM. On such targets,
+            consider disabling this option for performance-sensitive applications, as the heap
+            allocator may return RTC fast memory for generic allocations once DRAM is exhausted.
+            Refer to the Memory Types section of the API guide for more details.
 
     choice ESP_BACKTRACING_METHOD
         prompt "Backtracing method"

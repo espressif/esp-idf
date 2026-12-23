@@ -42,7 +42,8 @@ choice RTC_FAST_CLK_SRC
 
         Choosing the faster 40 MHz XTAL can allow modules which depend on RTC_FAST
         to work at a higher clock frequency. With this the ULP LP-Core will run with a
-        CPU frequency of 40 Mhz instead of the default 20 Mhz.
+        CPU frequency of 40 Mhz instead of the default 20 Mhz. It also roughly halves the
+        access time of the HP CPU to RTC fast memory (LP RAM).
 
         The drawback is that the XTAL is usually powered down during sleep, as
         it draw a lot of power. Choosing this option will cause the XTAL to stay
