@@ -220,7 +220,8 @@ if(CONFIG_ESP_SYSTEM_USE_EH_FRAME)
     idf_build_set_property(COMPILE_OPTIONS "-fasynchronous-unwind-tables" APPEND)
 endif()
 
-if(CONFIG_ESP_SYSTEM_USE_FRAME_POINTER)
+# The bootloader has no panic handler that could use the frame pointer, and its size is limited
+if(CONFIG_ESP_SYSTEM_USE_FRAME_POINTER AND NOT BOOTLOADER_BUILD)
     idf_build_set_property(COMPILE_OPTIONS "-fno-omit-frame-pointer" APPEND)
     if(CMAKE_C_COMPILER_ID MATCHES "GNU")
         idf_build_set_property(COMPILE_OPTIONS "-mno-omit-leaf-frame-pointer" APPEND)

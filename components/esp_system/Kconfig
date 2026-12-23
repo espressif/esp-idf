@@ -154,6 +154,7 @@ menu "ESP System Settings"
                 of the frame pointer is to be able to generate a backtrace from the panic handler on exception.
                 Enabling this option results in bigger and slightly slower code since all functions will have
                 to populate this register and won't be able to use it as a general-purpose register anymore.
+                This option does not affect the bootloader, which is always built without the frame pointer.
 
     endchoice
 
