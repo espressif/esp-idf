@@ -269,7 +269,11 @@ esp_err_t esp_nan_app_end_peer_datapaths(uint8_t publish_id);
   * @brief      Install the NM-TK for @p peer_nmi.
   *
   * The firmware holds one NM-TK. A key held for another NMI is deleted first,
-  * unless that NMI still has an active NDP.
+  * unless that NMI still has an active or pending NDP; the install then fails.
+  *
+  * The latest pairing wins: pairing a second peer replaces the NM-TK of an idle
+  * first peer. The first peer stays in the paired-peer cache, but its protected
+  * unicast management frames are dropped until an NM-TK is installed for it again.
   *
   * @param      peer_nmi  Peer NMI the key is bound to.
   * @param      tk        Temporal key.

@@ -48,8 +48,6 @@ static const char *NAN_PASN_TAG = "nan_pasn";
 #define NAN_DEFAULT_PAIRING_PIN "000000"
 #define NAN_PASN_AUTH_TIMEOUT_SECS 10
 
-/* Match nan_app pairwise key install for NAN data path (esp_wifi_set_nan_key_internal). */
-#define NAN_PASN_WIFI_ALG_CCMP    3
 #define NAN_PASN_KEY_FLAG_RX      BIT(2)
 #define NAN_PASN_KEY_FLAG_TX      BIT(3)
 #define NAN_PASN_KEY_FLAG_PAIRWISE BIT(5)
