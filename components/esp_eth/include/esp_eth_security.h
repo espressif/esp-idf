@@ -35,6 +35,9 @@ typedef enum {
 /**
  * @brief Ethernet security application event base
  *
+ * @note This API is experimental and may change in future ESP-IDF releases.
+ * Enable CONFIG_IDF_EXPERIMENTAL_FEATURES to use it.
+ *
  * ETH_EVENT is reserved for physical Ethernet lifecycle/link events. Security
  * authentication/readiness notifications are published on this independent
  * event base.

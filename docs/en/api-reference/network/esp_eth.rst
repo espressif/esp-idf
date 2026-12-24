@@ -876,6 +876,35 @@ For architecture details, configuration, and usage guidance, see :component_file
 
 A working demonstration is available in :example:`ethernet/sublayer`, which shares one Ethernet driver between an untagged ``esp_netif`` and a tagged VLAN ``esp_netif``.
 
+.. _ethernet-security:
+
+Ethernet Security
+^^^^^^^^^^^^^^^^^
+
+The ``esp_eth_security`` component secures an Ethernet link with IEEE 802.1X authentication and MACsec (IEEE 802.1AE) encryption, using MKA (MACsec Key Agreement) to manage the keys. A security session controls one physical Ethernet driver through the :ref:`Ethernet sublayer <ethernet-sublayer>`. Until the link is secured, the session blocks all traffic except EAPOL frames.
+
+.. note::
+    Ethernet security is an **experimental** feature. Enable :menuitem:`CONFIG_IDF_EXPERIMENTAL_FEATURES`, then :menuitem:`CONFIG_ETH_802_1X_ENABLE` for 802.1X authentication and :menuitem:`CONFIG_ETH_MACSEC_MKA_ENABLE` for MACsec. The API may change in future ESP-IDF releases.
+
+The session mode selects how the link is secured:
+
+- :cpp:enumerator:`ESP_ETH_SECURITY_MODE_EAP_ONLY`: 802.1X authentication only. Frames are not encrypted.
+- :cpp:enumerator:`ESP_ETH_SECURITY_MODE_MKA_PSK`: MACsec with a pre-shared key.
+- :cpp:enumerator:`ESP_ETH_SECURITY_MODE_EAP_MKA`: 802.1X authentication first, then MACsec with a key derived from the authentication.
+
+To set up a session:
+
+1. Install the Ethernet driver and create the session with :cpp:func:`esp_eth_security_session_new`.
+2. Pass the sublayer configuration to :cpp:func:`esp_eth_security_session_configure_sublayer`, then create the sublayer with ``esp_eth_sublayer_new()``.
+3. Attach the network interfaces to the sublayer and start Ethernet.
+4. Wait for :cpp:enumerator:`ESP_ETH_SECURITY_EVENT_READY` before using the network. :cpp:enumerator:`ESP_ETH_SECURITY_EVENT_AUTH_SUCCESS` only reports the end of the authentication. With ``ESP_ETH_SECURITY_MODE_EAP_MKA``, traffic stays blocked until MKA and MACsec are also set up.
+
+To tear down a session:
+
+1. Call :cpp:func:`esp_eth_security_session_quiesce`.
+2. Stop Ethernet and wait for :cpp:enumerator:`ETHERNET_EVENT_STOP`.
+3. Destroy the network interfaces, delete the sublayer, and then call :cpp:func:`esp_eth_security_session_del`.
+
 .. ---------------------------- API Reference ----------------------------------
 
 API Reference
@@ -891,3 +920,6 @@ API Reference
 .. include-build-file:: inc/esp_eth_phy.inc
 .. include-build-file:: inc/esp_eth_phy_802_3.inc
 .. include-build-file:: inc/esp_eth_netif_glue.inc
+.. include-build-file:: inc/esp_eth_security_session.inc
+.. include-build-file:: inc/esp_eth_security.inc
+.. include-build-file:: inc/esp_eth_macsec.inc

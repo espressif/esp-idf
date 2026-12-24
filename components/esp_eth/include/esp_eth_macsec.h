@@ -14,6 +14,8 @@ extern "C" {
 /**
  * @brief MACsec runtime statistics
  *
+ * @note This API is experimental and may change in future ESP-IDF releases.
+ *
  * The counters are diagnostic snapshots exposed by the Ethernet security
  * session API. Applications do not own or manipulate the underlying SecY.
  */

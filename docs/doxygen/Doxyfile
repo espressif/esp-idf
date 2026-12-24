@@ -204,6 +204,9 @@ INPUT = \
     $(PROJECT_PATH)/components/esp_eth/include/esp_eth_phy_802_3.h \
     $(PROJECT_PATH)/components/esp_eth/include/esp_eth_phy.h \
     $(PROJECT_PATH)/components/esp_eth/include/esp_eth.h \
+    $(PROJECT_PATH)/components/esp_eth/include/esp_eth_macsec.h \
+    $(PROJECT_PATH)/components/esp_eth/include/esp_eth_security.h \
+    $(PROJECT_PATH)/components/esp_eth_security/include/esp_eth_security_session.h \
     $(PROJECT_PATH)/components/esp_event/include/esp_event_base.h \
     $(PROJECT_PATH)/components/esp_event/include/esp_event.h \
     $(PROJECT_PATH)/components/esp_hal_ana_conv/include/hal/adc_types.h \
@@ -408,6 +411,9 @@ PREDEFINED             = \
     $(ENV_DOXYGEN_DEFINES) \
     __DOXYGEN__=1 \
     CONFIG_VFS_SUPPORT_IO=1 \
+    CONFIG_ETH_802_1X_ENABLE=1 \
+    CONFIG_ETH_MACSEC_ENABLE=1 \
+    CONFIG_ETH_MACSEC_MKA_ENABLE=1 \
     __attribute__(x)= \
     _Static_assert()= \
     ESP_STATIC_ASSERT()= \
