@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2021-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2021-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -144,3 +144,150 @@ static void ledc_output_in_sleep(void)
 }
 
 TEST_CASE_MULTIPLE_DEVICES("ledc can output during light sleep", "[ledc][test_env=generic_multi_device]", ledc_output_in_sleep, ledc_output_monitor);
+
+// The number of users that need the clock source to stay on during light sleep
+static int32_t get_clk_sleep_users(esp_sleep_sub_mode_t mode)
+{
+    return esp_sleep_sub_mode_dump_config(NULL)[mode];
+}
+
+static void config_low_speed_timer(ledc_timer_t timer, ledc_clk_cfg_t clk_cfg)
+{
+    ledc_timer_config_t ledc_time_config = create_default_timer_config();
+    ledc_time_config.speed_mode = LEDC_LOW_SPEED_MODE;
+    ledc_time_config.timer_num = timer;
+    ledc_time_config.clk_cfg = clk_cfg;
+    ledc_time_config.freq_hz = TEST_PWM_LOW_FREQ;
+    TEST_ESP_OK(ledc_timer_config(&ledc_time_config));
+}
+
+static esp_err_t delete_low_speed_timer(ledc_timer_t timer)
+{
+    ledc_timer_config_t ledc_time_config = {};
+    ledc_time_config.speed_mode = LEDC_LOW_SPEED_MODE;
+    ledc_time_config.timer_num = timer;
+    ledc_time_config.deconfigure = true;
+    TEST_ESP_OK(ledc_timer_pause(LEDC_LOW_SPEED_MODE, timer));
+    return ledc_timer_config(&ledc_time_config);
+}
+
+static void config_keep_alive_channel(ledc_channel_t channel, int gpio_num, ledc_timer_t timer)
+{
+    ledc_channel_config_t ledc_ch_config = initialize_channel_config();
+    ledc_ch_config.speed_mode = LEDC_LOW_SPEED_MODE;
+    ledc_ch_config.channel = channel;
+    ledc_ch_config.gpio_num = gpio_num;
+    ledc_ch_config.timer_sel = timer;
+    ledc_ch_config.sleep_mode = LEDC_SLEEP_MODE_KEEP_ALIVE;
+    TEST_ESP_OK(ledc_channel_config(&ledc_ch_config));
+}
+
+TEST_CASE("ledc keeps the clock on in light sleep after another timer is deleted", "[ledc]")
+{
+    const int32_t users = get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE);
+    config_low_speed_timer(LEDC_TIMER_0, LEDC_USE_RC_FAST_CLK);
+    config_low_speed_timer(LEDC_TIMER_1, LEDC_USE_RC_FAST_CLK);
+    config_keep_alive_channel(LEDC_CHANNEL_0, PULSE_IO, LEDC_TIMER_0);
+    TEST_ASSERT_EQUAL_INT32(users + 1, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+
+    TEST_ESP_OK(delete_low_speed_timer(LEDC_TIMER_1));
+    TEST_ASSERT_EQUAL_INT32(users + 1, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+
+    TEST_ESP_OK(delete_low_speed_timer(LEDC_TIMER_0));
+    TEST_ASSERT_EQUAL_INT32(users, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+}
+
+#if SOC_LEDC_SUPPORT_XTAL_CLOCK
+TEST_CASE("ledc keeps the new clock on in light sleep after a clock source change", "[ledc]")
+{
+    const int32_t rc_fast_users = get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE);
+    const int32_t xtal_users = get_clk_sleep_users(ESP_SLEEP_DIG_USE_XTAL_MODE);
+    config_low_speed_timer(LEDC_TIMER_0, LEDC_USE_RC_FAST_CLK);
+    config_keep_alive_channel(LEDC_CHANNEL_0, PULSE_IO, LEDC_TIMER_0);
+    TEST_ASSERT_EQUAL_INT32(rc_fast_users + 1, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+    TEST_ASSERT_EQUAL_INT32(xtal_users, get_clk_sleep_users(ESP_SLEEP_DIG_USE_XTAL_MODE));
+
+    config_low_speed_timer(LEDC_TIMER_0, LEDC_USE_XTAL_CLK);
+    TEST_ASSERT_EQUAL_INT32(rc_fast_users, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+    TEST_ASSERT_EQUAL_INT32(xtal_users + 1, get_clk_sleep_users(ESP_SLEEP_DIG_USE_XTAL_MODE));
+
+    TEST_ESP_OK(delete_low_speed_timer(LEDC_TIMER_0));
+    TEST_ASSERT_EQUAL_INT32(rc_fast_users, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+    TEST_ASSERT_EQUAL_INT32(xtal_users, get_clk_sleep_users(ESP_SLEEP_DIG_USE_XTAL_MODE));
+}
+#endif
+
+TEST_CASE("ledc keeps the clock on in light sleep for each channel that uses it", "[ledc]")
+{
+    const int32_t users = get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE);
+    config_low_speed_timer(LEDC_TIMER_0, LEDC_USE_RC_FAST_CLK);
+    config_low_speed_timer(LEDC_TIMER_1, LEDC_USE_RC_FAST_CLK);
+    config_keep_alive_channel(LEDC_CHANNEL_0, PULSE_IO, LEDC_TIMER_0);
+    // The clock is already kept on when the second channel starts to use it
+    config_keep_alive_channel(LEDC_CHANNEL_1, GPIO_NUM_4, LEDC_TIMER_0);
+
+    TEST_ESP_OK(ledc_bind_channel_timer(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, LEDC_TIMER_1));
+    TEST_ESP_OK(delete_low_speed_timer(LEDC_TIMER_1));
+    TEST_ASSERT_EQUAL_INT32(users + 1, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+
+    TEST_ESP_OK(delete_low_speed_timer(LEDC_TIMER_0));
+    TEST_ASSERT_EQUAL_INT32(users, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+}
+
+TEST_CASE("ledc counts a channel that is configured twice once", "[ledc]")
+{
+    const int32_t users = get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE);
+    config_low_speed_timer(LEDC_TIMER_0, LEDC_USE_RC_FAST_CLK);
+    config_low_speed_timer(LEDC_TIMER_1, LEDC_USE_RC_FAST_CLK);
+    config_keep_alive_channel(LEDC_CHANNEL_0, PULSE_IO, LEDC_TIMER_0);
+    config_keep_alive_channel(LEDC_CHANNEL_0, PULSE_IO, LEDC_TIMER_0);
+    TEST_ASSERT_EQUAL_INT32(users + 1, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+
+    // No channel uses timer 0 after this
+    TEST_ESP_OK(ledc_bind_channel_timer(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, LEDC_TIMER_1));
+    TEST_ESP_OK(delete_low_speed_timer(LEDC_TIMER_1));
+    TEST_ASSERT_EQUAL_INT32(users, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+}
+
+#if SOC_CLK_TREE_SUPPORTED
+#if SOC_LEDC_SUPPORT_APB_CLOCK
+#define TEST_CLK_OFF_IN_SLEEP LEDC_USE_APB_CLK
+#else
+#define TEST_CLK_OFF_IN_SLEEP LEDC_USE_PLL_DIV_CLK
+#endif
+
+TEST_CASE("ledc keeps the clock on in light sleep after the timer used a clock that cannot stay on", "[ledc]")
+{
+    const int32_t users = get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE);
+    // The channel starts on a clock that cannot stay on
+    config_low_speed_timer(LEDC_TIMER_0, TEST_CLK_OFF_IN_SLEEP);
+    config_keep_alive_channel(LEDC_CHANNEL_0, PULSE_IO, LEDC_TIMER_0);
+    TEST_ASSERT_EQUAL_INT32(users, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+    config_low_speed_timer(LEDC_TIMER_0, LEDC_USE_RC_FAST_CLK);
+    TEST_ASSERT_EQUAL_INT32(users + 1, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+
+    // The timer changes to such a clock and back
+    config_low_speed_timer(LEDC_TIMER_0, TEST_CLK_OFF_IN_SLEEP);
+    TEST_ASSERT_EQUAL_INT32(users, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+    config_low_speed_timer(LEDC_TIMER_0, LEDC_USE_RC_FAST_CLK);
+    TEST_ASSERT_EQUAL_INT32(users + 1, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+
+    TEST_ESP_OK(delete_low_speed_timer(LEDC_TIMER_0));
+    TEST_ASSERT_EQUAL_INT32(users, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+}
+#endif // SOC_CLK_TREE_SUPPORTED
+
+TEST_CASE("ledc keeps the clock on in light sleep for a timer that is configured again", "[ledc]")
+{
+    const int32_t users = get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE);
+    config_low_speed_timer(LEDC_TIMER_0, LEDC_USE_RC_FAST_CLK);
+    TEST_ESP_OK(delete_low_speed_timer(LEDC_TIMER_0));
+    TEST_ESP_ERR(ESP_ERR_INVALID_STATE, delete_low_speed_timer(LEDC_TIMER_0));
+
+    // The timer is not configured when the channel starts to use it
+    config_keep_alive_channel(LEDC_CHANNEL_0, PULSE_IO, LEDC_TIMER_0);
+    TEST_ASSERT_EQUAL_INT32(users, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+
+    config_low_speed_timer(LEDC_TIMER_0, LEDC_USE_RC_FAST_CLK);
+    TEST_ASSERT_EQUAL_INT32(users + 1, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+}
