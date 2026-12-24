@@ -5,3 +5,5 @@ CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP=y
 CONFIG_ESP_PERIPH_CTRL_FUNC_IN_IRAM=n
 CONFIG_RTC_CLK_FUNC_IN_IRAM=n
 CONFIG_RTC_TIME_FUNC_IN_IRAM=n
+# Detects a stack pointer outside of the task stack bounds, e.g. while switching to a shared stack
+CONFIG_FREERTOS_CHECK_STACKOVERFLOW_PTRVAL=y

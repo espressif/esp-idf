@@ -1,3 +1,5 @@
 # Test configuration for using esp-system with under single core on a multicore target. Only tested on the ESP32
 CONFIG_IDF_TARGET="esp32"
 CONFIG_FREERTOS_UNICORE=y
+# Detects a stack pointer outside of the task stack bounds, e.g. while switching to a shared stack
+CONFIG_FREERTOS_CHECK_STACKOVERFLOW_PTRVAL=y

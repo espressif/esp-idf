@@ -1,20 +1,20 @@
 /*
- * SPDX-FileCopyrightText: 2015-2023 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2015-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #include <xtensa_context.h>
 
-    .extern xtensa_shared_stack
-    .extern xtensa_shared_stack_callback
-    .extern xtensa_shared_stack_function_done
-    .extern xtensa_shared_stack_env
+/* Offsets of shared_stack_ctx_t fields, see expression_with_stack.c */
+#define SHARED_STACK_CTX_STACK_TOP  0
+#define SHARED_STACK_CTX_ENV        8
+
     .extern longjmp
     .text
 
 
-/* extern void esp_shared_stack_invoke_function(void) */
+/* extern void esp_shared_stack_invoke_function(shared_stack_ctx_t *ctx, void (*entry)(shared_stack_ctx_t *ctx)) */
 
     .globl     esp_shared_stack_invoke_function
     .type       esp_shared_stack_invoke_function,@function
@@ -22,22 +22,15 @@
 esp_shared_stack_invoke_function:
 
     #ifndef __XTENSA_CALL0_ABI__
-    movi    a0, 0                   /* must not rotate the window here, */
-                                    /* the state of execution for shared stack */
-                                    /* functions will be completely destroyed at end */
-    movi    a6, xtensa_shared_stack
-    l32i    sp, a6, 0               /* load shared stack pointer */
-    movi    a12, xtensa_shared_stack_callback
-    l32i    a12, a12, 0
-    callx4  a12                     /* call user function */
-    movi    a6, xtensa_shared_stack_function_done
+    entry   sp, 16
+    l32i    sp, a2, SHARED_STACK_CTX_STACK_TOP  /* switch to the shared stack */
+    movi    a0, 0                       /* this function never returns, terminate backtraces here */
+    mov     a6, a2
+    callx4  a3                          /* entry(ctx) */
+    addi    a6, a2, SHARED_STACK_CTX_ENV
     movi    a7, 1
-    s32i    a7, a6, 0               /* hint the function was finished */
-    movi    a6, xtensa_shared_stack_env
-    movi    a7, 0
-    movi    a12, longjmp
-    callx4  a12                 /* jump to last clean state previously saved */
-    ret
+    movi    a3, longjmp
+    callx4  a3                          /* longjmp(ctx->env, 1): return to the state saved by setjmp() */
     #else
     #error "this code is written for Window ABI"
     #endif
