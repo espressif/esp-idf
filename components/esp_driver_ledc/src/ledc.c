@@ -731,19 +731,24 @@ static esp_err_t ledc_set_timer_div(ledc_mode_t speed_mode, ledc_timer_t timer_n
         }
         // only warn when the timer gets a new clock, not on every frequency change
         const bool is_new_clk = !p_ledc_obj[speed_mode]->glb_clk_is_acquired[timer_num] || p_ledc_obj[speed_mode]->glb_clk != glb_clk;
-        p_ledc_obj[speed_mode]->glb_clk_is_acquired[timer_num] = true;
         if (p_ledc_obj[speed_mode]->glb_clk != glb_clk) {
             // TODO: release old glb_clk (if not UNINIT), and acquire new glb_clk [clk_tree]
+            esp_err_t err = esp_clk_tree_acquire_src((soc_module_clk_t)glb_clk, NULL);
+            if (err != ESP_OK) {
+                portEXIT_CRITICAL(&ledc_spinlock);
+                ESP_LOGE(LEDC_TAG, "clock source enable failed");
+                return err;
+            }
             // stop keeping the old global clock on during sleep, the new one is handled below
             if (p_ledc_obj[speed_mode]->glb_clk_xpd) {
                 ledc_glb_clk_set_sleep_mode(speed_mode, false);
             }
             p_ledc_obj[speed_mode]->glb_clk = glb_clk;
-            ESP_RETURN_ON_ERROR(esp_clk_tree_acquire_src((soc_module_clk_t)glb_clk, NULL), LEDC_TAG, "clock source enable failed");
             PERIPH_RCC_ATOMIC() {
                 ledc_hal_set_slow_clk_sel(&(p_ledc_obj[speed_mode]->ledc_hal), glb_clk);
             }
         }
+        p_ledc_obj[speed_mode]->glb_clk_is_acquired[timer_num] = true;
         // acquire power domain for the timer clock source if desired and possible
         if (p_ledc_obj[speed_mode]->timer_xpd_ref_cnt[timer_num] > 0 && !p_ledc_obj[speed_mode]->glb_clk_xpd) {
             timer_clk_xpd_err = ledc_glb_clk_set_sleep_mode(speed_mode, true) && is_new_clk;
