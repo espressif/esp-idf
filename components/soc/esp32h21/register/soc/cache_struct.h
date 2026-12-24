@@ -1,5 +1,5 @@
 /**
- * SPDX-FileCopyrightText: 2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2025-2026 Espressif Systems (Shanghai) CO LTD
  *
  *  SPDX-License-Identifier: Apache-2.0 OR MIT
  */
@@ -28,7 +28,16 @@ typedef union {
          *  1: Disable
          */
         uint32_t l1_cache_shut_bus1:1;
-        uint32_t reserved_2:30;
+        uint32_t reserved_2:6;
+        /** l1_cache_arb_mode : R/W; bitpos: [9:8]; default: 0;
+         *  Internal debug control field.
+         *  bits[1:0]: Arbitration mode.
+         *    0: Round-robin, hold bus until data fetch completes.
+         *    1: Round-robin, release bus after request is issued.
+         *    2/3: Random arbitration.
+         */
+        uint32_t l1_cache_arb_mode:2;
+        uint32_t reserved_10:22;
     };
     uint32_t val;
 } cache_l1_cache_ctrl_reg_t;

@@ -38,3 +38,4 @@
 #define ESP_ROM_HAS_SUBOPTIMAL_NEWLIB_ON_MISALIGNED_MEMORY  (1) // ROM mem/str functions are not optimized well for misaligned memory access.
 #define ESP_ROM_SUPPORT_SECURE_BOOT_FAST_WAKEUP (1) // ROM supports the secure boot fast wakeup feature
 #define ESP_ROM_BOOTLOADER_OFFSET_FLASH     (0x0) // Bootloader offset in flash determined by the ROM bootloader
+#define ESP_ROM_CACHE_PRELOAD_SIZE_NEEDS_CONVERSION   (1) // ROM API `Cache_Start_ICache_Preload` incorrectly divides the size by the cache line size.

@@ -46,13 +46,14 @@ extern "C" {
 #define CACHE_LL_L1_DCACHE_AUTOLOAD                      (1<<2)
 
 /**
- * @brief Preload strategy
+ * @brief Arbiter strategy
+ * note: The arbiter strategy is not supported on ESP32S3, only for compatibility
  */
 typedef enum {
-    CACHE_LL_PRELOAD_UNTIL_FETCH_DONE = 0,
-    CACHE_LL_PRELOAD_AFTER_FETCH = 1,
-    CACHE_LL_PRELOAD_ARBITRARY = 2,
-} cache_ll_preload_strategy_t;
+    CACHE_LL_ARBITER_UNTIL_FETCH_DONE = 0,          //Round-robin, hold bus until data fetch completes.
+    CACHE_LL_ARBITER_AFTER_FETCH = 1,               //Round-robin, release bus after request is issued.
+    CACHE_LL_ARBITER_ARBITRARY = 2,                 //Random arbitration.
+} cache_ll_arbiter_strategy_t;
 
 /**
  * @brief Initialize the cache clock
@@ -207,10 +208,10 @@ static inline void cache_ll_l1_dcache_preload_wait_done(uint32_t cache_id)
 }
 
 /**
- * @brief Set the preload strategy (no-op)
+ * @brief Set the arbiter strategy (no-op)
  */
 __attribute__((always_inline))
-static inline void cache_ll_preload_set_strategy(uint32_t cache_level, cache_type_t type, uint32_t cache_id, cache_ll_preload_strategy_t strategy)
+static inline void cache_ll_arbiter_set_strategy(uint32_t cache_level, cache_type_t type, uint32_t cache_id, cache_ll_arbiter_strategy_t strategy)
 {
     (void)cache_level;
     (void)type;
@@ -234,7 +235,7 @@ static inline void cache_ll_preload_set_strategy(uint32_t cache_level, cache_typ
 __attribute__((always_inline))
 static inline void cache_ll_preload(uint32_t cache_level, cache_type_t type, uint32_t cache_id, uint32_t vaddr, uint32_t size, cache_preload_order_t order)
 {
-    HAL_ASSERT(cache_level == 1);
+    HAL_ASSERT(cache_level == CACHE_LL_LEVEL_EXT_MEM);
     switch (type) {
     case CACHE_TYPE_INSTRUCTION:
         cache_ll_l1_icache_preload(cache_id, vaddr, size, order);
@@ -260,7 +261,7 @@ static inline void cache_ll_preload(uint32_t cache_level, cache_type_t type, uin
 __attribute__((always_inline))
 static inline void cache_ll_preload_wait_done(uint32_t cache_level, cache_type_t type, uint32_t cache_id)
 {
-    HAL_ASSERT(cache_level == 1);
+    HAL_ASSERT(cache_level == CACHE_LL_LEVEL_EXT_MEM);
     switch (type) {
     case CACHE_TYPE_INSTRUCTION:
         cache_ll_l1_icache_preload_wait_done(cache_id);

@@ -43,13 +43,14 @@ extern "C" {
 #define CACHE_LL_L1_ICACHE_AUTOLOAD                 (1<<2)
 
 /**
- * @brief Preload strategy
+ * @brief Arbiter strategy
+ * note: The arbiter strategy is not supported on ESP32C3, only for compatibility
  */
 typedef enum {
-    CACHE_LL_PRELOAD_UNTIL_FETCH_DONE = 0,
-    CACHE_LL_PRELOAD_AFTER_FETCH = 1,
-    CACHE_LL_PRELOAD_ARBITRARY = 2,
-} cache_ll_preload_strategy_t;
+    CACHE_LL_ARBITER_UNTIL_FETCH_DONE = 0,          //Round-robin, hold bus until data fetch completes.
+    CACHE_LL_ARBITER_AFTER_FETCH = 1,               //Round-robin, release bus after request is issued.
+    CACHE_LL_ARBITER_ARBITRARY = 2,                 //Random arbitration.
+} cache_ll_arbiter_strategy_t;
 
 /**
  * @brief Initialize the cache clock
@@ -209,10 +210,10 @@ static inline void cache_ll_unfreeze_cache(uint32_t cache_level, cache_type_t ty
 }
 
 /**
- * @brief Set the preload strategy (no-op)
+ * @brief Set the arbiter strategy (no-op)
  */
 __attribute__((always_inline))
-static inline void cache_ll_preload_set_strategy(uint32_t cache_level, cache_type_t type, uint32_t cache_id, cache_ll_preload_strategy_t strategy)
+static inline void cache_ll_arbiter_set_strategy(uint32_t cache_level, cache_type_t type, uint32_t cache_id, cache_ll_arbiter_strategy_t strategy)
 {
     (void)cache_level;
     (void)type;
@@ -221,14 +222,13 @@ static inline void cache_ll_preload_set_strategy(uint32_t cache_level, cache_typ
 }
 
 /**
- * @brief Preload cache (L1 ICache only)
+ * @brief Preload cache (L1 unified)
  *
  * Starts preload for the given region and does not wait. Use
  * cache_ll_preload_wait_done() to wait for completion.
- * DATA type is no-op.
  *
  * @param cache_level  level of the cache (must be CACHE_LL_LEVEL_EXT_MEM)
- * @param type         see `cache_type_t` (only INSTRUCTION and ALL trigger preload)
+ * @param type         see `cache_type_t`
  * @param cache_id     id of the cache (unused on C3; pass 0 or CACHE_LL_ID_ALL)
  * @param vaddr        start virtual address of the preload region
  * @param size         size of the preload region in bytes
@@ -238,10 +238,9 @@ __attribute__((always_inline))
 static inline void cache_ll_preload(uint32_t cache_level, cache_type_t type, uint32_t cache_id, uint32_t vaddr, uint32_t size, cache_preload_order_t order)
 {
     (void)cache_id;
+    (void)type;
     HAL_ASSERT(cache_level == CACHE_LL_LEVEL_EXT_MEM);
-    if (type == CACHE_TYPE_DATA) {
-        return;
-    }
+    //Shared Cache for both instructions and data
     Cache_Start_ICache_Preload(vaddr, size, order);
 }
 
@@ -252,10 +251,9 @@ __attribute__((always_inline))
 static inline void cache_ll_preload_wait_done(uint32_t cache_level, cache_type_t type, uint32_t cache_id)
 {
     (void)cache_id;
+    (void)type;
     HAL_ASSERT(cache_level == CACHE_LL_LEVEL_EXT_MEM);
-    if (type == CACHE_TYPE_DATA) {
-        return;
-    }
+    //Shared Cache for both instructions and data
     while (Cache_ICache_Preload_Done() == 0) {
     }
 }

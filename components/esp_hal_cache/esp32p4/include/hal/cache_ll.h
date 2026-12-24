@@ -56,13 +56,13 @@ extern "C" {
 #define CACHE_LL_L1_CORE1_EVENT_MASK                (1<<1)
 
 /**
- * @brief Preload strategy
+ * @brief Arbiter strategy
  */
 typedef enum {
-    CACHE_LL_PRELOAD_UNTIL_FETCH_DONE = 0,
-    CACHE_LL_PRELOAD_AFTER_FETCH = 1,
-    CACHE_LL_PRELOAD_ARBITRARY = 2,
-} cache_ll_preload_strategy_t;
+    CACHE_LL_ARBITER_UNTIL_FETCH_DONE = 0,          //Round-robin, hold bus until data fetch completes.
+    CACHE_LL_ARBITER_AFTER_FETCH = 1,               //Round-robin, release bus after request is issued.
+    CACHE_LL_ARBITER_ARBITRARY = 2,                 //Random arbitration.
+} cache_ll_arbiter_strategy_t;
 
 /**
  * @brief Initialize the cache clock
@@ -1058,68 +1058,58 @@ static inline void cache_ll_l2_preload_wait_done(uint32_t cache_id)
  * Cache Preload
  *----------------------------------------------------------------------------*/
 /**
- * @brief Set the preload strategy
+ * @brief Set the arbiter strategy
  *
  * @param cache_level  level of the cache
  * @param type         see `cache_type_t`
  * @param cache_id     id of the cache in this type and level
- * @param strategy     the preload strategy
+ * @param strategy     the arbiter strategy
  */
 __attribute__((always_inline))
-static inline void cache_ll_preload_set_strategy(uint32_t cache_level, cache_type_t type, uint32_t cache_id, cache_ll_preload_strategy_t strategy)
+static inline void cache_ll_arbiter_set_strategy(uint32_t cache_level, cache_type_t type, uint32_t cache_id, cache_ll_arbiter_strategy_t strategy)
 {
-#if HAL_CONFIG(CHIP_SUPPORT_MIN_REV) >= 300
-    if (cache_level == 2 || cache_level == CACHE_LL_LEVEL_ALL) {
-        CACHE.l2_cache_ctrl.l2_cache_undef_op = strategy;
+    if (cache_level == CACHE_LL_LEVEL_EXT_MEM || cache_level == CACHE_LL_LEVEL_ALL) {
+        CACHE.l2_cache_ctrl.l2_cache_arb_mode = strategy;
     }
-    if (cache_level == 1 || cache_level == CACHE_LL_LEVEL_ALL) {
+    if (cache_level == CACHE_LL_LEVEL_INT_MEM || cache_level == CACHE_LL_LEVEL_ALL) {
         switch (type) {
         case CACHE_TYPE_INSTRUCTION:
-            CACHE.l1_icache_ctrl.l1_icache_undef_op = strategy;
+            CACHE.l1_icache_ctrl.l1_icache_arb_mode = strategy;
             break;
         case CACHE_TYPE_DATA:
-            /* Force L1 D-cache undef_op to strategy 0 to avoid cache arbiter livelock. */
-            CACHE.l1_dcache_ctrl.l1_dcache_undef_op = CACHE_LL_PRELOAD_UNTIL_FETCH_DONE;
+            /* Force L1 D-cache arbiter to strategy 0 to avoid cache arbiter livelock. */
+            CACHE.l1_dcache_ctrl.l1_dcache_arb_mode = CACHE_LL_ARBITER_UNTIL_FETCH_DONE;
             break;
         case CACHE_TYPE_ALL:
         default:
-            CACHE.l1_icache_ctrl.l1_icache_undef_op = strategy;
-            /* Force L1 D-cache undef_op to strategy 0 to avoid cache arbiter livelock. */
-            CACHE.l1_dcache_ctrl.l1_dcache_undef_op = CACHE_LL_PRELOAD_UNTIL_FETCH_DONE;
+            CACHE.l1_icache_ctrl.l1_icache_arb_mode = strategy;
+            /* Force L1 D-cache arbiter to strategy 0 to avoid cache arbiter livelock. */
+            CACHE.l1_dcache_ctrl.l1_dcache_arb_mode = CACHE_LL_ARBITER_UNTIL_FETCH_DONE;
             break;
         }
     }
-#endif
 }
 
 /**
- * @brief Set D-cache undef_op for dual-core arbiter livelock workaround
+ * @brief Set D-cache arbiter for dual-core arbiter livelock workaround
  *
- * @param strategy preload strategy to set for the L1 D-cache arbiter
+ * @param strategy arbiter strategy to set for the L1 D-cache
  */
 __attribute__((always_inline))
-static inline void cache_ll_dcache_arbiter_set_strategy(cache_ll_preload_strategy_t strategy)
+static inline void cache_ll_dcache_arbiter_set_strategy(cache_ll_arbiter_strategy_t strategy)
 {
-#if HAL_CONFIG(CHIP_SUPPORT_MIN_REV) >= 300
-    CACHE.l1_dcache_ctrl.l1_dcache_undef_op = strategy;
-#else
-    (void)strategy;
-#endif
+    CACHE.l1_dcache_ctrl.l1_dcache_arb_mode = strategy;
 }
 
 /**
- * @brief Get D-cache undef_op for dual-core arbiter livelock workaround
+ * @brief Get D-cache arbiter for dual-core arbiter livelock workaround
  *
- * @return current preload strategy set for the L1 D-cache arbiter
+ * @return current arbiter strategy set for the L1 D-cache
  */
 __attribute__((always_inline))
-static inline cache_ll_preload_strategy_t cache_ll_dcache_arbiter_get_strategy(void)
+static inline cache_ll_arbiter_strategy_t cache_ll_dcache_arbiter_get_strategy(void)
 {
-#if HAL_CONFIG(CHIP_SUPPORT_MIN_REV) >= 300
-    return (cache_ll_preload_strategy_t)CACHE.l1_dcache_ctrl.l1_dcache_undef_op;
-#else
-    return CACHE_LL_PRELOAD_UNTIL_FETCH_DONE;
-#endif
+    return (cache_ll_arbiter_strategy_t)CACHE.l1_dcache_ctrl.l1_dcache_arb_mode;
 }
 
 /**
@@ -1138,10 +1128,10 @@ static inline cache_ll_preload_strategy_t cache_ll_dcache_arbiter_get_strategy(v
 __attribute__((always_inline))
 static inline void cache_ll_preload(uint32_t cache_level, cache_type_t type, uint32_t cache_id, uint32_t vaddr, uint32_t size, cache_preload_order_t order)
 {
-    if (cache_level == 2 || cache_level == CACHE_LL_LEVEL_ALL) {
+    if (cache_level == CACHE_LL_LEVEL_EXT_MEM || cache_level == CACHE_LL_LEVEL_ALL) {
         cache_ll_l2_preload(cache_id, vaddr, size, order);
     }
-    if (cache_level == 1 || cache_level == CACHE_LL_LEVEL_ALL) {
+    if (cache_level == CACHE_LL_LEVEL_INT_MEM || cache_level == CACHE_LL_LEVEL_ALL) {
         switch (type) {
         case CACHE_TYPE_INSTRUCTION:
             cache_ll_l1_icache_preload(cache_id, vaddr, size, order);
@@ -1168,11 +1158,11 @@ static inline void cache_ll_preload(uint32_t cache_level, cache_type_t type, uin
 __attribute__((always_inline))
 static inline void cache_ll_preload_wait_done(uint32_t cache_level, cache_type_t type, uint32_t cache_id)
 {
-    if (cache_level == 2 || cache_level == CACHE_LL_LEVEL_ALL) {
+    if (cache_level == CACHE_LL_LEVEL_EXT_MEM || cache_level == CACHE_LL_LEVEL_ALL) {
         cache_ll_l2_preload_wait_done(cache_id);
     }
 
-    if (cache_level == 1 || cache_level == CACHE_LL_LEVEL_ALL) {
+    if (cache_level == CACHE_LL_LEVEL_INT_MEM || cache_level == CACHE_LL_LEVEL_ALL) {
         switch (type) {
         case CACHE_TYPE_INSTRUCTION:
             cache_ll_l1_icache_preload_wait_done(cache_id);

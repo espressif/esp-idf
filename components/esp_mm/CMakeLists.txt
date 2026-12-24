@@ -9,22 +9,28 @@ set(includes "include")
 # Note: requires esp_mspi for cache_utils
 # REQUIRES esp_hal_cache — esp_mmu_map.h (public header) includes hal/mmu_types.h
 set(requires esp_hal_cache)
-set(priv_requires heap esp_hal_dma esp_mspi)
 
-set(srcs)
+set(priv_requires)
+if(NOT BOOTLOADER_BUILD)
+    list(APPEND priv_requires heap esp_hal_dma esp_mspi)
+endif()
 
-if(NOT CONFIG_APP_BUILD_TYPE_PURE_RAM_APP)
-    set(srcs "esp_mmu_map.c"
-             "port/${target}/ext_mem_layout.c"
-             "esp_cache_msync.c"
-             "esp_cache_utils.c")
+set(srcs "esp_cache_init.c")
 
-    if(CONFIG_IDF_TARGET_ESP32)
-        list(APPEND srcs "cache_esp32.c")
-    endif()
-else()
-    if(CONFIG_SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE)
-        list(APPEND srcs "esp_cache_msync.c")
+if(NOT BOOTLOADER_BUILD)
+    if(NOT CONFIG_APP_BUILD_TYPE_PURE_RAM_APP)
+        list(APPEND srcs "esp_mmu_map.c"
+                "port/${target}/ext_mem_layout.c"
+                "esp_cache_msync.c"
+                "esp_cache_utils.c")
+
+        if(CONFIG_IDF_TARGET_ESP32)
+            list(APPEND srcs "cache_esp32.c")
+        endif()
+    else()
+        if(CONFIG_SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE)
+            list(APPEND srcs "esp_cache_msync.c")
+        endif()
     endif()
 endif()
 
