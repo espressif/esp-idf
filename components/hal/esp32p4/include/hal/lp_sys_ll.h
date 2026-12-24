@@ -80,6 +80,23 @@ FORCE_INLINE_ATTR void lp_sys_ll_set_lp_mem_lowpower_mode(uint32_t mode)
 {
     LP_SYS.lp_mem_aux_ctrl.lp_mem_lowpower_mode = mode;
 }
+
+/**
+ * @brief Select DCDC switch FIB source (LP_FIB_SEL bit 4).
+ *        Available on rev >= 3.0; currently used only on rev >= 3.1 (ECO6+).
+ * @param sel_ana true: select ana_fib_reg; false: select dig_fib_reg.
+ */
+FORCE_INLINE_ATTR void lp_sys_ll_set_dcdc_switch_fib_sel(bool sel_ana)
+{
+    lp_system_reg_sys_ctrl_reg_t reg = { .val = LP_SYS.sys_ctrl.val };
+    reg.lp_fib_sel = sel_ana ? (reg.lp_fib_sel | BIT(4)) : (reg.lp_fib_sel & ~BIT(4));
+    LP_SYS.sys_ctrl.val = reg.val;
+}
+
+FORCE_INLINE_ATTR bool lp_sys_ll_get_dcdc_switch_fib_sel(void)
+{
+    return (LP_SYS.sys_ctrl.lp_fib_sel & BIT(4)) != 0;
+}
 #endif
 
 /**

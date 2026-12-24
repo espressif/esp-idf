@@ -747,6 +747,11 @@ FORCE_INLINE_ATTR void pmu_ll_set_dcdc_en(pmu_dev_t *hw, bool en)
     }
 }
 
+FORCE_INLINE_ATTR void pmu_ll_set_dcdc_fb_res_force_pd(pmu_dev_t *hw, bool fpd)
+{
+    hw->dcm_ctrl.fb_res_force_pd = fpd;
+}
+
 /**
  * @brief Get ext1 wakeup source status
  * @return  The lower 8 bits of the returned value are the bitmap of
