@@ -263,11 +263,12 @@ static void nan_app_clear_one_peer_tks(const uint8_t *peer_nmi)
                                   (uint8_t *)peer_nmi, NAN_NM_TK_KEY_IDX, 1,
                                   key_rsc, sizeof(key_rsc),
                                   NULL, 0, NAN_KEY_NM_TK);
+
+#ifdef CONFIG_ESP_WIFI_NAN_SECURITY
     if (MACADDR_EQUAL(s_nan_ctx.nm_tk_holder, peer_nmi)) {
         memset(s_nan_ctx.nm_tk_holder, 0, MACADDR_LEN);
     }
 
-#ifdef CONFIG_ESP_WIFI_NAN_SECURITY
     /* Clean up every NDL of this peer: delete firmware keys (ND-TK/GTK/
      * IGTK/BIGTK), wipe local key material, and clear the SA if this NDL
      * owns it. nan_find_ndl() returns only the first matching slot, so with
@@ -407,10 +408,10 @@ int esp_nan_app_nm_tk_install(const uint8_t *peer_nmi, const uint8_t *tk, size_t
     uint8_t old_nmi[MACADDR_LEN] = {0};
     uint8_t key_rsc[8] = {0};
     bool released = false;
-    bool busy = false;
     int ret;
 
-    if (!peer_nmi || !tk || !tk_len) {
+    /* All zero means "no holder", so it cannot be a peer. */
+    if (!peer_nmi || !tk || !tk_len || MACADDR_EQUAL(peer_nmi, zero_mac)) {
         return -1;
     }
 
@@ -419,15 +420,18 @@ int esp_nan_app_nm_tk_install(const uint8_t *peer_nmi, const uint8_t *tk, size_t
             !MACADDR_EQUAL(s_nan_ctx.nm_tk_holder, peer_nmi)) {
         MACADDR_COPY(old_nmi, s_nan_ctx.nm_tk_holder);
         for (int j = 0; j < ESP_WIFI_NAN_DATAPATH_MAX_PEERS; j++) {
-            if (s_nan_ctx.ndl[j].ndp_id != 0 && MACADDR_EQUAL(s_nan_ctx.ndl[j].peer_nmi, old_nmi)) {
-                busy = true;
-                break;
+            /* Match on NMI alone: an initiator pre-claims its slot at ndp_id 0. */
+            if (MACADDR_EQUAL(s_nan_ctx.ndl[j].peer_nmi, old_nmi)) {
+                NAN_DATA_UNLOCK();
+                ESP_LOGW(TAG, "NM-TK held by "MACSTR" with an active or pending NDP, not released for "MACSTR,
+                         MAC2STR(old_nmi), MAC2STR(peer_nmi));
+                return -1;
             }
         }
-        if (!busy) {
-            esp_wifi_set_nan_key_internal(NAN_WIFI_WPA_ALG_CCMP, old_nmi, NAN_NM_TK_KEY_IDX, 1,
-                                          key_rsc, sizeof(key_rsc),
-                                          NULL, 0, NAN_KEY_NM_TK);
+        ret = esp_wifi_set_nan_key_internal(NAN_WIFI_WPA_ALG_CCMP, old_nmi, NAN_NM_TK_KEY_IDX, 1,
+                                            key_rsc, sizeof(key_rsc),
+                                            NULL, 0, NAN_KEY_NM_TK);
+        if (ret == 0) {
             memset(s_nan_ctx.nm_tk_holder, 0, MACADDR_LEN);
             released = true;
         }
@@ -441,10 +445,7 @@ int esp_nan_app_nm_tk_install(const uint8_t *peer_nmi, const uint8_t *tk, size_t
     }
     NAN_DATA_UNLOCK();
 
-    if (busy) {
-        ESP_LOGW(TAG, "NM-TK held by "MACSTR" with an active NDP, not released for "MACSTR,
-                 MAC2STR(old_nmi), MAC2STR(peer_nmi));
-    } else if (released) {
+    if (released) {
         ESP_LOGI(TAG, "NM-TK of "MACSTR" released for "MACSTR, MAC2STR(old_nmi), MAC2STR(peer_nmi));
     }
     return ret;
@@ -2047,9 +2048,10 @@ void esp_nan_action_stop(void)
 
     NAN_DATA_LOCK();
     if (nan_is_datapath_active()) {
-        nan_reset_ndl(0, true);
         esp_wifi_internal_reg_rxcb(WIFI_IF_NAN, NULL);
     }
+    /* Unconditional: a slot pre-claimed at ndp_id 0 does not count as active. */
+    nan_reset_ndl(0, true);
 
     nan_reset_service(0, true);
     s_nan_ctx.state &= ~NAN_STARTED_BIT;
@@ -2061,6 +2063,8 @@ void esp_nan_action_stop(void)
      * that nan_sec_ndp_clear_sa(ndp_id) never matches again. Running it
      * here is safe — it does not call into the wifi library. */
     nan_sec_ndp_clear_sa(0);
+    /* The WiFi library drops the NM-TK itself when NAN stops. */
+    memset(s_nan_ctx.nm_tk_holder, 0, MACADDR_LEN);
 #endif
     NAN_DATA_UNLOCK();
 
