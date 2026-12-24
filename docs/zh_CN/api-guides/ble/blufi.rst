@@ -515,6 +515,8 @@ BluFi 会在调用完 Negotiate_data_handler 后，发送 Negotiate_data_handler
 
 1. **自定义安全回调** – 通过自定义 BluFi 框架中的安全回调函数，实现自己的加密、解密、认证以及校验算法：
 
+   如果自行实现 Negotiate_data_handler，请在共享密钥设置完成后，在该函数中调用 :cpp:func:`esp_blufi_rx_worker_release`。在没有 MPI 加速器的芯片上，该调用会释放 NimBLE BluFi 接收任务。在其他配置下，该调用不执行任何操作。
+
    .. code-block:: c
 
       esp_err_t esp_blufi_register_callbacks(esp_blufi_callbacks_t *callbacks);
