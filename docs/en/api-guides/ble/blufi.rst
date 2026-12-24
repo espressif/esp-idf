@@ -683,6 +683,8 @@ The Security Implementation of {IDF_TARGET_NAME}
 
    Here are two ``*``, which means the length of the data to be emitted is unknown. Therefore, it requires the function to allocate itself (malloc) or point to the global variable to inform whether the memory needs to be freed by NEED_FREE.
 
+   If you implement your own Negotiate_data_handler, call :cpp:func:`esp_blufi_rx_worker_release` from it after the shared key is installed. On targets without an MPI accelerator, this frees the NimBLE BluFi receive task. In other configurations, the call does nothing.
+
    .. code-block:: c
 
        typedef int (* esp_blufi_encrypt_func_t)(uint8_t iv8, uint8_t *crypt_data, int crypt_len)
