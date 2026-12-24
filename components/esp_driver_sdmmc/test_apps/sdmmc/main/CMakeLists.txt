@@ -5,6 +5,7 @@ set(priv_requires
         sdmmc_tests
         # general
         unity
+        esp_driver_gpio
         # for PSRAM tests
         esp_psram
         esp_driver_sdmmc

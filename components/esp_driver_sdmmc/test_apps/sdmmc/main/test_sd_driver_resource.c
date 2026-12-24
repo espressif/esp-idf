@@ -6,10 +6,12 @@
 #include <stdio.h>
 #include "sdkconfig.h"
 #include "unity.h"
+#include "driver/gpio.h"
 #include "driver/sd_host_sdmmc.h"
 #include "driver/sd_host.h"
 #include "hal/sdmmc_ll.h"
 #include "soc/sdmmc_pins.h"
+#include "esp_private/esp_gpio_reserve.h"
 
 /*---------------------------------------------------------------
                       SDMMC
@@ -129,5 +131,91 @@ TEST_CASE("SDMMC slot exhausted allocation", "[sdmmc]")
     TEST_ESP_OK(sd_host_remove_slot(slot[0]));
 #endif
     TEST_ESP_OK(sd_host_remove_slot(slot[1]));
+    TEST_ESP_OK(sd_host_del_controller(ctlr));
+}
+
+/*
+ * Check the reservation state of every GPIO in the mask
+ */
+static void s_assert_gpio_reserved(uint64_t mask, bool expected)
+{
+    for (int gpio = 0; gpio < GPIO_NUM_MAX; gpio++) {
+        if (mask & BIT64(gpio)) {
+            TEST_ASSERT_EQUAL(expected, esp_gpio_is_reserved(BIT64(gpio)));
+        }
+    }
+}
+
+/*
+ * Switch the slot to 4-bit bus width. The transaction sets the bus width before sending the command,
+ * the command itself fails because no card is attached, the result is ignored.
+ */
+static void s_switch_slot_to_4bit(sd_host_slot_handle_t slot)
+{
+    sd_host_slot_cfg_t cfg = {
+        .width = SD_BUS_WIDTH_4_BIT,
+    };
+    TEST_ESP_OK(sd_host_slot_configure(slot, &cfg));
+    sdmmc_command_t cmd = {
+        .opcode = 0,
+        .flags = SCF_CMD_BC,
+    };
+    (void)sd_host_slot_do_transaction(slot, &cmd);
+}
+
+TEST_CASE("SDMMC slot GPIO reservations are released", "[sdmmc]")
+{
+    sd_host_sdmmc_cfg_t cfg = {
+        .event_queue_items = 4,
+    };
+    sd_host_ctlr_handle_t ctlr = NULL;
+    TEST_ESP_OK(sd_host_create_sdmmc_controller(&cfg, &ctlr));
+
+    sd_host_slot_sdmmc_init_cfg_t slot_cfg = {
+        .slot_id = 1,
+        .sd_mode = SD_MODE_NORMAL,
+        .io_config = {
+            .width = 4,
+            .clk_io = SDMMC_SLOT1_CLK,
+            .cmd_io = SDMMC_SLOT1_CMD,
+            .d0_io = SDMMC_SLOT1_D0,
+            .d1_io = SDMMC_SLOT1_D1,
+            .d2_io = SDMMC_SLOT1_D2,
+            .d3_io = SDMMC_SLOT1_D3,
+        }
+    };
+    gpio_reset_pin(SDMMC_SLOT1_D3);
+    const uint64_t slot_gpio_mask = BIT64(SDMMC_SLOT1_CLK) |
+                                    BIT64(SDMMC_SLOT1_CMD) |
+                                    BIT64(SDMMC_SLOT1_D0) |
+                                    BIT64(SDMMC_SLOT1_D1) |
+                                    BIT64(SDMMC_SLOT1_D2) |
+                                    BIT64(SDMMC_SLOT1_D3);
+    const uint64_t d3_mask = BIT64(SDMMC_SLOT1_D3);
+    const uint64_t non_d3_mask = slot_gpio_mask & ~d3_mask;
+
+    for (int i = 0; i < 2; i++) {
+        sd_host_slot_handle_t slot = NULL;
+        TEST_ESP_OK(sd_host_sdmmc_controller_add_slot(ctlr, &slot_cfg, &slot));
+        // In 1-bit mode D3 is only borrowed as a GPIO, it is not reserved
+        s_assert_gpio_reserved(non_d3_mask, true);
+        s_assert_gpio_reserved(d3_mask, false);
+        // After switching to 4-bit mode, D3 is handed to the peripheral and reserved
+        s_switch_slot_to_4bit(slot);
+        s_assert_gpio_reserved(slot_gpio_mask, true);
+        TEST_ESP_OK(sd_host_remove_slot(slot));
+        s_assert_gpio_reserved(slot_gpio_mask, false);
+    }
+
+    // A reservation made by others before the slot is added must be kept after the slot is removed
+    uint64_t previously_reserved = esp_gpio_reserve(d3_mask);
+    TEST_ASSERT_FALSE((previously_reserved & d3_mask) != 0);
+    sd_host_slot_handle_t slot = NULL;
+    TEST_ESP_OK(sd_host_sdmmc_controller_add_slot(ctlr, &slot_cfg, &slot));
+    s_switch_slot_to_4bit(slot);
+    TEST_ESP_OK(sd_host_remove_slot(slot));
+    TEST_ASSERT_TRUE(esp_gpio_is_reserved(d3_mask));
+    esp_gpio_revoke(d3_mask);
+
     TEST_ESP_OK(sd_host_del_controller(ctlr));
 }

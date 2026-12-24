@@ -103,6 +103,7 @@ struct sd_host_sdmmc_slot_t {
     sd_mode_t                      sd_mode;
     sd_host_sdmmc_slot_io_cfg_t    io_config;
     bool                           use_gpio_matrix;
+    uint64_t                       reserved_gpio_mask;
 
     struct {
         int                        width;
