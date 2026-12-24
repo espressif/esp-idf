@@ -9,11 +9,15 @@
 简介
 ============
 
-{IDF_TARGET_PSRAM_VADDR_SIZE:default="Value not updated", esp32="4 MB", esp32s2="10.5 MB", esp32s3="32 MB"}
+{IDF_TARGET_PSRAM_VADDR_SIZE:default="Value not updated", esp32="4 MB", esp32s2="10.5 MB", esp32s3="32 MB", esp32p4="64 MB", esp32c5="32 MB", esp32c61="32 MB", esp32h4="32 MB", esp32s31="64 MB"}
 
 {IDF_TARGET_NAME} 提供了好几百 KB 的片上 RAM，可以满足大部分需求。但有些场景可能需要更多 RAM，因此 {IDF_TARGET_NAME} 另外提供了高达 {IDF_TARGET_PSRAM_VADDR_SIZE} 的虚拟地址，供片外 PSRAM（伪静态随机存储器）存储器使用。片外 RAM 已经集成到内存映射中，在某些范围内与片上 RAM 使用方式相同。
 
-.. only:: esp32s3
+.. only:: SOC_MMU_PAGE_SIZE_CONFIGURABLE
+
+    PSRAM 的实际可用虚拟地址空间取决于配置的 MMU 页面大小。
+
+.. only:: esp32s3 or esp32c5 or esp32c61 or esp32h4
 
     {IDF_TARGET_PSRAM_VADDR_SIZE} 虚拟地址与 flash 指令和 rodata 共享。
 
