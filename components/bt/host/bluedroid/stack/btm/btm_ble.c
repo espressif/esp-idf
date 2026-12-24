@@ -45,6 +45,10 @@
 //#include "osi/include/log.h"
 #if BLE_INCLUDED == TRUE
 extern void BTM_UpdateAddrInfor(uint8_t addr_type, BD_ADDR bda);
+#if (BLE_50_FEATURE_SUPPORT == TRUE) && (BLE_50_EXTEND_ADV_EN == TRUE)
+extern tBTM_STATUS BTM_BleStartExtAdvRestart(uint16_t handle);
+extern bool btm_ble_inter_get(void);
+#endif
 
 #define BTM_BLE_CONN_COMP_EVT_LEN_LEGACY    18
 #define BTM_BLE_CONN_COMP_EVT_LEN_ENHANCED  30
@@ -3041,6 +3045,15 @@ void btm_ble_conn_complete(UINT8 *p, UINT16 evt_len, BOOLEAN enhanced, BOOLEAN e
         if (status != HCI_ERR_DIRECTED_ADVERTISING_TIMEOUT) {
             BTM_Recovery_Pre_State();
         }
+#if (BLE_50_FEATURE_SUPPORT == TRUE) && (BLE_50_EXTEND_ADV_EN == TRUE)
+        /* A peripheral attempt that failed to be established ended its advertising set, which
+         * remembers the handle the controller gave the attempt: restart the set, as before, unless
+         * a live link holds that handle */
+        if (btm_ble_inter_get() && status == HCI_ERR_CONN_FAILED_ESTABLISHMENT &&
+                l2cu_find_lcb_by_handle(handle) == NULL) {
+            BTM_BleStartExtAdvRestart(handle);
+        }
+#endif
         if (p_failed_lcb != NULL) {
             /* Try again, or report the failure when the retries are used up. The LCB goes back to
              * the state of a new one, because the retry may only be queued behind another open. */
