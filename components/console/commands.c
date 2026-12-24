@@ -153,13 +153,11 @@ esp_err_t esp_console_cmd_register(const esp_console_cmd_t *cmd)
     }
     item->argtable = cmd->argtable;
 
-    if (cmd->func) {
-        item->func = cmd->func;
-    } else {
-        // cmd->func_w_context is valid here according to check above
-        item->func_w_context = cmd->func_w_context;
-        item->context = cmd->context;
-    }
+    // Exactly one of the functions is set, according to the check above. Assign both of them,
+    // because a command that is replaced can have the other one.
+    item->func = cmd->func;
+    item->func_w_context = cmd->func_w_context;
+    item->context = cmd->context;
 
     cmd_item_t *last;
     cmd_item_t *it;
@@ -254,10 +252,10 @@ esp_err_t esp_console_run(const char *cmdline, int *cmd_ret)
         free(argv);
         return ESP_ERR_NOT_FOUND;
     }
+    // Do not use cmd after the call, because the function can deregister its own command
     if (cmd->func) {
         *cmd_ret = (*cmd->func)(argc, argv);
-    }
-    if (cmd->func_w_context) {
+    } else {
         *cmd_ret = (*cmd->func_w_context)(cmd->context, argc, argv);
     }
     free(argv);

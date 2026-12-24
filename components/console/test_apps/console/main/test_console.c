@@ -147,6 +147,75 @@ TEST_CASE("esp console init/deinit with context test", "[console]")
     TEST_ESP_OK(esp_console_deinit());
 }
 
+static int s_func_calls;
+static int s_func_w_context_calls;
+
+static int do_count_func_cmd(int argc, char **argv)
+{
+    s_func_calls++;
+    return 0;
+}
+
+static int do_count_func_w_context_cmd(void *context, int argc, char **argv)
+{
+    s_func_w_context_calls++;
+    return 0;
+}
+
+TEST_CASE("esp console replaces a command with the other function type", "[console]")
+{
+    esp_console_config_t console_config = ESP_CONSOLE_CONFIG_DEFAULT();
+    TEST_ESP_OK(esp_console_init(&console_config));
+    const esp_console_cmd_t cmd_func = {
+        .command = "count",
+        .func = do_count_func_cmd,
+    };
+    const esp_console_cmd_t cmd_func_w_context = {
+        .command = "count",
+        .func_w_context = do_count_func_w_context_cmd,
+    };
+    s_func_calls = 0;
+    s_func_w_context_calls = 0;
+    int ret;
+
+    TEST_ESP_OK(esp_console_cmd_register(&cmd_func));
+    TEST_ESP_OK(esp_console_cmd_register(&cmd_func_w_context));
+    TEST_ESP_OK(esp_console_run("count", &ret));
+    TEST_ASSERT_EQUAL(0, s_func_calls);
+    TEST_ASSERT_EQUAL(1, s_func_w_context_calls);
+
+    TEST_ESP_OK(esp_console_cmd_register(&cmd_func));
+    TEST_ESP_OK(esp_console_run("count", &ret));
+    TEST_ASSERT_EQUAL(1, s_func_calls);
+    TEST_ASSERT_EQUAL(1, s_func_w_context_calls);
+
+    TEST_ESP_OK(esp_console_deinit());
+}
+
+static int do_deregister_self_cmd(int argc, char **argv)
+{
+    return esp_console_cmd_deregister(argv[0]) == ESP_OK ? 0 : 1;
+}
+
+TEST_CASE("esp console command can deregister itself", "[console]")
+{
+    esp_console_config_t console_config = ESP_CONSOLE_CONFIG_DEFAULT();
+    TEST_ESP_OK(esp_console_init(&console_config));
+    const esp_console_cmd_t cmd = {
+        .command = "once",
+        .func = do_deregister_self_cmd,
+    };
+    TEST_ESP_OK(esp_console_cmd_register(&cmd));
+
+    int ret = -1;
+    /* on chips, heap poisoning exposes a use of the command after it is freed */
+    TEST_ESP_OK(esp_console_run("once", &ret));
+    TEST_ASSERT_EQUAL(0, ret);
+    TEST_ESP_ERR(ESP_ERR_NOT_FOUND, esp_console_run("once", &ret));
+
+    TEST_ESP_OK(esp_console_deinit());
+}
+
 static bool can_terminate = false;
 static SemaphoreHandle_t s_test_console_mutex = NULL;
 static StaticSemaphore_t s_test_console_mutex_buf;
