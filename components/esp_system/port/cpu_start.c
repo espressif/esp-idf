@@ -12,6 +12,7 @@
 #include "esp_err.h"
 
 #include "esp_log.h"
+#include "esp_macros.h"
 #include "esp_chip_info.h"
 #include "esp_app_format.h"
 
@@ -215,7 +216,13 @@ FORCE_INLINE_ATTR IRAM_ATTR void init_pre_rtos_tls_area(int cpu_num)
      * variable as guaranteed by the linker script.
      */
     static int s_errno_array[SOC_CPU_CORES_NUM];
-    esp_cpu_set_threadptr(&s_errno_array[cpu_num]);
+    uintptr_t threadptr = (uintptr_t)&s_errno_array[cpu_num];
+#if __XTENSA__
+    // The Xtensa linker adds the aligned TCB size (8) to every TLS offset, see uxInitialiseStackTLS()
+    extern char _tls_section_alignment;
+    threadptr -= ESP_ALIGN_UP(8, (uintptr_t)&_tls_section_alignment);
+#endif
+    esp_cpu_set_threadptr((void *)threadptr);
 }
 #endif
 
