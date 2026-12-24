@@ -193,6 +193,7 @@ void bta_sys_init(void)
 void bta_sys_free(void)
 {
     hash_map_free(bta_alarm_hash_map);
+    bta_alarm_hash_map = NULL;
     osi_mutex_free(&bta_alarm_lock);
 #if BTA_DYNAMIC_MEMORY
     FREE_AND_RESET(bta_sys_cb_ptr);
