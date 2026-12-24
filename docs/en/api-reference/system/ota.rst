@@ -289,6 +289,13 @@ Sign data partition images using:
 
 The signing key must match the one used for application signing, with its public key digest programmed into eFuse. The signed image format is: data content (padded to 4 KB) + 4 KB signature block (see :ref:`signature-block-format` in :doc:`/security/secure-boot-v2`).
 
+Note the following when using signed data partition updates:
+
+- **Image size**. The size of the signed image must be a multiple of 4 KB, which is always the case for images produced by ``idf.py secure-sign-data``. :cpp:func:`esp_ota_end` rejects any other image with ``ESP_ERR_OTA_VALIDATE_FAILED``.
+- **Partition size**. The destination partition must be large enough to hold the padded data content. Otherwise, the update fails. The 4 KB signature block is stored after the data only if the partition also has room for it.
+- **Signature block**. The signature covers only the data content. If the signature block is stored, the image can be verified again later, but the block itself is not authenticated, so the application must not treat it as trusted data.
+- **Unused space**. When the image is first downloaded to a temporary partition, only the verified image is copied to the destination partition, and the remaining space in the destination partition is erased. Only whole 4 KB sectors are erased, so the size of the destination partition should be a multiple of 4 KB.
+
 For a complete example, see :example:`system/ota/partitions_ota`.
 
 Tuning OTA Performance

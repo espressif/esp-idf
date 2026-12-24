@@ -190,12 +190,16 @@ esp_err_t esp_ota_write_with_offset(esp_ota_handle_t handle, const void *data, s
  * If the finalize_with_copy option is set, the staging partition will be copied to the final partition at the end of this function.
  * Otherwise, copying will need to be handled by custom code using esp_partition_copy().
  *
+ * @note For a signed data partition (CONFIG_APP_UPDATE_SECURE_SIGNED_DATA_PARTITION), only the verified image is copied
+ *       and the rest of the final partition is erased. The signature block is copied only if the final partition has room for it.
+ *
  * @return
  *    - ESP_OK: Newly written OTA app image is valid.
  *    - ESP_ERR_NOT_FOUND: OTA handle was not found.
  *    - ESP_ERR_INVALID_ARG: Handle was never written to.
  *    - ESP_ERR_OTA_VALIDATE_FAILED: OTA image is invalid (either not a valid app image, or - if secure boot is enabled - signature failed to verify.)
  *    - ESP_ERR_INVALID_STATE: If flash encryption is enabled, this result indicates an internal error writing the final encrypted bytes to flash.
+ *    - ESP_ERR_INVALID_SIZE: The image does not fit in the final partition.
  */
 esp_err_t esp_ota_end(esp_ota_handle_t handle);
 
