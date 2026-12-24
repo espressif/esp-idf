@@ -1226,6 +1226,13 @@ static UINT8 btc_get_num_aa_frame(void)
 
         /* limit the frames to be sent */
         UINT32 frm_nb_threshold = MAX_OUTPUT_A2DP_SRC_FRAME_QUEUE_SZ - fixed_queue_length(a2dp_source_local_param.btc_aa_src_cb.TxAaQ);
+#if CONFIG_BT_A2DP_SOURCE_LIMIT_TX_CATCH_UP
+        /* Only trim debt when the queue, not the normal tick cap, is limiting. */
+        if (frm_nb_threshold < MAX_PCM_FRAME_NUM_PER_TICK && result > frm_nb_threshold) {
+            a2dp_source_local_param.btc_aa_src_cb.media_feeding_state.pcm.counter -=
+                (result - frm_nb_threshold) * pcm_bytes_per_frame;
+        }
+#endif
         if (frm_nb_threshold > MAX_PCM_FRAME_NUM_PER_TICK) {
             frm_nb_threshold = MAX_PCM_FRAME_NUM_PER_TICK;
         }
