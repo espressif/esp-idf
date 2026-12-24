@@ -284,6 +284,40 @@ static bool ledc_glb_clk_set_sleep_mode(ledc_mode_t speed_mode, bool xpd)
 
 /**
  * spinlock should wrap outside
+ * let the global clock power down during sleep if no configured timer needs it any more
+ */
+static void ledc_glb_clk_release_xpd_if_unused(ledc_mode_t speed_mode)
+{
+    if (!p_ledc_obj[speed_mode]->glb_clk_xpd) {
+        return;
+    }
+    for (int i = 0; i < LEDC_TIMER_MAX; i++) {
+        if (p_ledc_obj[speed_mode]->glb_clk_is_acquired[i] && p_ledc_obj[speed_mode]->timer_xpd_ref_cnt[i] > 0) {
+            return;
+        }
+    }
+    ledc_glb_clk_set_sleep_mode(speed_mode, false);
+}
+
+/**
+ * spinlock should wrap outside
+ */
+static void ledc_channel_clear_keep_alive(ledc_mode_t speed_mode, ledc_channel_t channel)
+{
+    if (!p_ledc_obj[speed_mode]->channel_keep_alive[channel]) {
+        return;
+    }
+    ledc_timer_t timer_sel;
+    ledc_hal_get_channel_timer(&(p_ledc_obj[speed_mode]->ledc_hal), speed_mode, channel, &timer_sel);
+    p_ledc_obj[speed_mode]->channel_keep_alive[channel] = false;
+    if (p_ledc_obj[speed_mode]->timer_xpd_ref_cnt[timer_sel] > 0) {
+        p_ledc_obj[speed_mode]->timer_xpd_ref_cnt[timer_sel]--;
+    }
+    ledc_glb_clk_release_xpd_if_unused(speed_mode);
+}
+
+/**
+ * spinlock should wrap outside
  * timer_xpd_ref_cnt should be updated before
  * return 1 if the timer cannot keep alive in sleep, as an error raised
  */
@@ -326,6 +360,7 @@ esp_err_t ledc_bind_channel_timer(ledc_mode_t speed_mode, ledc_channel_t channel
         p_ledc_obj[speed_mode]->timer_xpd_ref_cnt[timer_sel]++;
         // timer clock source should not be powered down during sleep
         timer_xpd_err = ledc_timer_clk_src_set_xpd_in_sleep(speed_mode, timer_sel);
+        ledc_glb_clk_release_xpd_if_unused(speed_mode);
     }
     portEXIT_CRITICAL(&ledc_spinlock);
     if (timer_xpd_err) {
@@ -762,18 +797,7 @@ static esp_err_t ledc_timer_del(ledc_mode_t speed_mode, ledc_timer_t timer_sel)
         // TODO: release timer specific clk and global clk if possible [clk_tree]
 
         // check if the acquired power domain for the timer clock source can be released
-        if (p_ledc_obj[speed_mode]->glb_clk_xpd) {
-            bool timer_clk_allow_pd = true;
-            for (int i = 0; i < LEDC_TIMER_MAX; i++) {
-                if (p_ledc_obj[speed_mode]->glb_clk_is_acquired[i] && p_ledc_obj[speed_mode]->timer_xpd_ref_cnt[i] > 0) {
-                    timer_clk_allow_pd = false;
-                    break;
-                }
-            }
-            if (timer_clk_allow_pd) {
-                ledc_glb_clk_set_sleep_mode(speed_mode, false);
-            }
-        }
+        ledc_glb_clk_release_xpd_if_unused(speed_mode);
         ledc_ll_enable_timer_power(LEDC_LL_GET_HW(0), speed_mode, timer_sel, false);
     }
     portEXIT_CRITICAL(&ledc_spinlock);
@@ -853,11 +877,10 @@ static esp_err_t ledc_channel_del(ledc_mode_t speed_mode, ledc_channel_t channel
         esp_gpio_revoke(BIT64(gpio_num));
         p_ledc_obj[speed_mode]->occupied_pin_mask[channel] &= ~BIT64(gpio_num);
     }
+    ledc_channel_clear_keep_alive(speed_mode, channel);
     ledc_ll_enable_channel_power(LEDC_LL_GET_HW(0), speed_mode, channel, false);
     portEXIT_CRITICAL(&ledc_spinlock);
 
-    // p_ledc_obj[speed_mode]->channel_keep_alive[channel] = false;
-    // TODO: dealing whether need to release the timer clock source xpd
     // TODO: dealing whether can downgrade the sleep mode, so that retention link can be freed or peripheral clock can be gated during sleep
     return ESP_OK;
 }
@@ -913,6 +936,9 @@ esp_err_t ledc_channel_config(const ledc_channel_config_t *ledc_conf)
 
     portENTER_CRITICAL(&ledc_spinlock);
     ledc_ll_enable_channel_power(LEDC_LL_GET_HW(0), speed_mode, ledc_channel, true);
+    if (ledc_conf->sleep_mode != LEDC_SLEEP_MODE_KEEP_ALIVE) {
+        ledc_channel_clear_keep_alive(speed_mode, ledc_channel);
+    }
     portEXIT_CRITICAL(&ledc_spinlock);
 
     /*set channel parameters*/

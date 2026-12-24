@@ -277,6 +277,38 @@ TEST_CASE("ledc keeps the clock on in light sleep after the timer used a clock t
 }
 #endif // SOC_CLK_TREE_SUPPORTED
 
+TEST_CASE("ledc releases the clock in light sleep when its last keep-alive channel leaves", "[ledc]")
+{
+    const int32_t users = get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE);
+    config_low_speed_timer(LEDC_TIMER_0, LEDC_USE_RC_FAST_CLK);
+    config_keep_alive_channel(LEDC_CHANNEL_0, PULSE_IO, LEDC_TIMER_0);
+    config_keep_alive_channel(LEDC_CHANNEL_1, GPIO_NUM_4, LEDC_TIMER_0);
+
+    // Deconfigure one channel, and change the sleep mode of the other
+    ledc_channel_config_t ledc_ch_config = initialize_channel_config();
+    ledc_ch_config.speed_mode = LEDC_LOW_SPEED_MODE;
+    ledc_ch_config.deconfigure = true;
+    TEST_ESP_OK(ledc_channel_config(&ledc_ch_config));
+    TEST_ASSERT_EQUAL_INT32(users + 1, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+    ledc_ch_config.deconfigure = false;
+    ledc_ch_config.channel = LEDC_CHANNEL_1;
+    ledc_ch_config.gpio_num = GPIO_NUM_4;
+    ledc_ch_config.sleep_mode = LEDC_SLEEP_MODE_NO_ALIVE_NO_PD;
+    TEST_ESP_OK(ledc_channel_config(&ledc_ch_config));
+    TEST_ASSERT_EQUAL_INT32(users, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+
+    // Both channels can keep the clock on again
+    config_keep_alive_channel(LEDC_CHANNEL_0, PULSE_IO, LEDC_TIMER_0);
+    TEST_ASSERT_EQUAL_INT32(users + 1, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+    config_keep_alive_channel(LEDC_CHANNEL_1, GPIO_NUM_4, LEDC_TIMER_0);
+
+    // Timer 1 is not configured
+    TEST_ESP_OK(ledc_bind_channel_timer(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, LEDC_TIMER_1));
+    TEST_ASSERT_EQUAL_INT32(users + 1, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+    TEST_ESP_OK(ledc_bind_channel_timer(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, LEDC_TIMER_1));
+    TEST_ASSERT_EQUAL_INT32(users, get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE));
+}
+
 TEST_CASE("ledc keeps the clock on in light sleep for a timer that is configured again", "[ledc]")
 {
     const int32_t users = get_clk_sleep_users(ESP_SLEEP_DIG_USE_RC_FAST_MODE);
