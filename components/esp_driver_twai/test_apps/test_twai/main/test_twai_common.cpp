@@ -1326,3 +1326,36 @@ TEST_CASE("twai tx done once per frame across bus off (loopback)", "[twai]")
     TEST_ESP_OK(twai_node_disable(node_hdl));
     TEST_ESP_OK(twai_node_delete(node_hdl));
 }
+
+TEST_CASE("twai disable in bus off (loopback)", "[twai]")
+{
+    test_bus_off_ctx_t ctx = {};
+    twai_frame_t frames[4];
+    twai_node_handle_t node_hdl = test_new_bus_off_node(&ctx);
+
+    for (int round = 1; round <= 5; round++) {
+        // the last round leaves the queue empty
+        int frame_num = (round == 5) ? 1 : 4;
+        test_send_until_bus_off(node_hdl, &ctx, frames, frame_num);
+        if (round % 2) {
+            TEST_ESP_OK(twai_node_recover(node_hdl));
+        }
+        TEST_ESP_OK(twai_node_disable(node_hdl));
+        TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, twai_node_disable(node_hdl));
+        TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, twai_node_recover(node_hdl));
+        vTaskDelay(pdMS_TO_TICKS(50));
+        TEST_ASSERT_EQUAL(4 * (round - 1) + 1, ctx.done);
+
+        TEST_ESP_OK(twai_node_enable(node_hdl));
+        TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, twai_node_enable(node_hdl));
+        test_wait_node_state(node_hdl, TWAI_ERROR_ACTIVE);
+        TEST_ESP_OK(twai_node_transmit_wait_all_done(node_hdl, 1000));
+        vTaskDelay(pdMS_TO_TICKS(10));
+        TEST_ASSERT_EQUAL(4 * (round - 1) + frame_num, ctx.done);
+        TEST_ASSERT_EQUAL(round, ctx.failed);
+    }
+
+    test_send_until_bus_off(node_hdl, &ctx, frames, 1);
+    TEST_ESP_OK(twai_node_disable(node_hdl));
+    TEST_ESP_OK(twai_node_delete(node_hdl));
+}

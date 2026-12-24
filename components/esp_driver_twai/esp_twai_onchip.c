@@ -62,7 +62,8 @@ typedef struct {
     esp_pm_lock_handle_t pm_lock;
 #endif
 
-    _Atomic twai_error_state_t state;
+    atomic_bool enabled;
+    _Atomic twai_error_state_t state;   // also TWAI_ERROR_BUS_OFF while disabled
     twai_node_record_t history;
     uint8_t tx_slot_num;
 
@@ -514,7 +515,7 @@ static esp_err_t _node_calc_set_bit_timing(twai_node_handle_t node, const twai_t
 static esp_err_t _node_enable(twai_node_handle_t node)
 {
     twai_onchip_ctx_t *twai_ctx = __containerof(node, twai_onchip_ctx_t, api_base);
-    ESP_RETURN_ON_FALSE(atomic_load(&twai_ctx->state) == TWAI_ERROR_BUS_OFF, ESP_ERR_INVALID_STATE, TAG, "node already enabled");
+    ESP_RETURN_ON_FALSE(!atomic_load(&twai_ctx->enabled), ESP_ERR_INVALID_STATE, TAG, "node already enabled");
 
 #if CONFIG_PM_ENABLE
     //Acquire pm_lock until _node_disable for potential receive
@@ -545,6 +546,7 @@ static esp_err_t _node_enable(twai_node_handle_t node)
         }
     }
     atomic_store(&twai_ctx->state, hw_state);
+    atomic_store(&twai_ctx->enabled, true);
 #if TWAI_LL_SUPPORT(TIMESTAMP)
     if (twai_ctx->timestamp_freq_hz) {
         ESP_RETURN_ON_ERROR(esp_intr_enable(twai_ctx->timer_intr_hdl), TAG, "enable timer interrupt failed");
@@ -557,7 +559,7 @@ static esp_err_t _node_enable(twai_node_handle_t node)
 static esp_err_t _node_disable(twai_node_handle_t node)
 {
     twai_onchip_ctx_t *twai_ctx = __containerof(node, twai_onchip_ctx_t, api_base);
-    ESP_RETURN_ON_FALSE(atomic_load(&twai_ctx->state) != TWAI_ERROR_BUS_OFF, ESP_ERR_INVALID_STATE, TAG, "node already disabled");
+    ESP_RETURN_ON_FALSE(atomic_load(&twai_ctx->enabled), ESP_ERR_INVALID_STATE, TAG, "node already disabled");
 
 #if TWAI_LL_SUPPORT(TIMESTAMP)
     if (twai_ctx->timestamp_freq_hz) {
@@ -566,6 +568,7 @@ static esp_err_t _node_disable(twai_node_handle_t node)
     }
 #endif
     ESP_RETURN_ON_ERROR(esp_intr_disable(twai_ctx->intr_hdl), TAG, "disable interrupt failed");
+    atomic_store(&twai_ctx->enabled, false);
     atomic_store(&twai_ctx->state, TWAI_ERROR_BUS_OFF);
     twai_hal_stop(twai_ctx->hal);
 #if TWAI_LL_HAS_RX_FRAME_ISSUE
@@ -622,7 +625,7 @@ static esp_err_t _node_config_range_filter(twai_node_handle_t node, uint8_t filt
 static esp_err_t _node_recover(twai_node_handle_t node)
 {
     twai_onchip_ctx_t *twai_ctx = __containerof(node, twai_onchip_ctx_t, api_base);
-    ESP_RETURN_ON_FALSE(atomic_load(&twai_ctx->state) == TWAI_ERROR_BUS_OFF, ESP_ERR_INVALID_STATE, TAG, "node not in bus off");
+    ESP_RETURN_ON_FALSE(atomic_load(&twai_ctx->enabled) && (atomic_load(&twai_ctx->state) == TWAI_ERROR_BUS_OFF), ESP_ERR_INVALID_STATE, TAG, "node not in bus off");
 
     // After recover command, the hardware require 128 consecutive occurrences of 11 recessive bits received, so that it can be active again!
     // Checking `twai_node_status_t::state` Or waiting `on_state_change` callback can know if recover is finish
