@@ -77,7 +77,7 @@ PRIVATE void OI_BITSTREAM_Write2xUINT4Aligned(OI_BITSTREAM *bs,
 /** This is declared here as a macro because decoder.c breaks the bitsream
  * encapsulation for efficiency reasons.
  */
-#define OI_BITSTREAM_READUINT(result, bits, ptr, value, bitPtr) \
+#define OI_BITSTREAM_READUINT(result, bits, ptr, end, value, bitPtr) \
 do { \
     OI_ASSERT((bits) <= 16); \
     OI_ASSERT((bitPtr) < 16); \
@@ -88,7 +88,7 @@ do { \
     \
     bitPtr += (bits); \
     while (bitPtr >= 16) { \
-        value = ((value) << 8) | *ptr++; \
+        value = ((value) << 8) | (((ptr) < (end)) ? *(ptr)++ : 0); \
         bitPtr -= 8; \
     } \
     OI_ASSERT((bits == 0) || (result < (1u << (bits)))); \

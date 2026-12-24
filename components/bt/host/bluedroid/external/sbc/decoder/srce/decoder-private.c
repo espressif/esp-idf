@@ -213,6 +213,7 @@ PRIVATE void OI_SBC_ReadSamples(OI_CODEC_SBC_DECODER_CONTEXT *context, OI_BITSTR
     OI_UINT8 *ptr = global_bs->ptr.w;
     OI_UINT32 value = global_bs->value;
     OI_UINT bitPtr = global_bs->bitPtr;
+    const OI_UINT8 *end = global_bs->end;
 
     const OI_UINT iter_count = common->frameInfo.nrof_channels * common->frameInfo.nrof_subbands / 4;
     while (nrof_blocks--) {
@@ -239,7 +240,7 @@ PRIVATE void OI_SBC_ReadSamples(OI_CODEC_SBC_DECODER_CONTEXT *context, OI_BITSTR
                 }
                 if (bits) {
                     OI_UINT32 raw;
-                    OI_BITSTREAM_READUINT(raw, bits, ptr, value, bitPtr);
+                    OI_BITSTREAM_READUINT(raw, bits, ptr, end, value, bitPtr);
                     dequant = OI_SBC_Dequant(raw, sf, bits);
                 } else {
                     dequant = 0;

@@ -251,6 +251,9 @@ static void bta_ag_sco_disc_cback(UINT16 sco_idx)
 {
     BT_HDR  *p_buf;
     UINT16  handle = 0;
+#if (BTM_SCO_HCI_INCLUDED == TRUE )
+    BOOLEAN hci_closed = FALSE;
+#endif
 
     APPL_TRACE_DEBUG ("bta_ag_sco_disc_cback(): sco_idx: 0x%x  p_cur_scb: 0x%08x  sco.state: %d", (unsigned int)sco_idx, (unsigned int)bta_ag_cb.sco.p_curr_scb, (unsigned int)bta_ag_cb.sco.state);
 
@@ -258,6 +261,17 @@ static void bta_ag_sco_disc_cback(UINT16 sco_idx)
         APPL_TRACE_DEBUG ("bta_ag_sco_disc_cback(): scb[%d] addr: 0x%08x  in_use: %u  sco_idx: 0x%x  sco state: %u", i,
                           (unsigned int) &bta_ag_cb.scb[i], (unsigned int)bta_ag_cb.scb[i].in_use, (unsigned int)bta_ag_cb.scb[i].sco_idx, (unsigned int)bta_ag_cb.scb[i].state);
     }
+
+#if (BTM_SCO_HCI_INCLUDED == TRUE )
+    /* Before any early return: free codec/PLC still owned by this sco_idx. */
+    if (bta_ag_sco_co_is_open(sco_idx)) {
+        tBTM_STATUS status = BTM_ConfigScoPath(BTM_SCO_ROUTE_PCM, NULL, NULL, TRUE);
+        APPL_TRACE_DEBUG("bta_ag_sco_disc_cback sco close config status = %d", status);
+        UNUSED(status);
+        bta_ag_sco_co_close();
+        hci_closed = TRUE;
+    }
+#endif
 
     /* match callback to scb */
     if (bta_ag_cb.sco.p_curr_scb != NULL && bta_ag_cb.sco.p_curr_scb->in_use)
@@ -271,15 +285,18 @@ static void bta_ag_sco_disc_cback(UINT16 sco_idx)
         handle  = bta_ag_scb_to_idx(bta_ag_cb.sco.p_curr_scb);
     }
 
-    if (handle != 0)
-    {
 #if (BTM_SCO_HCI_INCLUDED == TRUE )
+    /* Path reset when co layer did not own this sco_idx. */
+    if (handle != 0 && !hci_closed) {
         tBTM_STATUS status = BTM_ConfigScoPath(BTM_SCO_ROUTE_PCM, NULL, NULL, TRUE);
         APPL_TRACE_DEBUG("bta_ag_sco_disc_cback sco close config status = %d", status);
-        /* SCO clean up here */
+        UNUSED(status);
         bta_ag_sco_co_close();
+    }
 #endif
 
+    if (handle != 0)
+    {
 #if (BTM_WBS_INCLUDED == TRUE )
         /* Restore settings */
         if(bta_ag_cb.sco.p_curr_scb->inuse_codec == BTA_AG_CODEC_MSBC)
@@ -1583,7 +1600,7 @@ void bta_ag_sco_conn_open(tBTA_AG_SCB *p_scb, tBTA_AG_DATA *p_data)
     bta_ag_sco_audio_state(bta_ag_scb_to_idx(p_scb), p_scb->app_id, SCO_STATE_ON);
 #endif
     /* open SCO codec if SCO is routed through transport */
-    bta_ag_sco_co_open(bta_ag_scb_to_idx(p_scb), p_scb->air_mode, p_scb->out_pkt_len, BTA_AG_CI_SCO_DATA_EVT);
+    bta_ag_sco_co_open(p_scb->sco_idx, p_scb->air_mode, p_scb->out_pkt_len, BTA_AG_CI_SCO_DATA_EVT);
 #endif
 
 #if (BTM_WBS_INCLUDED == TRUE)

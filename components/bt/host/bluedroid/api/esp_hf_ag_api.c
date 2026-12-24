@@ -676,7 +676,7 @@ esp_err_t esp_hf_ag_audio_data_send(esp_hf_sync_conn_hdl_t sync_conn_hdl, esp_hf
         return ESP_ERR_INVALID_STATE;
     }
 
-    if (audio_buf == NULL || audio_buf->data_len == 0) {
+    if (audio_buf == NULL || audio_buf->data_len == 0 || audio_buf->data_len > audio_buf->buff_size) {
         return ESP_ERR_INVALID_ARG;
     }
 

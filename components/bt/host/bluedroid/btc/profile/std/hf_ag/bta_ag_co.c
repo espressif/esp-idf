@@ -107,6 +107,7 @@ static bta_ag_co_cb_t *bta_ag_co_cb_ptr;
 
 static UINT8 hf_air_mode = BTM_SCO_AIR_MODE_UNKNOWN;
 static UINT8 hf_inout_pkt_size = 0;
+static UINT16 hf_sco_co_owner_idx = BTM_INVALID_SCO_INDEX;
 
 /* =========================================================================
 *                   AG pass-through mode handle
@@ -434,9 +435,10 @@ tBTA_HFP_SCO_ROUTE_TYPE bta_ag_sco_co_init(UINT32 rx_bw, UINT32 tx_bw, tBTA_HFP_
 ** Returns          void
 **
 *******************************************************************************/
-void bta_ag_sco_co_open(UINT16 handle, tBTM_SCO_AIR_MODE_TYPE air_mode, UINT8 inout_pkt_size, UINT16 event)
+void bta_ag_sco_co_open(UINT16 sco_idx, tBTM_SCO_AIR_MODE_TYPE air_mode, UINT8 inout_pkt_size, UINT16 event)
 {
-    APPL_TRACE_EVENT("%s hdl %x, pkt_sz %u, event %u", __FUNCTION__, handle, inout_pkt_size, event);
+    APPL_TRACE_EVENT("%s sco_idx %x, pkt_sz %u, event %u", __FUNCTION__, sco_idx, inout_pkt_size, event);
+    hf_sco_co_owner_idx = sco_idx;
     hf_air_mode = air_mode;
     hf_inout_pkt_size = inout_pkt_size;
 
@@ -468,6 +470,7 @@ void bta_ag_sco_co_open(UINT16 handle, tBTM_SCO_AIR_MODE_TYPE air_mode, UINT8 in
 
 #if (HFP_DYNAMIC_MEMORY == TRUE)
 error_exit:;
+    hf_sco_co_owner_idx = BTM_INVALID_SCO_INDEX;
     hf_air_mode = BTM_SCO_AIR_MODE_UNKNOWN;
     hf_inout_pkt_size = 0;
     if (bta_ag_co_cb_ptr) {
@@ -515,6 +518,26 @@ void bta_ag_sco_co_close(void)
     }
     hf_air_mode = BTM_SCO_AIR_MODE_UNKNOWN;
     hf_inout_pkt_size = 0;
+    hf_sco_co_owner_idx = BTM_INVALID_SCO_INDEX;
+}
+
+/*******************************************************************************
+**
+** Function         bta_ag_sco_co_is_open
+**
+** Description      TRUE if the HCI codec path is armed for this BTM SCO index.
+**
+** Returns          BOOLEAN
+**
+*******************************************************************************/
+BOOLEAN bta_ag_sco_co_is_open(UINT16 sco_idx)
+{
+    if (hf_sco_co_owner_idx == BTM_INVALID_SCO_INDEX) {
+        return FALSE;
+    }
+
+    return (hf_sco_co_owner_idx == sco_idx &&
+            hf_air_mode != BTM_SCO_AIR_MODE_UNKNOWN);
 }
 
 #if (BTC_HFP_EXT_CODEC == FALSE)

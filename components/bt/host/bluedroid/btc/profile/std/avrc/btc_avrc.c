@@ -50,6 +50,18 @@ static btc_rc_cb_t btc_rc_cb;
 btc_rc_cb_t *btc_rc_cb_ptr;
 #endif ///AVRC_DYNAMIC_MEMORY == FALSE
 
+static void btc_rc_close_session(void)
+{
+#if AVRC_DYNAMIC_MEMORY == TRUE
+    if (btc_rc_cb_ptr == NULL) {
+        return;
+    }
+#endif
+    if (btc_rc_cb.rc_connected) {
+        BTA_AvCloseRc(btc_rc_cb.rc_handle);
+    }
+}
+
 const static uint16_t cs_psth_allowed_cmd[8] = {
     0x0000, /* bit mask: 0=SELECT, 1=UP, 2=DOWN, 3=LEFT,
                          4=RIGHT, 5=RIGHT_UP, 6=RIGHT_DOWN, 7=LEFT_UP,
@@ -1289,6 +1301,7 @@ static void btc_avrc_ct_deinit(void)
 
         /// deinit CT-TG shared resources
         if (s_rc_tg_init != BTC_RC_TG_INIT_MAGIC) {
+            btc_rc_close_session();
             memset (&btc_rc_cb, 0, sizeof(btc_rc_cb_t));
             if (g_av_with_rc) {
                 g_av_with_rc = false;
@@ -1701,6 +1714,7 @@ static void btc_avrc_tg_deinit(void)
 
         /// deinit CT-TG shared resources
         if (s_rc_ct_init != BTC_RC_CT_INIT_MAGIC) {
+            btc_rc_close_session();
             memset (&btc_rc_cb, 0, sizeof(btc_rc_cb));
             if (g_av_with_rc) {
                 g_av_with_rc = false;
