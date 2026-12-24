@@ -231,6 +231,48 @@ TEST_CASE("esp console help command can be registered again", "[console]")
     TEST_ESP_OK(esp_console_deinit());
 }
 
+TEST_CASE("esp console new repl keeps a console that is already initialized", "[console]")
+{
+    esp_console_config_t console_config = ESP_CONSOLE_CONFIG_DEFAULT();
+    TEST_ESP_OK(esp_console_init(&console_config));
+    const esp_console_cmd_t cmd = {
+        .command = "count",
+        .func = do_count_func_cmd,
+    };
+    TEST_ESP_OK(esp_console_cmd_register(&cmd));
+    s_func_calls = 0;
+    int ret;
+
+    esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
+    esp_console_repl_t *repl = NULL;
+    TEST_ESP_ERR(ESP_ERR_INVALID_STATE, esp_console_new_repl_stdio(&repl_config, &repl));
+    TEST_ASSERT_NULL(repl);
+    TEST_ESP_OK(esp_console_run("count", &ret));
+    TEST_ASSERT_EQUAL(1, s_func_calls);
+
+    TEST_ESP_OK(esp_console_deinit());
+}
+
+#if !CONFIG_IDF_TARGET_LINUX
+TEST_CASE("esp console new repl keeps the UART of a console that is already initialized", "[console]")
+{
+    esp_console_config_t console_config = ESP_CONSOLE_CONFIG_DEFAULT();
+    TEST_ESP_OK(esp_console_init(&console_config));
+    TEST_ESP_OK(uart_driver_install(UART_NUM_1, 256, 0, 0, NULL, 0));
+
+    esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
+    esp_console_dev_uart_config_t uart_config = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
+    uart_config.channel = UART_NUM_1;
+    esp_console_repl_t *repl = NULL;
+    TEST_ESP_ERR(ESP_ERR_INVALID_STATE, esp_console_new_repl_uart(&uart_config, &repl_config, &repl));
+    TEST_ASSERT_NULL(repl);
+    TEST_ASSERT_TRUE(uart_is_driver_installed(UART_NUM_1));
+
+    TEST_ESP_OK(uart_driver_delete(UART_NUM_1));
+    TEST_ESP_OK(esp_console_deinit());
+}
+#endif // !CONFIG_IDF_TARGET_LINUX
+
 TEST_CASE("esp console new repl releases the console if it fails", "[console]")
 {
     esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();

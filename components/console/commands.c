@@ -11,6 +11,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_console.h"
+#include "console_private.h"
 #include "esp_system.h"
 #include "linenoise/linenoise.h"
 #include "argtable3/argtable3.h"
@@ -71,6 +72,11 @@ static void free_help_args(void)
     help_args.verbose_level = NULL;
     free(help_args.end);
     help_args.end = NULL;
+}
+
+bool esp_console_is_initialized(void)
+{
+    return s_tmp_line_buf != NULL;
 }
 
 esp_err_t esp_console_init(const esp_console_config_t *config)
