@@ -1057,6 +1057,7 @@ Register ISP Processor Event Callbacks
 After the ISP processor is enabled, it can generate multiple events of multiple ISP submodules dynamically. You can hook your functions to the interrupt service routine by calling :cpp:func:`esp_isp_register_event_callbacks`. All supported event callbacks are listed in :cpp:type:`esp_isp_evt_cbs_t`:
 
 - :cpp:member:`esp_isp_evt_cbs_t::on_sharpen_frame_done` sets a callback function for sharpen frame done. It will be called after the ISP sharpen submodule finishes its operation for one frame. The function prototype is declared in :cpp:type:`esp_isp_sharpen_callback_t`.
+- :cpp:member:`esp_isp_evt_cbs_t::on_error` sets a callback function for recoverable ISP errors. The supported error types are defined in :cpp:type:`esp_isp_error_type_t`, and the specific error type is passed in the callback's event data. All supported ISP error interrupts are enabled by default. When a recoverable error occurs, the driver disables only its interrupt before invoking the callback, preventing the persistent error from repeatedly entering the ISR. The callback should only notify a recovery task. After repairing the data path, the recovery task calls :cpp:func:`esp_isp_recover_from_error` to clear the pending error and re-enable its interrupt. Configuration error interrupts remain enabled and are reported by the driver. The function prototype is declared in :cpp:type:`esp_isp_error_callback_t`.
 
 Register ISP AF Environment Detector Event Callbacks
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

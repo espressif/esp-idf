@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2024-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -90,6 +90,23 @@ esp_err_t esp_isp_enable(isp_proc_handle_t proc);
  *         - ESP_ERR_INVALID_STATE Driver state is invalid.
  */
 esp_err_t esp_isp_disable(isp_proc_handle_t proc);
+
+/**
+ * @brief Recover from a recoverable ISP error
+ *
+ * @note This function should NOT be called in an ISR context. Call it from task context after the
+ *       cause of an error has been repaired. It clears the pending error events and re-enables
+ *       their interrupt sources. A recoverable error source is automatically disabled before the
+ *       ``on_error`` callback is invoked, preventing a persistent hardware error from repeatedly
+ *       entering the ISR.
+ *
+ * @param[in] proc  ISP processor handle
+ *
+ * @return
+ *        - ESP_OK: Succeeded
+ *        - ESP_ERR_INVALID_ARG: Invalid argument
+ */
+esp_err_t esp_isp_recover_from_error(isp_proc_handle_t proc);
 
 /*---------------------------------------------
                 Event Callbacks
