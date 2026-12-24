@@ -19,6 +19,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "driver/gptimer.h"
 
 #include "hal/mpu_hal.h"
 #include "rom/cache.h"
@@ -67,6 +68,57 @@ void test_task_wdt_cpu0(void)
         ;
     }
 }
+
+static bool IRAM_ATTR __attribute__((no_sanitize_undefined)) isr_crash_on_alarm(gptimer_handle_t timer,
+                                                                              const gptimer_alarm_event_data_t *edata,
+                                                                              void *user_ctx)
+{
+    *(int*) 0x4 = 0;
+    return false;
+}
+
+static void isr_crash_task(void* arg)
+{
+    gptimer_handle_t timer = NULL;
+    const gptimer_config_t timer_config = {
+        .clk_src = GPTIMER_CLK_SRC_DEFAULT,
+        .direction = GPTIMER_COUNT_UP,
+        .resolution_hz = 1000000,
+    };
+    ESP_ERROR_CHECK(gptimer_new_timer(&timer_config, &timer));
+    const gptimer_event_callbacks_t cbs = {
+        .on_alarm = isr_crash_on_alarm,
+    };
+    /* The timer interrupt is allocated on the core that registers the callbacks */
+    ESP_ERROR_CHECK(gptimer_register_event_callbacks(timer, &cbs, NULL));
+    ESP_ERROR_CHECK(gptimer_enable(timer));
+    const gptimer_alarm_config_t alarm_config = {
+        .alarm_count = 1000,
+    };
+    ESP_ERROR_CHECK(gptimer_set_alarm_action(timer, &alarm_config));
+    ESP_ERROR_CHECK(gptimer_start(timer));
+    while (true) {
+        vTaskDelay(100);
+    }
+}
+
+void test_isr_crash_cpu0(void)
+{
+    xTaskCreatePinnedToCore(isr_crash_task, "ISRC0", 4096, NULL, 1, NULL, 0);
+    while (true) {
+        vTaskDelay(100);
+    }
+}
+
+#if !CONFIG_FREERTOS_UNICORE
+void test_isr_crash_cpu1(void)
+{
+    xTaskCreatePinnedToCore(isr_crash_task, "ISRC1", 4096, NULL, 1, NULL, 1);
+    while (true) {
+        vTaskDelay(100);
+    }
+}
+#endif // CONFIG_FREERTOS_UNICORE
 
 #if CONFIG_ESP_SYSTEM_HW_STACK_GUARD
 #define HWSG_TASK_SIZE 1024

@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2015-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2015-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -281,7 +281,7 @@ void esp_core_dump_reset_fake_stacks(void)
     s_fake_stacks_num = 0;
 }
 
-/* Get the top of the ISR stack.
+/* Get the start of the ISR stack array.
  * Check core dump port interface for more information about this function.
  */
 uint8_t* esp_core_dump_get_isr_stack_top(void)

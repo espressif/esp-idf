@@ -266,6 +266,46 @@ def test_hw_stack_guard_cpu1(dut: PanicTestDut, config: str, test_func_name: str
     panic_tests.test_hw_stack_guard_cpu1(dut, config, test_func_name)
 
 
+def _test_isr_crash(dut: PanicTestDut, test_func_name: str, core: int) -> None:
+    dut.run_test_func(test_func_name)
+    dut.expect_gme('Store access fault', core)
+    dut.expect_reg_dump(core)
+    dut.expect_stack_dump()
+    dut.expect_elf_sha256()
+    dut.expect_none('Guru Meditation')
+    coredump_base64 = expect_coredump_uart_write_logs(dut)
+    coredump_elf_file = dut.process_coredump_uart(coredump_base64, ['Crash happened in the interrupt context'])
+
+    # The core dump saves the ISR stack of the crashed core as the task stack.
+    # The saved segment must end at the upper end of that ISR stack.
+    with open(dut.app.elf_file, 'rb') as f:
+        isr_stack = ELFFile(f).get_section_by_name('.symtab').get_symbol_by_name('xIsrStack')[0]
+    isr_stack_start = isr_stack['st_value']
+    isr_stack_size = isr_stack['st_size'] // (2 if dut.is_multi_core else 1)
+    with open(coredump_elf_file, 'rb') as f:
+        segments = [
+            (seg['p_vaddr'], seg['p_vaddr'] + seg['p_memsz'])
+            for seg in ELFFile(f).iter_segments()
+            if seg['p_type'] == 'PT_LOAD' and isr_stack_start <= seg['p_vaddr'] < isr_stack_start + isr_stack['st_size']
+        ]
+    assert len(segments) == 1
+    assert segments[0][1] == isr_stack_start + (core + 1) * isr_stack_size
+
+
+@pytest.mark.generic
+@pytest.mark.parametrize('app_path, config', CONFIGS_HW_STACK_GUARD, indirect=True)
+@idf_parametrize('target', TARGETS_RISCV, indirect=['target'])
+def test_isr_crash_cpu0(dut: PanicTestDut, config: str, test_func_name: str) -> None:
+    _test_isr_crash(dut, test_func_name, 0)
+
+
+@pytest.mark.generic
+@pytest.mark.parametrize('app_path, config', CONFIGS_HW_STACK_GUARD_DUAL_CORE, indirect=True)
+@idf_parametrize('target', TARGETS_RISCV_DUAL_CORE, indirect=['target'])
+def test_isr_crash_cpu1(dut: PanicTestDut, config: str, test_func_name: str) -> None:
+    _test_isr_crash(dut, test_func_name, 1)
+
+
 @pytest.mark.generic
 @pytest.mark.parametrize('app_path, config', CONFIG_CAPTURE_DRAM, indirect=True)
 @idf_parametrize('target', TARGETS_ALL, indirect=['target'])
