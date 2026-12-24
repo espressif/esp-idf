@@ -216,6 +216,35 @@ TEST_CASE("esp console command can deregister itself", "[console]")
     TEST_ESP_OK(esp_console_deinit());
 }
 
+TEST_CASE("esp console help command can be registered again", "[console]")
+{
+    esp_console_config_t console_config = ESP_CONSOLE_CONFIG_DEFAULT();
+    TEST_ESP_OK(esp_console_init(&console_config));
+    /* The leak check of the test app fails if the arguments of a replaced help command leak.
+     * There is no leak check on Linux. */
+    for (int i = 0; i < 5; i++) {
+        TEST_ESP_OK(esp_console_register_help_command());
+    }
+    int ret = -1;
+    TEST_ESP_OK(esp_console_run("help", &ret));
+    TEST_ASSERT_EQUAL(0, ret);
+    TEST_ESP_OK(esp_console_deinit());
+}
+
+TEST_CASE("esp console new repl releases the console if it fails", "[console]")
+{
+    esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
+    repl_config.max_cmdline_length = 1; // linenoise rejects this length
+    esp_console_repl_t *repl = NULL;
+    /* The leak check of the test app fails if the arguments of the help command leak.
+     * There is no leak check on Linux. */
+    for (int i = 0; i < 5; i++) {
+        TEST_ASSERT_NOT_EQUAL(ESP_OK, esp_console_new_repl_stdio(&repl_config, &repl));
+        TEST_ASSERT_NULL(repl);
+    }
+    TEST_ESP_ERR(ESP_ERR_INVALID_STATE, esp_console_deinit());
+}
+
 static bool can_terminate = false;
 static SemaphoreHandle_t s_test_console_mutex = NULL;
 static StaticSemaphore_t s_test_console_mutex_buf;

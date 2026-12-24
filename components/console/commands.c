@@ -56,6 +56,23 @@ static const cmd_item_t *find_command_by_name(const char *name);
 
 static esp_console_help_verbose_level_e s_verbose_level = ESP_CONSOLE_HELP_VERBOSE_LEVEL_1;
 
+/** arguments of the help command, allocated by esp_console_register_help_command() */
+static struct {
+    struct arg_str *help_cmd;
+    struct arg_int *verbose_level;
+    struct arg_end *end;
+} help_args;
+
+static void free_help_args(void)
+{
+    free(help_args.help_cmd);
+    help_args.help_cmd = NULL;
+    free(help_args.verbose_level);
+    help_args.verbose_level = NULL;
+    free(help_args.end);
+    help_args.end = NULL;
+}
+
 esp_err_t esp_console_init(const esp_console_config_t *config)
 {
     if (!config) {
@@ -91,6 +108,7 @@ esp_err_t esp_console_deinit(void)
         free(it->hint);
         free(it);
     }
+    free_help_args();
     return ESP_OK;
 }
 
@@ -262,12 +280,6 @@ esp_err_t esp_console_run(const char *cmdline, int *cmd_ret)
     return ESP_OK;
 }
 
-static struct {
-    struct arg_str *help_cmd;
-    struct arg_int *verbose_level;
-    struct arg_end *end;
-} help_args;
-
 static void print_arg_help(cmd_item_t *it)
 {
     /* First line: command name and hint
@@ -362,6 +374,9 @@ static int help_command(int argc, char **argv)
 
 esp_err_t esp_console_register_help_command(void)
 {
+    // The arguments are still allocated if the command was registered before
+    free_help_args();
+
     help_args.help_cmd = arg_str0(NULL, NULL, "<string>", "Name of command");
     help_args.verbose_level = arg_intn("v", "verbose", "<0|1>", 0, 1,
                                        "If specified, list console commands with given verbose level");
@@ -380,12 +395,7 @@ esp_err_t esp_console_register_help_command(void)
 
 esp_err_t esp_console_deregister_help_command(void)
 {
-    free(help_args.help_cmd);
-    help_args.help_cmd = NULL;
-    free(help_args.verbose_level);
-    help_args.verbose_level = NULL;
-    free(help_args.end);
-    help_args.end = NULL;
+    free_help_args();
 
     return esp_console_cmd_deregister("help");
 }
