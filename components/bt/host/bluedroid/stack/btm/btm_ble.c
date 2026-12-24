@@ -2850,6 +2850,7 @@ void btm_ble_conn_complete(UINT8 *p, UINT16 evt_len, BOOLEAN enhanced, BOOLEAN e
 #endif
     UINT8       pawr_adv_handle = L2C_BLE_PAWR_ADV_HANDLE_NONE;
     UINT16      pawr_sync_handle = L2C_BLE_PAWR_SYNC_HANDLE_NONE;
+    tL2C_LCB    *p_failed_lcb = NULL;   /* LCB of an attempt the controller ended by itself, see the failure arm */
 
     if (evt_len < 11) {
         BTM_TRACE_ERROR("%s: invalid evt_len %u (need >= 11)", __func__, evt_len);
@@ -3011,6 +3012,21 @@ void btm_ble_conn_complete(UINT8 *p, UINT16 evt_len, BOOLEAN enhanced, BOOLEAN e
 #if (defined BLE_PRIVACY_SPT && BLE_PRIVACY_SPT == TRUE)
             btm_ble_disable_resolving_list(BTM_BLE_RL_INIT, TRUE);
 #endif
+            /* After a cancel or a host timeout the attempt's LCB is already released, so one that
+             * still connects belongs to an attempt the controller ended by itself. Find it by the
+             * address of the running attempt, not by the event's handle, which names no link, and
+             * do it here: btm_ble_update_mode_operation() below may start the next waiting open
+             * and change ble_connecting_bda. */
+            if (l2cb.is_ble_connecting) {
+                p_failed_lcb = l2cu_find_lcb_by_bd_addr(l2cb.ble_connecting_bda, BT_TRANSPORT_LE);
+                /* Only an LCB still connecting as central; leave it alone if the peer connected to
+                 * us meanwhile (link up as a peripheral) */
+                if (p_failed_lcb != NULL &&
+                        (p_failed_lcb->link_state != LST_CONNECTING ||
+                         (p_failed_lcb->link_role == HCI_ROLE_SLAVE && BTM_LE_ACL_IS_CONNECTED(l2cb.ble_connecting_bda)))) {
+                    p_failed_lcb = NULL;
+                }
+            }
         } else {
 #if (defined BLE_PRIVACY_SPT && BLE_PRIVACY_SPT == TRUE)
             btm_cb.ble_ctr_cb.inq_var.adv_mode  = BTM_BLE_ADV_DISABLE;
@@ -3022,27 +3038,25 @@ void btm_ble_conn_complete(UINT8 *p, UINT16 evt_len, BOOLEAN enhanced, BOOLEAN e
 
     BOOLEAN bg_con = btm_ble_update_mode_operation(role, bda, status);
     if (status != HCI_SUCCESS && !bg_con) {
-        /* A failed LE Connection Complete has no connection, but some
-         * controllers still report the handle of a live link in it. Leave that
-         * link up, in any link state, and only resume the scan or advertising
-         * the attempt stopped. The extended advertising restart of the no-link
-         * path in l2c_link_hci_disc_comp() is left out: it picks the advertising
-         * set by this handle, which is the live link's. A pending link block,
-         * the failed attempt's own included, still holds HCI_INVALID_HANDLE. */
-        if (handle != HCI_INVALID_HANDLE && l2cu_find_lcb_by_handle (handle) != NULL) {
-            BTM_TRACE_WARNING("%s: conn failed (0x%02x) with handle 0x%04x of a live link, not tearing it down",
-                              __func__, status, handle);
-            if (status != HCI_ERR_DIRECTED_ADVERTISING_TIMEOUT) {
-                BTM_Recovery_Pre_State();
-            }
-            return;
+        if (status != HCI_ERR_DIRECTED_ADVERTISING_TIMEOUT) {
+            BTM_Recovery_Pre_State();
         }
-        // notify connection failed
-        l2c_link_hci_disc_comp (handle, status);
-#if (SMP_INCLUDED == TRUE)
-        /* Notify security manager */
-        btm_sec_disconnected (handle, status);
-#endif  ///SMP_INCLUDED == TRUE
+        if (p_failed_lcb != NULL) {
+            /* Try again, or report the failure when the retries are used up. The LCB goes back to
+             * the state of a new one, because the retry may only be queued behind another open. */
+            p_failed_lcb->link_state = LST_DISCONNECTED;
+            p_failed_lcb->disc_reason = status;
+#if (GATTC_CONNECT_RETRY_EN == TRUE)
+            if (p_failed_lcb->retry_create_con++ < GATTC_CONNECT_RETRY_COUNT &&
+                    l2cu_create_conn(p_failed_lcb, BT_TRANSPORT_LE)) {
+                return;
+            }
+#endif
+            /* Give up: tear down the dynamic channels that waited for this link, as the link
+             * timeout does, then release the block */
+            l2c_link_acl_disconnected(p_failed_lcb, &status);
+            l2cu_release_lcb(p_failed_lcb);
+        }
     }
 }
 

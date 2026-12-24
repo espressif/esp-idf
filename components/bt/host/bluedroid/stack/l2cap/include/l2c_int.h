@@ -785,6 +785,7 @@ extern BOOLEAN  l2c_link_hci_conn_comp (UINT8 status, UINT16 handle, BD_ADDR p_b
 extern BOOLEAN  l2c_link_hci_disc_comp (UINT16 handle, UINT8 reason);
 extern BOOLEAN  l2c_link_hci_qos_violation (UINT16 handle);
 extern void     l2c_link_timeout (tL2C_LCB *p_lcb);
+extern void     l2c_link_acl_disconnected (tL2C_LCB *p_lcb, void *p_data);
 #if (CLASSIC_BT_INCLUDED == TRUE)
 extern void     l2c_link_create_conn_retry (tL2C_LCB *p_lcb);
 #endif
