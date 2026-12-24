@@ -55,6 +55,7 @@
 #define DCDC_STARTUP_TIME_US    (950)
 
 static bool s_pmu_sleep_regdma_backup_enabled;
+static SPM_DRAM_ATTR unsigned s_chip_version;
 
 void pmu_sleep_enable_regdma_backup(void)
 {
@@ -299,7 +300,7 @@ static void pmu_sleep_analog_init(pmu_context_t *ctx, const pmu_sleep_analog_con
     pmu_ll_hp_set_regulator_sleep_memory_xpd  (ctx->hal->dev, HP(SLEEP), analog->hp_sys.analog.slp_mem_xpd);
     pmu_ll_hp_set_regulator_sleep_logic_xpd   (ctx->hal->dev, HP(SLEEP), analog->hp_sys.analog.slp_logic_xpd);
     pmu_ll_hp_set_regulator_xpd               (ctx->hal->dev, HP(SLEEP), analog->hp_sys.analog.xpd);
-    if (ESP_CHIP_REV_ABOVE(efuse_hal_chip_revision(), 100)) {
+    if (ESP_CHIP_REV_ABOVE(s_chip_version, 100)) {
         pmu_ll_hp_enable_sleep_flash_ldo_channel(ctx->hal->dev, analog->hp_sys.analog.xpd_0p1a);
     }
     pmu_ll_hp_set_regulator_sleep_logic_dbias (ctx->hal->dev, HP(SLEEP), analog->hp_sys.analog.slp_logic_dbias);
@@ -342,6 +343,8 @@ static void pmu_sleep_param_init(pmu_context_t *ctx, const pmu_sleep_param_confi
 void pmu_sleep_init(const pmu_sleep_config_t *config, bool dslp)
 {
     assert(PMU_instance());
+    // Cache chip revision before sleep so wakeup paths do not read eFuse before EFUSE_CONTROLLER_STATE_IDLE.
+    s_chip_version = efuse_hal_chip_revision();
     pmu_sleep_power_init(PMU_instance(), &config->power, dslp);
     pmu_sleep_digital_init(PMU_instance(), &config->digital);
     pmu_sleep_analog_init(PMU_instance(), &config->analog, dslp);
@@ -357,16 +360,22 @@ void pmu_sleep_increase_ldo_volt(void) {
 
 // Called on deep-sleep entry after flash has entered deep power-down, so it must not run from flash.
 IRAM_ATTR void pmu_sleep_shutdown_dcdc(void) {
-    // Keep dcdc_switch on, will be disabled by PMU when entered sleep.
+#if CONFIG_ESP32P4_REV_MIN_FULL >= 300
+    if (ESP_CHIP_REV_ABOVE(s_chip_version, 301)) {
+        // Isolate DCDC switch before disabling DCDC_EN so it cannot discharge HP LDO.
+        lp_sys_ll_set_dcdc_switch_fib_sel(true);
+    }
+#endif
+    // Keep dcdc_switch on for rev < 301 (disabled by PMU when entering sleep).
     pmu_ll_set_dcdc_en(&PMU, false);
     // Decrease hp_ldo voltage.
     pmu_ll_hp_set_regulator_dbias(&PMU, PMU_MODE_HP_ACTIVE, HP_CALI_ACTIVE_DBIAS_DEFAULT);
 }
 
-FORCE_INLINE_ATTR void pmu_sleep_enable_dcdc(void) {
+FORCE_INLINE_ATTR void pmu_sleep_enable_dcdc(uint32_t dcm_vset) {
     pmu_ll_set_dcdc_switch_force_power_down(&PMU, false);
     pmu_ll_set_dcdc_en(&PMU, true);
-    pmu_ll_hp_set_dcm_vset(&PMU, PMU_MODE_HP_ACTIVE, HP_CALI_ACTIVE_DCM_VSET_DEFAULT);
+    pmu_ll_hp_set_dcm_vset(&PMU, PMU_MODE_HP_ACTIVE, dcm_vset);
 }
 
 FORCE_INLINE_ATTR void pmu_sleep_shutdown_ldo(void) {
@@ -431,7 +440,7 @@ SPM_IRAM_ATTR uint32_t pmu_sleep_start(uint32_t wakeup_opt, uint32_t reject_opt,
         pmu_sleep_cache_sync_items(SMMU_GID_DEFAULT, CACHE_SYNC_WRITEBACK, CACHE_MAP_L1_DCACHE, 0, 0); // No L2 MEM dirty data after this time write back
     } else {
 #if CONFIG_P4_REV3_MSPI_CRASH_AFTER_POWER_UP_WORKAROUND
-    if (efuse_hal_chip_revision() == 300) {
+    if (s_chip_version == 300) {
         lp_clkrst_ll_boot_from_lp_ram(true);
     }
 #endif
@@ -464,7 +473,7 @@ SPM_IRAM_ATTR uint32_t pmu_sleep_start(uint32_t wakeup_opt, uint32_t reject_opt,
         ldo_ll_enable(LDO_ID2UNIT(CONFIG_ESP_LDO_CHAN_PSRAM_DOMAIN), true);
 #endif
 #if CONFIG_P4_REV3_MSPI_CRASH_AFTER_POWER_UP_WORKAROUND
-        if (efuse_hal_chip_revision() == 300) {
+        if (s_chip_version == 300) {
             // Set reset vector back to HP ROM after deepsleep request rejected
             lp_clkrst_ll_boot_from_lp_ram(false);
         }
@@ -477,13 +486,22 @@ SPM_IRAM_ATTR uint32_t pmu_sleep_start(uint32_t wakeup_opt, uint32_t reject_opt,
 SPM_IRAM_ATTR bool pmu_sleep_finish(bool dslp)
 {
     if (dslp) {
-        pmu_ll_hp_set_dcm_vset(&PMU, PMU_MODE_HP_ACTIVE, HP_CALI_ACTIVE_DCM_VSET_DEFAULT);
-        pmu_sleep_enable_dcdc();
-        if (pmu_ll_hp_is_sleep_reject(&PMU)) {
-            // If sleep is rejected or regdma restore is skipped, the hardware wake-up process that
-            // turns on DCDC is skipped, and wait DCDC volt rise up by software here.
-            esp_rom_delay_us(DCDC_STARTUP_TIME_US);
+        uint32_t pvt_hp_dcmvset = pmu_ll_hp_get_regulator_hp_dbias_voltage(&PMU, PMU_MODE_HP_ACTIVE);
+        uint32_t hp_dcmvset = MAX(pvt_hp_dcmvset, HP_CALI_ACTIVE_DCM_VSET_DEFAULT);
+#if CONFIG_ESP32P4_REV_MIN_FULL >= 300
+        if (ESP_CHIP_REV_ABOVE(s_chip_version, 301)) {
+            pmu_ll_set_dcdc_fb_res_force_pd(&PMU, true);
         }
+#endif
+        pmu_sleep_enable_dcdc(hp_dcmvset);
+        esp_rom_delay_us(DCDC_STARTUP_TIME_US);
+#if CONFIG_ESP32P4_REV_MIN_FULL >= 300
+        if (ESP_CHIP_REV_ABOVE(s_chip_version, 301)) {
+            lp_sys_ll_set_dcdc_switch_fib_sel(false);
+            pmu_ll_set_dcdc_fb_res_force_pd(&PMU, false);
+            esp_rom_delay_us(10);
+        }
+#endif
         pmu_sleep_shutdown_ldo();
     } else if (s_mpll_freq_mhz_before_sleep) {
         rtc_clk_mpll_enable();
@@ -521,8 +539,7 @@ SPM_IRAM_ATTR bool pmu_sleep_finish(bool dslp)
 #endif
     }
 
-    unsigned chip_version = efuse_hal_chip_revision();
-    if (!ESP_CHIP_REV_ABOVE(chip_version, 1)) {
+    if (!ESP_CHIP_REV_ABOVE(s_chip_version, 1)) {
         REGI2C_WRITE_MASK(I2C_CPLL, I2C_CPLL_OC_DIV_7_0, 6); // lower default cpu_pll freq to 400M
         REGI2C_WRITE_MASK(I2C_SYSPLL, I2C_SYSPLL_OC_DIV_7_0, 8); // lower default sys_pll freq to 480M
     }
