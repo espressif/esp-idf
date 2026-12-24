@@ -26,7 +26,6 @@
 #include <string.h>
 #include "sbc_encoder.h"
 #include "sbc_enc_func_declare.h"
-#include "osi/allocator.h"
 /*#include <math.h>*/
 #if (defined(SBC_ENC_INCLUDED) && SBC_ENC_INCLUDED == TRUE)
 
@@ -159,15 +158,6 @@
 #if (SBC_USE_ARM_PRAGMA==TRUE)
 #pragma arm section zidata = "sbc_s32_analysis_section"
 #endif
-#if BT_BLE_DYNAMIC_ENV_MEMORY == FALSE
-static SINT32   s32DCTY[16]  = {0};
-static SINT32   s32X[ENC_VX_BUFFER_SIZE / 2];
-static SINT16   *s16X = (SINT16 *) s32X;   /* s16X must be 32 bits aligned cf  SHIFTUP_X8_2*/
-#else
-static SINT32   *s32DCTY;
-static SINT32   *s32X;
-static SINT16   *s16X;   /* s16X must be 32 bits aligned cf  SHIFTUP_X8_2*/
-#endif //BT_BLE_DYNAMIC_ENV_MEMORY == FALSE
 
 #if (SBC_USE_ARM_PRAGMA==TRUE)
 #pragma arm section zidata
@@ -907,8 +897,6 @@ static SINT16   *s16X;   /* s16X must be 32 bits aligned cf  SHIFTUP_X8_2*/
 #endif
 #endif
 
-static SINT16 ShiftCounter = 0;
-extern SINT16 EncMaxShiftCounter;
 /****************************************************************************
 * SbcAnalysisFilter - performs Analysis of the input audio stream
 *
@@ -922,6 +910,10 @@ void SbcAnalysisFilter4(SBC_ENC_PARAMS *pstrEncParams)
     SINT32  s32NumOfChannels, s32NumOfBlocks;
     SINT32 i, *ps32X, *ps32X2;
     SINT32 Offset, Offset2, ChOffset;
+    SINT32 *s32DCTY;
+    SINT16 *s16X;
+    SINT16 EncMaxShiftCounter;
+    SINT16 ShiftCounter;
 #if (SBC_ARM_ASM_OPT==TRUE)
     register SINT32 s32Hi, s32Hi2;
 #else
@@ -946,6 +938,10 @@ void SbcAnalysisFilter4(SBC_ENC_PARAMS *pstrEncParams)
     ps16PcmBuf = pstrEncParams->ps16NextPcmBuffer;
 
     ps32SbBuf  = pstrEncParams->s32SbBuffer;
+    s32DCTY = pstrEncParams->as32DctY;
+    s16X = (SINT16 *)pstrEncParams->as32AnalysisX;
+    EncMaxShiftCounter = pstrEncParams->s16MaxShiftCounter;
+    ShiftCounter = pstrEncParams->s16ShiftCounter;
     Offset2 = (SINT32)(EncMaxShiftCounter + 40);
     for (s32Blk = 0; s32Blk < s32NumOfBlocks; s32Blk++) {
         Offset = (SINT32)(EncMaxShiftCounter - ShiftCounter);
@@ -990,6 +986,7 @@ void SbcAnalysisFilter4(SBC_ENC_PARAMS *pstrEncParams)
             }
         }
     }
+    pstrEncParams->s16ShiftCounter = ShiftCounter;
 }
 
 /* //////////////////////////////////////////////////////////////////////////////////////////////////////////////////// */
@@ -1002,6 +999,10 @@ void SbcAnalysisFilter8 (SBC_ENC_PARAMS *pstrEncParams)
     SINT32  s32NumOfChannels, s32NumOfBlocks;
     SINT32 i, *ps32X, *ps32X2;
     SINT32 ChOffset;
+    SINT32 *s32DCTY;
+    SINT16 *s16X;
+    SINT16 EncMaxShiftCounter;
+    SINT16 ShiftCounter;
 #if (SBC_ARM_ASM_OPT==TRUE)
     register SINT32 s32Hi, s32Hi2;
 #else
@@ -1024,6 +1025,10 @@ void SbcAnalysisFilter8 (SBC_ENC_PARAMS *pstrEncParams)
     ps16PcmBuf = pstrEncParams->ps16NextPcmBuffer;
 
     ps32SbBuf  = pstrEncParams->s32SbBuffer;
+    s32DCTY = pstrEncParams->as32DctY;
+    s16X = (SINT16 *)pstrEncParams->as32AnalysisX;
+    EncMaxShiftCounter = pstrEncParams->s16MaxShiftCounter;
+    ShiftCounter = pstrEncParams->s16ShiftCounter;
     Offset2 = (SINT32)(EncMaxShiftCounter + 80);
     for (s32Blk = 0; s32Blk < s32NumOfBlocks; s32Blk++) {
         Offset = (SINT32)(EncMaxShiftCounter - ShiftCounter);
@@ -1080,25 +1085,14 @@ void SbcAnalysisFilter8 (SBC_ENC_PARAMS *pstrEncParams)
             }
         }
     }
+    pstrEncParams->s16ShiftCounter = ShiftCounter;
 }
 
-void SbcAnalysisInit (void)
+void SbcAnalysisInit (SBC_ENC_PARAMS *pstrEncParams)
 {
-    static bool loaded = false;
-    if (!loaded) {
-        loaded = true;
-#if BT_BLE_DYNAMIC_ENV_MEMORY == TRUE
-        s32X = (SINT32 *)osi_malloc(sizeof(SINT32) * (ENC_VX_BUFFER_SIZE / 2));
-        s32DCTY = (SINT32 *)osi_malloc(sizeof(SINT32) * 16);
-        assert(s32X);
-        assert(s32DCTY);
-        memset(s32X, 0, sizeof(SINT16) * ENC_VX_BUFFER_SIZE);
-        memset(s32DCTY, 0, sizeof(SINT32) * 16);
-        s16X = (SINT16 *) s32X;
-#endif
-    }
-    memset(s16X, 0, ENC_VX_BUFFER_SIZE * sizeof(SINT16));
-    ShiftCounter = 0;
+    memset(pstrEncParams->as32AnalysisX, 0, sizeof(pstrEncParams->as32AnalysisX));
+    memset(pstrEncParams->as32DctY, 0, sizeof(pstrEncParams->as32DctY));
+    pstrEncParams->s16ShiftCounter = 0;
 }
 
 #endif /* #if (defined(SBC_ENC_INCLUDED) && SBC_ENC_INCLUDED == TRUE) */

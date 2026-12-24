@@ -18,7 +18,7 @@
 
 /******************************************************************************
  *
- *  contains code for encoder flow and initalization of encoder
+ *  contains code for encoder flow and initialization of encoder
  *
  ******************************************************************************/
 
@@ -28,8 +28,6 @@
 #include "sbc_enc_func_declare.h"
 
 #if (defined(SBC_ENC_INCLUDED) && SBC_ENC_INCLUDED == TRUE)
-
-SINT16 EncMaxShiftCounter;
 
 #if (SBC_JOINT_STE_INCLUDED == TRUE)
 SINT32   s32LRDiff[SBC_MAX_NUM_OF_BLOCKS]    = {0};
@@ -62,7 +60,7 @@ void SBC_Encoder(SBC_ENC_PARAMS *pstrEncParams)
     pstrEncParams->ps16NextPcmBuffer  = pstrEncParams->as16PcmBuffer;
 #endif
     do {
-        /* SBC ananlysis filter*/
+        /* SBC analysis filter*/
         if (s32NumOfSubBands == 4) {
             SbcAnalysisFilter4(pstrEncParams);
         } else {
@@ -73,7 +71,7 @@ void SBC_Encoder(SBC_ENC_PARAMS *pstrEncParams)
         ps16ScfL = pstrEncParams->as16ScaleFactor;
         s32Ch = pstrEncParams->s16NumOfChannels * s32NumOfSubBands;
 
-        pstrEncParams->ps16NextPcmBuffer += s32Ch * s32NumOfBlocks; /* in case of multible sbc frame to encode update the pcm pointer */
+        pstrEncParams->ps16NextPcmBuffer += s32Ch * s32NumOfBlocks; /* in case of multiple sbc frame to encode update the pcm pointer */
 
         for (s32Sb = 0; s32Sb < s32Ch; s32Sb++) {
             SbBuffer = pstrEncParams->s32SbBuffer + s32Sb;
@@ -101,7 +99,7 @@ void SBC_Encoder(SBC_ENC_PARAMS *pstrEncParams)
         /* In case of JS processing,check whether to use JS */
 #if (SBC_JOINT_STE_INCLUDED == TRUE)
         if (pstrEncParams->s16ChannelMode == SBC_JOINT_STEREO) {
-            /* Calculate sum and differance  scale factors for making JS decision   */
+            /* Calculate sum and difference  scale factors for making JS decision   */
             ps16ScfL = pstrEncParams->as16ScaleFactor ;
             /* calculate the scale factor of Joint stereo max sum and diff */
             for (s32Sb = 0; s32Sb < s32NumOfSubBands - 1; s32Sb++) {
@@ -191,7 +189,7 @@ void SBC_Encoder(SBC_ENC_PARAMS *pstrEncParams)
 }
 
 /****************************************************************************
-* InitSbcAnalysisFilt - Initalizes the input data to 0
+* InitSbcAnalysisFilt - Initializes the input data to 0
 *
 * RETURNS : N/A
 */
@@ -211,6 +209,13 @@ void SBC_Encoder_Init(SBC_ENC_PARAMS *pstrEncParams)
             pstrEncParams->s16NumOfChannels = 1;
         } else {
             pstrEncParams->s16NumOfChannels = 2;
+        }
+
+        if (pstrEncParams->s16NumOfBlocks == 0 || pstrEncParams->s16NumOfSubBands == 0) {
+            APPL_TRACE_ERROR("%s refusing blocks=%d subbands=%d: would divide by zero",
+                             __func__, pstrEncParams->s16NumOfBlocks, pstrEncParams->s16NumOfSubBands);
+            pstrEncParams->s16BitPool = 0;
+            return;
         }
 
         /* Bit pool calculation */
@@ -306,28 +311,28 @@ void SBC_Encoder_Init(SBC_ENC_PARAMS *pstrEncParams)
         /* allocation method: loudness */
         pstrEncParams->s16AllocationMethod = SBC_LOUDNESS;
 
-        /* set the header paramers, unused for mSBC */
+        /* set the header parameters, unused for mSBC */
         pstrEncParams->FrameHeader = 0;
     }
 
     if (pstrEncParams->s16NumOfSubBands == 4) {
         if (pstrEncParams->s16NumOfChannels == 1) {
-            EncMaxShiftCounter = ((ENC_VX_BUFFER_SIZE - 4 * 10) >> 2) << 2;
+            pstrEncParams->s16MaxShiftCounter = ((ENC_VX_BUFFER_SIZE - 4 * 10) >> 2) << 2;
         } else {
-            EncMaxShiftCounter = ((ENC_VX_BUFFER_SIZE - 4 * 10 * 2) >> 3) << 2;
+            pstrEncParams->s16MaxShiftCounter = ((ENC_VX_BUFFER_SIZE - 4 * 10 * 2) >> 3) << 2;
         }
     } else {
         if (pstrEncParams->s16NumOfChannels == 1) {
-            EncMaxShiftCounter = ((ENC_VX_BUFFER_SIZE - 8 * 10) >> 3) << 3;
+            pstrEncParams->s16MaxShiftCounter = ((ENC_VX_BUFFER_SIZE - 8 * 10) >> 3) << 3;
         } else {
-            EncMaxShiftCounter = ((ENC_VX_BUFFER_SIZE - 8 * 10 * 2) >> 4) << 3;
+            pstrEncParams->s16MaxShiftCounter = ((ENC_VX_BUFFER_SIZE - 8 * 10 * 2) >> 4) << 3;
         }
     }
 
     APPL_TRACE_EVENT("SBC_Encoder_Init : bitrate %d, bitpool %d",
                      pstrEncParams->u16BitRate, pstrEncParams->s16BitPool);
 
-    SbcAnalysisInit();
+    SbcAnalysisInit(pstrEncParams);
 }
 
 #endif /* #if (defined(SBC_ENC_INCLUDED) && SBC_ENC_INCLUDED == TRUE) */
