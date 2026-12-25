@@ -21,6 +21,7 @@
 #include "freertos/task.h"
 #include "freertos/portmacro.h"
 #include "riscv/csr.h"
+#include "riscv/csr_clic.h"
 #include "soc/pcr_reg.h"
 #include "soc/intpri_reg.h"
 #include "soc/soc_caps.h"
@@ -48,17 +49,6 @@ static bool s_fpu_saved[portNUM_PROCESSORS];
 static __attribute__((unused)) const char *TAG = "sleep";
 
 static DRAM_ATTR __attribute__((unused)) sleep_cpu_retention_t s_cpu_retention;
-
-#define CUSTOM_CSR_MTVT               (0x307)
-#define CUSTOM_CSR_MNXTI              (0x345)
-#define CUSTOM_CSR_MINTTHRESH         (0x347)
-#define CUSTOM_CSR_UINTTHRESH         (0x047)
-#define CUSTOM_CSR_UINTSTATUS         (0xCB1)
-#define CUSTOM_CSR_MXSTATUS           (0x7c0)
-#define CUSTOM_CSR_MHCR               (0x7c1)
-#define CUSTOM_CSR_MHINT              (0x7c5)
-#define CUSTOM_CSR_MEXSTATUS          (0x7e1)
-#define CUSTOM_CSR_JVT                (0x017)
 
 extern RvCoreCriticalSleepFrame *rv_core_critical_regs_frame[portNUM_PROCESSORS];
 
@@ -112,19 +102,19 @@ static IRAM_ATTR RvCoreNonCriticalSleepFrame * rv_core_noncritical_regs_save(voi
     frame->utvec  = RV_READ_CSR(utvec);
     frame->uscratch  = RV_READ_CSR(uscratch);
     frame->ucause  = RV_READ_CSR(ucause);
-    frame->uintthresh  = RV_READ_CSR(CUSTOM_CSR_UINTTHRESH);
+    frame->uintthresh  = RV_READ_CSR(CSR_UINTTHRESH);
 
     RV_SLEEP_SAVE_PMP_REGS(frame->pmpaddr, frame->pmpcfg);
 
     RV_SLEEP_SAVE_PMA_REGS(frame->pmaaddr, frame->pmacfg);
 
     frame->mcycle     = RV_READ_CSR(mcycle);
-    frame->mtvt       = RV_READ_CSR(CUSTOM_CSR_MTVT);
-    frame->mxstatus   = RV_READ_CSR(CUSTOM_CSR_MXSTATUS);
-    frame->mhcr       = RV_READ_CSR(CUSTOM_CSR_MHCR);
-    frame->mhint      = RV_READ_CSR(CUSTOM_CSR_MHINT);
-    frame->mexstatus  = RV_READ_CSR(CUSTOM_CSR_MEXSTATUS);
-    frame->jvt        = RV_READ_CSR(CUSTOM_CSR_JVT);
+    frame->mtvt       = RV_READ_CSR(CSR_MTVT);
+    frame->mxstatus   = RV_READ_CSR(CSR_ESP_MXSTATUS);
+    frame->mhcr       = RV_READ_CSR(CSR_ESP_MHCR);
+    frame->mhint      = RV_READ_CSR(CSR_ESP_MHINT);
+    frame->mexstatus  = RV_READ_CSR(CSR_ESP_MEXSTATUS);
+    frame->jvt        = RV_READ_CSR(jvt);
     return frame;
 }
 
@@ -132,33 +122,33 @@ static IRAM_ATTR void rv_core_noncritical_regs_restore(void)
 {
     RvCoreNonCriticalSleepFrame *frame = s_cpu_retention.retent.non_critical_frame[esp_cpu_get_core_id()];
 
-    RV_WRITE_CSR(mscratch, frame->mscratch);
-    RV_WRITE_CSR(misa,     frame->misa);
-    RV_WRITE_CSR(tselect,  frame->tselect);
-    RV_WRITE_CSR(tdata1,   frame->tdata1);
-    RV_WRITE_CSR(tdata2,   frame->tdata2);
-    RV_WRITE_CSR(tdata3,   frame->tdata3);
-    RV_WRITE_CSR(tcontrol, frame->tcontrol);
-    RV_WRITE_CSR(mcycleh, frame->mcycleh);
-    RV_WRITE_CSR(minstret, frame->minstret);
-    RV_WRITE_CSR(minstreth, frame->minstreth);
-    RV_WRITE_CSR(mcounteren, frame->mcounteren);
-    RV_WRITE_CSR(mcountinhibit, frame->mcountinhibit);
-    RV_WRITE_CSR(mhpmcounter8, frame->mhpmcounter8);
-    RV_WRITE_CSR(mhpmcounter9, frame->mhpmcounter9);
-    RV_WRITE_CSR(mhpmcounter13, frame->mhpmcounter13);
-    RV_WRITE_CSR(mhpmcounter8h, frame->mhpmcounter8h);
-    RV_WRITE_CSR(mhpmcounter9h, frame->mhpmcounter9h);
+    RV_WRITE_CSR(mscratch,       frame->mscratch);
+    RV_WRITE_CSR(misa,           frame->misa);
+    RV_WRITE_CSR(tselect,        frame->tselect);
+    RV_WRITE_CSR(tdata1,         frame->tdata1);
+    RV_WRITE_CSR(tdata2,         frame->tdata2);
+    RV_WRITE_CSR(tdata3,         frame->tdata3);
+    RV_WRITE_CSR(tcontrol,       frame->tcontrol);
+    RV_WRITE_CSR(mcycleh,        frame->mcycleh);
+    RV_WRITE_CSR(minstret,       frame->minstret);
+    RV_WRITE_CSR(minstreth,      frame->minstreth);
+    RV_WRITE_CSR(mcounteren,     frame->mcounteren);
+    RV_WRITE_CSR(mcountinhibit,  frame->mcountinhibit);
+    RV_WRITE_CSR(mhpmcounter8,   frame->mhpmcounter8);
+    RV_WRITE_CSR(mhpmcounter9,   frame->mhpmcounter9);
+    RV_WRITE_CSR(mhpmcounter13,  frame->mhpmcounter13);
+    RV_WRITE_CSR(mhpmcounter8h,  frame->mhpmcounter8h);
+    RV_WRITE_CSR(mhpmcounter9h,  frame->mhpmcounter9h);
     RV_WRITE_CSR(mhpmcounter13h, frame->mhpmcounter13h);
-    RV_WRITE_CSR(mhpmevent8, frame->mhpmevent8);
-    RV_WRITE_CSR(mhpmevent9, frame->mhpmevent9);
-    RV_WRITE_CSR(mhpmevent13, frame->mhpmevent13);
-    RV_WRITE_CSR(mcontext, frame->mcontext);
-    RV_WRITE_CSR(ustatus, frame->ustatus);
-    RV_WRITE_CSR(utvec, frame->utvec);
-    RV_WRITE_CSR(uscratch, frame->uscratch);
-    RV_WRITE_CSR(ucause, frame->ucause);
-    RV_WRITE_CSR(CUSTOM_CSR_UINTTHRESH, frame->uintthresh);
+    RV_WRITE_CSR(mhpmevent8,     frame->mhpmevent8);
+    RV_WRITE_CSR(mhpmevent9,     frame->mhpmevent9);
+    RV_WRITE_CSR(mhpmevent13,    frame->mhpmevent13);
+    RV_WRITE_CSR(mcontext,       frame->mcontext);
+    RV_WRITE_CSR(ustatus,        frame->ustatus);
+    RV_WRITE_CSR(utvec,          frame->utvec);
+    RV_WRITE_CSR(uscratch,       frame->uscratch);
+    RV_WRITE_CSR(ucause,         frame->ucause);
+    RV_WRITE_CSR(CSR_UINTTHRESH, frame->uintthresh);
 
     RV_SLEEP_RESTORE_PMP_REGS(frame->pmpaddr, frame->pmpcfg);
 
@@ -166,12 +156,12 @@ static IRAM_ATTR void rv_core_noncritical_regs_restore(void)
 
     RV_WRITE_CSR(mcycle,   frame->mcycle);
 
-    RV_WRITE_CSR(CUSTOM_CSR_MTVT, frame->mtvt);
-    RV_WRITE_CSR(CUSTOM_CSR_MXSTATUS, frame->mxstatus);
-    RV_WRITE_CSR(CUSTOM_CSR_MHCR, frame->mhcr);
-    RV_WRITE_CSR(CUSTOM_CSR_MHINT, frame->mhint);
-    RV_WRITE_CSR(CUSTOM_CSR_MEXSTATUS, frame->mexstatus);
-    RV_WRITE_CSR(CUSTOM_CSR_JVT, frame->jvt);
+    RV_WRITE_CSR(CSR_MTVT,          frame->mtvt);
+    RV_WRITE_CSR(CSR_ESP_MXSTATUS,  frame->mxstatus);
+    RV_WRITE_CSR(CSR_ESP_MHCR,      frame->mhcr);
+    RV_WRITE_CSR(CSR_ESP_MHINT,     frame->mhint);
+    RV_WRITE_CSR(CSR_ESP_MEXSTATUS, frame->mexstatus);
+    RV_WRITE_CSR(jvt,               frame->jvt);
 }
 
 static IRAM_ATTR void cpu_domain_dev_regs_save(cpu_domain_dev_sleep_frame_t *frame)

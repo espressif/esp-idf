@@ -5,6 +5,7 @@
  */
 
 #include "soc/soc.h"
+#include "riscv/csr.h"
 #include "riscv/csr_clic.h"
 #include "riscv/rvruntime-frames.h"
 #include "soc/soc_caps.h"
@@ -22,16 +23,10 @@
 #else /* CONFIG_RISCV_USER_MODE_TRAPS */
     .equ INTR_CONTEXT_SIZE, CONTEXT_SIZE
 #endif /* CONFIG_RISCV_USER_MODE_TRAPS */
-    .equ EXC_ILLEGAL_INSTRUCTION, 0x2
     .equ panic_from_exception, xt_unhandled_exception
     .equ panic_from_isr, panicHandler
-    .equ CSR_UINTSTATUS, 0xCB1
-    .equ CSR_UINTTHRESH, 0x047
 
 #if ( SOC_CPU_COPROC_NUM > 0 )
-    /* Targets with coprocessors present a special CSR to get Illegal Instruction exception reason */
-    #define EXT_ILL_CSR 0x7F0
-
     /* EXT_ILL CSR reasons are stored as follows:
      * - Bit 0: FPU core instruction (Load/Store instructions NOT concerned)
      * - Bit 1: Hardware Loop instructions
@@ -193,13 +188,13 @@
 #if __riscv_zcmp && SOC_CPU_ZCMP_WORKAROUND && !CONFIG_SECURE_ENABLE_TEE
     /* Workaround for triggering an interrupt even when mstatus.mie is 0, when cm.push is called. */
     li \reg, 0xff
-    csrrw \reg, MINTTHRESH_CSR, \reg
+    csrrw \reg, CSR_MINTTHRESH, \reg
 #endif
 .endm
 
 .macro mintthresh_csr_restore reg
 #if __riscv_zcmp && SOC_CPU_ZCMP_WORKAROUND && !CONFIG_SECURE_ENABLE_TEE
-    csrw MINTTHRESH_CSR, \reg
+    csrw CSR_MINTTHRESH, \reg
 #endif
 .endm
 
@@ -275,12 +270,12 @@ _panic_handler:
     /* Check if the exception was cause by a coprocessor instruction. If this is the case, we have
      * to lazily save the registers inside the current owner's save area */
     /* Check if the exception is Illegal instruction */
-    li    a1, EXC_ILLEGAL_INSTRUCTION
+    li    a1, CAUSE_ILLEGAL_INSTRUCTION
     bne   s0, a1, _panic_handler_not_coproc
     /* In case this is due to a coprocessor, set ra right now to simplify the logic below */
     la    ra, _return_from_exception
     /* EXT_ILL CSR should contain the reason for the Illegal Instruction */
-    csrrw a0, EXT_ILL_CSR, zero
+    csrrw a0, CSR_ESP_EXT_ILL, zero
 
 #if SOC_CPU_HAS_PIE
     /* On the ESP32-S31, the PIE is only available on core 1, so on core 0 we need to parse the
@@ -388,7 +383,7 @@ _panic_handler_not_coproc:
     bgeu  a1, t0, _call_panic_handler
     sw    a1, RV_STK_MCAUSE(sp)
 #ifdef CONFIG_ESP_SYSTEM_GDBSTUB_RUNTIME
-    li    t0, 3
+    li    t0, CAUSE_BREAKPOINT
     beq   a1, t0, _call_gdbstub_handler
 #endif
     call  panic_from_exception
@@ -412,7 +407,7 @@ _privilege_user_exception:
     jalr  t0
 #if ( SOC_CPU_COPROC_NUM > 0 )
     /* Clear the reason of the illegal instruction of the U-mode code in EXT_ILL */
-    csrw  EXT_ILL_CSR, zero
+    csrw  CSR_ESP_EXT_ILL, zero
 #endif /* ( SOC_CPU_COPROC_NUM > 0 ) */
     j     _return_from_exception
 #endif /* CONFIG_RISCV_USER_MODE_TRAPS */

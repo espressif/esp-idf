@@ -5,6 +5,7 @@
  */
 
 #include "riscv/rvruntime-frames.h"
+#include "riscv/encoding.h"
 #include "esp_private/panic_internal.h"
 #include "esp_private/panic_reason.h"
 #include "hal/wdt_hal.h"
@@ -62,7 +63,7 @@ void return_from_panic_handler(RvExcFrame *frm) __attribute__((noreturn));
 void __wrap_esp_panic_handler(panic_info_t *info)
 {
     RvExcFrame *frm = (RvExcFrame *)info->frame;
-    if ( frm->mcause == MCAUSE_ILLEGAL_INSTRUCTION && g_override_illegal_instruction == true ) {
+    if ( frm->mcause == CAUSE_ILLEGAL_INSTRUCTION && g_override_illegal_instruction == true ) {
         /* Return from exception to the return address that called the faulting function.
         */
         frm->mepc = frm->ra;

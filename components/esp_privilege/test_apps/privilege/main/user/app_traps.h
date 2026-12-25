@@ -11,9 +11,6 @@
 
 #include <stdint.h>
 
-/* CSR number of jvt, the jump table base of the Zcmt extension */
-#define JVT_CSR 0x017
-
 /* Returns arg + 1 */
 #define APP_TRAPS_RETURN           0
 /* Loads the word at the address arg */

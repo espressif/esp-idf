@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2022-2023 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -115,13 +115,6 @@ rv_core_critical_regs_save:
 
     .size   rv_core_critical_regs_save, . - rv_core_critical_regs_save
 
-
-#define CSR_PCER_U              0x800
-#define CSR_PCMR_U              0x801
-#define PCER_CYCLES             (1<<0)  /* count clock cycles */
-#define PCMR_GLOBAL_EN          (1<<0)  /* enable count */
-#define pcer                    CSR_PCER_U
-#define pcmr                    CSR_PCMR_U
 
 /*
 --------------------------------------------------------------------------------

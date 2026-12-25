@@ -9,9 +9,7 @@
 #include "soc/soc_caps.h"
 #include "riscv/rvruntime-frames.h"
 #include "riscv/encoding.h"
-#include "riscv/csr_hwlp.h"
-#include "riscv/csr_pie.h"
-#include "riscv/csr_dsp.h"
+#include "riscv/csr.h"
 
     .extern pxCurrentTCBs
 #if CONFIG_FREERTOS_DEBUG_TASK_PIE_BLACKLIST
@@ -166,14 +164,14 @@ rtos_save_\name\()_coproc_first_use:
  */
 .macro hwlp_enable scratch_reg=a0
     li      \scratch_reg, 1
-    csrw    CSR_HWLP_STATE_REG, \scratch_reg
+    csrw    CSR_ESP_HWLP_STATE, \scratch_reg
 .endm
 
 /**
  * @brief Disable HW Loop CPU feature while returning the former status in the given register
  */
 .macro hwlp_disable reg
-    csrrw \reg, CSR_HWLP_STATE_REG, zero
+    csrrw \reg, CSR_ESP_HWLP_STATE, zero
     /* Only keep the lowest two bits */
     andi  \reg, \reg, 0b11
     /* If register is 0, HWLP was off */
@@ -187,33 +185,33 @@ rtos_save_\name\()_coproc_first_use:
  * @brief Macros to save and restore the hardware loop registers to and from the given frame
  */
 .macro hwlp_save_regs frame=sp
-    csrr    a1, CSR_LOOP0_START_ADDR
+    csrr    a1, CSR_ESP_LOOP0_START_ADDR
     sw      a1, RV_HWLOOP_START0(\frame)
-    csrr    a1, CSR_LOOP0_END_ADDR
+    csrr    a1, CSR_ESP_LOOP0_END_ADDR
     sw      a1, RV_HWLOOP_END0(\frame)
-    csrr    a1, CSR_LOOP0_COUNT
+    csrr    a1, CSR_ESP_LOOP0_COUNT
     sw      a1, RV_HWLOOP_COUNT0(\frame)
-    csrr    a1, CSR_LOOP1_START_ADDR
+    csrr    a1, CSR_ESP_LOOP1_START_ADDR
     sw      a1, RV_HWLOOP_START1(\frame)
-    csrr    a1, CSR_LOOP1_END_ADDR
+    csrr    a1, CSR_ESP_LOOP1_END_ADDR
     sw      a1, RV_HWLOOP_END1(\frame)
-    csrr    a1, CSR_LOOP1_COUNT
+    csrr    a1, CSR_ESP_LOOP1_COUNT
     sw      a1, RV_HWLOOP_COUNT1(\frame)
 .endm
 
 .macro hwlp_restore_regs frame=sp
     lw      a1, RV_HWLOOP_START0(\frame)
-    csrw    CSR_LOOP0_START_ADDR, a1
+    csrw    CSR_ESP_LOOP0_START_ADDR, a1
     lw      a1, RV_HWLOOP_END0(\frame)
-    csrw    CSR_LOOP0_END_ADDR, a1
+    csrw    CSR_ESP_LOOP0_END_ADDR, a1
     lw      a1, RV_HWLOOP_COUNT0(\frame)
-    csrw    CSR_LOOP0_COUNT, a1
+    csrw    CSR_ESP_LOOP0_COUNT, a1
     lw      a1, RV_HWLOOP_START1(\frame)
-    csrw    CSR_LOOP1_START_ADDR, a1
+    csrw    CSR_ESP_LOOP1_START_ADDR, a1
     lw      a1, RV_HWLOOP_END1(\frame)
-    csrw    CSR_LOOP1_END_ADDR, a1
+    csrw    CSR_ESP_LOOP1_END_ADDR, a1
     lw      a1, RV_HWLOOP_COUNT1(\frame)
-    csrw    CSR_LOOP1_COUNT, a1
+    csrw    CSR_ESP_LOOP1_COUNT, a1
 .endm
 
 
@@ -228,7 +226,7 @@ hwlp_restore_if_used:
     addi  sp, sp, -16
     sw    ra, (sp)
     /* Re-enable the HWLP coprocessor */
-    csrwi CSR_HWLP_STATE_REG, HWLP_CLEAN_STATE
+    csrwi CSR_ESP_HWLP_STATE, HWLP_CLEAN_STATE
     /* Check if the HWLP was ever used by this task, if yes:
      * - Set HWLP state to DIRTY if any of the HWLP counter is != 0.
      *   Please note that the `hwlp_restore_regs` macro will set the DIRTY bit!
@@ -249,15 +247,15 @@ hwlp_restore_if_used:
     /* The hardware doesn't update the HWLP state properly after executing the last instruction,
      * as such, we must manually put the state of the HWLP to dirty now if any counter is not 0.
      * This erratum is fixed in silicon revision v3.0. */
-    csrr  a3, CSR_LOOP0_COUNT
+    csrr  a3, CSR_ESP_LOOP0_COUNT
     bnez  a3, _hwlp_restore_end
-    csrr  a3, CSR_LOOP1_COUNT
+    csrr  a3, CSR_ESP_LOOP1_COUNT
     bnez  a3, _hwlp_restore_end
     /* The counters are 0, mark the HWLP coprocessor as disabled in the enable flag and clean the state */
     xori  a2, a2, 1 << HWLP_COPROC_IDX
     sw    a2, RV_COPROC_ENABLE(a0)
 #endif /* SOC_CPU_HAS_HWLOOP_STATE_BUG && CONFIG_ESP32P4_REV_MIN_FULL < 300 */
-    csrwi CSR_HWLP_STATE_REG, HWLP_CLEAN_STATE
+    csrwi CSR_ESP_HWLP_STATE, HWLP_CLEAN_STATE
 _hwlp_restore_end:
     lw    ra, (sp)
     addi  sp, sp, 16
@@ -273,14 +271,14 @@ _hwlp_restore_end:
  */
 .macro pie_enable scratch_reg=a0
     li      \scratch_reg, 1
-    csrw    CSR_PIE_STATE_REG, \scratch_reg
+    csrw    CSR_ESP_PIE_STATE, \scratch_reg
 .endm
 
 /**
  * @brief Disable the PIE coprocessor while returning the former status in the given register
  */
 .macro pie_disable reg
-    csrrw \reg, CSR_PIE_STATE_REG, zero
+    csrrw \reg, CSR_ESP_PIE_STATE, zero
     /* Only keep the lowest two bits, if register is 0, PIE was off */
     andi  \reg, \reg, 0b11
     beqz  \reg, 1f
@@ -419,14 +417,14 @@ generate_coprocessor_routine pie, PIE_COPROC_IDX, pie_enable, pie_save_regs, pie
  */
 .macro dsp_enable scratch_reg=a0
     li      \scratch_reg, 1
-    csrw    CSR_DSP_STATE_REG, \scratch_reg
+    csrw    CSR_ESP_DSP_STATE, \scratch_reg
 .endm
 
 /**
  * @brief Disable the DSP coprocessor while returning the former status in the given register
  */
 .macro dsp_disable reg
-    csrrw \reg, CSR_DSP_STATE_REG, zero
+    csrrw \reg, CSR_ESP_DSP_STATE, zero
     /* Only keep the lowest two bits, if register is 0, DSP was off */
     andi  \reg, \reg, 0b11
     beqz  \reg, 1f
@@ -439,26 +437,26 @@ generate_coprocessor_routine pie, PIE_COPROC_IDX, pie_enable, pie_save_regs, pie
  * @brief Macros to save and restore the DSP coprocessor registers to and from the given frame
  */
 .macro dsp_save_regs frame=a0
-    csrr    a1,   CSR_DSP_XACC_L
+    csrr    a1,   CSR_ESP_DSP_XACC_L
     sw      a1,   RV_DSP_XACC_L(\frame)
-    csrr    a1,   CSR_DSP_XACC_H
+    csrr    a1,   CSR_ESP_DSP_XACC_H
     sw      a1,   RV_DSP_XACC_H(\frame)
-    csrr    a1,   CSR_DSP_SAR
+    csrr    a1,   CSR_ESP_DSP_SAR
     sw      a1,   RV_DSP_SAR(\frame)
-    csrr    a1,   CSR_DSP_STATUS
+    csrr    a1,   CSR_ESP_DSP_STATUS
     sw      a1,   RV_DSP_STATUS(\frame)
 .endm
 
 
 .macro dsp_restore_regs frame=a0
     lw      a1, RV_DSP_XACC_L(\frame)
-    csrw    CSR_DSP_XACC_L, a1
+    csrw    CSR_ESP_DSP_XACC_L, a1
     lw      a1, RV_DSP_XACC_H(\frame)
-    csrw    CSR_DSP_XACC_H, a1
+    csrw    CSR_ESP_DSP_XACC_H, a1
     lw      a1, RV_DSP_SAR(\frame)
-    csrw    CSR_DSP_SAR, a1
+    csrw    CSR_ESP_DSP_SAR, a1
     lw      a1, RV_DSP_STATUS(\frame)
-    csrw    CSR_DSP_STATUS, a1
+    csrw    CSR_ESP_DSP_STATUS, a1
 .endm
 
 generate_coprocessor_routine dsp, DSP_COPROC_IDX, dsp_enable, dsp_save_regs, dsp_restore_regs
@@ -707,7 +705,7 @@ rtos_int_enter:
 
 #if SOC_CPU_HAS_HWLOOP
     /* Check if the current task used the Hardware loop feature, by reading the state */
-    csrr    a1, CSR_HWLP_STATE_REG
+    csrr    a1, CSR_ESP_HWLP_STATE
     addi    a1, a1, -HWLP_DIRTY_STATE
     bnez    a1, 1f
     /* State is dirty! The hardware loop feature was used, save the registers */
@@ -747,7 +745,7 @@ rtos_int_enter:
 rtos_int_enter_end:
     /* Disable the HWLP coprocessor for ISRs */
 #if SOC_CPU_HAS_HWLOOP
-    csrwi   CSR_HWLP_STATE_REG, HWLP_OFF_STATE
+    csrwi   CSR_ESP_HWLP_STATE, HWLP_OFF_STATE
 #endif
 
 #if SOC_CPU_COPROC_NUM > 0
@@ -821,14 +819,14 @@ no_context_switch:
     /* No need to do anything on the FPU side, its state is already saved in `s11` */
 
 #if SOC_CPU_HAS_HWLOOP
-    csrwi   CSR_HWLP_STATE_REG, HWLP_CLEAN_STATE
+    csrwi   CSR_ESP_HWLP_STATE, HWLP_CLEAN_STATE
     /* If the HWLP coprocessor has a hardware bug with its state, manually set the state to DIRTY
      * if it was already dirty before the interrupt, else, keep it to CLEAN */
 #if SOC_CPU_HAS_HWLOOP_STATE_BUG && CONFIG_ESP32P4_REV_MIN_FULL < 300
     andi    a1, s8, 1 << HWLP_COPROC_IDX
     beqz    a1, 1f
     /* To re-enable the HWLP coprocessor, set the status to DIRTY */
-    csrwi   CSR_HWLP_STATE_REG, HWLP_DIRTY_STATE
+    csrwi   CSR_ESP_HWLP_STATE, HWLP_DIRTY_STATE
 1:
 #endif /* SOC_CPU_HAS_HWLOOP_STATE_BUG && CONFIG_ESP32P4_REV_MIN_FULL < 300 */
 #endif /* SOC_CPU_HAS_HWLOOP */

@@ -21,8 +21,6 @@
 #include "esp_cpu.h"
 #include "esp_log.h"
 
-#define CSR_MCOUNTEREN  0x306
-
 #define _m2u_switch(arg0, arg1)                             \
   ({                                                        \
     register uintptr_t ra asm("ra") = (uintptr_t)(arg0);    \
@@ -56,7 +54,7 @@ void esp_tee_soc_secure_sys_init(void)
     REG_SET_FIELD(CLIC_INT_CONFIG_REG, CLIC_INT_CONFIG_MNLBITS, NLBITS);
 
     /* Allow reading the cycle counter CSRs from U-mode */
-    RV_WRITE_CSR(CSR_MCOUNTEREN, 0x07);
+    RV_WRITE_CSR(mcounteren, 0x07);
 
     /* Clearing all interrupt configurations */
     uint32_t core_id = esp_cpu_get_core_id();
@@ -81,9 +79,9 @@ void esp_tee_soc_secure_sys_init(void)
 
     ESP_LOGD(TAG, "Initial interrupt config -");
     ESP_LOGD(TAG, "mtvec: 0x%08x", RV_READ_CSR(mtvec));
-    ESP_LOGD(TAG, "mtvt: 0x%08x", RV_READ_CSR(MTVT_CSR));
+    ESP_LOGD(TAG, "mtvt: 0x%08x", RV_READ_CSR(CSR_MTVT));
     ESP_LOGD(TAG, "mstatus: 0x%08x", RV_READ_CSR(mstatus));
-    ESP_LOGD(TAG, "mcounteren: 0x%08x", RV_READ_CSR(CSR_MCOUNTEREN));
+    ESP_LOGD(TAG, "mcounteren: 0x%08x", RV_READ_CSR(mcounteren));
 
     /* PMP, PMA and APM configuration to isolate the resources between TEE and REE. */
     esp_tee_configure_region_protection();

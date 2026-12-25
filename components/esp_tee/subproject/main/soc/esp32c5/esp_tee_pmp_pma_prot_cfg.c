@@ -13,7 +13,7 @@
 #include "esp_tee.h"
 
 #define IS_PMA_ENTRY_UNLOCKED(ENTRY) \
-    ((RV_READ_CSR((CSR_PMACFG0) + (ENTRY)) & PMA_L) == 0)
+    ((RV_READ_CSR((CSR_ESP_PMACFG0) + (ENTRY)) & PMA_L) == 0)
 
 static void esp_tee_configure_invalid_regions(void)
 {

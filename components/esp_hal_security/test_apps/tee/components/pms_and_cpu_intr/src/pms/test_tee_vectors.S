@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2025-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -18,8 +18,6 @@
     .equ SAVE_REGS, 32
     .equ CONTEXT_SIZE, (SAVE_REGS * 4)
     .equ panic_from_excp, test_panicHandler
-    .equ ECALL_U_MODE, 0x8
-    .equ ECALL_M_MODE, 0xb
 
 /* Macro which first allocates space on the stack to save general
  * purpose registers, and then save them. GP register is excluded.
@@ -171,11 +169,11 @@ _test_panic_handler:
     and     t0, t0, t1
 
     /* Check whether the exception is an M-mode ecall */
-    li      t1, ECALL_M_MODE
+    li      t1, CAUSE_MACHINE_ECALL
     beq     t0, t1, _test_machine_ecall
 
     /* Check whether the exception is an U-mode ecall */
-    li      t1, ECALL_U_MODE
+    li      t1, CAUSE_USER_ECALL
     beq     t0, t1, _test_user_ecall
 
     /* Restore t0, t1 from the stack */

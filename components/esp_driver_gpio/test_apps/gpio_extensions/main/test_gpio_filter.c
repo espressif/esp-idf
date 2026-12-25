@@ -109,7 +109,7 @@ NOINLINE_ATTR IRAM_ATTR static void test_gpio_simulate_glitch_pulse(void)
         "csrrsi zero, %0, 0x1\n"
         "csrrsi zero, %0, 0x1\n"
         "csrrci zero, %0, 0x1"
-        :: "i"(CSR_GPIO_OUT_USER)
+        :: "i"(CSR_ESP_GPIO_OUT_USER)
     );
     portEXIT_CRITICAL(&s_lock);
 }
@@ -136,7 +136,7 @@ TEST_CASE("GPIO flex glitch filter enable/disable", "[gpio_filter]")
     };
     TEST_ESP_OK(dedic_gpio_new_bundle(&bundle_cfg, &bundle));
     // initial output value to zero
-    asm volatile("csrrci zero, %0, 0x1" :: "i"(CSR_GPIO_OUT_USER));
+    asm volatile("csrrci zero, %0, 0x1" :: "i"(CSR_ESP_GPIO_OUT_USER));
 
     printf("apply glitch filter to the GPIO\r\n");
     gpio_glitch_filter_handle_t filter;

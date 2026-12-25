@@ -31,12 +31,15 @@
 extern "C" {
 #endif
 
+#include "encoding.h"
+#if !(defined(_ASMLANGUAGE) || defined(__ASSEMBLER__))
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
 #include <sys/param.h>
-#include "encoding.h"
 #include "esp_assert.h"
+#endif /* !(defined(_ASMLANGUAGE) || defined(__ASSEMBLER__)) */
+#include "riscv/csr_esp.h"
 #if __riscv_zcmp && SOC_CPU_ZCMP_WORKAROUND
 #include "riscv/csr_clic.h"
 #endif
@@ -49,11 +52,11 @@ extern "C" {
 /********************************************************
    PMA CSR and TOR & NAPOT macros
  ********************************************************/
-#define CSR_PMACFG0  0xBC0
-#define CSR_PMAADDR0 0xBD0
+#define CSR_PMACFG0  CSR_ESP_PMACFG0
+#define CSR_PMAADDR0 CSR_ESP_PMAADDR0
 
-#define CSR_PMACFG(i)  (CSR_PMACFG0 + (i))
-#define CSR_PMAADDR(i)  (CSR_PMAADDR0 + (i))
+#define CSR_PMACFG(i)  (CSR_ESP_PMACFG0 + (i))
+#define CSR_PMAADDR(i)  (CSR_ESP_PMAADDR0 + (i))
 
 #define PMA_EN    BIT(0)
 #define PMA_R     BIT(4)
@@ -73,16 +76,16 @@ extern "C" {
 
 #define PMA_ENTRY_SET_TOR(ENTRY, ADDR, CFG)                            \
     do {                                                               \
-        RV_WRITE_CSR((CSR_PMAADDR0) + (ENTRY), (ADDR) >> (PMA_SHIFT)); \
-        RV_WRITE_CSR((CSR_PMACFG0) + (ENTRY), CFG);                    \
+        RV_WRITE_CSR((CSR_ESP_PMAADDR0) + (ENTRY), (ADDR) >> (PMA_SHIFT)); \
+        RV_WRITE_CSR((CSR_ESP_PMACFG0) + (ENTRY), CFG);                    \
     } while (0)
 
 #define PMA_ENTRY_SET_NAPOT(ENTRY, ADDR, SIZE, CFG)                                \
     do {                                                                           \
         ESP_STATIC_ASSERT(__builtin_popcount((SIZE)) == 1, "Size must be a power of 2"); \
         ESP_STATIC_ASSERT((ADDR) % ((SIZE)) == 0, "Addr must be aligned to size"); \
-        RV_WRITE_CSR((CSR_PMAADDR0) + (ENTRY), ((ADDR) | (((SIZE) >> 1) - 1)) >> 2); \
-        RV_WRITE_CSR((CSR_PMACFG0) + (ENTRY), CFG);                                \
+        RV_WRITE_CSR((CSR_ESP_PMAADDR0) + (ENTRY), ((ADDR) | (((SIZE) >> 1) - 1)) >> 2); \
+        RV_WRITE_CSR((CSR_ESP_PMACFG0) + (ENTRY), CFG);                                \
     } while (0)
 
 /********************************************************
@@ -153,8 +156,8 @@ extern "C" {
 
 /*Reset all permissions of a particular PMACFG entry*/
 #define PMA_ENTRY_CFG_RESET(ENTRY) do {\
-    RV_WRITE_CSR((CSR_PMACFG0) + (ENTRY) , 0); \
-    RV_WRITE_CSR((CSR_PMAADDR0) + (ENTRY) , 0); \
+    RV_WRITE_CSR((CSR_ESP_PMACFG0) + (ENTRY) , 0); \
+    RV_WRITE_CSR((CSR_ESP_PMAADDR0) + (ENTRY) , 0); \
     } while(0)
 
 /* Reset and set the configuration of a particular TOR PMACFG entry */
@@ -192,22 +195,41 @@ extern "C" {
    Espressif's bus error exceptions registers and fields
  ********************************************************/
 
-#define MEXSTATUS   0x7E1
-#define MHINT       0x7C5
+#define MEXSTATUS   CSR_ESP_MEXSTATUS
+#define MHINT       CSR_ESP_MHINT
 
-#define LDPC0       0xBE0
-#define LDPC1       0xBE1
+#define LDPC0       CSR_ESP_LDPC0
+#define LDPC1       CSR_ESP_LDPC1
 
-#define STPC0       0xBF0
-#define STPC1       0xBF1
-#define STPC2       0xBF2
+#define STPC0       CSR_ESP_STPC0
+#define STPC1       CSR_ESP_STPC1
+#define STPC2       CSR_ESP_STPC2
 
 /* Espressif's custom CSR for the current privilege mode */
-#if CONFIG_IDF_TARGET_ESP32C6 || CONFIG_IDF_TARGET_ESP32H2 || CONFIG_IDF_TARGET_ESP32H21
-#define CSR_PRV_MODE   0xC10
-#else
-#define CSR_PRV_MODE   0x810
-#endif
+#define CSR_PRV_MODE   CSR_ESP_PRV_MODE
+
+/* Other names of the hardware loop, PIE and DSP CSR numbers */
+#if SOC_CPU_HAS_HWLOOP
+#define CSR_HWLP_STATE_REG      CSR_ESP_HWLP_STATE
+#define CSR_LOOP0_START_ADDR    CSR_ESP_LOOP0_START_ADDR
+#define CSR_LOOP0_END_ADDR      CSR_ESP_LOOP0_END_ADDR
+#define CSR_LOOP0_COUNT         CSR_ESP_LOOP0_COUNT
+#define CSR_LOOP1_START_ADDR    CSR_ESP_LOOP1_START_ADDR
+#define CSR_LOOP1_END_ADDR      CSR_ESP_LOOP1_END_ADDR
+#define CSR_LOOP1_COUNT         CSR_ESP_LOOP1_COUNT
+#endif /* SOC_CPU_HAS_HWLOOP */
+
+#if SOC_CPU_HAS_PIE
+#define CSR_PIE_STATE_REG       CSR_ESP_PIE_STATE
+#endif /* SOC_CPU_HAS_PIE */
+
+#if SOC_CPU_HAS_DSP
+#define CSR_DSP_XACC_L          CSR_ESP_DSP_XACC_L
+#define CSR_DSP_XACC_H          CSR_ESP_DSP_XACC_H
+#define CSR_DSP_SAR             CSR_ESP_DSP_SAR
+#define CSR_DSP_STATUS          CSR_ESP_DSP_STATUS
+#define CSR_DSP_STATE_REG       CSR_ESP_DSP_STATE
+#endif /* SOC_CPU_HAS_DSP */
 
 /* RISC-V CSR macros
  * Adapted from https://github.com/michaeljclark/riscv-probe/blob/master/libfemto/include/arch/riscv/machine.h

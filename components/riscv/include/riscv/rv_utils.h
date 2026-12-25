@@ -13,8 +13,6 @@
 #include "esp_attr.h"
 #include "riscv/csr.h"
 #include "riscv/interrupt.h"
-#include "riscv/csr_pie.h"
-#include "riscv/csr_dsp.h"
 #include "sdkconfig.h"
 
 #if __riscv_zcmp && SOC_CPU_ZCMP_WORKAROUND
@@ -31,7 +29,7 @@ extern "C" {
 
 /* Check whether the current privilege level is Machine (M) mode */
 #if CONFIG_SECURE_ENABLE_TEE
-#define IS_PRV_M_MODE()  (RV_READ_CSR(CSR_PRV_MODE) == PRV_M)
+#define IS_PRV_M_MODE()  (RV_READ_CSR(CSR_ESP_PRV_MODE) == PRV_M)
 #else
 #define IS_PRV_M_MODE()  (1UL)
 #endif
@@ -43,14 +41,14 @@ extern esprv_int_mgmt_t esp_tee_intr_sec_srv_cb;
 
 #if SOC_CPU_HAS_CSR_PC
 /*performance counter*/
-#define CSR_PCER_MACHINE    0x7e0
-#define CSR_PCMR_MACHINE    0x7e1
-#define CSR_PCCR_MACHINE    0x7e2
-#define CSR_PCCR_USER       0x802
+#define CSR_PCER_MACHINE    CSR_ESP_PCER_MACHINE
+#define CSR_PCMR_MACHINE    CSR_ESP_PCMR_MACHINE
+#define CSR_PCCR_MACHINE    CSR_ESP_PCCR_MACHINE
+#define CSR_PCCR_USER       CSR_ESP_PCCR_USER
 #endif /* SOC_CPU_HAS_CSR_PC */
 
 #if SOC_BRANCH_PREDICTOR_SUPPORTED
-#define MHCR 0x7c1
+#define MHCR CSR_ESP_MHCR
 #define MHCR_RS (1<<4)   /* R/W, address return stack set bit */
 #define MHCR_BFE (1<<5)  /* R/W, allow predictive jump set bit */
 #define MHCR_BTB (1<<12) /* R/W, branch target prediction enable bit */
@@ -123,9 +121,9 @@ FORCE_INLINE_ATTR uint32_t __attribute__((always_inline)) rv_utils_get_cycle_cou
     return RV_READ_CSR(cycle);
 #else
     if (IS_PRV_M_MODE()) {
-        return RV_READ_CSR(CSR_PCCR_MACHINE);
+        return RV_READ_CSR(CSR_ESP_PCCR_MACHINE);
     } else {
-        return RV_READ_CSR(CSR_PCCR_USER);
+        return RV_READ_CSR(CSR_ESP_PCCR_USER);
     }
 #endif
 }
@@ -140,9 +138,9 @@ FORCE_INLINE_ATTR void __attribute__((always_inline)) rv_utils_set_cycle_count(u
 #endif
 #else
     if (IS_PRV_M_MODE()) {
-        RV_WRITE_CSR(CSR_PCCR_MACHINE, ccount);
+        RV_WRITE_CSR(CSR_ESP_PCCR_MACHINE, ccount);
     } else {
-        RV_WRITE_CSR(CSR_PCCR_USER, ccount);
+        RV_WRITE_CSR(CSR_ESP_PCCR_USER, ccount);
     }
 #endif
 }
@@ -340,13 +338,13 @@ FORCE_INLINE_ATTR void rv_utils_disable_fpu(void)
 
 FORCE_INLINE_ATTR void rv_utils_enable_pie(void)
 {
-    RV_WRITE_CSR(CSR_PIE_STATE_REG, 1);
+    RV_WRITE_CSR(CSR_ESP_PIE_STATE, 1);
 }
 
 
 FORCE_INLINE_ATTR void rv_utils_disable_pie(void)
 {
-    RV_WRITE_CSR(CSR_PIE_STATE_REG, 0);
+    RV_WRITE_CSR(CSR_ESP_PIE_STATE, 0);
 }
 
 #endif /* SOC_CPU_HAS_PIE */
@@ -360,13 +358,13 @@ FORCE_INLINE_ATTR void rv_utils_disable_pie(void)
 
 FORCE_INLINE_ATTR void rv_utils_enable_dsp(void)
 {
-    RV_WRITE_CSR(CSR_DSP_STATE_REG, 1);
+    RV_WRITE_CSR(CSR_ESP_DSP_STATE, 1);
 }
 
 
 FORCE_INLINE_ATTR void rv_utils_disable_dsp(void)
 {
-    RV_WRITE_CSR(CSR_DSP_STATE_REG, 0);
+    RV_WRITE_CSR(CSR_ESP_DSP_STATE, 0);
 }
 
 #endif /* SOC_CPU_HAS_DSP */
@@ -384,7 +382,7 @@ FORCE_INLINE_ATTR uintptr_t rv_utils_asynchronous_bus_get_error_pc(void)
     uint32_t error_pc;
     uint32_t mcause, mexstatus;
 
-    mexstatus = RV_READ_CSR(MEXSTATUS);
+    mexstatus = RV_READ_CSR(CSR_ESP_MEXSTATUS);
     /* MEXSTATUS: Bit 8: Indicates that a load/store access fault (MCAUSE=5/7)
      * is due to bus-error exception. If this bit is not cleared before exiting
      * the exception handler, it will trigger a bus error again.
@@ -394,19 +392,19 @@ FORCE_INLINE_ATTR uintptr_t rv_utils_asynchronous_bus_get_error_pc(void)
         return 0;
     }
     mcause = RV_READ_CSR(mcause) & 0xFF;
-    if (mcause == 5) { /* Load access fault */
+    if (mcause == CAUSE_LOAD_ACCESS) {
         /* Get the oldest PC at which the load instruction failed */
-        error_pc = RV_READ_CSR(LDPC1);
+        error_pc = RV_READ_CSR(CSR_ESP_LDPC1);
         if (error_pc == 0) {
-            error_pc = RV_READ_CSR(LDPC0);
+            error_pc = RV_READ_CSR(CSR_ESP_LDPC0);
         }
-    } else if (mcause == 7) { /* Store access fault */
+    } else if (mcause == CAUSE_STORE_ACCESS) {
         /* Get the oldest PC at which the store instruction failed */
-        error_pc = RV_READ_CSR(STPC2);
+        error_pc = RV_READ_CSR(CSR_ESP_STPC2);
         if (error_pc == 0) {
-            error_pc = RV_READ_CSR(STPC1);
+            error_pc = RV_READ_CSR(CSR_ESP_STPC1);
             if (error_pc == 0) {
-                error_pc = RV_READ_CSR(STPC0);
+                error_pc = RV_READ_CSR(CSR_ESP_STPC0);
             }
         }
     } else {
@@ -563,7 +561,7 @@ FORCE_INLINE_ATTR void rv_utils_en_branch_predictor(void)
 #if CONFIG_SECURE_ENABLE_TEE && !NON_OS_BUILD
     esp_tee_intr_sec_srv_cb(1, SS_RV_UTILS_EN_BRANCH_PREDICTOR);
 #else
-    RV_SET_CSR(MHCR, MHCR_RS|MHCR_BFE|MHCR_BTB);
+    RV_SET_CSR(CSR_ESP_MHCR, MHCR_RS|MHCR_BFE|MHCR_BTB);
 #endif
 }
 
@@ -572,7 +570,7 @@ FORCE_INLINE_ATTR void rv_utils_dis_branch_predictor(void)
 #if CONFIG_SECURE_ENABLE_TEE && !NON_OS_BUILD
     esp_tee_intr_sec_srv_cb(1, SS_RV_UTILS_DIS_BRANCH_PREDICTOR);
 #else
-    RV_CLEAR_CSR(MHCR, MHCR_RS|MHCR_BFE|MHCR_BTB);
+    RV_CLEAR_CSR(CSR_ESP_MHCR, MHCR_RS|MHCR_BFE|MHCR_BTB);
 #endif
 }
 #endif

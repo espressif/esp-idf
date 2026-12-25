@@ -21,8 +21,6 @@
     .equ panic_from_exception, tee_panic_from_exc
     .equ panic_from_isr, tee_panic_from_isr
     .equ RTNVAL, 0xc0de
-    .equ ECALL_U_MODE, 0x8
-    .equ ECALL_M_MODE, 0xb
     /* NOTE: INTWDT timeout, Cache error and Stack protection interrupts
      * trigger the panic handler before reset, so they don't need to be delegated. */
     .equ TEE_INTR_DELEG_BASE, ((1U << TEE_SECURE_INUM) | (1U << ETS_INT_WDT_INUM) | (1U << ETS_CACHEERR_INUM))
@@ -81,9 +79,9 @@ _tee_exception_handler:
     /* Check whether the exception is an M-mode/U-mode ecall */
     csrr    t0, mcause
     andi    t0, t0, VECTORS_MCAUSE_REASON_MASK
-    addi    t0, t0, -ECALL_M_MODE
+    addi    t0, t0, -CAUSE_MACHINE_ECALL
     beqz    t0, _machine_ecall              /* M-mode ecall */
-    addi    t0, t0, (ECALL_M_MODE - ECALL_U_MODE)
+    addi    t0, t0, (CAUSE_MACHINE_ECALL - CAUSE_USER_ECALL)
     beqz    t0, _user_ecall                 /* U-mode ecall */
 
     /* Validate a U-mode-origin sp before the handler stores/dumps through it */

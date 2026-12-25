@@ -231,6 +231,11 @@
 
 #define PTE_TABLE(PTE) (((PTE) & (PTE_V | PTE_R | PTE_W | PTE_X)) == PTE_V)
 
+/* Standard CSRs used in ESP-IDF, with the names and numbers of riscv-opcodes */
+#define CSR_UTVT 0x7
+#define CSR_MTVT 0x307
+#define CSR_MSCRATCHCSW 0x348
+
 #ifdef __riscv
 
 #if __riscv_xlen == 64

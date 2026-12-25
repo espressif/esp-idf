@@ -40,14 +40,6 @@ ESP_LOG_ATTR_TAG(TAG, "sleep");
 
 static DRAM_ATTR  sleep_cpu_retention_t s_cpu_retention;
 
-#define CUSTOM_CSR_MTVT               (0x307)
-#define CUSTOM_CSR_MINTTHRESH         (0x347)
-#define CUSTOM_CSR_MXSTATUS           (0x7c0)
-#define CUSTOM_CSR_MHCR               (0x7c1)
-#define CUSTOM_CSR_MHINT              (0x7c5)
-#define CUSTOM_CSR_MEXSTATUS          (0x7e1)
-#define CUSTOM_CSR_JVT                (0x017)
-
 extern RvCoreCriticalSleepFrame *rv_core_critical_regs_frame;
 
 FORCE_INLINE_ATTR void save_csr_disable_global_int(uint32_t *mstatus_val, uint32_t *mintthresh_val)
@@ -87,12 +79,12 @@ static IRAM_ATTR RvCoreNonCriticalSleepFrame * rv_core_noncritical_regs_save(voi
 
     frame->mcycle     = RV_READ_CSR(mcycle);
 
-    frame->mtvt       = RV_READ_CSR(CUSTOM_CSR_MTVT);
-    frame->mxstatus   = RV_READ_CSR(CUSTOM_CSR_MXSTATUS);
-    frame->mhcr       = RV_READ_CSR(CUSTOM_CSR_MHCR);
-    frame->mhint      = RV_READ_CSR(CUSTOM_CSR_MHINT);
-    frame->mexstatus  = RV_READ_CSR(CUSTOM_CSR_MEXSTATUS);
-    frame->jvt        = RV_READ_CSR(CUSTOM_CSR_JVT);
+    frame->mtvt       = RV_READ_CSR(CSR_MTVT);
+    frame->mxstatus   = RV_READ_CSR(CSR_ESP_MXSTATUS);
+    frame->mhcr       = RV_READ_CSR(CSR_ESP_MHCR);
+    frame->mhint      = RV_READ_CSR(CSR_ESP_MHINT);
+    frame->mexstatus  = RV_READ_CSR(CSR_ESP_MEXSTATUS);
+    frame->jvt        = RV_READ_CSR(jvt);
     return frame;
 }
 
@@ -111,12 +103,12 @@ static IRAM_ATTR void rv_core_noncritical_regs_restore(RvCoreNonCriticalSleepFra
 
     RV_WRITE_CSR(mcycle,   frame->mcycle);
 
-    RV_WRITE_CSR(CUSTOM_CSR_MTVT, frame->mtvt);
-    RV_WRITE_CSR(CUSTOM_CSR_MXSTATUS, frame->mxstatus);
-    RV_WRITE_CSR(CUSTOM_CSR_MHCR, frame->mhcr);
-    RV_WRITE_CSR(CUSTOM_CSR_MHINT, frame->mhint);
-    RV_WRITE_CSR(CUSTOM_CSR_MEXSTATUS, frame->mexstatus);
-    RV_WRITE_CSR(CUSTOM_CSR_JVT, frame->jvt);
+    RV_WRITE_CSR(CSR_MTVT,          frame->mtvt);
+    RV_WRITE_CSR(CSR_ESP_MXSTATUS,  frame->mxstatus);
+    RV_WRITE_CSR(CSR_ESP_MHCR,      frame->mhcr);
+    RV_WRITE_CSR(CSR_ESP_MHINT,     frame->mhint);
+    RV_WRITE_CSR(CSR_ESP_MEXSTATUS, frame->mexstatus);
+    RV_WRITE_CSR(jvt,               frame->jvt);
 }
 
 static IRAM_ATTR void cpu_domain_dev_regs_save(cpu_domain_dev_sleep_frame_t *frame)

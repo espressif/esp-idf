@@ -20,13 +20,7 @@
 #endif
 
 #include "hal/apm_types.h"
-
-/********* Panic Handler *********/
-
-#define MCAUSE_INST_ACCESS_FAULT      1
-#define MCAUSE_ILLEGAL_INSTRUCTION    2
-#define MCAUSE_LOAD_ACCESS_FAULT      5
-#define MCAUSE_STORE_ACCESS_FAULT     7
+#include "riscv/encoding.h"
 
 /********* HP_CPU - LP_CPU messaging *********/
 

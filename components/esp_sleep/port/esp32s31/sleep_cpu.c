@@ -62,15 +62,7 @@ FORCE_INLINE_ATTR void restore_mstatus(uint32_t mstatus_val)
     RV_WRITE_CSR(mstatus, mstatus_val);
 }
 
-#define CUSTOM_CSR_MTVT             (0x307)
-#define CUSTOM_CSR_MXSTATUS         (0x7c0)
-#define CUSTOM_CSR_MHCR             (0x7c1)
-#define CUSTOM_CSR_MHINT            (0x7c5)
 #define CUSTOM_CSR_MRADDR           (0x7e0)
-#define CUSTOM_CSR_MEXSTATUS        (0x7e1)
-#define CUSTOM_CSR_JVT              (0x017)
-#define CUSTOM_CSR_UINTTHRESH       (0x047)
-#define CUSTOM_CSR_UINTSTATUS       (0xCB1)
 
 static IRAM_ATTR RvCoreNonCriticalSleepFrame * rv_core_noncritical_regs_save(void)
 {
@@ -78,13 +70,13 @@ static IRAM_ATTR RvCoreNonCriticalSleepFrame * rv_core_noncritical_regs_save(voi
 
     frame->mscratch     = RV_READ_CSR(mscratch);
     frame->misa         = RV_READ_CSR(misa);
-    frame->mtvt         = RV_READ_CSR(CUSTOM_CSR_MTVT);
-    frame->mxstatus     = RV_READ_CSR(CUSTOM_CSR_MXSTATUS);
-    frame->mhcr         = RV_READ_CSR(CUSTOM_CSR_MHCR);
-    frame->mhint        = RV_READ_CSR(CUSTOM_CSR_MHINT);
+    frame->mtvt         = RV_READ_CSR(CSR_MTVT);
+    frame->mxstatus     = RV_READ_CSR(CSR_ESP_MXSTATUS);
+    frame->mhcr         = RV_READ_CSR(CSR_ESP_MHCR);
+    frame->mhint        = RV_READ_CSR(CSR_ESP_MHINT);
     frame->mraddr       = RV_READ_CSR(CUSTOM_CSR_MRADDR);
-    frame->mexstatus    = RV_READ_CSR(CUSTOM_CSR_MEXSTATUS);
-    frame->jvt          = RV_READ_CSR(CUSTOM_CSR_JVT);
+    frame->mexstatus    = RV_READ_CSR(CSR_ESP_MEXSTATUS);
+    frame->jvt          = RV_READ_CSR(jvt);
     frame->medeleg      = RV_READ_CSR(medeleg);
     frame->tselect      = RV_READ_CSR(tselect);
     frame->tdata1       = RV_READ_CSR(tdata1);
@@ -106,20 +98,20 @@ static IRAM_ATTR void rv_core_noncritical_regs_restore(void)
 
     RV_SLEEP_RESTORE_PMA_REGS(frame->pmaaddr, frame->pmacfg);
 
-    RV_WRITE_CSR(mscratch,                 frame->mscratch);
-    RV_WRITE_CSR(misa,                     frame->misa);
-    RV_WRITE_CSR(CUSTOM_CSR_MTVT,          frame->mtvt);
-    RV_WRITE_CSR(CUSTOM_CSR_MXSTATUS,      frame->mxstatus);
-    RV_WRITE_CSR(CUSTOM_CSR_MHCR,          frame->mhcr);
-    RV_WRITE_CSR(CUSTOM_CSR_MHINT,         frame->mhint);
-    RV_WRITE_CSR(CUSTOM_CSR_MRADDR,        frame->mraddr);
-    RV_WRITE_CSR(CUSTOM_CSR_MEXSTATUS,     frame->mexstatus);
-    RV_WRITE_CSR(CUSTOM_CSR_JVT,           frame->jvt);
-    RV_WRITE_CSR(medeleg,       frame->medeleg);
-    RV_WRITE_CSR(tselect,       frame->tselect);
-    RV_WRITE_CSR(tdata1,        frame->tdata1);
-    RV_WRITE_CSR(tdata2,        frame->tdata2);
-    RV_WRITE_CSR(tcontrol,      frame->tcontrol);
+    RV_WRITE_CSR(mscratch,          frame->mscratch);
+    RV_WRITE_CSR(misa,              frame->misa);
+    RV_WRITE_CSR(CSR_MTVT,          frame->mtvt);
+    RV_WRITE_CSR(CSR_ESP_MXSTATUS,  frame->mxstatus);
+    RV_WRITE_CSR(CSR_ESP_MHCR,      frame->mhcr);
+    RV_WRITE_CSR(CSR_ESP_MHINT,     frame->mhint);
+    RV_WRITE_CSR(CUSTOM_CSR_MRADDR, frame->mraddr);
+    RV_WRITE_CSR(CSR_ESP_MEXSTATUS, frame->mexstatus);
+    RV_WRITE_CSR(jvt,               frame->jvt);
+    RV_WRITE_CSR(medeleg,           frame->medeleg);
+    RV_WRITE_CSR(tselect,           frame->tselect);
+    RV_WRITE_CSR(tdata1,            frame->tdata1);
+    RV_WRITE_CSR(tdata2,            frame->tdata2);
+    RV_WRITE_CSR(tcontrol,          frame->tcontrol);
 
     RV_SLEEP_RESTORE_PMP_REGS(frame->pmpaddr, frame->pmpcfg);
 

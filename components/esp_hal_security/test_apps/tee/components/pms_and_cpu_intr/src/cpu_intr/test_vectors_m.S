@@ -9,6 +9,7 @@
 #include "soc/clic_reg.h"
 #include "soc/interrupt_reg.h"
 
+#include "riscv/csr_clic.h"
 #include "riscv/encoding.h"
 #include "riscv/rvruntime-frames.h"
 #include "esp_private/panic_reason.h"
@@ -19,12 +20,9 @@
 
     .equ SAVE_REGS, 32
     .equ CONTEXT_SIZE, (SAVE_REGS * 4)
-    .equ ECALL_U_MODE, 0x8
-    .equ ECALL_M_MODE, 0xb
     .equ INTR_M2U_MAGIC,  0x1f
     .equ INTR_U2M_RTNVAL, 0xc0de
     .equ VECTORS_XCAUSE_XPIE_MASK, 0x08000000
-    .equ CSR_UINTTHRESH, 0x047
     .equ panic_from_excp, test_panicHandler
 
     .global _test_uintr_handler
@@ -227,11 +225,11 @@ _test_mtvec_table:
     csrr    t0, mcause
     li      t1, VECTORS_MCAUSE_REASON_MASK
     and     t0, t0, t1
-    li      t1, ECALL_M_MODE
+    li      t1, CAUSE_MACHINE_ECALL
     beq     t0, t1, _test_machine_ecall
 
     /* Check whether the exception is an U-mode ecall */
-    li      t1, ECALL_U_MODE
+    li      t1, CAUSE_USER_ECALL
     beq     t0, t1, _test_user_ecall
 
     /* Restore t0, t1 from the stack */

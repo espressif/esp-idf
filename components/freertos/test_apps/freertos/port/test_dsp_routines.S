@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2025-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -7,7 +7,7 @@
 
 #if SOC_CPU_HAS_DSP
 
-    #include "riscv/csr_dsp.h"
+    #include "riscv/csr.h"
 
     /**
      * @brief Let's allow a small subset of registers to be used in the macro below
@@ -43,9 +43,9 @@
      */
     .globl dsp_id_mul
 dsp_id_mul:
-    csrw 0x809, zero    // SAR = 0
-    csrw 0x806, zero    // XACC_L
-    csrw 0x807, zero    // XACC_H
+    csrw CSR_ESP_DSP_SAR, zero
+    csrw CSR_ESP_DSP_XACC_L, zero
+    csrw CSR_ESP_DSP_XACC_H, zero
     li a1, 1
     /* Load the constant in a2 */
     lw a2, (g_dsp_constant)
@@ -55,7 +55,7 @@ dsp_id_mul:
     addi a2, a2, -1
     bnez a2, 1b
     // Get the lowest bits
-    csrr a0, 0x806    // XACC_L
+    csrr a0, CSR_ESP_DSP_XACC_L
     ret
 
 
