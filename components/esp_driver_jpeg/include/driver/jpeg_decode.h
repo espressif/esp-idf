@@ -22,6 +22,7 @@ typedef struct {
     jpeg_dec_output_format_t output_format;   /*!< JPEG decoder output format */
     jpeg_dec_rgb_element_order_t rgb_order;   /*!< JPEG decoder output order */
     jpeg_yuv_rgb_conv_std_t conv_std;         /*!< JPEG decoder yuv->rgb standard */
+    jpeg_color_range_t color_range;           /*!< YUV to RGB color range. Defaults to JPEG_COLOR_RANGE_LIMIT; use JPEG_COLOR_RANGE_FULL for JFIF images. */
 } jpeg_decode_cfg_t;
 
 /**
