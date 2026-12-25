@@ -113,10 +113,6 @@ static void smp_connect_callback (UINT16 channel, BD_ADDR bd_addr, BOOLEAN conne
     if (transport == BT_TRANSPORT_BR_EDR || memcmp(bd_addr, dummy_bda, BD_ADDR_LEN) == 0) {
         return;
     }
-    if(!connected) {
-        //free timer
-        btu_free_timer(&p_cb->rsp_timer_ent);
-    }
     if (memcmp(bd_addr, p_cb->pairing_bda, BD_ADDR_LEN) == 0) {
         SMP_TRACE_EVENT ("%s()  for pairing BDA: %08x%04x  Event: %s\n",
                          __FUNCTION__,
@@ -138,6 +134,9 @@ static void smp_connect_callback (UINT16 channel, BD_ADDR bd_addr, BOOLEAN conne
             }
         } else {
             int_data.reason = reason;
+            /* Only the link that owns the in-progress pairing may cancel its
+             * response timer. Another LE disconnect must leave it running. */
+            btu_free_timer(&p_cb->rsp_timer_ent);
             /* Disconnected while doing security */
             smp_sm_event(p_cb, SMP_L2CAP_DISCONN_EVT, &int_data);
         }
@@ -183,6 +182,16 @@ static void smp_data_received(UINT16 channel, BD_ADDR bd_addr, BT_HDR *p_buf)
     if (p_buf->len != smp_cmd_size_per_spec[cmd]) {
         SMP_TRACE_WARNING ("Ignore SMP cmd 0x%02x with invalid length %d (expected %d)\n",
                            cmd, p_buf->len, smp_cmd_size_per_spec[cmd]);
+        /* A truncated PDU on the active pairing is a pairing failure. Dropping
+         * it leaves the state machine and the 30s timer running. Reserved
+         * opcodes and packets from other peers stay ignored. */
+        if (p_cb->state != SMP_STATE_IDLE &&
+                memcmp(bd_addr, p_cb->pairing_bda, BD_ADDR_LEN) == 0) {
+            UINT8 reason = SMP_INVALID_PARAMETERS;
+            p_cb->rcvd_cmd_code = cmd;
+            p_cb->rcvd_cmd_len = (UINT8)p_buf->len;
+            smp_sm_event(p_cb, SMP_AUTH_CMPL_EVT, &reason);
+        }
         osi_free (p_buf);
         return;
     }

@@ -1975,12 +1975,24 @@ UINT16 L2CA_SendFixedChnlData (UINT16 fixed_cid, BD_ADDR rem_bda, BT_HDR *p_buf)
 
     l2c_link_check_send_pkts (p_lcb, NULL, NULL);
 
-    // If there is no dynamic CCB on the link, restart the idle timer each time something is sent
+    /* Fixed-channel TX complete runs inside l2c_link_check_send_pkts(), before
+     * this function returns. SMP treats Pairing Failed as acknowledged there,
+     * completes the procedure, and L2CA_RemoveFixedChnl() drops this CCB.
+     * l2cu_no_dynamic_ccbs() can drop it as well when the idle timeout is 0.
+     * The buffer is already queued, handed to HCI, or freed with the CCB. */
     if (p_lcb->in_use && p_lcb->link_state == LST_CONNECTED && !p_lcb->ccb_queue.p_first_ccb) {
         l2cu_no_dynamic_ccbs (p_lcb);
     }
 
-    if (p_lcb->p_fixed_ccbs[fixed_cid - L2CAP_FIRST_FIXED_CHNL]->cong_sent) {
+    tL2C_CCB *p_ccb = NULL;
+    if (p_lcb->in_use) {
+        p_ccb = p_lcb->p_fixed_ccbs[fixed_cid - L2CAP_FIRST_FIXED_CHNL];
+    }
+    if (p_ccb == NULL) {
+        return (L2CAP_DW_SUCCESS);
+    }
+
+    if (p_ccb->cong_sent) {
         return (L2CAP_DW_CONGESTED);
     }
 

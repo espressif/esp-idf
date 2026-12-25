@@ -353,18 +353,26 @@ BOOLEAN smp_send_cmd(UINT8 cmd_code, tSMP_CB *p_cb)
     BT_HDR *p_buf;
     BOOLEAN sent = FALSE;
     UINT8 failure = SMP_PAIR_INTERNAL_ERR;
+    UINT32 cmpl_seq;
     SMP_TRACE_EVENT("smp_send_cmd on l2cap cmd_code=0x%x\n", cmd_code);
     if ( cmd_code < SMP_OPCODE_ARRAY_SIZE &&
             smp_cmd_build_act[cmd_code] != NULL) {
         p_buf = (*smp_cmd_build_act[cmd_code])(cmd_code, p_cb);
 
-        if (p_buf != NULL &&
-                smp_send_msg_to_L2CAP(p_cb->pairing_bda, p_buf)) {
-            sent = TRUE;
+        if (p_buf != NULL) {
+            cmpl_seq = smp_get_pairing_cmpl_seq();
+            if (smp_send_msg_to_L2CAP(p_cb->pairing_bda, p_buf)) {
+                sent = TRUE;
 
-            btu_stop_timer (&p_cb->rsp_timer_ent);
-            btu_start_timer (&p_cb->rsp_timer_ent, BTU_TTYPE_SMP_PAIRING_CMD,
-                             SMP_WAIT_FOR_RSP_TOUT);
+                /* TX complete runs inside the send. If that already completed
+                 * the pairing, the control block is clear or belongs to a
+                 * procedure the callback just started. */
+                if (smp_get_pairing_cmpl_seq() == cmpl_seq) {
+                    btu_stop_timer (&p_cb->rsp_timer_ent);
+                    btu_start_timer (&p_cb->rsp_timer_ent, BTU_TTYPE_SMP_PAIRING_CMD,
+                                     SMP_WAIT_FOR_RSP_TOUT);
+                }
+            }
         }
     }
 
@@ -610,13 +618,33 @@ static BT_HDR *smp_build_id_addr_cmd(UINT8 cmd_code, tSMP_CB *p_cb)
     UINT8         *p;
     tBLE_ADDR_TYPE id_type = BLE_ADDR_PUBLIC;
     BD_ADDR        id_addr = {0};
+    BOOLEAN        id_from_conn_snapshot = FALSE;
 
     UNUSED(cmd_code);
     UNUSED(p_cb);
     SMP_TRACE_EVENT("smp_build_id_addr_cmd\n");
 
-
+#if (BLE_INCLUDED == TRUE && SMP_INCLUDED == TRUE && BLE_PERIPH_PSEUDO_ADDR_BOND == TRUE)
+    /* The pseudo bond was computed from the local identity captured when
+     * the connection was finalized. Re-reading the live advertising set
+     * can distribute a different address if that set changed. */
     {
+        tACL_CONN *p_acl = btm_bda_to_acl(p_cb->pairing_bda, BT_TRANSPORT_LE);
+        if (p_acl != NULL) {
+            tBTM_BLE_CONN_IDENTITY ent;
+            const UINT8 zero_addr[BD_ADDR_LEN] = {0};
+            if (btm_ble_conn_identity_get_by_handle(p_acl->hci_handle, &ent) &&
+                    ent.local_ready &&
+                    memcmp(ent.id.local, zero_addr, BD_ADDR_LEN) != 0) {
+                id_type = (ent.id.local_type == BLE_ADDR_RANDOM) ?
+                          BLE_ADDR_RANDOM : BLE_ADDR_PUBLIC;
+                memcpy(id_addr, ent.id.local, BD_ADDR_LEN);
+                id_from_conn_snapshot = TRUE;
+            }
+        }
+    }
+#endif
+    if (!id_from_conn_snapshot) {
 #if (BLE_INCLUDED == TRUE)
         tBLE_ADDR_TYPE policy_type = btm_cb.ble_ctr_cb.addr_mgnt_cb.own_addr_type;
         const UINT8   *policy_rand = NULL;
@@ -647,11 +675,9 @@ static BT_HDR *smp_build_id_addr_cmd(UINT8 cmd_code, tSMP_CB *p_cb)
         }
 #endif /* (BLE_50_FEATURE_SUPPORT == TRUE) && (BLE_50_EXTEND_ADV_EN == TRUE) */
 
-        if (!policy_resolved) {
-            if (memcmp(btm_cb.ble_ctr_cb.addr_mgnt_cb.static_rand_addr,
-                       zero, BD_ADDR_LEN) != 0) {
-                policy_rand = btm_cb.ble_ctr_cb.addr_mgnt_cb.static_rand_addr;
-            }
+        /* esp_ble_gap_set_rand_addr() can also store an NRPA in static_rand_addr. */
+        if (!policy_resolved && ble_addr_is_valid_static_random(btm_cb.ble_ctr_cb.addr_mgnt_cb.static_rand_addr)) {
+            policy_rand = btm_cb.ble_ctr_cb.addr_mgnt_cb.static_rand_addr;
         }
 
         /* LSB(own_addr_type) selects Public (0) vs Static Random (1).
@@ -1046,11 +1072,22 @@ void smp_reset_control_value(tSMP_CB *p_cb)
 ** Returns          void
 **
 *******************************************************************************/
+static UINT32 smp_pairing_cmpl_seq;
+
+UINT32 smp_get_pairing_cmpl_seq(void)
+{
+    return smp_pairing_cmpl_seq;
+}
+
 void smp_proc_pairing_cmpl(tSMP_CB *p_cb)
 {
     tSMP_EVT_DATA   evt_data = {0};
     tSMP_CALLBACK   *p_callback = p_cb->p_callback;
     BD_ADDR         pairing_bda;
+
+    /* Sampled by the state machine before each action. A nested completion
+     * advances it, so the outer row does not run on a reused control block. */
+    smp_pairing_cmpl_seq++;
 
     SMP_TRACE_DEBUG ("smp_proc_pairing_cmpl \n");
 
@@ -1110,9 +1147,11 @@ void smp_proc_pairing_cmpl(tSMP_CB *p_cb)
 #endif
 #endif  ///BLE_INCLUDED == TRUE
 
+    /* The saved SC OOB record is dropped when a pairing loads it, see
+     * smp_process_private_key(). Completion state cannot decide that: a
+     * deferred completion may run on a control block another procedure
+     * already rewrote. */
     smp_reset_control_value(p_cb);
-    // TODO: clear local oob data when start advertising
-    smp_clear_local_oob_data();
 
     if (p_callback) {
         (*p_callback) (SMP_COMPLT_EVT, pairing_bda, &evt_data);

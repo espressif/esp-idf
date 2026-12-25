@@ -173,6 +173,8 @@ tSMP_STATUS SMP_Pair (BD_ADDR bd_addr)
 
         if (!L2CA_ConnectFixedChnl (L2CAP_SMP_CID, bd_addr, BLE_ADDR_UNKNOWN_TYPE, FALSE, FALSE, 0xFF, 0xFF)) {
             SMP_TRACE_ERROR("%s: L2C connect fixed channel failed.\n", __FUNCTION__);
+            /* Idle AUTH_CMPL reports p_cb->status. The event pointer is not copied. */
+            p_cb->status = status;
             smp_sm_event(p_cb, SMP_AUTH_CMPL_EVT, &status);
             return status;
         }
@@ -504,8 +506,15 @@ void SMP_SecureConnectionOobDataReply(UINT8 *p_data)
         return;
     }
 
-    /* Set local oob data when req_oob_type = SMP_OOB_BOTH */
-    memcpy(&p_oob->loc_oob_data, smp_get_local_oob_data(), sizeof(tSMP_LOC_OOB_DATA));
+    if (p_cb->req_oob_type == SMP_OOB_PEER) {
+        /* This pairing uses the peer record and a fresh local key pair. */
+        memset(&p_oob->loc_oob_data, 0, sizeof(p_oob->loc_oob_data));
+    } else {
+        const tSMP_LOC_OOB_DATA *p_saved = smp_get_local_oob_data();
+        if (p_saved->present) {
+            p_oob->loc_oob_data = *p_saved;
+        }
+    }
 
     SMP_TRACE_EVENT ("%s req_oob_type: %d, loc_oob_data.present: %d, "
                      "peer_oob_data.present: %d",

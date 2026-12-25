@@ -256,14 +256,26 @@ void smp_send_app_cback(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 *******************************************************************************/
 void smp_send_pair_fail(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 {
-    p_cb->status = *(UINT8 *)p_data;
-    p_cb->failure = *(UINT8 *)p_data;
+    UINT8 reason = *(UINT8 *)p_data;
+
+    p_cb->status = reason;
+    p_cb->failure = reason;
 
     SMP_TRACE_DEBUG("%s status=%d failure=%d ", __func__, p_cb->status, p_cb->failure);
 
-    if (p_cb->status <= SMP_MAX_FAIL_RSN_PER_SPEC && p_cb->status != SMP_SUCCESS) {
-        smp_send_cmd(SMP_OPCODE_PAIRING_FAILED, p_cb);
-        p_cb->wait_for_authorization_complete = TRUE;
+    if (reason <= SMP_MAX_FAIL_RSN_PER_SPEC && reason != SMP_SUCCESS) {
+        UINT32 cmpl_seq = smp_get_pairing_cmpl_seq();
+        /* A free LE buffer acknowledges Pairing Failed inside the send.
+         * Leave the flag clear so that ack does not complete the pairing
+         * before this row's last action. A failed send completes inside
+         * smp_send_cmd() and may reuse the control block; do not write the
+         * flag after that. */
+        p_cb->wait_for_authorization_complete = FALSE;
+        if (smp_send_cmd(SMP_OPCODE_PAIRING_FAILED, p_cb) &&
+                smp_get_pairing_cmpl_seq() == cmpl_seq &&
+                p_cb->total_tx_unacked > 0) {
+            p_cb->wait_for_authorization_complete = TRUE;
+        }
     }
 }
 
@@ -292,10 +304,15 @@ void smp_send_pair_rsp(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
     SMP_TRACE_DEBUG("%s", __func__);
 
 #if (BLE_INCLUDED == TRUE)
+    UINT32 cmpl_seq;
+
     p_cb->local_i_key &= p_cb->peer_i_key;
     p_cb->local_r_key &= p_cb->peer_r_key;
 
-    if (smp_send_cmd (SMP_OPCODE_PAIRING_RSP, p_cb)) {
+    /* TX complete can finish the pairing inside a send that was accepted. */
+    cmpl_seq = smp_get_pairing_cmpl_seq();
+    if (smp_send_cmd (SMP_OPCODE_PAIRING_RSP, p_cb) &&
+            smp_get_pairing_cmpl_seq() == cmpl_seq) {
         if (p_cb->selected_association_model == SMP_MODEL_SEC_CONN_OOB) {
             smp_use_oob_private_key(p_cb, NULL);
         } else {
@@ -384,12 +401,22 @@ void smp_send_keypress_notification(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 void smp_send_enc_info(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 {
     tBTM_LE_LENC_KEYS   le_key;
+    UINT32              cmpl_seq;
 
     SMP_TRACE_DEBUG("%s loc_enc_size = %d", __func__, p_cb->loc_enc_size);
     smp_update_key_mask (p_cb, SMP_SEC_KEY_TYPE_ENC, FALSE);
 
+    /* A failed send completes the pairing before returning. The control
+     * block may then belong to a pairing the callback just started. */
+    cmpl_seq = smp_get_pairing_cmpl_seq();
     smp_send_cmd(SMP_OPCODE_ENCRYPT_INFO, p_cb);
+    if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+        return;
+    }
     smp_send_cmd(SMP_OPCODE_MASTER_ID, p_cb);
+    if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+        return;
+    }
 
     /* save the DIV and key size information when acting as slave device */
     memcpy(le_key.ltk, p_cb->ltk, BT_OCTET16_LEN);
@@ -413,11 +440,22 @@ void smp_send_enc_info(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 *******************************************************************************/
 void smp_send_id_info(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 {
+    UINT32 cmpl_seq;
+
     SMP_TRACE_DEBUG("%s", __func__);
     smp_update_key_mask (p_cb, SMP_SEC_KEY_TYPE_ID, FALSE);
 
+    /* A failed send completes the pairing before returning. The control
+     * block may then belong to a pairing the callback just started. */
+    cmpl_seq = smp_get_pairing_cmpl_seq();
     smp_send_cmd(SMP_OPCODE_IDENTITY_INFO, p_cb);
+    if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+        return;
+    }
     smp_send_cmd(SMP_OPCODE_ID_ADDR, p_cb);
+    if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+        return;
+    }
 
 #if (BLE_INCLUDED == TRUE)
     tBTM_LE_KEY_VALUE   le_key = {0};
@@ -438,10 +476,20 @@ void smp_send_id_info(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 void smp_send_csrk_info(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 {
     tBTM_LE_LCSRK_KEYS  key;
+    UINT32              cmpl_seq;
+    BOOLEAN             sent;
+
     SMP_TRACE_DEBUG("%s", __func__);
     smp_update_key_mask (p_cb, SMP_SEC_KEY_TYPE_CSRK, FALSE);
 
-    if (smp_send_cmd(SMP_OPCODE_SIGN_INFO, p_cb)) {
+    /* A failed send completes the pairing before returning. The control
+     * block may then belong to a pairing the callback just started. */
+    cmpl_seq = smp_get_pairing_cmpl_seq();
+    sent = smp_send_cmd(SMP_OPCODE_SIGN_INFO, p_cb);
+    if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+        return;
+    }
+    if (sent) {
         key.div = p_cb->div;
         key.sec_level = p_cb->sec_level;
         key.counter = 0; /* initialize the local counter */
@@ -664,7 +712,11 @@ void smp_proc_pair_cmd(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
                 }
             }
 
-            if (p_cb->selected_association_model == SMP_MODEL_SEC_CONN_OOB && p_cb->loc_oob_flag == SMP_OOB_PRESENT) {
+            /* Peer-flag only means the peer holds our OOB data. The saved
+             * local randomizer is used directly; the reply API can only
+             * supply the peer record. */
+            if (p_cb->selected_association_model == SMP_MODEL_SEC_CONN_OOB &&
+                    p_cb->loc_oob_flag == SMP_OOB_PRESENT) {
                 if (smp_request_oob_data(p_cb)) {
                     return;
                 }
@@ -712,8 +764,11 @@ void smp_proc_pair_cmd(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
             }
         }
 
-        /* Only if peer oob data present, then should request peer oob data */
-        if (p_cb->selected_association_model == SMP_MODEL_SEC_CONN_OOB && p_cb->loc_oob_flag == SMP_OOB_PRESENT) {
+        /* Peer-flag only means the peer holds our OOB data. The saved
+         * local randomizer is used directly; the reply API can only
+         * supply the peer record. */
+        if (p_cb->selected_association_model == SMP_MODEL_SEC_CONN_OOB &&
+                p_cb->loc_oob_flag == SMP_OOB_PRESENT) {
             if (smp_request_oob_data(p_cb)) {
                 return;
             }
@@ -817,11 +872,9 @@ void smp_process_pairing_public_key(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
      * return pairing fail. This check is needed to avoid 'Impersonation in Passkey entry
      * protocol' vulnerability (CVE-2020-26558).*/
     if ((memcmp(p_cb->loc_publ_key.x, p_cb->peer_publ_key.x, sizeof(BT_OCTET32)) == 0)) {
-        p_cb->status = SMP_PAIR_AUTH_FAIL;
-        p_cb->failure = SMP_PAIR_AUTH_FAIL;
-        reason = SMP_PAIR_AUTH_FAIL;
+        reason = SMP_DHKEY_CHK_FAIL;
         SMP_TRACE_ERROR("%s, Peer and own device cannot have same public key.", __func__);
-        smp_sm_event(p_cb, SMP_PAIRING_FAILED_EVT, &reason);
+        smp_sm_event(p_cb, SMP_AUTH_CMPL_EVT, &reason);
         return ;
     }
     /* In order to prevent the x and y coordinates of the public key from being modified,
@@ -855,7 +908,7 @@ void smp_process_pairing_public_key(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 
         if (status != PSA_SUCCESS) {
             SMP_TRACE_ERROR("%s, Invalid Public key. psa_import_key failed: %d\n", __func__, status);
-            reason = SMP_INVALID_PARAMETERS;
+            reason = SMP_DHKEY_CHK_FAIL;
             smp_sm_event(p_cb, SMP_AUTH_CMPL_EVT, &reason);
             return;
         }
@@ -882,7 +935,7 @@ void smp_process_pairing_public_key(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
         /* uECC_valid_public_key returns 0 if valid, negative value if invalid */
         if (uECC_valid_public_key(pub_be, uECC_secp256r1()) < 0) {
             SMP_TRACE_ERROR("%s, Invalid Public key. uECC_valid_public_key failed\n", __func__);
-            reason = SMP_INVALID_PARAMETERS;
+            reason = SMP_DHKEY_CHK_FAIL;
             smp_sm_event(p_cb, SMP_AUTH_CMPL_EVT, &reason);
             memset(pub_be, 0, sizeof(pub_be));
             return;
@@ -894,6 +947,7 @@ void smp_process_pairing_public_key(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 #else
     if (!ECC_CheckPointIsInElliCur_P256((Point *)&p_cb->peer_publ_key)) {
         SMP_TRACE_ERROR("%s, Invalid Public key.", __func__);
+        reason = SMP_DHKEY_CHK_FAIL;
         smp_sm_event(p_cb, SMP_AUTH_CMPL_EVT, &reason);
         return;
     }
@@ -959,18 +1013,20 @@ void smp_process_keypress_notification(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
     UINT8 reason = SMP_INVALID_PARAMETERS;
 
     SMP_TRACE_DEBUG("%s", __func__);
-    p_cb->status = *(UINT8 *)p_data;
+
+    /* Validate the byte just received. The range check reads
+     * peer_keypress_notification, and that byte is not a pairing status. */
+    if (p != NULL) {
+        STREAM_TO_UINT8(p_cb->peer_keypress_notification, p);
+    } else {
+        p_cb->peer_keypress_notification = BTM_SP_KEY_OUT_OF_RANGE;
+    }
 
     if (smp_command_has_invalid_parameters(p_cb)) {
         smp_sm_event(p_cb, SMP_AUTH_CMPL_EVT, &reason);
         return;
     }
 
-    if (p != NULL) {
-        STREAM_TO_UINT8(p_cb->peer_keypress_notification, p);
-    } else {
-        p_cb->peer_keypress_notification = BTM_SP_KEY_OUT_OF_RANGE;
-    }
     p_cb->cb_evt = SMP_PEER_KEYPR_NOT_EVT;
 }
 
@@ -1279,13 +1335,32 @@ void smp_proc_id_addr(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 {
     UINT8   *p = (UINT8 *)p_data;
     tBTM_LE_PID_KEYS    pid_key;
+    UINT8   reason = SMP_INVALID_PARAMETERS;
 
     SMP_TRACE_DEBUG("%s", __func__);
-    smp_update_key_mask (p_cb, SMP_SEC_KEY_TYPE_ID, TRUE);
 
     STREAM_TO_UINT8(pid_key.addr_type, p);
     STREAM_TO_BDADDR(pid_key.static_addr, p);
+
+    /* Identity Address is a public or static-random address. Resolvable and
+     * non-resolvable random addresses, all-zero, and HCI identity types must
+     * not be stored or used to retarget the bond. */
+    if ((pid_key.addr_type != BLE_ADDR_PUBLIC && pid_key.addr_type != BLE_ADDR_RANDOM) ||
+            (pid_key.addr_type == BLE_ADDR_PUBLIC && bdcmp(pid_key.static_addr, bd_addr_null) == 0) ||
+            (pid_key.addr_type == BLE_ADDR_RANDOM && !ble_addr_is_valid_static_random(pid_key.static_addr))) {
+        SMP_TRACE_WARNING("%s invalid identity address type=0x%02x", __func__, pid_key.addr_type);
+#if (CLASSIC_BT_INCLUDED == TRUE)
+        if (p_cb->smp_over_br) {
+            smp_br_state_machine_event(p_cb, SMP_BR_AUTH_CMPL_EVT, &reason);
+            return;
+        }
+#endif
+        smp_sm_event(p_cb, SMP_AUTH_CMPL_EVT, &reason);
+        return;
+    }
+
     memcpy(pid_key.irk, p_cb->tk, BT_OCTET16_LEN);
+    smp_update_key_mask (p_cb, SMP_SEC_KEY_TYPE_ID, TRUE);
 
     /* to use as BD_ADDR for lk derived from ltk */
     p_cb->id_addr_rcvd = TRUE;
@@ -1377,9 +1452,9 @@ void smp_proc_compare(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
         if (p_cb->role == HCI_ROLE_SLAVE) {
             smp_sm_event(p_cb, SMP_RAND_EVT, NULL);
         } else {
-            /* master device always use received i/r key as keys to distribute */
-            p_cb->local_i_key = p_cb->peer_i_key;
-            p_cb->local_r_key = p_cb->peer_r_key;
+            /* Distribute only the intersection of the keys both sides offered. */
+            p_cb->local_i_key &= p_cb->peer_i_key;
+            p_cb->local_r_key &= p_cb->peer_r_key;
 
             smp_sm_event(p_cb, SMP_ENC_REQ_EVT, NULL);
         }
@@ -1749,7 +1824,11 @@ void smp_process_io_response(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
             }
         }
 
-        if (p_cb->selected_association_model == SMP_MODEL_SEC_CONN_OOB && p_cb->loc_oob_flag == SMP_OOB_PRESENT) {
+        /* Peer-flag only means the peer holds our OOB data. The saved
+         * local randomizer is used directly; the reply API can only
+         * supply the peer record. */
+        if (p_cb->selected_association_model == SMP_MODEL_SEC_CONN_OOB &&
+                p_cb->loc_oob_flag == SMP_OOB_PRESENT) {
             if (smp_request_oob_data(p_cb)) {
                 return;
             }
@@ -1790,8 +1869,12 @@ void smp_br_send_pair_response(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 *******************************************************************************/
 void smp_pairing_cmpl(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 {
-    if (p_cb->total_tx_unacked == 0) {
-        /* process the pairing complete */
+    UNUSED(p_data);
+    /* Spec-range Pairing Failed sets wait_for_authorization_complete and must
+     * wait until that PDU is acknowledged. Timeout and other local failures
+     * do not set the flag; complete them even if an earlier command is still
+     * unacked, otherwise the completion is dropped. */
+    if (p_cb->total_tx_unacked == 0 || !p_cb->wait_for_authorization_complete) {
         smp_proc_pairing_cmpl(p_cb);
     }
 }
@@ -1820,6 +1903,32 @@ void smp_idle_terminate(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
         p_cb->status = SMP_FAIL;
         smp_proc_pairing_cmpl(p_cb);
     }
+}
+
+/*******************************************************************************
+** Function         smp_le_idle_disconnect
+** Description      LE idle disconnect for both roles. Completes a pairing
+**                  whose Pairing Failed is still queued, including a central
+**                  that continued from Security Request and never set
+**                  SMP_PAIR_FLAGS_WE_STARTED_DD. The fixed channel is released
+**                  without a TX complete, so the wait latch would otherwise
+**                  stay set. An already recorded failure is kept. BR/EDR keeps
+**                  using smp_idle_terminate().
+*******************************************************************************/
+void smp_le_idle_disconnect(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
+{
+    UNUSED(p_data);
+    if (p_cb->smp_over_br ||
+            (!(p_cb->flags & SMP_PAIR_FLAGS_WE_STARTED_DD) &&
+             !p_cb->wait_for_authorization_complete &&
+             p_cb->total_tx_unacked == 0)) {
+        return;
+    }
+    if (p_cb->status == SMP_SUCCESS) {
+        p_cb->status = (p_cb->flags & SMP_PAIR_FLAGS_WE_STARTED_DD) ?
+                       SMP_FAIL : SMP_CONN_TOUT;
+    }
+    smp_proc_pairing_cmpl(p_cb);
 }
 
 #if (BLE_INCLUDED == TRUE)
@@ -1873,7 +1982,12 @@ void smp_both_have_public_keys(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 
     /* on slave side invokes sending local public key to the peer */
     if (p_cb->role == HCI_ROLE_SLAVE) {
+        UINT32 cmpl_seq = smp_get_pairing_cmpl_seq();
         smp_send_pair_public_key(p_cb, NULL);
+        /* A failed send completes this pairing. */
+        if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+            return;
+        }
     }
 
     smp_sm_event(p_cb, SMP_SC_DHKEY_CMPLT_EVT, NULL);
@@ -1932,6 +2046,8 @@ void smp_start_secure_connection_phase1(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 *******************************************************************************/
 void smp_process_local_nonce(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 {
+    UINT32 cmpl_seq;
+
     SMP_TRACE_DEBUG("%s\n", __func__);
 
     switch (p_cb->selected_association_model) {
@@ -1940,9 +2056,13 @@ void smp_process_local_nonce(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
         if (p_cb->role == HCI_ROLE_SLAVE) {
             /* slave calculates and sends local commitment */
             smp_calculate_local_commitment(p_cb);
+            cmpl_seq = smp_get_pairing_cmpl_seq();
             smp_send_commitment(p_cb, NULL);
-            /* Ensure the connection is still active */
-            if (smp_get_state() == SMP_STATE_IDLE) return;
+            /* A failed send completes this pairing. Idle is the wrong check:
+             * the callback may already have started another one. */
+            if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+                return;
+            }
             /* slave has to wait for peer nonce */
             smp_set_state(SMP_STATE_WAIT_NONCE);
         } else { /* i.e. master */
@@ -1952,9 +2072,11 @@ void smp_process_local_nonce(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
                     already rcvd slave commitment - race condition\n",
                                 p_cb->selected_association_model);
                 p_cb->flags &= ~SMP_PAIR_FLAG_HAVE_PEER_COMM;
+                cmpl_seq = smp_get_pairing_cmpl_seq();
                 smp_send_rand(p_cb, NULL);
-                /* Ensure the connection is still active */
-                if (smp_get_state() == SMP_STATE_IDLE) return;
+                if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+                    return;
+                }
                 smp_set_state(SMP_STATE_WAIT_NONCE);
             }
         }
@@ -1968,18 +2090,22 @@ void smp_process_local_nonce(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
         } else { /* slave */
             if (p_cb->flags & SMP_PAIR_FLAG_HAVE_PEER_COMM) {
                 /* master commitment is already received */
+                cmpl_seq = smp_get_pairing_cmpl_seq();
                 smp_send_commitment(p_cb, NULL);
-                /* Ensure the connection is still active */
-                if (smp_get_state() == SMP_STATE_IDLE) return;
+                if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+                    return;
+                }
                 smp_set_state(SMP_STATE_WAIT_NONCE);
             }
         }
         break;
     case SMP_MODEL_SEC_CONN_OOB:
         if (p_cb->role == HCI_ROLE_MASTER) {
+            cmpl_seq = smp_get_pairing_cmpl_seq();
             smp_send_rand(p_cb, NULL);
-            /* Ensure the connection is still active */
-            if (smp_get_state() == SMP_STATE_IDLE) return;
+            if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+                return;
+            }
         }
 
         smp_set_state(SMP_STATE_WAIT_NONCE);
@@ -2001,6 +2127,7 @@ void smp_process_local_nonce(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 void smp_process_peer_nonce(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
 {
     UINT8   reason;
+    UINT32  cmpl_seq;
 
     SMP_TRACE_DEBUG("%s start \n", __func__);
 
@@ -2016,7 +2143,13 @@ void smp_process_peer_nonce(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
             }
         } else {
             /* slave sends local nonce */
+            cmpl_seq = smp_get_pairing_cmpl_seq();
             smp_send_rand(p_cb, NULL);
+            /* A failed send completes this pairing. The control block may
+             * already be reset or belong to a pairing the callback started. */
+            if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+                break;
+            }
         }
 
         if (p_cb->selected_association_model == SMP_MODEL_SEC_CONN_JUSTWORKS) {
@@ -2036,7 +2169,11 @@ void smp_process_peer_nonce(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
         }
 
         if (p_cb->role == HCI_ROLE_SLAVE) {
+            cmpl_seq = smp_get_pairing_cmpl_seq();
             smp_send_rand(p_cb, NULL);
+            if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+                break;
+            }
         }
 
         if (++p_cb->round < 20) {
@@ -2050,7 +2187,11 @@ void smp_process_peer_nonce(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
         break;
     case SMP_MODEL_SEC_CONN_OOB:
         if (p_cb->role == HCI_ROLE_SLAVE) {
+            cmpl_seq = smp_get_pairing_cmpl_seq();
             smp_send_rand(p_cb, NULL);
+            if (smp_get_pairing_cmpl_seq() != cmpl_seq) {
+                break;
+            }
         }
 
         smp_sm_event(p_cb, SMP_SC_PHASE1_CMPLT_EVT, NULL);
@@ -2093,9 +2234,9 @@ void smp_match_dhkey_checks(tSMP_CB *p_cb, tSMP_INT_DATA *p_data)
     if (p_cb->role == HCI_ROLE_SLAVE) {
         smp_sm_event(p_cb, SMP_PAIR_DHKEY_CHCK_EVT, NULL);
     } else {
-        /* master device always use received i/r key as keys to distribute */
-        p_cb->local_i_key = p_cb->peer_i_key;
-        p_cb->local_r_key = p_cb->peer_r_key;
+        /* Distribute only the intersection of the keys both sides offered. */
+        p_cb->local_i_key &= p_cb->peer_i_key;
+        p_cb->local_r_key &= p_cb->peer_r_key;
         smp_sm_event(p_cb, SMP_ENC_REQ_EVT, NULL);
     }
 }
@@ -2186,6 +2327,17 @@ void smp_process_secure_connection_oob_data(tSMP_CB *p_cb, tSMP_INT_DATA *p_data
     } else {
         SMP_TRACE_EVENT ("local OOB randomizer is absent\n");
         memset(p_cb->local_random, 0, sizeof (p_cb->local_random));
+    }
+
+    /* Peer OOB flag indicates the peer received local OOB data; fail pairing if
+     * no local OOB data is available instead of proceeding with a zero randomizer. */
+    if (p_cb->peer_oob_flag == SMP_OOB_PRESENT &&
+            !p_sc_oob_data->loc_oob_data.present) {
+        UINT8 reason = SMP_OOB_FAIL;
+        SMP_TRACE_WARNING("%s peer claims OOB but no local OOB data\n", __func__);
+        p_cb->failure = reason;
+        smp_sm_event(p_cb, SMP_AUTH_CMPL_EVT, &reason);
+        return;
     }
 
     if (!p_sc_oob_data->peer_oob_data.present) {
