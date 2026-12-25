@@ -121,8 +121,8 @@ typedef struct {
         uint32_t esi: 1;            /**< Transmit side error indicator for received frame */
     };
     union {
-        uint64_t timestamp;         /**< Timestamp for received message */
-        uint64_t trigger_time;      /**< Trigger time for transmitting message in scheduled TX mode */
+        uint64_t timestamp;         /**< RX: time the frame was received, when timestamp_resolution_hz is set */
+        uint64_t trigger_time;      /**< TX: scheduled trigger time. Unchanged by TX completion */
     };
 } twai_frame_header_t;
 

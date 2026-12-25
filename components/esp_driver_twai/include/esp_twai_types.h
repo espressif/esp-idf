@@ -60,7 +60,8 @@ typedef struct {
  */
 typedef struct {
     bool is_tx_success;                 /**< Indicate if frame send successful, refer `on_error` callback for fail reason if send failed */
-    const twai_frame_t *done_tx_frame;  /**< Pointer to the frame that has been transmitted */
+    const twai_frame_t *done_tx_frame;  /**< Frame that finished. The frame contents are unchanged */
+    uint64_t timestamp;                 /**< Timebase sample when the driver handles TX completion, in timestamp ticks; 0 when disabled. Distinct from `done_tx_frame->header.trigger_time` */
 } twai_tx_done_event_data_t;
 
 /**
@@ -75,6 +76,7 @@ typedef struct {
 typedef struct {
     twai_error_state_t old_sta;     /**< Previous error state */
     twai_error_state_t new_sta;     /**< New error state after the change */
+    uint64_t timestamp;             /**< Timebase sample when the driver handles the state change, in timestamp ticks; 0 when disabled */
 } twai_state_change_event_data_t;
 
 /**

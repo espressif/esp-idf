@@ -75,6 +75,8 @@ extern "C" {
 #define TWAIFD_LL_INTR_ARBI_LOST        TWAIFD_ALI_INT_ST   // Arbitration Lost Interrupt
 #define TWAIFD_LL_INTR_DATA_OVERRUN     TWAIFD_DOI_INT_ST   // Data Overrun Interrupt
 
+#define TWAIFD_LL_INTR_TIMER_OVERFLOW   TWAIFD_TIMER_OVERFLOW_INT_ST // Timer overflow interrupt
+
 #define TWAI_LL_DRIVER_INTERRUPTS   (TWAIFD_LL_INTR_TX_DONE | TWAIFD_LL_INTR_RX_NOT_EMPTY | TWAIFD_LL_INTR_RX_FULL | \
                                     TWAIFD_LL_INTR_ERR_WARN | TWAIFD_LL_INTR_BUS_ERR | TWAIFD_LL_INTR_FSM_CHANGE | \
                                     TWAIFD_LL_INTR_ARBI_LOST | TWAIFD_LL_INTR_DATA_OVERRUN)
@@ -873,6 +875,7 @@ static inline uint8_t twaifd_ll_timer_get_bitwidth(twaifd_dev_t *hw)
  * @param hw Pointer to the TWAI-FD device hardware.
  * @return Current timer count as a 64-bit value.
  */
+__attribute__((always_inline))
 static inline uint64_t twaifd_ll_timer_get_count(twaifd_dev_t *hw)
 {
     uint64_t count = ((uint64_t)hw->timestamp_high.val << 32) | hw->timestamp_low.val;
