@@ -838,6 +838,13 @@ STD RX 模式
 
         ...
 
+    差分输出
+    ~~~~~~~~
+
+    如需启用 ``dout`` 的差分输出，请将 ``gpio_cfg.dout_differential`` 设为 ``true``，并通过 ``gpio_cfg.dout_neg`` 指定反相输出引脚。双线 DAC 模式下，还可通过 ``gpio_cfg.dout2_differential`` 和 ``gpio_cfg.dout2_neg`` 独立配置 ``dout2`` 的差分输出。两路差分输出默认均关闭。各输出引脚应使用不同的 GPIO。
+
+    每对引脚以相反的极性输出同一路 PDM 比特流，例如可用于通过两路互补 PDM 信号经 RC 滤波后驱动差分模拟输入 Class-D 功放的音频系统。如需对调极性，交换这两个引脚的 GPIO 编号即可。互补输出不改变缓冲区的数据排列，单声道音频的每个采样只需写入一次。
+
 
 .. only:: SOC_I2S_SUPPORTS_PDM_RX
 

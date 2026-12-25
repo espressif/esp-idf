@@ -137,11 +137,16 @@ static esp_err_t i2s_pdm_tx_set_slot(i2s_chan_handle_t handle, const i2s_pdm_tx_
     ESP_RETURN_ON_FALSE(slot_cfg->data_fmt != I2S_PDM_DATA_FMT_PCM ||
                         i2s_ll_is_pcm2pdm_supported(handle->controller->id),
                         ESP_ERR_NOT_SUPPORTED, TAG, "PCM2PDM converter is not supported on selected port");
+#if SOC_I2S_HW_VERSION_2
 #if SOC_I2S_PDM_MAX_TX_LINES > 1
     int id = handle->controller->id;
     ESP_RETURN_ON_FALSE(slot_cfg->line_mode != I2S_PDM_TX_TWO_LINE_DAC ||
                         i2s_periph_signal[id].data_out_sigs[1] != (uint8_t) -1,
                         ESP_ERR_NOT_SUPPORTED, TAG, "PDM TX dual-line mode is not supported on selected port");
+#else
+    ESP_RETURN_ON_FALSE(slot_cfg->line_mode != I2S_PDM_TX_TWO_LINE_DAC,
+                        ESP_ERR_NOT_SUPPORTED, TAG, "PDM TX dual-line mode is not supported");
+#endif
 #endif
     /* Update the total slot num and active slot num */
     handle->is_raw_pdm = slot_cfg->data_fmt == I2S_PDM_DATA_FMT_RAW;
@@ -181,34 +186,97 @@ static esp_err_t i2s_pdm_tx_set_slot(i2s_chan_handle_t handle, const i2s_pdm_tx_
     return ESP_OK;
 }
 
+static esp_err_t i2s_pdm_tx_check_data_line(gpio_num_t dout, gpio_num_t dout_neg, bool differential, uint64_t *used_mask)
+{
+    if (differential) {
+        ESP_RETURN_ON_FALSE(GPIO_IS_VALID_OUTPUT_GPIO(dout) && GPIO_IS_VALID_OUTPUT_GPIO(dout_neg) && dout != dout_neg,
+                            ESP_ERR_INVALID_ARG, TAG, "invalid differential output gpios");
+        uint64_t pins = BIT64(dout) | BIT64(dout_neg);
+        ESP_RETURN_ON_FALSE(!(pins & *used_mask), ESP_ERR_INVALID_ARG, TAG, "conflicting PDM output pins");
+        *used_mask |= pins;
+        return ESP_OK;
+    }
+
+    ESP_RETURN_ON_FALSE(dout == I2S_GPIO_UNUSED || GPIO_IS_VALID_GPIO(dout),
+                        ESP_ERR_INVALID_ARG, TAG, "dout gpio is invalid");
+    if (dout != I2S_GPIO_UNUSED) {
+        ESP_RETURN_ON_FALSE(!(BIT64(dout) & *used_mask), ESP_ERR_INVALID_ARG, TAG, "conflicting PDM output pins");
+        *used_mask |= BIT64(dout);
+    }
+    return ESP_OK;
+}
+
+static void i2s_pdm_tx_set_data_line(i2s_chan_handle_t handle, gpio_num_t dout, gpio_num_t dout_neg,
+                                     bool differential, uint32_t signal)
+{
+    i2s_gpio_check_and_set(handle, dout, signal, false, false);
+    if (differential) {
+        i2s_gpio_check_and_set(handle, dout_neg, signal, false, true);
+    }
+}
+
+static esp_err_t i2s_pdm_tx_prepare_gpio_reconfig(i2s_chan_handle_t handle, const i2s_pdm_tx_gpio_config_t *cfg)
+{
+    const i2s_pdm_tx_config_t *pdm_tx_cfg = handle->mode_info;
+    const i2s_pdm_tx_gpio_config_t *prev = &pdm_tx_cfg->gpio_cfg;
+
+    /* Releasing a GPIO reservation does not stop the pin from driving the signal. */
+    if (prev->dout_differential && (!cfg->dout_differential || cfg->dout_neg != prev->dout_neg)) {
+        ESP_RETURN_ON_ERROR(gpio_output_disable(prev->dout_neg), TAG, "disable dout_neg failed");
+    }
+#if SOC_I2S_PDM_MAX_TX_LINES > 1
+    if (prev->dout2_differential && (!cfg->dout2_differential || cfg->dout2_neg != prev->dout2_neg)) {
+        ESP_RETURN_ON_ERROR(gpio_output_disable(prev->dout2_neg), TAG, "disable dout2_neg failed");
+    }
+#endif
+    i2s_output_gpio_revoke(handle, handle->reserve_gpio_mask);
+    return ESP_OK;
+}
+
 static esp_err_t i2s_pdm_tx_set_gpio(i2s_chan_handle_t handle, const i2s_pdm_tx_gpio_config_t *gpio_cfg)
 {
     int id = handle->controller->id;
-
-    /* Check validity of selected pins */
-    ESP_RETURN_ON_FALSE((gpio_cfg->clk == -1 || GPIO_IS_VALID_GPIO(gpio_cfg->clk)),
-                        ESP_ERR_INVALID_ARG, TAG, "clk gpio is invalid");
-    ESP_RETURN_ON_FALSE((gpio_cfg->dout == -1 || GPIO_IS_VALID_GPIO(gpio_cfg->dout)),
-                        ESP_ERR_INVALID_ARG, TAG, "dout gpio is invalid");
     i2s_pdm_tx_config_t *pdm_tx_cfg = (i2s_pdm_tx_config_t *)handle->mode_info;
-    /* Set data output GPIO */
-    i2s_gpio_check_and_set(handle, gpio_cfg->dout, i2s_periph_signal[id].data_out_sig, false, false);
+    i2s_pdm_tx_gpio_config_t cfg = *gpio_cfg;
+
+    /* Validate all active pins before changing the current routing */
+    ESP_RETURN_ON_FALSE(cfg.clk == I2S_GPIO_UNUSED || GPIO_IS_VALID_GPIO(cfg.clk),
+                        ESP_ERR_INVALID_ARG, TAG, "clk gpio is invalid");
+    uint64_t used_mask = cfg.clk == I2S_GPIO_UNUSED ? 0 : BIT64(cfg.clk);
+    ESP_RETURN_ON_ERROR(i2s_pdm_tx_check_data_line(cfg.dout, cfg.dout_neg, cfg.dout_differential, &used_mask),
+                        TAG, "invalid dout gpio configuration");
 #if SOC_I2S_PDM_MAX_TX_LINES > 1
-    if (pdm_tx_cfg->slot_cfg.line_mode == I2S_PDM_TX_TWO_LINE_DAC) {
-        i2s_gpio_check_and_set(handle, gpio_cfg->dout2, i2s_periph_signal[id].data_out_sigs[1], false, false);
+    bool dual_line = pdm_tx_cfg->slot_cfg.line_mode == I2S_PDM_TX_TWO_LINE_DAC;
+    if (dual_line) {
+        ESP_RETURN_ON_ERROR(i2s_pdm_tx_check_data_line(cfg.dout2, cfg.dout2_neg, cfg.dout2_differential, &used_mask),
+                            TAG, "invalid dout2 gpio configuration");
+    } else {
+        cfg.dout2_differential = false;
+    }
+#endif
+
+    if (handle->state == I2S_CHAN_STATE_READY && handle->reserve_gpio_mask) {
+        ESP_RETURN_ON_ERROR(i2s_pdm_tx_prepare_gpio_reconfig(handle, &cfg), TAG, "prepare GPIO reconfiguration failed");
+    }
+
+    /* Set data output GPIO */
+    i2s_pdm_tx_set_data_line(handle, cfg.dout, cfg.dout_neg, cfg.dout_differential, i2s_periph_signal[id].data_out_sig);
+#if SOC_I2S_PDM_MAX_TX_LINES > 1
+    if (dual_line) {
+        i2s_pdm_tx_set_data_line(handle, cfg.dout2, cfg.dout2_neg, cfg.dout2_differential, i2s_periph_signal[id].data_out_sigs[1]);
     }
 #endif
 
     if (handle->role == I2S_ROLE_SLAVE) {
         /* For "tx + slave" mode, select TX signal index for ws and bck */
         if (!handle->controller->full_duplex) {
-            i2s_gpio_check_and_set(handle, gpio_cfg->clk, i2s_periph_signal[id].s_tx_ws_sig, true, gpio_cfg->invert_flags.clk_inv);
+            i2s_gpio_check_and_set(handle, cfg.clk, i2s_periph_signal[id].s_tx_ws_sig, true, cfg.invert_flags.clk_inv);
             /* For "tx + rx + slave" or "rx + slave" mode, select RX signal index for ws and bck */
         } else {
-            i2s_gpio_check_and_set(handle, gpio_cfg->clk, i2s_periph_signal[id].s_rx_ws_sig, true, gpio_cfg->invert_flags.clk_inv);
+            i2s_gpio_check_and_set(handle, cfg.clk, i2s_periph_signal[id].s_rx_ws_sig, true, cfg.invert_flags.clk_inv);
         }
     } else {
-        i2s_gpio_check_and_set(handle, gpio_cfg->clk, i2s_periph_signal[id].m_tx_ws_sig, false, gpio_cfg->invert_flags.clk_inv);
+        i2s_gpio_check_and_set(handle, cfg.clk, i2s_periph_signal[id].m_tx_ws_sig, false, cfg.invert_flags.clk_inv);
     }
 #if SOC_I2S_HW_VERSION_2
     PERIPH_RCC_ATOMIC() {
@@ -216,7 +284,7 @@ static esp_err_t i2s_pdm_tx_set_gpio(i2s_chan_handle_t handle, const i2s_pdm_tx_
     }
 #endif
     /* Update the mode info: gpio configuration */
-    memcpy(&(pdm_tx_cfg->gpio_cfg), gpio_cfg, sizeof(i2s_pdm_tx_gpio_config_t));
+    pdm_tx_cfg->gpio_cfg = cfg;
 
     return ESP_OK;
 }
@@ -371,10 +439,7 @@ esp_err_t i2s_channel_reconfig_pdm_tx_gpio(i2s_chan_handle_t handle, const i2s_p
     ESP_GOTO_ON_FALSE(handle->mode == I2S_COMM_MODE_PDM, ESP_ERR_INVALID_ARG, err, TAG, "This handle is not working in standard mode");
     ESP_GOTO_ON_FALSE(handle->state == I2S_CHAN_STATE_READY, ESP_ERR_INVALID_STATE, err, TAG, "Invalid state, I2S should be disabled before reconfiguring the gpio");
 
-    if (handle->reserve_gpio_mask) {
-        i2s_output_gpio_revoke(handle, handle->reserve_gpio_mask);
-    }
-    ESP_GOTO_ON_ERROR(i2s_pdm_tx_set_gpio(handle, gpio_cfg), err, TAG, "set i2s standard slot failed");
+    ESP_GOTO_ON_ERROR(i2s_pdm_tx_set_gpio(handle, gpio_cfg), err, TAG, "set PDM TX GPIO failed");
     i2s_channel_unlock(locked_controller);
 
     return ESP_OK;

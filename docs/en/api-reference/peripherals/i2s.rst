@@ -838,6 +838,13 @@ Here is the table of the data received in the buffer with different :cpp:member:
 
         ...
 
+    Differential Output
+    ~~~~~~~~~~~~~~~~~~~
+
+    To enable differential output for ``dout``, set ``gpio_cfg.dout_differential`` to ``true`` and assign the inverted output to ``gpio_cfg.dout_neg``. In dual-line DAC mode, use ``gpio_cfg.dout2_differential`` and ``gpio_cfg.dout2_neg`` to configure differential output for ``dout2`` independently. Both flags default to ``false``. Use a distinct GPIO for each output.
+
+    Each pair carries the same PDM bitstream with opposite polarities, for example to drive a differential analog-input Class-D amplifier through RC filters in an audio system. To reverse the polarity of a pair, swap the two GPIO assignments. Complementary outputs do not change the buffer layout: for mono audio, write each sample only once.
+
 
 .. only:: SOC_I2S_SUPPORTS_PDM_RX
 
