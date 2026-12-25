@@ -3065,9 +3065,20 @@ void btm_ble_conn_complete(UINT8 *p, UINT16 evt_len, BOOLEAN enhanced, BOOLEAN e
                 return;
             }
 #endif
-            /* Give up: tear down the dynamic channels that waited for this link, as the link
-             * timeout does, then release the block */
+            /* Give up: tell the dynamic channels that waited for this link, as the link timeout
+             * does. The block is disconnecting meanwhile, so an open that an application starts
+             * from the callback becomes its pending channel, as on a disconnect, and the block is
+             * used again for a new attempt if one was started, else released */
+            p_failed_lcb->link_state = LST_DISCONNECTING;
             l2c_link_acl_disconnected(p_failed_lcb, &status);
+            p_failed_lcb->link_state = LST_DISCONNECTED;
+            if (p_failed_lcb->ccb_queue.p_first_ccb != NULL || p_failed_lcb->p_pending_ccb != NULL) {
+                p_failed_lcb->p_pending_ccb = NULL;
+                p_failed_lcb->retry_create_con = 0;
+                if (l2cu_create_conn(p_failed_lcb, BT_TRANSPORT_LE)) {
+                    return;
+                }
+            }
             l2cu_release_lcb(p_failed_lcb);
         }
     }
