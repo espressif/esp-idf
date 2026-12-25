@@ -176,6 +176,15 @@ ssize_t esp_tls_conn_write(esp_tls_t *tls, const void  *data, size_t datalen)
     return tls->write(tls, (char *)data, datalen);
 }
 
+static void esp_tls_release_addrinfo(esp_tls_t *tls)
+{
+    if (tls->addrinfo != NULL) {
+        freeaddrinfo(tls->addrinfo);
+        tls->addrinfo = NULL;
+    }
+    tls->next_addrinfo = NULL;
+}
+
 /**
  * @brief      Close the TLS connection and free any allocated resources.
  */
@@ -183,6 +192,7 @@ int esp_tls_conn_destroy(esp_tls_t *tls)
 {
     if (tls != NULL) {
         int ret = 0;
+        esp_tls_release_addrinfo(tls);
         _esp_tls_conn_delete(tls);
         if (tls->sockfd >= 0) {
             ret = close(tls->sockfd);
@@ -223,9 +233,9 @@ esp_tls_t *esp_tls_init(void)
     return tls;
 }
 
-static esp_err_t esp_tls_hostname_to_fd(const char *host, size_t hostlen, int port, esp_tls_addr_family_t addr_family, struct sockaddr_storage *address, int* fd)
+static esp_err_t esp_tls_resolve_host(const char *host, size_t hostlen, esp_tls_addr_family_t addr_family, struct addrinfo **address_info)
 {
-    struct addrinfo *address_info;
+    *address_info = NULL;
     struct addrinfo hints;
     memset(&hints, 0, sizeof(hints));
 
@@ -249,51 +259,14 @@ static esp_err_t esp_tls_hostname_to_fd(const char *host, size_t hostlen, int po
     }
 
     ESP_LOGD(TAG, "host:%s: strlen %lu", use_host, (unsigned long)hostlen);
-    int res = getaddrinfo(use_host, NULL, &hints, &address_info);
-    if (res != 0 || address_info == NULL) {
+    int res = getaddrinfo(use_host, NULL, &hints, address_info);
+    if (res != 0 || *address_info == NULL) {
         ESP_LOGE(TAG, "couldn't get hostname for :%s: "
-                      "getaddrinfo() returns %d, addrinfo=%p", use_host, res, address_info);
+                      "getaddrinfo() returns %d, addrinfo=%p", use_host, res, *address_info);
         free(use_host);
         return ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME;
     }
     free(use_host);
-    *fd = socket(address_info->ai_family, address_info->ai_socktype, address_info->ai_protocol);
-    if (*fd < 0) {
-        ESP_LOGE(TAG, "Failed to create socket (family %d socktype %d protocol %d)", address_info->ai_family, address_info->ai_socktype, address_info->ai_protocol);
-        freeaddrinfo(address_info);
-        return ESP_ERR_ESP_TLS_CANNOT_CREATE_SOCKET;
-    }
-
-#if IPV4_ENABLED
-    if (address_info->ai_family == AF_INET) {
-        struct sockaddr_in *p = (struct sockaddr_in *)address_info->ai_addr;
-        p->sin_port = htons(port);
-        ESP_LOGD(TAG, "[sock=%d] Resolved IPv4 address: %s", *fd, ipaddr_ntoa((const ip_addr_t*)&p->sin_addr.s_addr));
-        memcpy(address, p, sizeof(struct sockaddr ));
-    }
-#endif
-
-#if IPV4_ENABLED && IPV6_ENABLED
-    else
-#endif
-
-#if IPV6_ENABLED
-    if (address_info->ai_family == AF_INET6) {
-        struct sockaddr_in6 *p = (struct sockaddr_in6 *)address_info->ai_addr;
-        p->sin6_port = htons(port);
-        p->sin6_family = AF_INET6;
-        ESP_LOGD(TAG, "[sock=%d] Resolved IPv6 address: %s", *fd, ip6addr_ntoa((const ip6_addr_t*)&p->sin6_addr));
-        memcpy(address, p, sizeof(struct sockaddr_in6 ));
-    }
-#endif
-    else {
-        ESP_LOGE(TAG, "Unsupported protocol family %d", address_info->ai_family);
-        close(*fd);
-        freeaddrinfo(address_info);
-        return ESP_ERR_ESP_TLS_UNSUPPORTED_PROTOCOL_FAMILY;
-    }
-
-    freeaddrinfo(address_info);
     return ESP_OK;
 }
 
@@ -402,20 +375,49 @@ static esp_err_t esp_tls_set_socket_non_blocking(int fd, bool non_blocking)
     return ESP_OK;
 }
 
-static inline esp_err_t tcp_connect(const char *host, int hostlen, int port, const esp_tls_cfg_t *cfg, esp_tls_error_handle_t error_handle, int *sockfd)
+/* Set the port of a resolved address. Returns the address length, or 0 if the family is not supported.
+ * The length is derived from the family as lwIP reports the size of sockaddr_storage in ai_addrlen. */
+static socklen_t esp_tls_prepare_address(const struct addrinfo *address_info, int port)
 {
-    struct sockaddr_storage address;
-    int fd;
+#if IPV4_ENABLED
+    if (address_info->ai_family == AF_INET) {
+        struct sockaddr_in *p = (struct sockaddr_in *)address_info->ai_addr;
+        p->sin_port = htons(port);
+        ESP_LOGD(TAG, "Resolved IPv4 address: %s", ipaddr_ntoa((const ip_addr_t*)&p->sin_addr.s_addr));
+        return sizeof(struct sockaddr_in);
+    }
+#endif
+#if IPV6_ENABLED
+    if (address_info->ai_family == AF_INET6) {
+        struct sockaddr_in6 *p = (struct sockaddr_in6 *)address_info->ai_addr;
+        p->sin6_port = htons(port);
+        ESP_LOGD(TAG, "Resolved IPv6 address: %s", ip6addr_ntoa((const ip6_addr_t*)&p->sin6_addr));
+        return sizeof(struct sockaddr_in6);
+    }
+#endif
+    return 0;
+}
 
-    esp_tls_addr_family_t addr_family = (cfg != NULL) ? cfg->addr_family : ESP_TLS_AF_UNSPEC;
-    esp_err_t ret = esp_tls_hostname_to_fd(host, hostlen, port, addr_family, &address, &fd);
-    if (ret != ESP_OK) {
-        ESP_INT_EVENT_TRACKER_CAPTURE(error_handle, ESP_TLS_ERR_TYPE_SYSTEM, errno);
-        return ret;
+/* Connect to a single resolved address. In non-blocking mode a connection which is still
+ * in progress is reported as ESP_OK. On failure, sock_errno holds the socket error, if any. */
+static esp_err_t tcp_connect_address(const struct addrinfo *address_info, int port, const esp_tls_cfg_t *cfg, int *sockfd, int *sock_errno)
+{
+    *sock_errno = 0;
+    socklen_t addr_len = esp_tls_prepare_address(address_info, port);
+    if (addr_len == 0) {
+        ESP_LOGE(TAG, "Unsupported protocol family %d", address_info->ai_family);
+        return ESP_ERR_ESP_TLS_UNSUPPORTED_PROTOCOL_FAMILY;
+    }
+
+    int fd = socket(address_info->ai_family, address_info->ai_socktype, address_info->ai_protocol);
+    if (fd < 0) {
+        *sock_errno = errno;
+        ESP_LOGE(TAG, "Failed to create socket (family %d socktype %d protocol %d)", address_info->ai_family, address_info->ai_socktype, address_info->ai_protocol);
+        return ESP_ERR_ESP_TLS_CANNOT_CREATE_SOCKET;
     }
 
     // Set timeout options, keep-alive options and bind device options if configured
-    ret = esp_tls_set_socket_options(fd, cfg);
+    esp_err_t ret = esp_tls_set_socket_options(fd, cfg);
     if (ret != ESP_OK) {
         goto err;
     }
@@ -427,16 +429,8 @@ static inline esp_err_t tcp_connect(const char *host, int hostlen, int port, con
     }
 
     ret = ESP_ERR_ESP_TLS_FAILED_CONNECT_TO_HOST;
-    ESP_LOGD(TAG, "[sock=%d] Connecting to server. HOST: %s, Port: %d", fd, host, port);
-#if IPV4_ENABLED && IPV6_ENABLED
-    socklen_t addr_len = (address.ss_family == AF_INET) ? sizeof(struct sockaddr_in) : sizeof(struct sockaddr_in6);
-#elif IPV6_ENABLED
-    socklen_t addr_len = sizeof(struct sockaddr_in6);
-#else
-    /* IPv4 only */
-    socklen_t addr_len = sizeof(struct sockaddr_in);
-#endif
-    if (connect(fd, (struct sockaddr *)&address, addr_len) < 0) {
+    ESP_LOGD(TAG, "[sock=%d] Connecting to server. Port: %d", fd, port);
+    if (connect(fd, address_info->ai_addr, addr_len) < 0) {
         if (errno == EINPROGRESS) {
             fd_set fdset;
             struct timeval tv = { .tv_usec = 0, .tv_sec = ESP_TLS_DEFAULT_CONN_TIMEOUT }; // Default connection timeout is 10 s
@@ -455,8 +449,8 @@ static inline esp_err_t tcp_connect(const char *host, int hostlen, int port, con
 
             int res = select(fd+1, NULL, &fdset, NULL, &tv);
             if (res < 0) {
-                ESP_LOGE(TAG, "[sock=%d] select() error: %s", fd, strerror(errno));
-                ESP_INT_EVENT_TRACKER_CAPTURE(error_handle, ESP_TLS_ERR_TYPE_SYSTEM, errno);
+                *sock_errno = errno;
+                ESP_LOGE(TAG, "[sock=%d] select() error: %s", fd, strerror(*sock_errno));
                 goto err;
             }
             else if (res == 0) {
@@ -473,13 +467,14 @@ static inline esp_err_t tcp_connect(const char *host, int hostlen, int port, con
                     goto err;
                 }
                 else if (sockerr) {
-                    ESP_INT_EVENT_TRACKER_CAPTURE(error_handle, ESP_TLS_ERR_TYPE_SYSTEM, sockerr);
+                    *sock_errno = sockerr;
                     ESP_LOGE(TAG, "[sock=%d] delayed connect error: %s", fd, strerror(sockerr));
                     goto err;
                 }
             }
         } else {
-            ESP_LOGE(TAG, "[sock=%d] connect() error: %s", fd, strerror(errno));
+            *sock_errno = errno;
+            ESP_LOGE(TAG, "[sock=%d] connect() error: %s", fd, strerror(*sock_errno));
             goto err;
         }
     }
@@ -500,6 +495,110 @@ err:
     return ret;
 }
 
+/* Try the addresses starting at *next in resolver order, leaving *next at the first untried one.
+ * last_error and last_errno describe the preceding failure, reported if no address can be used. */
+static esp_err_t tcp_connect_next(struct addrinfo **next, int port, const esp_tls_cfg_t *cfg, esp_tls_error_handle_t error_handle,
+                                  esp_err_t last_error, int last_errno, int *sockfd)
+{
+    while (*next != NULL) {
+        const struct addrinfo *address_info = *next;
+        int sock_errno;
+        *next = address_info->ai_next;
+        esp_err_t ret = tcp_connect_address(address_info, port, cfg, sockfd, &sock_errno);
+        if (ret == ESP_OK) {
+            return ESP_OK;
+        }
+        // An address which cannot be used at all must not hide an actual connection error
+        if (ret != ESP_ERR_ESP_TLS_UNSUPPORTED_PROTOCOL_FAMILY) {
+            last_error = ret;
+            last_errno = sock_errno;
+        }
+    }
+    if (last_errno != 0) {
+        ESP_INT_EVENT_TRACKER_CAPTURE(error_handle, ESP_TLS_ERR_TYPE_SYSTEM, last_errno);
+    }
+    return last_error;
+}
+
+static esp_err_t tcp_connect(const char *host, int hostlen, int port, const esp_tls_cfg_t *cfg, esp_tls_error_handle_t error_handle, int *sockfd)
+{
+    struct addrinfo *address_info;
+    esp_tls_addr_family_t addr_family = (cfg != NULL) ? cfg->addr_family : ESP_TLS_AF_UNSPEC;
+    esp_err_t ret = esp_tls_resolve_host(host, hostlen, addr_family, &address_info);
+    if (ret != ESP_OK) {
+        ESP_INT_EVENT_TRACKER_CAPTURE(error_handle, ESP_TLS_ERR_TYPE_SYSTEM, errno);
+        return ret;
+    }
+
+    struct addrinfo *next = address_info;
+    ret = tcp_connect_next(&next, port, cfg, error_handle, ESP_ERR_ESP_TLS_UNSUPPORTED_PROTOCOL_FAMILY, 0, sockfd);
+    freeaddrinfo(address_info);
+    return ret;
+}
+
+/* Start a non-blocking connection, keeping the untried addresses in the handle for as long as
+ * the connection is in progress. Only usable if the caller comes back to complete the connection. */
+static esp_err_t tcp_connect_start(const char *host, int hostlen, int port, const esp_tls_cfg_t *cfg, esp_tls_t *tls)
+{
+    esp_err_t ret = esp_tls_resolve_host(host, hostlen, cfg->addr_family, &tls->addrinfo);
+    if (ret != ESP_OK) {
+        ESP_INT_EVENT_TRACKER_CAPTURE(tls->error_handle, ESP_TLS_ERR_TYPE_SYSTEM, errno);
+        return ret;
+    }
+
+    tls->next_addrinfo = tls->addrinfo;
+    ret = tcp_connect_next(&tls->next_addrinfo, port, cfg, tls->error_handle, ESP_ERR_ESP_TLS_UNSUPPORTED_PROTOCOL_FAMILY, 0, &tls->sockfd);
+    if (ret != ESP_OK) {
+        esp_tls_release_addrinfo(tls);
+    }
+    return ret;
+}
+
+/* Check the connection started by tcp_connect_start(), moving on to the next address if it failed.
+ * Returns 1 if connected, 0 if still in progress and -1 if no address is left. */
+static int tcp_connect_continue(int port, const esp_tls_cfg_t *cfg, esp_tls_t *tls)
+{
+    struct timeval tv;
+    ms_to_timeval(cfg->timeout_ms, &tv);
+
+    /* select() modifies both sets, so repopulate them on every connect attempt. */
+    fd_set rset, wset;
+    FD_ZERO(&rset);
+    FD_SET(tls->sockfd, &rset);
+    wset = rset;
+    esp_err_t err = ESP_ERR_ESP_TLS_FAILED_CONNECT_TO_HOST;
+    int sock_errno = 0;
+    int res = select(tls->sockfd + 1, &rset, &wset, NULL, cfg->timeout_ms > 0 ? &tv : NULL);
+    if (res == 0 || (res < 0 && errno == EINTR)) {
+        ESP_LOGD(TAG, "select() timed out or interrupted");
+        return 0;
+    }
+    if (res < 0) {
+        sock_errno = errno;
+    } else {
+        socklen_t len = sizeof(sock_errno);
+        /* pending error check */
+        if (getsockopt(tls->sockfd, SOL_SOCKET, SO_ERROR, &sock_errno, &len) < 0) {
+            sock_errno = errno;
+            err = ESP_ERR_ESP_TLS_SOCKET_SETOPT_FAILED;
+        } else if (sock_errno == 0) {
+            esp_tls_release_addrinfo(tls);
+            return 1;
+        }
+    }
+
+    ESP_LOGE(TAG, "[sock=%d] Non blocking connect failed: %s", tls->sockfd, strerror(sock_errno));
+    close(tls->sockfd);
+    tls->sockfd = -1;
+    err = tcp_connect_next(&tls->next_addrinfo, port, cfg, tls->error_handle, err, sock_errno, &tls->sockfd);
+    if (err != ESP_OK) {
+        ESP_INT_EVENT_TRACKER_CAPTURE(tls->error_handle, ESP_TLS_ERR_TYPE_ESP, err);
+        esp_tls_release_addrinfo(tls);
+        return -1;
+    }
+    return 0;
+}
+
 static int esp_tls_low_level_conn(const char *hostname, int hostlen, int port, const esp_tls_cfg_t *cfg, esp_tls_t *tls)
 {
 
@@ -513,7 +612,15 @@ static int esp_tls_low_level_conn(const char *hostname, int hostlen, int port, c
             _esp_tls_net_init(tls);
             tls->is_tls = true;
         }
-        if ((esp_ret = tcp_connect(hostname, hostlen, port, cfg, tls->error_handle, &tls->sockfd)) != ESP_OK) {
+        /* Only non-blocking TLS returns to this state machine while the TCP connection is in progress.
+         * Non-blocking plain TCP hands over the socket right away, so there is no later point to
+         * try another address from. */
+        if (tls->is_tls && cfg && cfg->non_block) {
+            esp_ret = tcp_connect_start(hostname, hostlen, port, cfg, tls);
+        } else {
+            esp_ret = tcp_connect(hostname, hostlen, port, cfg, tls->error_handle, &tls->sockfd);
+        }
+        if (esp_ret != ESP_OK) {
             ESP_INT_EVENT_TRACKER_CAPTURE(tls->error_handle, ESP_TLS_ERR_TYPE_ESP, esp_ret);
             return -1;
         }
@@ -528,30 +635,12 @@ static int esp_tls_low_level_conn(const char *hostname, int hostlen, int port, c
     case ESP_TLS_CONNECTING:
         if (cfg && cfg->non_block) {
             ESP_LOGD(TAG, "connecting...");
-            struct timeval tv;
-            ms_to_timeval(cfg->timeout_ms, &tv);
-
-            /* select() modifies both sets, so repopulate them on every connect attempt. */
-            fd_set rset, wset;
-            FD_ZERO(&rset);
-            FD_SET(tls->sockfd, &rset);
-            wset = rset;
-            if (select(tls->sockfd + 1, &rset, &wset, NULL,
-                       cfg->timeout_ms>0 ? &tv : NULL) == 0) {
-                ESP_LOGD(TAG, "select() timed out");
-                return 0;
+            int ret = tcp_connect_continue(port, cfg, tls);
+            if (ret < 0) {
+                tls->conn_state = ESP_TLS_FAIL;
             }
-            if (FD_ISSET(tls->sockfd, &rset) || FD_ISSET(tls->sockfd, &wset)) {
-                int error;
-                socklen_t len = sizeof(error);
-                /* pending error check */
-                if (getsockopt(tls->sockfd, SOL_SOCKET, SO_ERROR, &error, &len) < 0) {
-                    ESP_LOGD(TAG, "Non blocking connect failed");
-                    ESP_INT_EVENT_TRACKER_CAPTURE(tls->error_handle, ESP_TLS_ERR_TYPE_SYSTEM, errno);
-                    ESP_INT_EVENT_TRACKER_CAPTURE(tls->error_handle, ESP_TLS_ERR_TYPE_ESP, ESP_ERR_ESP_TLS_SOCKET_SETOPT_FAILED);
-                    tls->conn_state = ESP_TLS_FAIL;
-                    return -1;
-                }
+            if (ret != 1) {
+                return ret;
             }
         }
         /* By now, the connection has been established */
