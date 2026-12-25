@@ -106,7 +106,8 @@ struct sd_host_sdmmc_slot_t {
     uint64_t                       reserved_gpio_mask;
 
     struct {
-        int                        width;
+        int                        width;         ///< Bus width the slot was created with (its maximum)
+        int                        config_width;  ///< Bus width set by sd_host_slot_configure()
         sd_host_sdmmc_slot_state_t width_state;
     } width;
     struct {
