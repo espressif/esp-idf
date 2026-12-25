@@ -44,6 +44,7 @@
 
 static const tBTA_SYS_REG bta_jv_reg = {
     bta_jv_sm_execute,
+    NULL,
     NULL
 };
 
