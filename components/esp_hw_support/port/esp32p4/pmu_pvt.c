@@ -140,10 +140,21 @@ void pvt_auto_dbias_enable(bool enable, bool reconfig)
                 /* Config still valid (TOP retention or never lost); only restart the timer. */
                 SET_PERI_REG_MASK(PVT_DBIAS_TIMER_REG, PVT_TIMER_EN);
             }
+            /* Always take dbias after PVT is running (covers deep-sleep CORE reset). */
+            CLEAR_PERI_REG_MASK(PMU_HP_ACTIVE_HP_REGULATOR0_REG, PMU_DIG_REGULATOR0_DBIAS_SEL);
         } else {
-            (void) reconfig;
+            if (reconfig) {
+                uint32_t pvt_dcm_vset = GET_PERI_REG_BITS2(PMU_HP_ACTIVE_HP_REGULATOR0_REG, PMU_HP_DBIAS_VOL_V, PMU_HP_DBIAS_VOL_S);
+                uint32_t pvt_lp_dbias = GET_PERI_REG_BITS2(PMU_HP_ACTIVE_HP_REGULATOR0_REG, PMU_LP_DBIAS_VOL_V, PMU_LP_DBIAS_VOL_S);
+                SET_PERI_REG_BITS(PMU_HP_ACTIVE_BIAS_REG, PMU_HP_ACTIVE_DCM_VSET, pvt_dcm_vset, PMU_HP_ACTIVE_DCM_VSET_S);
+                SET_PERI_REG_BITS(PMU_HP_SLEEP_LP_REGULATOR0_REG, PMU_HP_SLEEP_LP_REGULATOR_DBIAS, pvt_lp_dbias, PMU_HP_SLEEP_LP_REGULATOR_DBIAS_S);
+            }
             pvt_auto_dbias_config(false);
             pvt_ctrl_config(false, false);
+            if (reconfig) {
+                /* Deep sleep: PVT is powered off, dbias must be owned by PMU. */
+                SET_PERI_REG_MASK(PMU_HP_ACTIVE_HP_REGULATOR0_REG, PMU_DIG_REGULATOR0_DBIAS_SEL);
+            }
         }
     }
 }
