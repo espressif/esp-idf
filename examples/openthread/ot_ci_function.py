@@ -234,12 +234,12 @@ def get_linklocal_addr(addr: str) -> str:
 
 # get the global unicast address of the thread:
 def get_global_unicast_addr(dut: IdfDut, br: IdfDut) -> str:
-    dut_adress = ''
+    dut_address = ''
     clean_buffer(br)
     omrprefix = get_omrprefix(br)
     execute_command(dut, 'ipaddr')
-    dut_adress = dut.expect(rf'({omrprefix}(?:\w+:){{3}}\w+)\r', timeout=5)[1].decode()
-    return str(dut_adress)
+    dut_address = dut.expect(rf'({omrprefix}(?:\w+:){{3}}\w+)\r', timeout=5)[1].decode()
+    return str(dut_address)
 
 
 @extract_address('rloc16', r'(\w{4})')
