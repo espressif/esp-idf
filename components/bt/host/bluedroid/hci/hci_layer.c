@@ -46,7 +46,8 @@
 #endif
 
 #define HCI_HOST_TASK_PINNED_TO_CORE    (TASK_PINNED_TO_CORE)
-#define HCI_HOST_TASK_STACK_SIZE        (2048 + BT_TASK_EXTRA_STACK_SIZE)
+/* Not trimmed with BT_TASK_EXTRA_STACK_SIZE: a log line from this task needs about 1.8 KB on Xtensa with picolibc */
+#define HCI_HOST_TASK_STACK_SIZE        (2560)
 #define HCI_HOST_TASK_PRIO              (BT_TASK_MAX_PRIORITIES - 3)
 #define HCI_HOST_TASK_NAME              "hciT"
 #define HCI_HOST_TASK_WORKQUEUE_NUM     (2)
