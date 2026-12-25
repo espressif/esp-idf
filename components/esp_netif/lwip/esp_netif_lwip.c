@@ -153,6 +153,16 @@ static inline esp_netif_t* lwip_get_esp_netif(struct netif *netif)
 
 static void netif_callback_fn(struct netif* netif, netif_nsc_reason_t reason, const netif_ext_callback_args_t* args)
 {
+    // This callback is global: lwIP calls it for every netif, including plain lwIP
+    // interfaces that esp-netif did not create (VPN tunnels, custom drivers).
+    // Without LWIP_ESP_NETIF_DATA, lwip_get_esp_netif() returns netif->state, which
+    // for such interfaces is the driver's own pointer, not an esp_netif_t.
+    // Only handle interfaces that are registered in the esp-netif list (this also
+    // skips an esp-netif that is being destroyed).
+    esp_netif_t *esp_netif = lwip_get_esp_netif(netif);
+    if (esp_netif == NULL || !esp_netif_is_netif_listed(esp_netif)) {
+        return;
+    }
 #if LWIP_IPV4
     if (reason & DHCP_CB_CHANGE) {
         esp_netif_internal_dhcpc_cb(netif);
@@ -160,15 +170,12 @@ static void netif_callback_fn(struct netif* netif, netif_nsc_reason_t reason, co
 #endif /* LWIP_IPV4 */
     // Normalize link/admin status: post only NETIF_UP/NETIF_DOWN when the effective state flips
     if ((reason & (LWIP_NSC_LINK_CHANGED | LWIP_NSC_STATUS_CHANGED)) != 0) {
-        esp_netif_t *esp_netif = lwip_get_esp_netif(netif);
-        if (esp_netif) {
-            bool now_up = esp_netif_is_netif_up(esp_netif);
-            if (now_up != esp_netif->last_status_up) {
-                ip_event_netif_status_t evt = { .esp_netif = esp_netif };
-                esp_event_post(IP_EVENT, now_up ? IP_EVENT_NETIF_UP : IP_EVENT_NETIF_DOWN,
-                               &evt, sizeof(evt), 0);
-                esp_netif->last_status_up = now_up;
-            }
+        bool now_up = esp_netif_is_netif_up(esp_netif);
+        if (now_up != esp_netif->last_status_up) {
+            ip_event_netif_status_t evt = { .esp_netif = esp_netif };
+            esp_event_post(IP_EVENT, now_up ? IP_EVENT_NETIF_UP : IP_EVENT_NETIF_DOWN,
+                           &evt, sizeof(evt), 0);
+            esp_netif->last_status_up = now_up;
         }
     }
 #if LWIP_IPV6
