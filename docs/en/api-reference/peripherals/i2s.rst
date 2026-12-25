@@ -788,29 +788,37 @@ Here is the table of the data received in the buffer with different :cpp:member:
 
     .. only:: not esp32
 
-        Here is the table of the real data on the line with different :cpp:member:`i2s_pdm_tx_slot_config_t::slot_mode` and :cpp:member:`i2s_pdm_tx_slot_config_t::line_mode` (The PDM format on the line is transferred to PCM format for easier comprehension).
+        There are three line modes for PDM TX mode, configured via :cpp:member:`i2s_pdm_tx_slot_config_t::line_mode`: ``I2S_PDM_TX_ONE_LINE_CODEC``, ``I2S_PDM_TX_ONE_LINE_DAC``, and ``I2S_PDM_TX_TWO_LINE_DAC``. One-line codec is for PDM codecs that require a clock signal, where the codec differentiates the left and right slots on ``dout`` by the clock level. The two DAC modes are used to drive power amplifiers directly through a low-pass filter without a clock signal; each data line carries a single continuous channel, and stereo mode uses two lines to separate the two channels.
 
-        +----------------+-----------+------+--------+--------+--------+--------+--------+--------+--------+--------+
-        |    line mode   | slot mode | line |  left  |  right |  left  |  right |  left  |  right |  left  |  right |
-        +================+===========+======+========+========+========+========+========+========+========+========+
-        |                |    mono   | dout | 0x0001 | 0x0000 | 0x0002 | 0x0000 | 0x0003 | 0x0000 | 0x0004 | 0x0000 |
-        | one-line Codec +-----------+------+--------+--------+--------+--------+--------+--------+--------+--------+
-        |                |   stereo  | dout | 0x0001 | 0x0002 | 0x0003 | 0x0004 | 0x0005 | 0x0006 | 0x0007 | 0x0008 |
-        +----------------+-----------+------+--------+--------+--------+--------+--------+--------+--------+--------+
-        |  one-line DAC  |    mono   | dout | 0x0001 | 0x0001 | 0x0002 | 0x0002 | 0x0003 | 0x0003 | 0x0004 | 0x0004 |
-        +----------------+-----------+------+--------+--------+--------+--------+--------+--------+--------+--------+
-        |                |    mono   | dout | 0x0002 | 0x0002 | 0x0004 | 0x0004 | 0x0006 | 0x0006 | 0x0008 | 0x0008 |
-        |                |           +------+--------+--------+--------+--------+--------+--------+--------+--------+
-        |                |           | dout2| 0x0000 | 0x0000 | 0x0000 | 0x0000 | 0x0000 | 0x0000 | 0x0000 | 0x0000 |
-        |  two-line DAC  +-----------+------+--------+--------+--------+--------+--------+--------+--------+--------+
-        |                |   stereo  | dout | 0x0002 | 0x0002 | 0x0004 | 0x0004 | 0x0006 | 0x0006 | 0x0008 | 0x0008 |
-        |                |           +------+--------+--------+--------+--------+--------+--------+--------+--------+
-        |                |           | dout2| 0x0001 | 0x0001 | 0x0003 | 0x0003 | 0x0005 | 0x0005 | 0x0007 | 0x0007 |
-        +----------------+-----------+------+--------+--------+--------+--------+--------+--------+--------+--------+
+        For ``I2S_PDM_TX_ONE_LINE_CODEC``, here is the real data on the line with different :cpp:member:`i2s_pdm_tx_slot_config_t::slot_mode` settings (the PDM format on the line is transferred to PCM format for easier comprehension):
+
+        +-----------+------+--------+--------+--------+--------+--------+--------+--------+--------+
+        | slot mode | line |  left  |  right |  left  |  right |  left  |  right |  left  |  right |
+        +===========+======+========+========+========+========+========+========+========+========+
+        |   mono    | dout | 0x0001 | 0x0000 | 0x0002 | 0x0000 | 0x0003 | 0x0000 | 0x0004 | 0x0000 |
+        +-----------+------+--------+--------+--------+--------+--------+--------+--------+--------+
+        |  stereo   | dout | 0x0001 | 0x0002 | 0x0003 | 0x0004 | 0x0005 | 0x0006 | 0x0007 | 0x0008 |
+        +-----------+------+--------+--------+--------+--------+--------+--------+--------+--------+
 
         .. note::
 
-            There are three line modes for PDM TX mode, i.e., ``I2S_PDM_TX_ONE_LINE_CODEC``, ``I2S_PDM_TX_ONE_LINE_DAC``, and ``I2S_PDM_TX_TWO_LINE_DAC``. One-line codec is for the PDM codecs that require clock signal. The PDM codec can differentiate the left and right slots by the clock level. The other two modes are used to drive power amplifiers directly with a low-pass filter. They do not need the clock signal, so there are two lines to differentiate the left and right slots. Additionally, for the mono mode of one-line codec, users can force change the slot to the right by setting the clock invert flag in GPIO configuration.
+            For the mono mode of one-line codec, users can force change the slot to the right by setting the clock invert flag in GPIO configuration.
+
+        For ``I2S_PDM_TX_ONE_LINE_DAC`` and ``I2S_PDM_TX_TWO_LINE_DAC``, each data line carries only one channel without left/right slot multiplexing:
+
+        +--------------+-----------+-------+----------+----------+----------+----------+
+        |  line mode   | slot mode | line  | sample 0 | sample 1 | sample 2 | sample 3 |
+        +==============+===========+=======+==========+==========+==========+==========+
+        | one-line DAC |   mono    | dout  |  0x0001  |  0x0002  |  0x0003  |  0x0004  |
+        +--------------+-----------+-------+----------+----------+----------+----------+
+        |              |   mono    | dout  |  0x0001  |  0x0002  |  0x0003  |  0x0004  |
+        |              |           +-------+----------+----------+----------+----------+
+        |              |           | dout2 |  0x0000  |  0x0000  |  0x0000  |  0x0000  |
+        | two-line DAC +-----------+-------+----------+----------+----------+----------+
+        |              |  stereo   | dout  |  0x0001  |  0x0003  |  0x0005  |  0x0007  |
+        |              |           +-------+----------+----------+----------+----------+
+        |              |           | dout2 |  0x0002  |  0x0004  |  0x0006  |  0x0008  |
+        +--------------+-----------+-------+----------+----------+----------+----------+
 
 
     .. code-block:: c
@@ -906,8 +914,6 @@ Here is the table of the data received in the buffer with different :cpp:member:
 
             The right slot is received first in stereo mode. To switch the left and right slots in the buffer, please set the :cpp:member:`i2s_pdm_rx_gpio_config_t::invert_flags::clk_inv` to force invert the clock signal.
 
-            Specially, ESP32-S3 supports up to 4 data lines in PDM RX mode, where each data line can be connected to two PDM MICs (left and right slots). This means that the PDM RX on ESP32-S3 can support up to 8 PDM MICs. To enable multiple data lines, set the bits in :cpp:member:`i2s_pdm_rx_gpio_config_t::slot_mask` to enable corresponding slots first, and then set the data GPIOs in :cpp:type:`i2s_pdm_rx_gpio_config_t`.
-
     .. code-block:: c
 
         #include "driver/i2s_pdm.h"
@@ -936,6 +942,13 @@ Here is the table of the data received in the buffer with different :cpp:member:
         i2s_channel_init_pdm_rx_mode(rx_handle, &pdm_rx_cfg);
 
         ...
+
+    .. only:: esp32s3 or esp32p4 or esp32s31
+
+        Multi-line Input
+        ~~~~~~~~~~~~~~~~
+
+        {IDF_TARGET_NAME} supports up to 4 data lines in PDM RX mode (``I2S0`` only), where each data line can be connected to two PDM MICs (left and right slots). This means that ``I2S0`` PDM RX can support up to 8 PDM MICs. To enable multiple data lines, set the bits in :cpp:member:`i2s_pdm_rx_slot_config_t::slot_mask` to enable the corresponding slots first, and then set the data GPIOs in :cpp:type:`i2s_pdm_rx_gpio_config_t`.
 
 
 .. only:: SOC_I2S_SUPPORTS_TDM
