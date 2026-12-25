@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <stdint.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
@@ -14,6 +15,9 @@
 #include "esp_private/sleep_retention.h"
 #include "esp_sleep.h"
 #include "esp_private/sleep_cpu.h"
+#if SOC_PM_MODEM_RETENTION_BY_REGDMA && SOC_PAU_SUPPORTED
+#include "esp_private/sleep_modem.h"
+#endif
 
 #if SOC_CPU_HAS_PMA && CONFIG_PM_ESP_SLEEP_POWER_DOWN_CPU
 #include <stdio.h>
@@ -95,7 +99,291 @@ TEST_CASE("retention: PSRAM writeback stays intact after aborted light sleep", "
 }
 #endif
 
+static esp_err_t test_link_create(void *arg)
+{
+    const sleep_retention_module_t module = (sleep_retention_module_t)(uintptr_t)arg;
+    const sleep_retention_entries_config_t conf[] = {
+        [0] = { .config = REGDMA_LINK_WAIT_INIT(0xffff, 0, 0, 0, 1, 1), .owner = ENTRY(0) },
+    };
+    return sleep_retention_entries_create(conf, ARRAY_SIZE(conf), REGDMA_LINK_PRI_UART, module);
+}
+
+static esp_err_t test_fail_create(void *arg)
+{
+    (void)arg;
+    return ESP_ERR_NO_MEM;
+}
+
+static bool test_module_bit(const sleep_retention_module_bitmap_t *map, sleep_retention_module_t module)
+{
+    return (map->bitmap[module >> 5] & BIT(module % 32)) != 0;
+}
+
+/* An attachable module is allocated and freed while its link stays detached. */
+TEST_CASE("retention: free module without attach", "[retention]")
+{
+    /* UART1 exists on all PAU targets and is unused in this minimal test app */
+    const sleep_retention_module_t mod = SLEEP_RETENTION_MODULE_UART1;
+    if (sleep_retention_is_module_inited(mod)) {
+        TEST_IGNORE_MESSAGE("UART1 retention module is already initialized");
+    }
+
+    const sleep_retention_module_bitmap_t created_before = sleep_retention_get_created_modules();
+    sleep_retention_module_init_param_t init_param = {
+        .cbs = { .create = { .handle = test_link_create, .arg = (void *)(uintptr_t)mod } },
+        .attribute = SLEEP_RETENTION_MODULE_ATTR_ATTACH,
+    };
+    TEST_ESP_OK(sleep_retention_module_init(mod, &init_param));
+    TEST_ESP_OK(sleep_retention_module_allocate(mod));
+
+    sleep_retention_module_bitmap_t retained = sleep_retention_get_retained_modules();
+    TEST_ASSERT_FALSE(test_module_bit(&retained, mod));
+
+    TEST_ESP_OK(sleep_retention_module_free(mod));
+    TEST_ESP_OK(sleep_retention_module_deinit(mod));
+
+    const sleep_retention_module_bitmap_t created_after = sleep_retention_get_created_modules();
+    TEST_ASSERT(sleep_retention_module_bitmap_eq(created_before, created_after));
+}
+
+/* Failing to allocate a later passive dependency rolls back earlier dependency state. */
+TEST_CASE("retention: allocate failure rolls back passive dependencies", "[retention]")
+{
+    const sleep_retention_module_t m1 = SLEEP_RETENTION_MODULE_UART1;
+    const sleep_retention_module_t p1 = SLEEP_RETENTION_MODULE_TG0_TIMER0;
+    const sleep_retention_module_t p2 = SLEEP_RETENTION_MODULE_I2C0;
+    if (sleep_retention_is_module_inited(m1) || sleep_retention_is_module_inited(p1) ||
+            sleep_retention_is_module_inited(p2)) {
+        TEST_IGNORE_MESSAGE("Test retention module slot is already initialized");
+    }
+
+    const sleep_retention_module_bitmap_t created_before = sleep_retention_get_created_modules();
+
+    sleep_retention_module_init_param_t p1_param = {
+        .cbs = { .create = { .handle = test_link_create, .arg = (void *)(uintptr_t)p1 } },
+        .attribute = SLEEP_RETENTION_MODULE_ATTR_PASSIVE | SLEEP_RETENTION_MODULE_ATTR_ATTACH,
+    };
+    TEST_ESP_OK(sleep_retention_module_init(p1, &p1_param));
+
+    sleep_retention_module_init_param_t p2_param = {
+        .cbs = { .create = { .handle = test_fail_create, .arg = NULL } },
+        .attribute = SLEEP_RETENTION_MODULE_ATTR_PASSIVE | SLEEP_RETENTION_MODULE_ATTR_ATTACH,
+    };
+    TEST_ESP_OK(sleep_retention_module_init(p2, &p2_param));
+
+    sleep_retention_module_init_param_t m1_param = {
+        .cbs = { .create = { .handle = test_link_create, .arg = (void *)(uintptr_t)m1 } },
+        .attribute = SLEEP_RETENTION_MODULE_ATTR_ATTACH,
+    };
+    RETENTION_MODULE_BITMAP_SET(&m1_param.depends, p1);
+    RETENTION_MODULE_BITMAP_SET(&m1_param.depends, p2);
+    TEST_ESP_OK(sleep_retention_module_init(m1, &m1_param));
+
+    TEST_ESP_ERR(ESP_ERR_NO_MEM, sleep_retention_module_allocate(m1));
+    TEST_ASSERT_FALSE(sleep_retention_is_module_created(m1));
+    TEST_ASSERT_FALSE(sleep_retention_is_module_created(p1));
+    TEST_ASSERT_FALSE(sleep_retention_is_module_created(p2));
+
+    TEST_ESP_OK(sleep_retention_module_deinit(m1));
+    TEST_ESP_OK(sleep_retention_module_deinit(p1));
+    TEST_ESP_OK(sleep_retention_module_deinit(p2));
+
+    const sleep_retention_module_bitmap_t created_after = sleep_retention_get_created_modules();
+    TEST_ASSERT(sleep_retention_module_bitmap_eq(created_before, created_after));
+}
+
+/* Two consumers share a passive chain. The chain stays attached until the last consumer detaches. */
+TEST_CASE("retention: shared passive chain follows attach lifetime", "[retention]")
+{
+    const sleep_retention_module_t m1 = SLEEP_RETENTION_MODULE_UART1;
+    const sleep_retention_module_t m2 = SLEEP_RETENTION_MODULE_GPSPI2;
+    const sleep_retention_module_t p1 = SLEEP_RETENTION_MODULE_I2C0;
+    const sleep_retention_module_t p2 = SLEEP_RETENTION_MODULE_TG0_TIMER0;
+    if (sleep_retention_is_module_inited(m1) || sleep_retention_is_module_inited(m2) ||
+            sleep_retention_is_module_inited(p1) || sleep_retention_is_module_inited(p2)) {
+        TEST_IGNORE_MESSAGE("Test retention module slot is already initialized");
+    }
+
+    const sleep_retention_module_bitmap_t created_before = sleep_retention_get_created_modules();
+
+    sleep_retention_module_init_param_t p2_param = {
+        .cbs = { .create = { .handle = test_link_create, .arg = (void *)(uintptr_t)p2 } },
+        .attribute = SLEEP_RETENTION_MODULE_ATTR_PASSIVE | SLEEP_RETENTION_MODULE_ATTR_ATTACH,
+    };
+    TEST_ESP_OK(sleep_retention_module_init(p2, &p2_param));
+
+    sleep_retention_module_init_param_t p1_param = {
+        .cbs = { .create = { .handle = test_link_create, .arg = (void *)(uintptr_t)p1 } },
+        .attribute = SLEEP_RETENTION_MODULE_ATTR_PASSIVE | SLEEP_RETENTION_MODULE_ATTR_ATTACH,
+    };
+    RETENTION_MODULE_BITMAP_SET(&p1_param.depends, p2);
+    TEST_ESP_OK(sleep_retention_module_init(p1, &p1_param));
+
+    sleep_retention_module_init_param_t m1_param = {
+        .cbs = { .create = { .handle = test_link_create, .arg = (void *)(uintptr_t)m1 } },
+        .attribute = SLEEP_RETENTION_MODULE_ATTR_ATTACH,
+    };
+    RETENTION_MODULE_BITMAP_SET(&m1_param.depends, p1);
+    TEST_ESP_OK(sleep_retention_module_init(m1, &m1_param));
+
+    sleep_retention_module_init_param_t m2_param = {
+        .cbs = { .create = { .handle = test_link_create, .arg = (void *)(uintptr_t)m2 } },
+        .attribute = SLEEP_RETENTION_MODULE_ATTR_ATTACH,
+    };
+    RETENTION_MODULE_BITMAP_SET(&m2_param.depends, p2);
+    TEST_ESP_OK(sleep_retention_module_init(m2, &m2_param));
+
+    TEST_ESP_OK(sleep_retention_module_allocate(m1));
+    TEST_ESP_OK(sleep_retention_module_attach(m1));
+    TEST_ASSERT_TRUE(sleep_retention_is_module_attached(m1));
+    TEST_ASSERT_TRUE(sleep_retention_is_module_attached(p1));
+    TEST_ASSERT_TRUE(sleep_retention_is_module_attached(p2));
+
+    /* Last detach unlinks the chain. Nodes stay until the last free. */
+    TEST_ESP_OK(sleep_retention_module_detach(m1));
+    TEST_ASSERT_FALSE(sleep_retention_is_module_attached(m1));
+    TEST_ASSERT_FALSE(sleep_retention_is_module_attached(p1));
+    TEST_ASSERT_FALSE(sleep_retention_is_module_attached(p2));
+    TEST_ASSERT_TRUE(sleep_retention_is_module_created(p1));
+    TEST_ASSERT_TRUE(sleep_retention_is_module_created(p2));
+
+    /* While both consumers are attached, detaching m1 unlinks p1 but keeps p2 attached. */
+    TEST_ESP_OK(sleep_retention_module_attach(m1));
+    TEST_ASSERT_TRUE(sleep_retention_is_module_attached(p1));
+    TEST_ASSERT_TRUE(sleep_retention_is_module_attached(p2));
+
+    TEST_ESP_OK(sleep_retention_module_allocate(m2));
+    TEST_ESP_OK(sleep_retention_module_attach(m2));
+    TEST_ESP_OK(sleep_retention_module_detach(m1));
+    TEST_ASSERT_FALSE(sleep_retention_is_module_attached(p1));
+    TEST_ASSERT_TRUE(sleep_retention_is_module_attached(p2));
+
+    TEST_ESP_OK(sleep_retention_module_detach(m2));
+    TEST_ASSERT_FALSE(sleep_retention_is_module_attached(p2));
+    TEST_ESP_OK(sleep_retention_module_free(m2));
+    TEST_ASSERT_TRUE(sleep_retention_is_module_created(p2));
+
+    /* Releasing m1 drops the last allocate reference on p1 and then p2. */
+    TEST_ESP_OK(sleep_retention_module_free(m1));
+    TEST_ASSERT_FALSE(sleep_retention_is_module_created(p1));
+    TEST_ASSERT_FALSE(sleep_retention_is_module_created(p2));
+
+    TEST_ESP_OK(sleep_retention_module_deinit(m2));
+    TEST_ESP_OK(sleep_retention_module_deinit(m1));
+    TEST_ESP_OK(sleep_retention_module_deinit(p1));
+    TEST_ESP_OK(sleep_retention_module_deinit(p2));
+
+    const sleep_retention_module_bitmap_t created_after = sleep_retention_get_created_modules();
+    TEST_ASSERT(sleep_retention_module_bitmap_eq(created_before, created_after));
+}
+
+#if SOC_PM_MODEM_RETENTION_BY_REGDMA && SOC_PAU_SUPPORTED && SOC_BT_SUPPORTED
+/* modem_domain_pd_allowed across idle, standard attachable, and keep-domain-while-attached modules. */
+TEST_CASE("retention: modem_domain_pd_allowed follows module attachment policy", "[retention]")
+{
+    const sleep_retention_module_t mod = SLEEP_RETENTION_MODULE_BLE_MAC;
+    TEST_ASSERT_FALSE(sleep_retention_is_module_inited(mod));
+    TEST_ASSERT_TRUE(modem_domain_pd_allowed());
+
+    sleep_retention_module_init_param_t strict_param = {
+        .cbs = { .create = { .handle = test_link_create, .arg = (void *)(uintptr_t)mod } },
+        .attribute = SLEEP_RETENTION_MODULE_ATTR_ATTACH,
+    };
+    TEST_ESP_OK(sleep_retention_module_init(mod, &strict_param));
+    TEST_ASSERT_FALSE(modem_domain_pd_allowed());
+
+    TEST_ESP_OK(sleep_retention_module_allocate(mod));
+    TEST_ASSERT_FALSE(modem_domain_pd_allowed());
+
+    TEST_ESP_OK(sleep_retention_module_attach(mod));
+    TEST_ASSERT_TRUE(modem_domain_pd_allowed());
+
+    TEST_ESP_OK(sleep_retention_module_detach(mod));
+    TEST_ASSERT_FALSE(modem_domain_pd_allowed());
+
+    TEST_ESP_OK(sleep_retention_module_free(mod));
+    TEST_ESP_OK(sleep_retention_module_deinit(mod));
+    TEST_ASSERT_TRUE(modem_domain_pd_allowed());
+
+    sleep_retention_module_init_param_t keep_attached_param = {
+        .cbs = { .create = { .handle = test_link_create, .arg = (void *)(uintptr_t)mod } },
+        .attribute = SLEEP_RETENTION_MODULE_ATTR_ATTACH | SLEEP_RETENTION_MODULE_ATTR_KEEP_DOMAIN_WHILE_ATTACHED,
+    };
+    TEST_ESP_OK(sleep_retention_module_init(mod, &keep_attached_param));
+    TEST_ASSERT_FALSE(modem_domain_pd_allowed());
+
+    TEST_ESP_OK(sleep_retention_module_allocate(mod));
+    TEST_ASSERT_TRUE(modem_domain_pd_allowed());
+
+    TEST_ESP_OK(sleep_retention_module_attach(mod));
+    TEST_ASSERT_TRUE(modem_domain_pd_allowed());
+
+    TEST_ESP_OK(sleep_retention_module_detach(mod));
+    TEST_ASSERT_TRUE(modem_domain_pd_allowed());
+
+    TEST_ESP_OK(sleep_retention_module_free(mod));
+    TEST_ASSERT_FALSE(modem_domain_pd_allowed());
+
+    TEST_ESP_OK(sleep_retention_module_deinit(mod));
+    TEST_ASSERT_TRUE(modem_domain_pd_allowed());
+}
+#endif
+
 #if CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
+TEST_CASE("retention: pd_constraint_filter drops detached keep-domain modules", "[retention]")
+{
+    /* UART1 exists on all PAU targets and is unused in this minimal test app */
+    const sleep_retention_module_t mod = SLEEP_RETENTION_MODULE_UART1;
+    TEST_ASSERT_FALSE(sleep_retention_is_module_inited(mod));
+
+    sleep_retention_module_init_param_t bad = {
+        .cbs = { .create = { .handle = test_link_create, .arg = (void *)(uintptr_t)mod } },
+        .attribute = SLEEP_RETENTION_MODULE_ATTR_KEEP_DOMAIN_WHILE_ATTACHED,
+    };
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, sleep_retention_module_init(mod, &bad));
+
+    sleep_retention_module_init_param_t bad_passive = {
+        .cbs = { .create = { .handle = test_link_create, .arg = (void *)(uintptr_t)mod } },
+        .attribute = SLEEP_RETENTION_MODULE_ATTR_PASSIVE | SLEEP_RETENTION_MODULE_ATTR_ATTACH |
+                     SLEEP_RETENTION_MODULE_ATTR_KEEP_DOMAIN_WHILE_ATTACHED,
+    };
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, sleep_retention_module_init(mod, &bad_passive));
+
+    sleep_retention_module_init_param_t init_param = {
+        .cbs = { .create = { .handle = test_link_create, .arg = (void *)(uintptr_t)mod } },
+        .attribute = SLEEP_RETENTION_MODULE_ATTR_ATTACH | SLEEP_RETENTION_MODULE_ATTR_KEEP_DOMAIN_WHILE_ATTACHED,
+    };
+    TEST_ESP_OK(sleep_retention_module_init(mod, &init_param));
+
+    /* Inited without allocate must not be dropped by the filter. */
+    sleep_retention_module_bitmap_t inited = sleep_retention_get_inited_modules();
+    sleep_retention_module_bitmap_t effective = sleep_retention_pd_constraint_filter(inited);
+    TEST_ASSERT(test_module_bit(&inited, mod));
+    TEST_ASSERT(test_module_bit(&effective, mod));
+
+    TEST_ESP_OK(sleep_retention_module_allocate(mod));
+    effective = sleep_retention_pd_constraint_filter(inited);
+    TEST_ASSERT_FALSE(test_module_bit(&effective, mod));
+    /* Unrelated inited modules must stay; filter only clears this detached module */
+    sleep_retention_module_bitmap_t expect = inited;
+    expect.bitmap[mod >> 5] &= ~BIT(mod % 32);
+    TEST_ASSERT(sleep_retention_module_bitmap_eq(effective, expect));
+
+    TEST_ESP_OK(sleep_retention_module_attach(mod));
+    effective = sleep_retention_pd_constraint_filter(sleep_retention_get_inited_modules());
+    TEST_ASSERT(test_module_bit(&effective, mod));
+
+    TEST_ESP_OK(sleep_retention_module_detach(mod));
+    effective = sleep_retention_pd_constraint_filter(sleep_retention_get_inited_modules());
+    TEST_ASSERT_FALSE(test_module_bit(&effective, mod));
+
+    TEST_ESP_OK(sleep_retention_module_free(mod));
+    effective = sleep_retention_pd_constraint_filter(sleep_retention_get_inited_modules());
+    TEST_ASSERT(test_module_bit(&effective, mod));
+
+    TEST_ESP_OK(sleep_retention_module_deinit(mod));
+}
+
 TEST_CASE("retention: can go to retention", "[retention]")
 {
     // Prepare a TOP PD sleep

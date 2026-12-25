@@ -28,12 +28,8 @@ static esp_err_t sleep_clock_pll_source_retention_init(void *arg)
         [3] = { .config = REGDMA_LINK_WRITE_INIT (REGDMA_PLL_LINK(3),   PMU_HP_ACTIVE_HP_CK_POWER_REG,      PMU_HP_ACTIVE_XPD_BBPLL_I2C | PMU_HP_ACTIVE_XPD_BBPLL,  PMU_HP_ACTIVE_XPD_BBPLL_I2C_M | PMU_HP_ACTIVE_XPD_BBPLL_M,  1, 0), .owner = ENTRY(0) | ENTRY(1)},
         /* Enable i2c master clock */
         [4] = { .config = REGDMA_LINK_WRITE_INIT (REGDMA_PLL_LINK(4),   LP_PERICLKRST_I2CMST_CTRL_REG,      LP_PERICLKRST_LP_I2CMST_CLK_EN,                         LP_PERICLKRST_LP_I2CMST_CLK_EN_M,                           1, 0), .owner = ENTRY(0) | ENTRY(1)},
-        /* Start SYSPLL self-calibration */
-        [5] = { .config = REGDMA_LINK_WRITE_INIT (REGDMA_PLL_LINK(5),   HP_SYS_CLKRST_ANA_PLL_CTRL0_REG,    0,                                                      HP_SYS_CLKRST_REG_BBPLL_CAL_STOP_M,                         1, 0), .owner = ENTRY(0) | ENTRY(1)},
         /* Wait calibration done */
-        [6] = { .config = REGDMA_LINK_WAIT_INIT  (REGDMA_PLL_LINK(6),   HP_SYS_CLKRST_ANA_PLL_CTRL0_REG,    HP_SYS_CLKRST_REG_BBPLL_CAL_END,                        HP_SYS_CLKRST_REG_BBPLL_CAL_END_M,                          1, 0), .owner = ENTRY(0) | ENTRY(1)},
-        /* Stop SYSPLL self-calibration */
-        [7] = { .config = REGDMA_LINK_WRITE_INIT (REGDMA_PLL_LINK(7),   HP_SYS_CLKRST_ANA_PLL_CTRL0_REG,    HP_SYS_CLKRST_REG_BBPLL_CAL_STOP,                       HP_SYS_CLKRST_REG_BBPLL_CAL_STOP_M,                         1, 0), .owner = ENTRY(0) | ENTRY(1)},
+        [5] = { .config = REGDMA_LINK_WAIT_INIT  (REGDMA_PLL_LINK(5),   HP_SYS_CLKRST_ANA_PLL_CTRL0_REG,    HP_SYS_CLKRST_REG_BBPLL_CAL_END,                        HP_SYS_CLKRST_REG_BBPLL_CAL_END_M,                          1, 0), .owner = ENTRY(0) | ENTRY(1)},
     };
 
     esp_err_t err = sleep_retention_entries_create(pll_source_regs_retention, ARRAY_SIZE(pll_source_regs_retention), REGDMA_LINK_PRI_PLL_SOURCE, SLEEP_RETENTION_MODULE_PLL_SOURCE);
@@ -102,6 +98,8 @@ bool clock_domain_pd_allowed(void)
     const sleep_retention_module_bitmap_t inited_modules = sleep_retention_get_inited_modules();
     const sleep_retention_module_bitmap_t created_modules = sleep_retention_get_created_modules();
     const sleep_retention_module_bitmap_t retained_modules = sleep_retention_get_retained_modules();
+    /* Use effective_inited only to decide if CLOCK_* must join the PD mask */
+    const sleep_retention_module_bitmap_t effective_inited = sleep_retention_pd_constraint_filter(inited_modules);
     const sleep_retention_module_bitmap_t sys_clk_dep_modules = (sleep_retention_module_bitmap_t){ .bitmap[SLEEP_RETENTION_MODULE_SYS_PERIPH >> 5] = BIT(SLEEP_RETENTION_MODULE_SYS_PERIPH % 32) };
 /* The clock and reset of MODEM (WiFi, BLE and 15.4) modules are managed
      * through MODEM_SYSCON, when one or more MODEMs are initialized, it is
@@ -121,18 +119,20 @@ bool clock_domain_pd_allowed(void)
     modem_clk_dep_modules.bitmap[SLEEP_RETENTION_MODULE_802154_MAC >> 5] |= BIT(SLEEP_RETENTION_MODULE_802154_MAC % 32);
     modem_clk_dep_modules.bitmap[SLEEP_RETENTION_MODULE_BT_BB >> 5] |= BIT(SLEEP_RETENTION_MODULE_BT_BB % 32);
 #endif
+    modem_clk_dep_modules.bitmap[SLEEP_RETENTION_MODULE_PHY_FE >> 5] |= BIT(SLEEP_RETENTION_MODULE_PHY_FE % 32);
 
     const sleep_retention_module_bitmap_t null_module = (sleep_retention_module_bitmap_t){ .bitmap = { 0 } };
 
     sleep_retention_module_bitmap_t mask = (sleep_retention_module_bitmap_t){ .bitmap = { 0 } };
-    const sleep_retention_module_bitmap_t system_modules = sleep_retention_module_bitmap_and(inited_modules, sys_clk_dep_modules);
+    const sleep_retention_module_bitmap_t system_modules = sleep_retention_module_bitmap_and(effective_inited, sys_clk_dep_modules);
     if (!sleep_retention_module_bitmap_eq(system_modules, null_module)) {
         mask.bitmap[SLEEP_RETENTION_MODULE_PLL_SOURCE >> 5] |= BIT(SLEEP_RETENTION_MODULE_PLL_SOURCE % 32);
         mask.bitmap[SLEEP_RETENTION_MODULE_CLOCK_SYSTEM >> 5] |= BIT(SLEEP_RETENTION_MODULE_CLOCK_SYSTEM % 32);
     }
 
 #if SOC_WIFI_SUPPORTED || SOC_BT_SUPPORTED || SOC_IEEE802154_SUPPORTED
-    const sleep_retention_module_bitmap_t modem_modules = sleep_retention_module_bitmap_and(inited_modules, modem_clk_dep_modules);
+    /* No effective modem consumer => do not require CLOCK_MODEM (or PLL) attached */
+    const sleep_retention_module_bitmap_t modem_modules = sleep_retention_module_bitmap_and(effective_inited, modem_clk_dep_modules);
     if (!sleep_retention_module_bitmap_eq(modem_modules, null_module)) {
         mask.bitmap[SLEEP_RETENTION_MODULE_PLL_SOURCE >> 5] |= BIT(SLEEP_RETENTION_MODULE_PLL_SOURCE % 32);
         mask.bitmap[SLEEP_RETENTION_MODULE_CLOCK_MODEM >> 5] |= BIT(SLEEP_RETENTION_MODULE_CLOCK_MODEM % 32);

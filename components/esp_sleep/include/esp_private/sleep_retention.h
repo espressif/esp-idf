@@ -62,8 +62,37 @@ typedef struct {
 } sleep_retention_module_callbacks_t;
 
 typedef enum {
-    SLEEP_RETENTION_MODULE_ATTR_PASSIVE = 0x1,
-    SLEEP_RETENTION_MODULE_ATTR_ATTACH = 0x2
+    /**
+     * Pulled in through another module's .depends. Callers do not
+     * allocate or attach this module themselves.
+     *
+     * Allocate creates the nodes. The first attached consumer joins the link;
+     * the last detach removes it from the sleep path. The nodes stay until
+     * the last allocate reference is released.
+     */
+    SLEEP_RETENTION_MODULE_ATTR_PASSIVE = BIT(0),
+
+    /**
+     * The module may attach and detach its REGDMA link at runtime.
+     * Detach of a module without ATTR_PASSIVE removes that module's own link
+     * and drops its attach reference on PASSIVE dependencies.
+     */
+    SLEEP_RETENTION_MODULE_ATTR_ATTACH = BIT(1),
+
+    /**
+     * While attached, power-down is allowed only when this module's retention
+     * link is present. After allocate, while detached, that requirement is
+     * lifted and the domain may power down without this module's retention.
+     * An inited-only module (before allocate or after allocate failure) still
+     * blocks power-down. Requires ATTR_ATTACH and cannot be combined with
+     * ATTR_PASSIVE.
+     *
+     * Currently honored by modem_domain_pd_allowed() and clock_domain_pd_allowed().
+     * Other domain checks must apply sleep_retention_pd_constraint_filter() before
+     * using this attribute. Use for a driver that has no live hardware state while
+     * detached and rebuilds it on the next attach, such as Wi-Fi MAC/BB.
+     */
+    SLEEP_RETENTION_MODULE_ATTR_KEEP_DOMAIN_WHILE_ATTACHED = BIT(2),
 } sleep_retention_module_attribute_t;
 
 /**
@@ -327,6 +356,23 @@ sleep_retention_module_bitmap_t sleep_retention_module_bitmap_not(sleep_retentio
  * @return If the module bitmap values are equal then return true, otherwise return false
  */
 bool sleep_retention_module_bitmap_eq(sleep_retention_module_bitmap_t op0, sleep_retention_module_bitmap_t op1);
+
+/**
+ * @brief Filter a module bitmap for power-domain gating
+ *
+ * Drop KEEP_DOMAIN_WHILE_ATTACHED modules that are allocated (created) and
+ * detached. Unallocated modules (inited without allocate, or allocate failed)
+ * and attached modules remain in the returned bitmap. Callers should keep raw
+ * inited/created bitmaps separate; this return value is the set used for
+ * power-domain and clock-consumer checks.
+ *
+ * This is an unprotected interface. It can only be called by the sleep procedure.
+ *
+ * @param modules module bitmap to filter (typically inited or created)
+ *
+ * @return modules with detached KEEP_DOMAIN_WHILE_ATTACHED modules cleared
+ */
+sleep_retention_module_bitmap_t sleep_retention_pd_constraint_filter(sleep_retention_module_bitmap_t modules);
 
 /**
  * @brief Software trigger REGDMA to do extra linked list retention

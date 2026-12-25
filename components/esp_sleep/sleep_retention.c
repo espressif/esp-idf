@@ -4,6 +4,103 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+/*
+ * Retention link lifecycle
+ * ------------------------
+ * A module's REGDMA nodes are kept in one of two contexts. The retention
+ * context (context[0]) is traversed by REGDMA during sleep; context[1] holds
+ * created nodes that are temporarily outside that path.
+ *
+ *     context[1]                          retention (context[0])
+ *     parked nodes                         walked by REGDMA in sleep
+ *         ^                                      ^
+ *         | detach                               | attach
+ *         |                                      |
+ *     ATTR_ATTACH create parks here        else: create joins at once
+ *
+ * Destroy follows the same split: an ATTR_ATTACH module must be detached
+ * before it can be freed, because its destroy path searches context[1].
+ * Freeing an attached module returns ESP_ERR_INVALID_STATE. A PASSIVE module
+ * leaves retention when its last attached consumer detaches. The nodes stay
+ * in context[1] until the last allocate reference is released, then they
+ * are destroyed. Modules without ATTR_ATTACH are destroyed directly from
+ * the retention context.
+ *
+ * .dependents records the modules this one depends on.
+ * .references records allocate holders (updated on allocate and free).
+ * Attach holders are derived from (.references & attached_modules).
+ * Allocate, free, attach, and detach recurse into PASSIVE dependencies. A
+ * PASSIVE | ATTR_ATTACH dependency requires its consumer to have ATTR_ATTACH.
+ * Drivers operate on their own non-passive modules; allocate, attach,
+ * detach, and free on PASSIVE modules return ESP_ERR_NOT_ALLOWED.
+ *
+ * ATTR_ATTACH:
+ *     init -> allocate -> [attach <-> detach] -> free -> deinit
+ *
+ *     allocate   create nodes in context[1] and allocate PASSIVE dependencies
+ *     attach     move this module and unattached PASSIVE dependencies to
+ *                the retention context
+ *     detach     move this module's nodes back to context[1]. A PASSIVE
+ *                dependency leaves with its last attached consumer
+ *     free       destroy the nodes and release allocate references; the
+ *                module must already be detached
+ *     deinit     remove the module; it must not be created
+ *
+ * No ATTR_ATTACH:
+ *     init -> allocate -> free -> deinit
+ *
+ *     allocate   create the nodes in the retention context and join them
+ *     free       destroy the nodes from the retention context
+ *
+ * example:
+ *     WIFI_BB (ATTACH) --depends--> CLOCK_MODEM (PASSIVE | ATTACH)
+ *                                        |
+ *                                    depends
+ *                                        v
+ *                                  PLL_SOURCE (PASSIVE | ATTACH)
+ *
+ *     wifi stop detaches WIFI_BB:
+ *         WIFI_BB leaves retention immediately.
+ *         CLOCK_MODEM and PLL_SOURCE leave only when no attached consumer
+ *         still depends on them. Their nodes remain until the last allocate
+ *         reference is freed.
+ *     phy deinit frees WIFI_BB:
+ *         CLOCK_MODEM's last reference drops and it is destroyed, which
+ *         also releases PLL_SOURCE.
+ *
+ * By default, a module constrains domain power-down from init to deinit;
+ * detach does not lift the constraint. KEEP_DOMAIN_WHILE_ATTACHED requires
+ * ATTR_ATTACH, cannot combine with ATTR_PASSIVE, and lifts the constraint
+ * while the module is allocated (created) and detached.
+ *
+ * Retention strategy by attribute and state:
+ *
+ * +-------------------------------------+------+---------+----------+------------+--------------------+
+ * | Attribute                           | Init | Created | Attached | Keep State | Retention Strategy |
+ * +-------------------------------------+------+---------+----------+------------+--------------------+
+ * | Any                                 |  0   |    x    |    x     |    No      | PD                 |
+ * | Any without ATTACH                  |  1   |    0    |    x     |    Yes     | Keep domain on     |
+ * | Any without ATTACH                  |  1   |    1    |    x     |    Yes     | PD + REGDMA        |
+ * | ATTACH                              |  1   |   Any   |    0     |    Yes     | Keep domain on     |
+ * | PASSIVE | ATTACH (no consumer)      |  1   |   Any   |    0     |    No      | PD                 |
+ * | PASSIVE | ATTACH (has consumer)     |  1   |   Any   |    0     |    Yes     | Keep domain on     |
+ * | ATTACH | KEEP_DOMAIN_WHILE_ATTACHED |  1   |    0    |    x     |    Yes     | Keep domain on     |
+ * | ATTACH | KEEP_DOMAIN_WHILE_ATTACHED |  1   |    1    |    0     |    No      | PD                 |
+ * | Any                                 |  1   |    1    |    1     |    Yes     | PD + REGDMA        |
+ * +-------------------------------------+------+---------+----------+------------+--------------------+
+ *
+ * Sleep uses the inited, created, and attached module bitmaps.
+ * sleep_retention_get_retained_modules() returns the attached bitmap.
+ * sleep_retention_power_lock_acquire() inits SLEEP_RETENTION_MODULE_NULL
+ * without creating it, so an inited-versus-created check keeps the domain on.
+ * The power lock is reference counted.
+ *
+ * Created nodes are ordered by priority and joined into hardware entries.
+ * The entry layout (entry0..entry3) is described on sleep_retention_t below.
+ * Software-triggered REGDMA (extra, system, PHY) is a separate path.
+ * It does not go through attach and detach.
+ */
+
 #include <stddef.h>
 #include <string.h>
 #include <sys/lock.h>
@@ -43,18 +140,10 @@ static int acquire_cnt; //for the force acquire lock
 struct sleep_retention_module_object {
     sleep_retention_module_callbacks_t cbs;             /* A callback list that can extend more sleep retention event callbacks */
     sleep_retention_module_bitmap_t    dependents;      /* A bitmap identifying all modules that the current module depends on */
-    union {
-        sleep_retention_module_bitmap_t    references;  /* A bitmap indicating all other modules that depend on (or reference)
+    sleep_retention_module_bitmap_t    references;      /* A bitmap indicating all other modules that depend on (or reference)
                                                          * the current module, It will update at runtime (allocate or free)
                                                          * based on whether the module is referenced by other modules */
-        sleep_retention_module_bitmap_t    refarray[2]; /* Bitmap array to indicating all other modules that depend on (or
-                                                         * reference) the current module, It will update at runtime (allocate/
-                                                         * attach or free/detach) based on whether the module is referenced by
-                                                         * other modules, refarray[0] is equivalent to references and is used to
-                                                         * indicate allocate/free operations, and refarray[1] is used to indicate
-                                                         * attach/detach operations.*/
-    };
-    sleep_retention_module_attribute_t attributes;  /* A bitmap indicating attribute of the current module */
+    sleep_retention_module_attribute_t attributes;      /* A bitmap indicating attribute of the current module */
 };
 
 static inline void sleep_retention_module_object_ctor(struct sleep_retention_module_object * const self, sleep_retention_module_callbacks_t *cbs)
@@ -62,7 +151,6 @@ static inline void sleep_retention_module_object_ctor(struct sleep_retention_mod
     self->cbs = *cbs;
     self->dependents = (sleep_retention_module_bitmap_t){ .bitmap = { 0 } };
     self->references = (sleep_retention_module_bitmap_t){ .bitmap = { 0 } };
-    self->refarray[1] = (sleep_retention_module_bitmap_t){ .bitmap = { 0 } };
     self->attributes = 0;
 }
 
@@ -102,41 +190,6 @@ static inline void clr_reference(struct sleep_retention_module_object * const se
 static inline sleep_retention_module_bitmap_t get_references(struct sleep_retention_module_object * const self)
 {
     return self->references;
-}
-
-static inline void refarray_set_bit(struct sleep_retention_module_object * const self, int n, sleep_retention_module_t module)
-{
-    if (n >= 0 && n < ARRAY_SIZE(self->refarray)) {
-        self->refarray[n].bitmap[module >> 5] |= BIT(module % 32);
-    }
-}
-
-static inline void refarray_clr_bit(struct sleep_retention_module_object * const self, int n, sleep_retention_module_t module)
-{
-    if (n >= 0 && n < ARRAY_SIZE(self->refarray)) {
-        self->refarray[n].bitmap[module >> 5] &= ~BIT(module % 32);
-    }
-}
-
-static inline sleep_retention_module_bitmap_t refarray_get(struct sleep_retention_module_object * const self, int n)
-{
-    if (n >= 0 && n < ARRAY_SIZE(self->refarray)) {
-        return self->refarray[n];
-    }
-    return (sleep_retention_module_bitmap_t){ .bitmap = { 0 } };
-}
-
-static inline bool refarray_zero(struct sleep_retention_module_object * const self, int n)
-{
-    if (n >= 0 && n < ARRAY_SIZE(self->refarray)) {
-        uint32_t val = 0;
-        sleep_retention_module_bitmap_t map = refarray_get(self, n);
-        for (int i = 0; i < SLEEP_RETENTION_MODULE_BITMAP_SZ; i++) {
-            val |= map.bitmap[i];
-        }
-        return (val == 0);
-    }
-    return false;
 }
 
 static inline bool references_exist(struct sleep_retention_module_object * const self)
@@ -260,6 +313,7 @@ typedef struct {
     sleep_retention_module_bitmap_t created_modules;
     sleep_retention_module_bitmap_t attached_modules;
     sleep_retention_module_bitmap_t retention_modules;
+    sleep_retention_module_bitmap_t keep_domain_while_attached_modules;
 
     void *final_default;
 
@@ -274,6 +328,7 @@ static DRAM_ATTR __attribute__((unused)) sleep_retention_t s_retention = {
     .created_modules = (sleep_retention_module_bitmap_t){ .bitmap = { 0 } },
     .attached_modules = (sleep_retention_module_bitmap_t){ .bitmap = { 0 } },
     .retention_modules = (sleep_retention_module_bitmap_t){ .bitmap = { 0 } },
+    .keep_domain_while_attached_modules = (sleep_retention_module_bitmap_t){ .bitmap = { 0 } },
     .final_default = NULL
 };
 
@@ -698,6 +753,9 @@ static void sleep_retention_entries_destroy(sleep_retention_module_t module)
         created_modules |= s_retention.created_modules.bitmap[i];
     }
     if (created_modules == 0) {
+        /* Allocate-only modules never join, so highpri is still unset. Refresh
+         * it before the final-default teardown checks the active chain. */
+        retention_entries_join();
         check_and_destroy_final_default();
 #if SOC_LIGHT_SLEEP_SUPPORTED
         pmu_sleep_disable_regdma_backup();
@@ -942,6 +1000,17 @@ sleep_retention_module_bitmap_t IRAM_ATTR sleep_retention_module_bitmap_not(slee
     }
     return not;
 }
+
+sleep_retention_module_bitmap_t IRAM_ATTR sleep_retention_pd_constraint_filter(sleep_retention_module_bitmap_t modules)
+{
+    /* Allocated and detached KEEP_DOMAIN_WHILE_ATTACHED modules do not require retention before power-down. */
+    const sleep_retention_module_bitmap_t ignore = sleep_retention_module_bitmap_and(
+                sleep_retention_module_bitmap_and(s_retention.keep_domain_while_attached_modules,
+                                                  s_retention.created_modules),
+                sleep_retention_module_bitmap_not(s_retention.attached_modules));
+    return sleep_retention_module_bitmap_and(modules, sleep_retention_module_bitmap_not(ignore));
+}
+
 bool IRAM_ATTR sleep_retention_module_bitmap_eq(sleep_retention_module_bitmap_t op0, sleep_retention_module_bitmap_t op1)
 {
     for (int i = 0; i < ARRAY_SIZE(op0.bitmap); i++) {
@@ -952,50 +1021,43 @@ bool IRAM_ATTR sleep_retention_module_bitmap_eq(sleep_retention_module_bitmap_t 
     return true;
 }
 
-static void module_action(sleep_retention_module_t module, sleep_retention_module_t dep_module, int action)
-{
-    assert(module_is_inited(dep_module));
-    struct sleep_retention_module_object *dep = instance(dep_module);
-    assert(dep);
-    switch (action)
-    {
-    case 0: break;  /* Nothing to do */
-    case 1: { /* allocate */
-            set_reference(dep, module);
-            if (module_is_passive(dep) && module_runtime_attach(dep)) {
-                assert(module_runtime_attach(instance(module)));
-            }
-        }
-        break;
-    case 2: { /* free */
-            clr_reference(dep, module);
-            if (module_is_passive(dep) && module_runtime_attach(dep)) {
-                assert(module_runtime_attach(instance(module)));
-            }
-        }
-        break;
-    case 3: refarray_set_bit(dep, 1, module);  break;  /* attach */
-    case 4: refarray_clr_bit(dep, 1, module);  break;  /* detach */
-    default:  break;
-    }
-}
+typedef enum {
+    /* Driver-owned module: recurse only into PASSIVE dependencies. */
+    DEPENDENCY_VISIT_PASSIVE,
+    /* PASSIVE module: recurse into every dependency. Each dependency is PASSIVE. */
+    DEPENDENCY_VISIT_ALL,
+} dependency_visit_scope_t;
 
-static esp_err_t module_action_wrapper(sleep_retention_module_t module, int arg, esp_err_t (*rec)(sleep_retention_module_t))
+typedef void (*dependency_reference_update_t)(struct sleep_retention_module_object *dep,
+                                              sleep_retention_module_t module);
+
+static esp_err_t module_foreach_dependency(sleep_retention_module_t module,
+                                           dependency_reference_update_t update_reference,
+                                           dependency_visit_scope_t scope,
+                                           esp_err_t (*visit)(sleep_retention_module_t))
 {
     esp_err_t err = ESP_OK;
+    const bool visit_all = (scope == DEPENDENCY_VISIT_ALL);
 
     sleep_retention_module_bitmap_t depends = get_dependencies(instance(module));
-    for (int i = 0; ((err == ESP_OK) && (i < SLEEP_RETENTION_MODULE_BITMAP_SZ)); i++) {
+    for (int i = 0; (err == ESP_OK) && (i < SLEEP_RETENTION_MODULE_BITMAP_SZ); i++) {
         uint32_t bitmap = depends.bitmap[i];
         for (int j = 0; (err == ESP_OK) && bitmap; bitmap >>= 1, j++) {
             if (bitmap & BIT(0)) {
                 sleep_retention_module_t dep_module = (sleep_retention_module_t)((i << 5) + j);
+                struct sleep_retention_module_object *dep = instance(dep_module);
 
-                #define action(x)   ((x) & 0xf)
-                module_action(module, dep_module, action(arg));
-
-                if ((arg & BIT(31)) || (module_is_inited(dep_module) && module_is_passive(instance(dep_module)))) {
-                    err = (*rec)(dep_module);
+                assert(module_is_inited(dep_module));
+                assert(dep);
+                if (update_reference) {
+                    update_reference(dep, module);
+                    /* A PASSIVE | ATTR_ATTACH dependency requires its consumer to have ATTR_ATTACH. */
+                    if (module_is_passive(dep) && module_runtime_attach(dep)) {
+                        assert(module_runtime_attach(instance(module)));
+                    }
+                }
+                if (visit_all || module_is_passive(dep)) {
+                    err = visit(dep_module);
                 }
             }
         }
@@ -1009,6 +1071,11 @@ esp_err_t sleep_retention_module_init(sleep_retention_module_t module, sleep_ret
         return ESP_ERR_INVALID_ARG;
     }
     if (param == NULL || param->cbs.create.handle == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if ((param->attribute & SLEEP_RETENTION_MODULE_ATTR_KEEP_DOMAIN_WHILE_ATTACHED) &&
+            (!(param->attribute & SLEEP_RETENTION_MODULE_ATTR_ATTACH) ||
+             (param->attribute & SLEEP_RETENTION_MODULE_ATTR_PASSIVE))) {
         return ESP_ERR_INVALID_ARG;
     }
     if (s_retention.lock == NULL) {
@@ -1034,6 +1101,9 @@ esp_err_t sleep_retention_module_init(sleep_retention_module_t module, sleep_ret
             set_dependencies(mod, param->depends);
             set_attributes(mod, param->attribute);
             s_retention.inited_modules.bitmap[module >> 5] |= BIT(module % 32);
+            if (param->attribute & SLEEP_RETENTION_MODULE_ATTR_KEEP_DOMAIN_WHILE_ATTACHED) {
+                s_retention.keep_domain_while_attached_modules.bitmap[module >> 5] |= BIT(module % 32);
+            }
         }
     }
     _lock_release_recursive(&s_retention.lock);
@@ -1058,6 +1128,7 @@ esp_err_t sleep_retention_module_deinit(sleep_retention_module_t module)
         sleep_retention_module_object_dtor(mod);
         instance_free(module);
         s_retention.inited_modules.bitmap[module >> 5] &= ~BIT(module % 32);
+        s_retention.keep_domain_while_attached_modules.bitmap[module >> 5] &= ~BIT(module % 32);
         uint32_t inited_modules = 0;
         for (int i = 0; i < SLEEP_RETENTION_MODULE_BITMAP_SZ; i++) {
             inited_modules |= s_retention.inited_modules.bitmap[i];
@@ -1073,6 +1144,8 @@ esp_err_t sleep_retention_module_deinit(sleep_retention_module_t module)
     return err;
 }
 
+static esp_err_t passive_module_free(sleep_retention_module_t module);
+
 static esp_err_t passive_module_allocate(sleep_retention_module_t module)
 {
     assert(module >= SLEEP_RETENTION_MODULE_MIN && module < SLEEP_RETENTION_MODULE_MAX);
@@ -1083,12 +1156,15 @@ static esp_err_t passive_module_allocate(sleep_retention_module_t module)
     struct sleep_retention_module_object *mod = instance(module);
     assert(module_is_passive(mod) && "Illegal dependency");
     if (!module_is_created(module)) {
-        err = module_action_wrapper(module, (BIT(31) | action(1)), passive_module_allocate);
+        err = module_foreach_dependency(module, set_reference, DEPENDENCY_VISIT_ALL, passive_module_allocate);
         if (err == ESP_OK) {
             sleep_retention_callback_t fn = mod->cbs.create.handle;
             if (fn) {
                 err = (*fn)(mod->cbs.create.arg);
             }
+        }
+        if (err != ESP_OK) {
+            module_foreach_dependency(module, clr_reference, DEPENDENCY_VISIT_ALL, passive_module_free);
         }
     }
     _lock_release_recursive(&s_retention.lock);
@@ -1110,12 +1186,15 @@ esp_err_t sleep_retention_module_allocate(sleep_retention_module_t module)
         if (module_is_passive(mod)) {
             err = ESP_ERR_NOT_ALLOWED;
         } else if (!module_is_created(module)) {
-            err = module_action_wrapper(module, action(1), passive_module_allocate);
+            err = module_foreach_dependency(module, set_reference, DEPENDENCY_VISIT_PASSIVE, passive_module_allocate);
             if (err == ESP_OK) {
                 sleep_retention_callback_t fn = mod->cbs.create.handle;
                 if (fn) {
                     err = (*fn)(mod->cbs.create.arg);
                 }
+            }
+            if (err != ESP_OK) {
+                module_foreach_dependency(module, clr_reference, DEPENDENCY_VISIT_PASSIVE, passive_module_free);
             }
         } else {
             err = ESP_ERR_INVALID_STATE;
@@ -1136,13 +1215,15 @@ static esp_err_t passive_module_free(sleep_retention_module_t module)
     assert(module_is_passive(mod) && "Illegal dependency");
     if (module_is_created(module)) {
         if (!references_exist(mod)) {
+            /* Last detach already moved the link to context[1]. Destroy only
+             * looks there for an ATTR_ATTACH module. */
             if (!module_is_retained(module)) {
                 sleep_retention_entries_destroy(module);
                 if (mod->cbs.destroy.handle) {
                     err = mod->cbs.destroy.handle(mod->cbs.destroy.arg);
                 }
                 if (err == ESP_OK) {
-                    err = module_action_wrapper(module, (BIT(31) | action(2)), passive_module_free);
+                    err = module_foreach_dependency(module, clr_reference, DEPENDENCY_VISIT_ALL, passive_module_free);
                 }
             } else {
                 err = ESP_ERR_INVALID_STATE;
@@ -1173,7 +1254,7 @@ esp_err_t sleep_retention_module_free(sleep_retention_module_t module)
                 err = mod->cbs.destroy.handle(mod->cbs.destroy.arg);
             }
             if (err == ESP_OK) {
-                err = module_action_wrapper(module, action(2), passive_module_free);
+                err = module_foreach_dependency(module, clr_reference, DEPENDENCY_VISIT_PASSIVE, passive_module_free);
             }
         } else {
             err = ESP_ERR_INVALID_STATE;
@@ -1220,7 +1301,7 @@ static esp_err_t passive_module_attach(sleep_retention_module_t module)
         s_retention.attached_modules.bitmap[module >> 5] |= BIT(module % 32);
         s_retention.retention_modules.bitmap[module >> 5] |= BIT(module % 32);
         module_entries_move(module, &s_retention.context[1], &s_retention.retention);
-        err = module_action_wrapper(module, (BIT(31) | action(3)), passive_module_attach);
+        err = module_foreach_dependency(module, NULL, DEPENDENCY_VISIT_ALL, passive_module_attach);
     }
     _lock_release_recursive(&s_retention.lock);
     return err;
@@ -1245,7 +1326,7 @@ esp_err_t sleep_retention_module_attach(sleep_retention_module_t module)
                 s_retention.attached_modules.bitmap[module >> 5] |= BIT(module % 32);
                 s_retention.retention_modules.bitmap[module >> 5] |= BIT(module % 32);
                 module_entries_move(module, &s_retention.context[1], &s_retention.retention);
-                err = module_action_wrapper(module, action(3), passive_module_attach);
+                err = module_foreach_dependency(module, NULL, DEPENDENCY_VISIT_PASSIVE, passive_module_attach);
             } else {
                 err = ESP_ERR_NOT_SUPPORTED;
             }
@@ -1268,11 +1349,13 @@ static esp_err_t passive_module_detach(sleep_retention_module_t module)
     assert(module_is_passive(mod) && "Illegal dependency");
     assert(module_runtime_attach(mod) && "Illegal dependency");
     if (module_is_created(module) && module_is_retained(module)) {
-        if (refarray_zero(mod, 1)) {
+        const sleep_retention_module_bitmap_t attached_refs =
+                sleep_retention_module_bitmap_and(get_references(mod), s_retention.attached_modules);
+        if (sleep_retention_module_bitmap_eq(attached_refs, (sleep_retention_module_bitmap_t){ .bitmap = { 0 } })) {
             s_retention.retention_modules.bitmap[module >> 5] &= ~BIT(module % 32);
             s_retention.attached_modules.bitmap[module >> 5] &= ~BIT(module % 32);
             module_entries_move(module, &s_retention.retention, &s_retention.context[1]);
-            err = module_action_wrapper(module, (BIT(31) | action(4)), passive_module_detach);
+            err = module_foreach_dependency(module, NULL, DEPENDENCY_VISIT_ALL, passive_module_detach);
         }
     }
     _lock_release_recursive(&s_retention.lock);
@@ -1298,7 +1381,7 @@ esp_err_t sleep_retention_module_detach(sleep_retention_module_t module)
                 s_retention.retention_modules.bitmap[module >> 5] &= ~BIT(module % 32);
                 s_retention.attached_modules.bitmap[module >> 5] &= ~BIT(module % 32);
                 module_entries_move(module, &s_retention.retention, &s_retention.context[1]);
-                err = module_action_wrapper(module, action(4), passive_module_detach);
+                err = module_foreach_dependency(module, NULL, DEPENDENCY_VISIT_PASSIVE, passive_module_detach);
             } else {
                 err = ESP_ERR_NOT_SUPPORTED;
             }

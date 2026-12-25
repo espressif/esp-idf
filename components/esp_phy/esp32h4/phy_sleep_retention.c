@@ -43,11 +43,25 @@ esp_err_t esp_phy_fe_sleep_data_init(void)
 {
     sleep_retention_module_init_param_t init_param = {
         .cbs     = { .create = { .handle = sleep_retention_phy_fe_init, .arg = NULL } },
-        .attribute = SLEEP_RETENTION_MODULE_ATTR_PASSIVE | SLEEP_RETENTION_MODULE_ATTR_ATTACH
+        .attribute = SLEEP_RETENTION_MODULE_ATTR_ATTACH,
+        .depends = RETENTION_MODULE_BITMAP_INIT(CLOCK_MODEM),
     };
     esp_err_t err = sleep_retention_module_init(SLEEP_RETENTION_MODULE_PHY_FE, &init_param);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "PHY FE sleep retention init failed");
+        return err;
+    }
+    err = sleep_retention_module_allocate(SLEEP_RETENTION_MODULE_PHY_FE);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "failed to allocate sleep retention linked list for phy fe retention");
+        sleep_retention_module_deinit(SLEEP_RETENTION_MODULE_PHY_FE);
+        return err;
+    }
+    err = sleep_retention_module_attach(SLEEP_RETENTION_MODULE_PHY_FE);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "failed to attach sleep retention linked list for phy fe retention");
+        sleep_retention_module_free(SLEEP_RETENTION_MODULE_PHY_FE);
+        sleep_retention_module_deinit(SLEEP_RETENTION_MODULE_PHY_FE);
         return err;
     }
     return ESP_OK;
@@ -55,7 +69,15 @@ esp_err_t esp_phy_fe_sleep_data_init(void)
 
 void esp_phy_fe_sleep_data_deinit(void)
 {
-    esp_err_t err = sleep_retention_module_deinit(SLEEP_RETENTION_MODULE_PHY_FE);
+    esp_err_t err = sleep_retention_module_detach(SLEEP_RETENTION_MODULE_PHY_FE);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "failed to detach sleep retention linked list for phy fe retention");
+    }
+    err = sleep_retention_module_free(SLEEP_RETENTION_MODULE_PHY_FE);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "failed to free sleep retention linked list for phy fe retention");
+    }
+    err = sleep_retention_module_deinit(SLEEP_RETENTION_MODULE_PHY_FE);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "PHY FE sleep retention deinit failed");
     }
