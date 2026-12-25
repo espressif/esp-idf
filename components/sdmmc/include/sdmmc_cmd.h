@@ -159,7 +159,7 @@ esp_err_t sdmmc_mmc_can_sanitize(sdmmc_card_t* card);
  * Sanitize the data that was unmapped by a Discard command
  *
  * @note  Discard command has to precede sanitize operation. To discard, use
- *        MMC_DICARD_ARG with sdmmc_erase_sectors argument
+ *        SDMMC_DISCARD_ARG with sdmmc_erase_sectors argument
  *
  * @param card  pointer to card information structure previously initialized
  *              using sdmmc_card_init
