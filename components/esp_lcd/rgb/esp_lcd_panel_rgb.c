@@ -117,7 +117,7 @@ struct esp_rgb_panel_t {
     esp_lcd_panel_t base;  // Base class of generic lcd panel
     int panel_id;          // LCD panel ID
     lcd_hal_context_t hal; // Hal layer object
-    size_t data_width;     // Number of data lines
+    size_t bus_width;      // Number of data lines on the RGB bus.
     size_t num_fbs;        // Number of frame buffers
     lcd_color_format_t in_color_format;  // Input color format
     lcd_color_format_t out_color_format; // Output color format
@@ -321,9 +321,9 @@ esp_err_t esp_lcd_new_rgb_panel(const esp_lcd_rgb_panel_config_t *rgb_panel_conf
     esp_err_t ret = ESP_OK;
     esp_rgb_panel_t *rgb_panel = NULL;
     ESP_RETURN_ON_FALSE(rgb_panel_config && ret_panel, ESP_ERR_INVALID_ARG, TAG, "invalid parameter");
-    size_t data_width = rgb_panel_config->data_width;
-    ESP_RETURN_ON_FALSE((data_width > 0) && (data_width <= LCD_LL_GET(RGB_BUS_WIDTH)) && ((data_width % 8) == 0), ESP_ERR_INVALID_ARG,
-                        TAG, "unsupported data width %d", data_width);
+    const size_t bus_width = rgb_panel_config->bus_width;
+    ESP_RETURN_ON_FALSE((bus_width > 0) && (bus_width <= LCD_LL_GET(RGB_BUS_WIDTH)) && ((bus_width % 8) == 0), ESP_ERR_INVALID_ARG,
+                        TAG, "unsupported bus width %zu", bus_width);
     ESP_RETURN_ON_FALSE(!(rgb_panel_config->flags.double_fb && rgb_panel_config->flags.no_fb),
                         ESP_ERR_INVALID_ARG, TAG, "double_fb conflicts with no_fb");
     ESP_RETURN_ON_FALSE(!(rgb_panel_config->num_fbs > 0 && rgb_panel_config->num_fbs != 2 && rgb_panel_config->flags.double_fb),
@@ -346,9 +346,9 @@ esp_err_t esp_lcd_new_rgb_panel(const esp_lcd_rgb_panel_config_t *rgb_panel_conf
 
     // by default, we guess the input color format according to the data lines number, usually 16 lines means RGB565, 24 lines means RGB888
     lcd_color_format_t in_color_format = 0;
-    if (rgb_panel_config->data_width == 24) {
+    if (bus_width == 24) {
         in_color_format = LCD_COLOR_FMT_RGB888;
-    } else if (rgb_panel_config->data_width == 16) {
+    } else if (bus_width == 16) {
         in_color_format = LCD_COLOR_FMT_RGB565;
     }
     // override the color format if it's explicitly specified by the user
@@ -366,8 +366,8 @@ esp_err_t esp_lcd_new_rgb_panel(const esp_lcd_rgb_panel_config_t *rgb_panel_conf
         size_t out_bits_per_pixel = color_hal_pixel_format_fourcc_get_bit_depth(out_color_format);
         // One PCLK reads one input pixel and emits one output pixel.
         // The data bus has to be as wide as the output pixel.
-        ESP_RETURN_ON_FALSE(data_width == out_bits_per_pixel, ESP_ERR_NOT_SUPPORTED, TAG,
-                            "RGB to RGB conversion requires data width equal to the output pixel depth");
+        ESP_RETURN_ON_FALSE(bus_width == out_bits_per_pixel, ESP_ERR_NOT_SUPPORTED, TAG,
+                            "RGB to RGB conversion requires bus width equal to the output pixel depth");
 #endif
     }
 
@@ -397,6 +397,7 @@ esp_err_t esp_lcd_new_rgb_panel(const esp_lcd_rgb_panel_config_t *rgb_panel_conf
     rgb_panel->fb_size = fb_size;
     rgb_panel->bb_size = bb_size;
     rgb_panel->fb_bits_per_pixel = fb_bits_per_pixel;
+    rgb_panel->bus_width = bus_width;
     rgb_panel->in_color_format = in_color_format;
     rgb_panel->out_color_format = out_color_format;
     rgb_panel->expect_eof_count = expect_bb_eof_count;
@@ -473,7 +474,6 @@ esp_err_t esp_lcd_new_rgb_panel(const esp_lcd_rgb_panel_config_t *rgb_panel_conf
     rgb_panel->vsync_gpio_num = rgb_panel_config->vsync_gpio_num;
     rgb_panel->pclk_gpio_num = rgb_panel_config->pclk_gpio_num;
     rgb_panel->timings = rgb_panel_config->timings;
-    rgb_panel->data_width = rgb_panel_config->data_width;
     rgb_panel->flags.disp_en_level = !rgb_panel_config->flags.disp_active_low;
     rgb_panel->spinlock = (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
     // fill function table
@@ -610,7 +610,7 @@ esp_err_t esp_lcd_rgb_panel_set_yuv_conversion(esp_lcd_panel_handle_t panel, con
     lcd_ll_set_input_color_range(hal->dev, config->in_color_range);
     lcd_ll_set_output_color_range(hal->dev, config->out_color_range);
     // set conversion input data width
-    lcd_ll_set_yuv_convert_input_data_width(hal->dev, rgb_panel->data_width);
+    lcd_ll_set_yuv_convert_input_data_width(hal->dev, rgb_panel->bus_width);
     return ESP_OK;
 }
 
@@ -679,9 +679,9 @@ static esp_err_t rgb_panel_init(esp_lcd_panel_t *panel)
     bool color_conv_en = rgb_panel->in_color_format != rgb_panel->out_color_format;
 #if CONFIG_IDF_TARGET_ESP32S3
     // ESP32-S3 programs the DMA stride with the same field as the data wire width.
-    lcd_ll_set_dma_read_stride(rgb_panel->hal.dev, rgb_panel->data_width);
+    lcd_ll_set_dma_read_stride(rgb_panel->hal.dev, rgb_panel->bus_width);
 #else
-    lcd_ll_set_dma_read_stride(rgb_panel->hal.dev, color_conv_en ? rgb_panel->fb_bits_per_pixel : rgb_panel->data_width);
+    lcd_ll_set_dma_read_stride(rgb_panel->hal.dev, color_conv_en ? rgb_panel->fb_bits_per_pixel : rgb_panel->bus_width);
 #endif
     lcd_ll_enable_color_convert(rgb_panel->hal.dev, color_conv_en);
     // enable data phase only
@@ -695,7 +695,7 @@ static esp_err_t rgb_panel_init(esp_lcd_panel_t *panel)
     lcd_ll_set_blank_cycles(rgb_panel->hal.dev, 1, 1); // RGB panel always has a front and back blank (porch region)
     size_t out_bits_per_pixel = color_hal_pixel_format_fourcc_get_bit_depth(rgb_panel->out_color_format);
     lcd_ll_set_horizontal_timing(rgb_panel->hal.dev, rgb_panel->timings.hsync_pulse_width,
-                                 rgb_panel->timings.hsync_back_porch, rgb_panel->timings.h_res * out_bits_per_pixel / rgb_panel->data_width,
+                                 rgb_panel->timings.hsync_back_porch, rgb_panel->timings.h_res * out_bits_per_pixel / rgb_panel->bus_width,
                                  rgb_panel->timings.hsync_front_porch);
     lcd_ll_set_vertical_timing(rgb_panel->hal.dev, rgb_panel->timings.vsync_pulse_width,
                                rgb_panel->timings.vsync_back_porch, rgb_panel->timings.v_res,
@@ -925,7 +925,7 @@ static esp_err_t rgb_panel_invert_color(esp_lcd_panel_t *panel, bool invert_colo
     esp_rgb_panel_t *rgb_panel = __containerof(panel, esp_rgb_panel_t, base);
     int panel_id = rgb_panel->panel_id;
     // inverting the data line by GPIO matrix
-    for (int i = 0; i < rgb_panel->data_width; i++) {
+    for (int i = 0; i < rgb_panel->bus_width; i++) {
         if (rgb_panel->data_gpio_nums[i] >= 0) {
             esp_rom_gpio_connect_out_signal(rgb_panel->data_gpio_nums[i], soc_lcd_rgb_signals[panel_id].data_sigs[i],
                                             invert_color_data, false);
@@ -977,17 +977,17 @@ static esp_err_t lcd_rgb_panel_configure_gpio(esp_rgb_panel_t *rgb_panel, const 
     uint64_t gpio_reserve_mask = 0;
     int panel_id = rgb_panel->panel_id;
     // Set the number of output data lines
-    lcd_ll_set_data_wire_width(rgb_panel->hal.dev, panel_config->data_width);
+    lcd_ll_set_data_wire_width(rgb_panel->hal.dev, panel_config->bus_width);
 #if LCD_LL_SUPPORT(IOMUX)
     const soc_lcd_rgb_iomux_desc_t *iomux_desc = &soc_lcd_rgb_iomux_descs[panel_id];
     if (lcd_rgb_panel_can_use_iomux(panel_config, iomux_desc)) {
         ESP_RETURN_ON_ERROR(lcd_rgb_panel_configure_iomux(panel_config, iomux_desc, &gpio_reserve_mask), TAG, "configure RGB iomux failed");
-        ESP_LOGD(TAG, "RGB panel uses IOMUX (data_width=%zu)", panel_config->data_width);
+        ESP_LOGD(TAG, "RGB panel uses IOMUX (bus_width=%zu)", panel_config->bus_width);
     } else
 #endif // LCD_LL_SUPPORT(IOMUX)
     {
         ESP_RETURN_ON_ERROR(lcd_rgb_panel_configure_gpio_matrix(panel_config, panel_id, &gpio_reserve_mask), TAG, "configure RGB GPIO matrix failed");
-        ESP_LOGD(TAG, "RGB panel uses GPIO matrix (data_width=%zu)", panel_config->data_width);
+        ESP_LOGD(TAG, "RGB panel uses GPIO matrix (bus_width=%zu)", panel_config->bus_width);
     }
     // disp enable GPIO is optional, it is a general purpose output GPIO
     if (GPIO_IS_VALID_OUTPUT_GPIO(panel_config->disp_gpio_num)) {
@@ -1012,7 +1012,7 @@ static esp_err_t lcd_rgb_panel_configure_gpio(esp_rgb_panel_t *rgb_panel, const 
 #if LCD_LL_SUPPORT(IOMUX)
 static bool lcd_rgb_panel_can_use_iomux(const esp_lcd_rgb_panel_config_t *panel_config, const soc_lcd_rgb_iomux_desc_t *iomux_desc)
 {
-    for (size_t i = 0; i < panel_config->data_width; i++) {
+    for (size_t i = 0; i < panel_config->bus_width; i++) {
         if (panel_config->data_gpio_nums[i] != iomux_desc->data_pins[i].gpio_num) {
             return false;
         }
@@ -1034,7 +1034,7 @@ static bool lcd_rgb_panel_can_use_iomux(const esp_lcd_rgb_panel_config_t *panel_
 
 static esp_err_t lcd_rgb_panel_configure_iomux(const esp_lcd_rgb_panel_config_t *panel_config, const soc_lcd_rgb_iomux_desc_t *iomux_desc, uint64_t *gpio_reserve_mask)
 {
-    for (size_t i = 0; i < panel_config->data_width; i++) {
+    for (size_t i = 0; i < panel_config->bus_width; i++) {
         const soc_lcd_iomux_pin_desc_t *pin = &iomux_desc->data_pins[i];
         ESP_RETURN_ON_ERROR(gpio_iomux_output(pin->gpio_num, pin->func), TAG, "set data[%zu] iomux failed", i);
         *gpio_reserve_mask |= (1ULL << pin->gpio_num);
@@ -1064,7 +1064,7 @@ static esp_err_t lcd_rgb_panel_configure_iomux(const esp_lcd_rgb_panel_config_t 
 static esp_err_t lcd_rgb_panel_configure_gpio_matrix(const esp_lcd_rgb_panel_config_t *panel_config, int panel_id, uint64_t *gpio_reserve_mask)
 {
     // connect peripheral signals via GPIO matrix
-    for (size_t i = 0; i < panel_config->data_width; i++) {
+    for (size_t i = 0; i < panel_config->bus_width; i++) {
         if (GPIO_IS_VALID_OUTPUT_GPIO(panel_config->data_gpio_nums[i])) {
             gpio_matrix_output(panel_config->data_gpio_nums[i],
                                soc_lcd_rgb_signals[panel_id].data_sigs[i], false, false);
@@ -1100,7 +1100,7 @@ static void lcd_rgb_panel_release_gpio(esp_rgb_panel_t *rgb_panel)
 {
     if (rgb_panel->gpio_reserve_mask) {
         // disconnect the GPIOs from the LCD signals
-        for (size_t i = 0; i < rgb_panel->data_width; i++) {
+        for (size_t i = 0; i < rgb_panel->bus_width; i++) {
             if (rgb_panel->data_gpio_nums[i] >= 0) {
                 gpio_output_disable(rgb_panel->data_gpio_nums[i]);
             }
@@ -1290,16 +1290,16 @@ static esp_err_t lcd_rgb_create_dma_channel(esp_rgb_panel_t *rgb_panel)
 }
 
 #if RGB_LCD_NEEDS_SEPARATE_RESTART_LINK
-// If we restart GDMA, the data sent to the LCD peripheral needs to start LCD_FIFO_PRESERVE_SIZE_PX pixels after the FB start
-// so we use a dedicated DMA link (called restart link) to restart the transaction
-#define LCD_FIFO_PRESERVE_SIZE_PX (LCD_LL_FIFO_DEPTH + 1)
+// GDMA restart must skip the data already held by the LCD async FIFO.
+// FIFO depth counts bus transfers, so the skip uses the RGB bus width.
+#define LCD_FIFO_PRESERVE_SIZE (LCD_LL_FIFO_DEPTH + 1)
 #endif
 
 static esp_err_t lcd_rgb_panel_init_trans_link(esp_rgb_panel_t *rgb_panel)
 {
 #if RGB_LCD_NEEDS_SEPARATE_RESTART_LINK
-    // the restart link shares the same buffer with the frame/bounce buffer but start from a different offset
-    int restart_skip_bytes = LCD_FIFO_PRESERVE_SIZE_PX * (rgb_panel->fb_bits_per_pixel / 8);
+    // The restart descriptor must end at the same boundary as the first mounted descriptor after alignment.
+    const size_t restart_skip_bytes = LCD_FIFO_PRESERVE_SIZE * (rgb_panel->bus_width / 8);
 #endif
     if (rgb_panel->bb_size) {
         // DMA is used to convey the bounce buffer
@@ -1324,7 +1324,8 @@ static esp_err_t lcd_rgb_panel_init_trans_link(esp_rgb_panel_t *rgb_panel)
         ESP_RETURN_ON_ERROR(gdma_link_mount_buffers(rgb_panel->dma_bb_link, 0, mount_cfgs, RGB_LCD_PANEL_BOUNCE_BUF_NUM, NULL),
                             TAG, "mount DMA bounce buffers failed");
 #if RGB_LCD_NEEDS_SEPARATE_RESTART_LINK
-        // create restart link
+        const size_t first_node_len = gdma_link_get_length(rgb_panel->dma_bb_link, 0);
+        ESP_RETURN_ON_FALSE(first_node_len > restart_skip_bytes, ESP_ERR_INVALID_ARG, TAG, "first bounce buffer DMA node too short for restart");
         gdma_link_list_config_t restart_link_cfg = {
             .item_alignment = LCD_GDMA_DESCRIPTOR_ALIGN,
             .num_items = 1, // the restart link only contains one node
@@ -1336,7 +1337,7 @@ static esp_err_t lcd_rgb_panel_init_trans_link(esp_rgb_panel_t *rgb_panel)
         gdma_buffer_mount_config_t restart_buffer_mount_cfg = {
             .buffer = rgb_panel->bounce_buffer[0] + restart_skip_bytes,
             .buffer_alignment = buffer_alignment,
-            .length = MIN(LCD_DMA_DESCRIPTOR_BUFFER_MAX_SIZE, rgb_panel->bb_size) - restart_skip_bytes,
+            .length = first_node_len - restart_skip_bytes,
         };
         ESP_RETURN_ON_ERROR(gdma_link_mount_buffers(rgb_panel->dma_restart_link, 0, &restart_buffer_mount_cfg, 1, NULL),
                             TAG, "mount DMA restart buffer failed");
@@ -1371,7 +1372,8 @@ static esp_err_t lcd_rgb_panel_init_trans_link(esp_rgb_panel_t *rgb_panel)
                                 TAG, "mount DMA frame buffer failed");
         }
 #if RGB_LCD_NEEDS_SEPARATE_RESTART_LINK
-        // create restart link
+        const size_t first_node_len = gdma_link_get_length(rgb_panel->dma_fb_links[0], 0);
+        ESP_RETURN_ON_FALSE(first_node_len > restart_skip_bytes, ESP_ERR_INVALID_ARG, TAG, "first frame buffer DMA node too short for restart");
         gdma_link_list_config_t restart_link_cfg = {
             .item_alignment = LCD_GDMA_DESCRIPTOR_ALIGN,
             .num_items = 1, // the restart link only contains one node
@@ -1383,8 +1385,9 @@ static esp_err_t lcd_rgb_panel_init_trans_link(esp_rgb_panel_t *rgb_panel)
         gdma_buffer_mount_config_t restart_buffer_mount_cfg = {
             .buffer = rgb_panel->fbs[0] + restart_skip_bytes,
             .buffer_alignment = buffer_alignment,
-            .length = MIN(LCD_DMA_DESCRIPTOR_BUFFER_MAX_SIZE, rgb_panel->fb_size) - restart_skip_bytes,
-            // the restart buffer may doesn't match the buffer alignment but it doesn't really matter in this case
+            .length = first_node_len - restart_skip_bytes,
+            // Skipping the prefetched FIFO data can leave both the address and length unaligned for encrypted PSRAM.
+            // ESP32-S3 AHB GDMA v1 handles unaligned TX reads in hardware, so skip both software alignment checks.
             .flags.bypass_buffer_addr_align_check = true,
             .flags.bypass_buffer_size_align_check = true,
         };
@@ -1442,18 +1445,9 @@ static IRAM_ATTR void lcd_rgb_panel_try_restart_transmission(esp_rgb_panel_t *pa
         }
     }
 
-    lcd_ll_fifo_reset(panel->hal.dev);
+    // Reset only GDMA to preserve the prefetched data skipped by the restart link.
     gdma_reset(panel->dma_chan);
-#if RGB_LCD_NEEDS_SEPARATE_RESTART_LINK
-    // restart the DMA by a special DMA node
     gdma_start(panel->dma_chan, gdma_link_get_head_addr(panel->dma_restart_link));
-#else
-    if (panel->bb_size) {
-        gdma_start(panel->dma_chan, gdma_link_get_head_addr(panel->dma_bb_link));
-    } else {
-        gdma_start(panel->dma_chan, gdma_link_get_head_addr(panel->dma_fb_links[panel->cur_fb_index]));
-    }
-#endif
 
     if (panel->bb_size) {
         // Fill 2nd bounce buffer while 1st is being sent out, if needed.

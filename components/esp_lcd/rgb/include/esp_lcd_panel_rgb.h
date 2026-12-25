@@ -141,7 +141,10 @@ typedef struct {
 typedef struct {
     lcd_clock_source_t clk_src;   /*!< Clock source for the RGB LCD peripheral */
     esp_lcd_rgb_timing_t timings; /*!< RGB timing parameters, including the screen resolution */
-    size_t data_width;            /*!< Number of data lines */
+    union {
+        size_t data_width __attribute__((deprecated("Deprecated, use bus_width instead"))); /*!< Deprecated, use bus_width instead. */
+        size_t bus_width;         /*!< Number of data lines on the RGB bus. */
+    };
     lcd_color_format_t in_color_format;  /*!< Format of the input data (color space and pixel format),
                                               which is the format stored in the frame buffer */
     lcd_color_format_t out_color_format; /*!< Format of the output data (color space and pixel format),

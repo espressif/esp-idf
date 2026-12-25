@@ -12,6 +12,7 @@
 #include "soc/soc_caps.h"
 #include "esp_lcd_panel_rgb.h"
 #include "esp_lcd_panel_ops.h"
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "esp_attr.h"
 #include "hal/lcd_ll.h"
@@ -36,7 +37,7 @@ static esp_lcd_panel_handle_t test_rgb_panel_initialization(size_t data_width, l
 {
     esp_lcd_panel_handle_t panel_handle = NULL;
     esp_lcd_rgb_panel_config_t panel_config = {
-        .data_width = data_width,
+        .bus_width = data_width,
         .in_color_format = in_color_format,
         .out_color_format = out_color_format,
         .dma_burst_size = 64,
@@ -202,7 +203,7 @@ TEST_CASE("lcd_rgb_panel_rgb2rgb_requires_output_bus_width", "[lcd]")
     esp_lcd_panel_handle_t panel_handle = NULL;
     // An 8-bit bus cannot emit one RGB888 pixel per PCLK.
     esp_lcd_rgb_panel_config_t panel_config = {
-        .data_width = 8,
+        .bus_width = 8,
         .in_color_format = LCD_COLOR_FMT_RGB565,
         .out_color_format = LCD_COLOR_FMT_RGB888,
         .timings = {
@@ -214,7 +215,7 @@ TEST_CASE("lcd_rgb_panel_rgb2rgb_requires_output_bus_width", "[lcd]")
     TEST_ASSERT_NULL(panel_handle);
 
     // RGB888 to RGB565 needs a 16-bit bus, so a 24-bit bus is rejected as well.
-    panel_config.data_width = 24;
+    panel_config.bus_width = 24;
     panel_config.in_color_format = LCD_COLOR_FMT_RGB888;
     panel_config.out_color_format = LCD_COLOR_FMT_RGB565;
     TEST_ESP_ERR(ESP_ERR_NOT_SUPPORTED, esp_lcd_new_rgb_panel(&panel_config, &panel_handle));
@@ -310,27 +311,48 @@ TEST_CASE("lcd_rgb_panel_update_pclk", "[lcd]")
 TEST_CASE("lcd_rgb_panel_restart", "[lcd]")
 {
 #if CONFIG_IDF_TARGET_ESP32S3
-    uint8_t *img = malloc(TEST_IMG_SIZE);
-    TEST_ASSERT_NOT_NULL(img);
+    const size_t block_size = 256 * 1024;
+    uint8_t *load_buf = heap_caps_malloc(2 * block_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    TEST_ASSERT_NOT_NULL(load_buf);
+    memset(load_buf, 0xA5, block_size);
 
-    printf("initialize RGB panel with stream mode\r\n");
+    // Let GDMA read the frame buffer directly from PSRAM without bounce buffers.
     esp_lcd_panel_handle_t panel_handle = test_rgb_panel_initialization(16, LCD_COLOR_FMT_RGB565, LCD_COLOR_FMT_RGB565, 0, LCD_CLK_SRC_DEFAULT, false, false, NULL, NULL);
-    printf("flush one clock block to the LCD\r\n");
-    uint8_t color_byte = rand() & 0xFF;
-    int x_start = rand() % (TEST_LCD_H_RES - 100);
-    int y_start = rand() % (TEST_LCD_V_RES - 100);
-    memset(img, color_byte, TEST_IMG_SIZE);
-    esp_lcd_panel_draw_bitmap(panel_handle, x_start, y_start, x_start + 100, y_start + 100, img);
-    printf("The LCD driver should keep flushing the color block in the background (as it's in stream mode)\r\n");
+    const uint16_t colors[] = {0xF800, 0x07E0, 0x001F, 0xFFFF};
+    uint16_t *line = malloc(TEST_LCD_H_RES * sizeof(*line));
+    TEST_ASSERT_NOT_NULL(line);
+    for (int x = 0; x < TEST_LCD_H_RES; x++) {
+        line[x] = colors[x * 4 / TEST_LCD_H_RES];
+    }
+    // Mark the last prefetched pixel with a vertical white line.
+    line[LCD_LL_FIFO_DEPTH] = 0xFFFF;
+    for (int y = 0; y < TEST_LCD_V_RES; y++) {
+        TEST_ESP_OK(esp_lcd_panel_draw_bitmap(panel_handle, 0, y, TEST_LCD_H_RES, y + 1, line));
+    }
+    free(line);
+    printf("Baseline: check the red, green, blue and white bars at %d Hz\r\n", TEST_LCD_PIXEL_CLOCK_HZ);
     vTaskDelay(pdMS_TO_TICKS(1000));
 
-    printf("Restart the DMA transmission in the background\r\n");
+    printf("30 MHz PCLK with continuous PSRAM copies for 1 second\r\n");
+    TEST_ESP_OK(esp_lcd_rgb_panel_set_pclk(panel_handle, 30000000));
+    // Keep the compiler from eliminating repeated copies while GDMA scans the unchanged frame buffer.
+    void *(*volatile copy_block)(void *, const void *, size_t) = memcpy;
+    uint32_t copies = 0;
+    const int64_t end_us = esp_timer_get_time() + 1000000;
+    do {
+        copy_block(load_buf + block_size, load_buf, block_size);
+        if (++copies % 8 == 0) {
+            vTaskDelay(1);
+        }
+    } while (esp_timer_get_time() < end_us);
+    free(load_buf);
+    printf("PSRAM load stopped after %" PRIu32 " copies of 256 KiB\r\n", copies);
+
+    printf("Restart at 30 MHz and check the bars and white line for 1 second\r\n");
     TEST_ESP_OK(esp_lcd_rgb_panel_restart(panel_handle));
     vTaskDelay(pdMS_TO_TICKS(1000));
 
-    printf("delete RGB panel\r\n");
     TEST_ESP_OK(esp_lcd_panel_del(panel_handle));
-    free(img);
 #else
     printf("initialize RGB panel with stream mode\r\n");
     esp_lcd_panel_handle_t panel_handle = test_rgb_panel_initialization(16, LCD_COLOR_FMT_RGB565, LCD_COLOR_FMT_RGB565, 0, LCD_CLK_SRC_DEFAULT, false, false, NULL, NULL);

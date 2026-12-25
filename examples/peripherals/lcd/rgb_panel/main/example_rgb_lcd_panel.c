@@ -41,7 +41,7 @@ esp_err_t example_rgb_lcd_panel_new(esp_lcd_panel_handle_t *panel_handle)
 
     // Fill one esp_lcd_rgb_panel_config_t in one place: bus width, GPIO routing, timing, and frame buffers.
     esp_lcd_rgb_panel_config_t panel_config = {
-        .data_width = CONFIG_EXAMPLE_LCD_DATA_LINES,
+        .bus_width = CONFIG_EXAMPLE_LCD_DATA_LINES,
         .dma_burst_size = 64,
         .num_fbs = EXAMPLE_RGB_PANEL_NUM_FBS,
 #if CONFIG_EXAMPLE_USE_BOUNCE_BUFFER
