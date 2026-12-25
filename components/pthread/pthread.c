@@ -739,8 +739,13 @@ int pthread_mutex_timedlock(pthread_mutex_t *mutex, const struct timespec *timeo
 
     struct timespec currtime;
     clock_gettime(CLOCK_REALTIME, &currtime);
-    TickType_t tmo = ((timeout->tv_sec - currtime.tv_sec) * 1000 +
-                      (timeout->tv_nsec - currtime.tv_nsec) / 1000000) / portTICK_PERIOD_MS;
+    /* POSIX requires a free mutex to be taken even when the deadline has passed */
+    TickType_t tmo = 0;
+    if ((timeout->tv_sec > currtime.tv_sec) ||
+            ((timeout->tv_sec == currtime.tv_sec) && (timeout->tv_nsec > currtime.tv_nsec))) {
+        tmo = ((timeout->tv_sec - currtime.tv_sec) * 1000 +
+               (timeout->tv_nsec - currtime.tv_nsec) / 1000000) / portTICK_PERIOD_MS;
+    }
 
     res = pthread_mutex_lock_internal((esp_pthread_mutex_t *)*mutex, tmo);
     if (res == EBUSY) {
