@@ -147,6 +147,146 @@ TEST_CASE("esp console init/deinit with context test", "[console]")
     TEST_ESP_OK(esp_console_deinit());
 }
 
+static int s_func_calls;
+static int s_func_w_context_calls;
+
+static int do_count_func_cmd(int argc, char **argv)
+{
+    s_func_calls++;
+    return 0;
+}
+
+static int do_count_func_w_context_cmd(void *context, int argc, char **argv)
+{
+    s_func_w_context_calls++;
+    return 0;
+}
+
+TEST_CASE("esp console replaces a command with the other function type", "[console]")
+{
+    esp_console_config_t console_config = ESP_CONSOLE_CONFIG_DEFAULT();
+    TEST_ESP_OK(esp_console_init(&console_config));
+    const esp_console_cmd_t cmd_func = {
+        .command = "count",
+        .func = do_count_func_cmd,
+    };
+    const esp_console_cmd_t cmd_func_w_context = {
+        .command = "count",
+        .func_w_context = do_count_func_w_context_cmd,
+    };
+    s_func_calls = 0;
+    s_func_w_context_calls = 0;
+    int ret;
+
+    TEST_ESP_OK(esp_console_cmd_register(&cmd_func));
+    TEST_ESP_OK(esp_console_cmd_register(&cmd_func_w_context));
+    TEST_ESP_OK(esp_console_run("count", &ret));
+    TEST_ASSERT_EQUAL(0, s_func_calls);
+    TEST_ASSERT_EQUAL(1, s_func_w_context_calls);
+
+    TEST_ESP_OK(esp_console_cmd_register(&cmd_func));
+    TEST_ESP_OK(esp_console_run("count", &ret));
+    TEST_ASSERT_EQUAL(1, s_func_calls);
+    TEST_ASSERT_EQUAL(1, s_func_w_context_calls);
+
+    TEST_ESP_OK(esp_console_deinit());
+}
+
+static int do_deregister_self_cmd(int argc, char **argv)
+{
+    return esp_console_cmd_deregister(argv[0]) == ESP_OK ? 0 : 1;
+}
+
+TEST_CASE("esp console command can deregister itself", "[console]")
+{
+    esp_console_config_t console_config = ESP_CONSOLE_CONFIG_DEFAULT();
+    TEST_ESP_OK(esp_console_init(&console_config));
+    const esp_console_cmd_t cmd = {
+        .command = "once",
+        .func = do_deregister_self_cmd,
+    };
+    TEST_ESP_OK(esp_console_cmd_register(&cmd));
+
+    int ret = -1;
+    /* on chips, heap poisoning exposes a use of the command after it is freed */
+    TEST_ESP_OK(esp_console_run("once", &ret));
+    TEST_ASSERT_EQUAL(0, ret);
+    TEST_ESP_ERR(ESP_ERR_NOT_FOUND, esp_console_run("once", &ret));
+
+    TEST_ESP_OK(esp_console_deinit());
+}
+
+TEST_CASE("esp console help command can be registered again", "[console]")
+{
+    esp_console_config_t console_config = ESP_CONSOLE_CONFIG_DEFAULT();
+    TEST_ESP_OK(esp_console_init(&console_config));
+    /* The leak check of the test app fails if the arguments of a replaced help command leak.
+     * There is no leak check on Linux. */
+    for (int i = 0; i < 5; i++) {
+        TEST_ESP_OK(esp_console_register_help_command());
+    }
+    int ret = -1;
+    TEST_ESP_OK(esp_console_run("help", &ret));
+    TEST_ASSERT_EQUAL(0, ret);
+    TEST_ESP_OK(esp_console_deinit());
+}
+
+TEST_CASE("esp console new repl keeps a console that is already initialized", "[console]")
+{
+    esp_console_config_t console_config = ESP_CONSOLE_CONFIG_DEFAULT();
+    TEST_ESP_OK(esp_console_init(&console_config));
+    const esp_console_cmd_t cmd = {
+        .command = "count",
+        .func = do_count_func_cmd,
+    };
+    TEST_ESP_OK(esp_console_cmd_register(&cmd));
+    s_func_calls = 0;
+    int ret;
+
+    esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
+    esp_console_repl_t *repl = NULL;
+    TEST_ESP_ERR(ESP_ERR_INVALID_STATE, esp_console_new_repl_stdio(&repl_config, &repl));
+    TEST_ASSERT_NULL(repl);
+    TEST_ESP_OK(esp_console_run("count", &ret));
+    TEST_ASSERT_EQUAL(1, s_func_calls);
+
+    TEST_ESP_OK(esp_console_deinit());
+}
+
+#if !CONFIG_IDF_TARGET_LINUX
+TEST_CASE("esp console new repl keeps the UART of a console that is already initialized", "[console]")
+{
+    esp_console_config_t console_config = ESP_CONSOLE_CONFIG_DEFAULT();
+    TEST_ESP_OK(esp_console_init(&console_config));
+    TEST_ESP_OK(uart_driver_install(UART_NUM_1, 256, 0, 0, NULL, 0));
+
+    esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
+    esp_console_dev_uart_config_t uart_config = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
+    uart_config.channel = UART_NUM_1;
+    esp_console_repl_t *repl = NULL;
+    TEST_ESP_ERR(ESP_ERR_INVALID_STATE, esp_console_new_repl_uart(&uart_config, &repl_config, &repl));
+    TEST_ASSERT_NULL(repl);
+    TEST_ASSERT_TRUE(uart_is_driver_installed(UART_NUM_1));
+
+    TEST_ESP_OK(uart_driver_delete(UART_NUM_1));
+    TEST_ESP_OK(esp_console_deinit());
+}
+#endif // !CONFIG_IDF_TARGET_LINUX
+
+TEST_CASE("esp console new repl releases the console if it fails", "[console]")
+{
+    esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
+    repl_config.max_cmdline_length = 1; // linenoise rejects this length
+    esp_console_repl_t *repl = NULL;
+    /* The leak check of the test app fails if the arguments of the help command leak.
+     * There is no leak check on Linux. */
+    for (int i = 0; i < 5; i++) {
+        TEST_ASSERT_NOT_EQUAL(ESP_OK, esp_console_new_repl_stdio(&repl_config, &repl));
+        TEST_ASSERT_NULL(repl);
+    }
+    TEST_ESP_ERR(ESP_ERR_INVALID_STATE, esp_console_deinit());
+}
+
 static bool can_terminate = false;
 static SemaphoreHandle_t s_test_console_mutex = NULL;
 static StaticSemaphore_t s_test_console_mutex_buf;

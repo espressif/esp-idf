@@ -346,6 +346,7 @@ struct esp_console_repl_s {
  *
  * @return
  *      - ESP_OK on success
+ *      - ESP_ERR_INVALID_STATE if the console is already initialized
  *      - ESP_FAIL Parameter error
  */
 esp_err_t esp_console_new_repl_uart(const esp_console_dev_uart_config_t *dev_config,
@@ -376,6 +377,7 @@ esp_err_t esp_console_new_repl_uart(const esp_console_dev_uart_config_t *dev_con
  *
  * @return
  *      - ESP_OK on success
+ *      - ESP_ERR_INVALID_STATE if the console is already initialized
  *      - ESP_FAIL Parameter error
  */
 esp_err_t esp_console_new_repl_usb_cdc(const esp_console_dev_usb_cdc_config_t *dev_config,
@@ -406,6 +408,7 @@ esp_err_t esp_console_new_repl_usb_cdc(const esp_console_dev_usb_cdc_config_t *d
  *
  * @return
  *      - ESP_OK on success
+ *      - ESP_ERR_INVALID_STATE if the console is already initialized
  *      - ESP_FAIL Parameter error
  */
 esp_err_t esp_console_new_repl_usb_serial_jtag(const esp_console_dev_usb_serial_jtag_config_t *dev_config,
@@ -425,7 +428,8 @@ esp_err_t esp_console_new_repl_usb_serial_jtag(const esp_console_dev_usb_serial_
  *
  * @param repl_config Pointer to the REPL configuration structure.
  * @param ret_repl Output pointer that will be assigned the created REPL instance.
- * @return ESP_OK if the REPL instance was created successfully, or an error code if creation failed.
+ * @return ESP_OK if the REPL instance was created successfully, ESP_ERR_INVALID_STATE if the console is
+ *         already initialized, or another error code if creation failed.
  */
 esp_err_t esp_console_new_repl_stdio(const esp_console_repl_config_t *repl_config, esp_console_repl_t **ret_repl);
 
