@@ -1027,6 +1027,12 @@ esp_err_t ieee802154_mac_deinit(void)
         if (unlikely(ret != ESP_OK)) {
             ESP_LOGE(IEEE802154_TAG, "%s(%d): IEEE802154 MAC ISR deinit failed", __FUNCTION__, __LINE__);
         }
+        // Stop the operation in progress, if any, before the MAC clock is gated. Otherwise the MAC is left as
+        // it was (e.g. receiving) and it keeps the radio away from the other modems.
+        ieee802154_ll_disable_events(IEEE802154_EVENT_MASK);
+        event_end_process();
+        ieee802154_set_cmd(IEEE802154_CMD_STOP);
+        ieee802154_sec_clear();
     }
     ESP_RETURN_ON_FALSE(ieee802154_sleep_deinit() == ESP_OK, ESP_FAIL, IEEE802154_TAG, "IEEE802154 MAC sleep deinit failed");
     return ret;
