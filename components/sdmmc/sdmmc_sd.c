@@ -768,15 +768,17 @@ uint32_t sdmmc_sd_get_erase_timeout_ms(const sdmmc_card_t* card, int arg, size_t
                 card->ssr.erase_timeout != 0 &&
                 card->ssr.erase_offset != 0) {
             /* Card supports erase timeout estimation. See the erase timeout equation in SD spec. */
-            uint32_t timeout_sec = card->ssr.erase_offset +
-                card->ssr.erase_timeout * (erase_size_kb + card->ssr.alloc_unit_kb - 1) /
-                    (card->ssr.erase_size_au * card->ssr.alloc_unit_kb);
+            uint64_t timeout_sec = card->ssr.erase_offset +
+                (uint64_t) card->ssr.erase_timeout * (erase_size_kb + card->ssr.alloc_unit_kb - 1) /
+                    ((uint64_t) card->ssr.erase_size_au * card->ssr.alloc_unit_kb);
+            /* The host drivers handle command timeouts as int */
+            uint32_t timeout_ms = MIN(timeout_sec * 1000, INT32_MAX);
             ESP_LOGD(TAG, "%s: erase timeout %" PRIu32 " s (erasing %" PRIu32 " kB, ES=%" PRIu32 ", ET=%" PRIu32 ", EO=%" PRIu32 ", AU=%" PRIu32 " kB)",
-                     __func__, timeout_sec, (uint32_t) erase_size_kb, (uint32_t) card->ssr.erase_size_au,
+                     __func__, timeout_ms / 1000, (uint32_t) erase_size_kb, (uint32_t) card->ssr.erase_size_au,
                      (uint32_t) card->ssr.erase_timeout, (uint32_t) card->ssr.erase_offset, (uint32_t) card->ssr.alloc_unit_kb);
-            return timeout_sec * 1000;
+            return timeout_ms;
         } else {
-            uint32_t timeout_ms = SDMMC_SD_DISCARD_TIMEOUT * erase_size_kb / card->csd.sector_size;
+            uint32_t timeout_ms = (uint64_t) SDMMC_SD_DISCARD_TIMEOUT * erase_size_kb / card->csd.sector_size;
             timeout_ms = MAX(1000, timeout_ms);
             ESP_LOGD(TAG, "%s: erase timeout %" PRIu32 " s (erasing %" PRIu32 " kB, %" PRIu32 " ms per sector)",
                      __func__, (uint32_t) (timeout_ms / 1000), (uint32_t) erase_size_kb, (uint32_t) SDMMC_SD_DISCARD_TIMEOUT);
