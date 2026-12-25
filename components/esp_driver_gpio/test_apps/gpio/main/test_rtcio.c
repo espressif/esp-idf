@@ -14,6 +14,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "esp_err.h"
 #include "esp_log.h"
 #include "hal/rtc_io_periph.h"
@@ -69,6 +70,70 @@ TEST_CASE("RTCIO_input/output_test", "[rtcio]")
     }
     ESP_LOGI(TAG, "RTCIO input/output test over");
 }
+
+#if SOC_LP_IO_CLOCK_IS_INDEPENDENT && SOC_RTCIO_WAKE_SUPPORTED && !CONFIG_FREERTOS_UNICORE
+#define TEST_CONCURRENT_COUNT 20000
+
+typedef struct {
+    gpio_num_t gpio_num;
+    volatile bool stop;
+    volatile esp_err_t err;
+    SemaphoreHandle_t done;
+} test_wakeup_task_ctx_t;
+
+static void test_wakeup_task(void *arg)
+{
+    test_wakeup_task_ctx_t *ctx = (test_wakeup_task_ctx_t *)arg;
+    while (!ctx->stop && ctx->err == ESP_OK) {
+        ctx->err = gpio_wakeup_enable(ctx->gpio_num, GPIO_INTR_LOW_LEVEL);
+        if (ctx->err == ESP_OK) {
+            ctx->err = gpio_wakeup_disable(ctx->gpio_num);
+        }
+    }
+    xSemaphoreGive(ctx->done);
+    vTaskDelete(NULL);
+}
+
+/*
+ * Test that one core can init/deinit an RTC IO while the other core changes the wakeup configuration of another one.
+ * Both paths update the LP IO clock. If they take their locks in different orders, the two cores deadlock.
+ */
+TEST_CASE("RTCIO_concurrent_init_and_wakeup_test", "[rtcio]")
+{
+    gpio_num_t pins[2];
+    int pin_count = 0;
+    for (int i = 0; i < GPIO_PIN_COUNT && pin_count < 2; i++) {
+        if (GPIO_IS_VALID_OUTPUT_GPIO(i) && rtc_gpio_is_valid_gpio(i)) {
+            pins[pin_count++] = i;
+        }
+    }
+    TEST_ASSERT_EQUAL(2, pin_count);
+
+    test_wakeup_task_ctx_t ctx = {
+        .gpio_num = pins[1],
+        .err = ESP_OK,
+        .done = xSemaphoreCreateBinary(),
+    };
+    TEST_ASSERT_NOT_NULL(ctx.done);
+    TEST_ASSERT_EQUAL(pdPASS, xTaskCreatePinnedToCore(test_wakeup_task, "wakeup", 4096, &ctx, uxTaskPriorityGet(NULL),
+                                                      NULL, !xPortGetCoreID()));
+
+    esp_err_t err = ESP_OK;
+    for (int i = 0; i < TEST_CONCURRENT_COUNT && err == ESP_OK; i++) {
+        err = rtc_gpio_init(pins[0]);
+        if (err == ESP_OK) {
+            err = rtc_gpio_deinit(pins[0]);
+        }
+    }
+
+    ctx.stop = true;
+    xSemaphoreTake(ctx.done, portMAX_DELAY);
+    vSemaphoreDelete(ctx.done);
+    vTaskDelay(100 / portTICK_PERIOD_MS); // let the idle task free the deleted task
+    RTCIO_CHECK(err);
+    RTCIO_CHECK(ctx.err);
+}
+#endif // SOC_LP_IO_CLOCK_IS_INDEPENDENT && SOC_RTCIO_WAKE_SUPPORTED && !CONFIG_FREERTOS_UNICORE
 
 /*
  * Test pullup/pulldown function.
