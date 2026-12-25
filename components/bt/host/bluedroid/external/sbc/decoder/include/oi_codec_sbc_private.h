@@ -98,6 +98,7 @@ typedef struct {
         const OI_UINT8 *r;
         OI_UINT8 *w;
     } ptr;
+    const OI_UINT8 *end;
     OI_UINT32 value;
     OI_UINT bitPtr;
 } OI_BITSTREAM;

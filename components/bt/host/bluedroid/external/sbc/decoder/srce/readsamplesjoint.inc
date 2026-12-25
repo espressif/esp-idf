@@ -62,6 +62,7 @@
     OI_UINT8 *ptr = global_bs->ptr.w;
     OI_UINT32 value = global_bs->value;
     OI_UINT bitPtr = global_bs->bitPtr;
+    const OI_UINT8 *end = global_bs->end;
     OI_UINT8 jmask = common->frameInfo.join << (8 - NROF_SUBBANDS);
 
     do {
@@ -79,7 +80,7 @@
             OI_UINT8 bits = *bits_array++;
             OI_INT sf = *sf_array++;
 
-            OI_BITSTREAM_READUINT(raw, bits, ptr, value, bitPtr);
+            OI_BITSTREAM_READUINT(raw, bits, ptr, end, value, bitPtr);
             dequant = OI_SBC_Dequant(raw, sf, bits);
             *s++ = dequant;
         } while (--sb);
@@ -93,7 +94,7 @@
             OI_UINT8 bits = *bits_array++;
             OI_INT sf = *sf_array++;
 
-            OI_BITSTREAM_READUINT(raw, bits, ptr, value, bitPtr);
+            OI_BITSTREAM_READUINT(raw, bits, ptr, end, value, bitPtr);
             dequant = OI_SBC_Dequant(raw, sf, bits);
             /*
              * Check if we need to do mid/side
