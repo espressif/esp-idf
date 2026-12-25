@@ -79,6 +79,8 @@
 #define SOC_LIGHT_SLEEP_SUPPORTED       1
 #define SOC_DEEP_SLEEP_SUPPORTED        1
 #define SOC_MODEM_CLOCK_SUPPORTED       1
+#define SOC_MODEM_DOMAIN_RESET_WITH_CHIP_RESET  1
+#define SOC_MODEM_DOMAIN_ICG_ACTIVE_PREINIT_SUPPORTED (1)
 #define SOC_PM_SUPPORTED                1
 
 /*-------------------------- XTAL CAPS ---------------------------------------*/

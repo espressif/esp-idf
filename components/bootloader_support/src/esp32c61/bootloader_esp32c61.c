@@ -43,6 +43,7 @@
 #include "soc/lp_wdt_reg.h"
 #include "hal/efuse_hal.h"
 #include "hal/lpwdt_ll.h"
+#include "esp_private/modem_init.h"
 
 static const char *TAG = "boot.esp32c61";
 
@@ -85,6 +86,9 @@ static void bootloader_super_wdt_auto_feed(void)
 
 static inline void bootloader_hardware_init(void)
 {
+#if SOC_MODEM_CLOCK_SUPPORTED
+    esp_modem_domain_init_early();
+#endif
     // In 80MHz flash mode, ROM sets the mspi module clk divider to 2, fix it here
 #if CONFIG_ESPTOOLPY_FLASHFREQ_80M && !CONFIG_APP_BUILD_TYPE_RAM
     clk_ll_mspi_fast_set_hs_divider(6);

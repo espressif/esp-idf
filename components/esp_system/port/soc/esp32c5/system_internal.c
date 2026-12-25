@@ -27,6 +27,7 @@
 #if SOC_MODEM_CLOCK_SUPPORTED
 #include "hal/modem_syscon_ll.h"
 #include "hal/modem_lpcon_ll.h"
+#include "hal/modem_clock_ll.h"
 #endif
 #include "esp_private/cache_err_int.h"
 
@@ -44,6 +45,7 @@ void IRAM_ATTR esp_system_reset_modules_on_exit(void)
 #if SOC_MODEM_CLOCK_SUPPORTED
     modem_syscon_ll_reset_all(&MODEM_SYSCON);
     modem_lpcon_ll_reset_all(&MODEM_LPCON);
+    modem_clock_ll_reset();
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32C5_BETA3_VERSION
@@ -62,7 +64,6 @@ void IRAM_ATTR esp_system_reset_modules_on_exit(void)
     SET_PERI_REG_MASK(PCR_GDMA_CONF_REG, PCR_GDMA_RST_EN);
 #if CONFIG_IDF_TARGET_ESP32C5_BETA3_VERSION
     SET_PERI_REG_MASK(PCR_SDIO_SLAVE_CONF_REG, PCR_SDIO_SLAVE_RST_EN);
-    SET_PERI_REG_MASK(PCR_MODEM_CONF_REG, PCR_MODEM_RST_EN);
     SET_PERI_REG_MASK(PCR_PWM_CONF_REG, PCR_PWM_RST_EN);
     SET_PERI_REG_MASK(PCR_REGDMA_CONF_REG, PCR_REGDMA_RST_EN);
 
