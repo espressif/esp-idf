@@ -76,7 +76,7 @@ void rtc_clk_init(rtc_clk_config_t cfg)
     pmu_ll_set_dcdc_en(&PMU, true);
     pmu_ll_set_dcdc_switch_force_power_down(&PMU, false);
     pmu_ll_hp_set_dcm_vset(&PMU, PMU_MODE_HP_ACTIVE, hp_dcmvset);
-    esp_rom_delay_us(1000);
+    esp_rom_delay_us(CONFIG_ESP_DCDC_STARTUP_DELAY_US);
 #if CONFIG_ESP32P4_REV_MIN_FULL >= 300
     if (ESP_CHIP_REV_ABOVE(chip_version, 301)) {
         REG_SET_FIELD(LP_SYSTEM_REG_SYS_CTRL_REG, LP_SYSTEM_REG_LP_FIB_SEL, 0xEF);// lp_fib_sel bit4 set to 0: select dig_fib_reg instead of ana_fib_reg
