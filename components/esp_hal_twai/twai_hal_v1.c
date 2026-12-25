@@ -160,6 +160,13 @@ uint16_t twai_hal_get_rec(twai_hal_context_t *hal_ctx)
 void twai_hal_start(twai_hal_context_t *hal_ctx)
 {
     twai_ll_set_mode(hal_ctx->dev, hal_ctx->enable_listen_only, hal_ctx->enable_self_test, hal_ctx->enable_loopback);
+    if (twai_ll_get_status(hal_ctx->dev) & TWAI_LL_STATUS_BS) {
+        //Clearing the TEC in bus-off would leave the controller stuck, let it recover instead
+        (void) twai_ll_get_and_clear_intrs(hal_ctx->dev);
+        twai_hal_start_bus_recovery(hal_ctx);
+        return;
+    }
+    TWAI_HAL_CLEAR_BITS(hal_ctx->state_flags, TWAI_HAL_STATE_FLAG_BUS_OFF | TWAI_HAL_STATE_FLAG_RECOVERING);
     //Clear the TEC and REC
     twai_ll_set_tec(hal_ctx->dev, 0);
 #if TWAI_LL_HAS_LOM_DOM_ISSUE

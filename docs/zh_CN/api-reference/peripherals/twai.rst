@@ -366,6 +366,8 @@ TWAI控制器能够检测由于总线干扰产生的/损坏的不符合帧格式
 
 当错误导致节点状态变化时，会进入 :cpp:member:`twai_event_callbacks_t::on_state_change` 回调，可在回调中查看节点的状态变化。若节点已经离线且需要恢复，需要在task中调用 :cpp:func:`twai_node_recover`。 **但注意，控制器不会立即恢复** ，需要在检测到 129 次连续 11 个隐性位后才会自动重新连接到总线。
 
+节点离线时，硬件会丢弃正在发送的帧。驱动会在 :cpp:member:`twai_event_callbacks_t::on_state_change` 回调之后，立即通过 :cpp:member:`twai_event_callbacks_t::on_tx_done` 回调报告该帧发送失败。仍在发送队列中的帧会继续保留。
+
 节点恢复完成时同样进入 :cpp:member:`twai_event_callbacks_t::on_state_change` 回调，状态由 :cpp:enumerator:`TWAI_ERROR_BUS_OFF` 变为 :cpp:enumerator:`TWAI_ERROR_ACTIVE`。恢复完成的节点可以立即进行传输，如果发送队列中有未完成的任务，驱动将立即发起新的传输。
 
 关于低功耗

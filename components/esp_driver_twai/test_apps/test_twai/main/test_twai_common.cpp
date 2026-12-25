@@ -20,6 +20,7 @@
 #include "esp_twai_onchip.h"
 #include "hal/twai_periph.h"
 #include "soc/gpio_sig_map.h"
+#include "esp_rom_gpio.h"
 #include "esp_private/gpio.h"
 #include "driver/uart.h" // for baudrate detection
 
@@ -1213,6 +1214,148 @@ TEST_CASE("twai tx error not leads rx data shift (loopback)", "[twai]")
     vTaskDelay(pdMS_TO_TICKS(100));
 
     TEST_ASSERT_FALSE(s_twai_rx_bad_frame);
+    TEST_ESP_OK(twai_node_disable(node_hdl));
+    TEST_ESP_OK(twai_node_delete(node_hdl));
+}
+
+typedef struct {
+    atomic_int done;
+    atomic_int failed;
+    const twai_frame_t *last_failed;
+    bool failed_after_bus_off;
+    atomic_bool bus_off;
+} test_bus_off_ctx_t;
+
+static IRAM_ATTR bool test_bus_off_tx_done_cb(twai_node_handle_t handle, const twai_tx_done_event_data_t *edata, void *user_ctx)
+{
+    test_bus_off_ctx_t *ctx = (test_bus_off_ctx_t *)user_ctx;
+    if (!edata->is_tx_success) {
+        ctx->last_failed = edata->done_tx_frame;
+        ctx->failed_after_bus_off = ctx->bus_off;
+        ctx->failed++;
+    }
+    ctx->done++;
+    return false;
+}
+
+static IRAM_ATTR bool test_bus_off_state_cb(twai_node_handle_t handle, const twai_state_change_event_data_t *edata, void *user_ctx)
+{
+    ((test_bus_off_ctx_t *)user_ctx)->bus_off = (edata->new_sta == TWAI_ERROR_BUS_OFF);
+    return false;
+}
+
+// Without its RX line the node reads back none of the bits it sends, so any transmission takes it to bus-off
+static void test_connect_rx(bool connect)
+{
+    esp_rom_gpio_connect_in_signal(connect ? TEST_TX_GPIO : GPIO_MATRIX_CONST_ONE_INPUT, twai_periph_signals[0].rx_sig, false);
+}
+
+static void test_wait_node_state(twai_node_handle_t node_hdl, twai_error_state_t state)
+{
+    twai_node_status_t node_status = {};
+    for (int i = 0; i < 100; i++) {
+        TEST_ESP_OK(twai_node_get_info(node_hdl, &node_status, NULL));
+        if (node_status.state == state) {
+            return;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    TEST_ASSERT_EQUAL(state, node_status.state);
+}
+
+static twai_node_handle_t test_new_bus_off_node(test_bus_off_ctx_t *ctx)
+{
+    twai_node_handle_t node_hdl;
+    twai_onchip_node_config_t node_config = {};
+    node_config.io_cfg.tx = TEST_TX_GPIO;
+    node_config.io_cfg.rx = TEST_TX_GPIO;   // Using same pin for test without transceiver
+    node_config.io_cfg.quanta_clk_out = GPIO_NUM_NC;
+    node_config.io_cfg.bus_off_indicator = GPIO_NUM_NC;
+    node_config.bit_timing.bitrate = 100000;
+    node_config.fail_retry_cnt = -1;
+    node_config.tx_queue_depth = 4;
+    node_config.flags.enable_self_test = true;
+    TEST_ESP_OK(twai_new_node_onchip(&node_config, &node_hdl));
+
+    twai_event_callbacks_t user_cbs = {};
+    user_cbs.on_tx_done = test_bus_off_tx_done_cb;
+    user_cbs.on_state_change = test_bus_off_state_cb;
+    TEST_ESP_OK(twai_node_register_event_callbacks(node_hdl, &user_cbs, ctx));
+    TEST_ESP_OK(twai_node_enable(node_hdl));
+    return node_hdl;
+}
+
+// The first frame takes the node to bus-off, the others stay queued
+static void test_send_until_bus_off(twai_node_handle_t node_hdl, test_bus_off_ctx_t *ctx, twai_frame_t *frames, int frame_num)
+{
+    int done_before = ctx->done;
+    int failed_before = ctx->failed;
+    test_connect_rx(false);
+    for (int i = 0; i < frame_num; i++) {
+        frames[i] = {};
+        frames[i].header.id = 0x100 + i;
+        TEST_ESP_OK(twai_node_transmit(node_hdl, &frames[i], 500));
+    }
+    test_wait_node_state(node_hdl, TWAI_ERROR_BUS_OFF);
+    vTaskDelay(pdMS_TO_TICKS(10));
+
+    TEST_ASSERT_EQUAL(done_before + 1, ctx->done);
+    TEST_ASSERT_EQUAL(failed_before + 1, ctx->failed);
+    TEST_ASSERT_EQUAL_PTR(&frames[0], ctx->last_failed);
+    TEST_ASSERT_TRUE(ctx->failed_after_bus_off);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, twai_node_transmit(node_hdl, &frames[0], 0));
+    test_connect_rx(true);
+}
+
+TEST_CASE("twai tx done once per frame across bus off (loopback)", "[twai]")
+{
+    test_bus_off_ctx_t ctx = {};
+    twai_frame_t frames[4];
+    twai_node_handle_t node_hdl = test_new_bus_off_node(&ctx);
+
+    for (int round = 1; round <= 5; round++) {
+        test_send_until_bus_off(node_hdl, &ctx, frames, 4);
+        TEST_ESP_OK(twai_node_recover(node_hdl));
+        test_wait_node_state(node_hdl, TWAI_ERROR_ACTIVE);
+        TEST_ESP_OK(twai_node_transmit_wait_all_done(node_hdl, 1000));
+        vTaskDelay(pdMS_TO_TICKS(10));
+        TEST_ASSERT_EQUAL(4 * round, ctx.done);
+        TEST_ASSERT_EQUAL(round, ctx.failed);
+    }
+
+    TEST_ESP_OK(twai_node_disable(node_hdl));
+    TEST_ESP_OK(twai_node_delete(node_hdl));
+}
+
+TEST_CASE("twai disable in bus off (loopback)", "[twai]")
+{
+    test_bus_off_ctx_t ctx = {};
+    twai_frame_t frames[4];
+    twai_node_handle_t node_hdl = test_new_bus_off_node(&ctx);
+
+    for (int round = 1; round <= 5; round++) {
+        // the last round leaves the queue empty
+        int frame_num = (round == 5) ? 1 : 4;
+        test_send_until_bus_off(node_hdl, &ctx, frames, frame_num);
+        if (round % 2) {
+            TEST_ESP_OK(twai_node_recover(node_hdl));
+        }
+        TEST_ESP_OK(twai_node_disable(node_hdl));
+        TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, twai_node_disable(node_hdl));
+        TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, twai_node_recover(node_hdl));
+        vTaskDelay(pdMS_TO_TICKS(50));
+        TEST_ASSERT_EQUAL(4 * (round - 1) + 1, ctx.done);
+
+        TEST_ESP_OK(twai_node_enable(node_hdl));
+        TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, twai_node_enable(node_hdl));
+        test_wait_node_state(node_hdl, TWAI_ERROR_ACTIVE);
+        TEST_ESP_OK(twai_node_transmit_wait_all_done(node_hdl, 1000));
+        vTaskDelay(pdMS_TO_TICKS(10));
+        TEST_ASSERT_EQUAL(4 * (round - 1) + frame_num, ctx.done);
+        TEST_ASSERT_EQUAL(round, ctx.failed);
+    }
+
+    test_send_until_bus_off(node_hdl, &ctx, frames, 1);
     TEST_ESP_OK(twai_node_disable(node_hdl));
     TEST_ESP_OK(twai_node_delete(node_hdl));
 }
