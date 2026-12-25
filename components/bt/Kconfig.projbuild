@@ -1,0 +1,4 @@
+# Override TinyUSB's default before component Kconfig files on Kconfig v2.
+config TINYUSB_CDC_TX_BUFSIZE
+    int
+    default 2048 if BLE_LOG_PRPH_USB
