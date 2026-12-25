@@ -36,6 +36,7 @@ static const char *TAG = "transport_ws";
 #define WS_SIZE64                   127
 #define MAX_WEBSOCKET_HEADER_SIZE   16
 #define WS_TRANSPORT_MAX_CONTROL_FRAME_BUFFER_LEN 125
+#define WS_MASK_CHUNK_SIZE          256
 
 // HTTP status codes for redirection as described in RFC 9110.
 #define WS_HTTP_CODE_MOVED_PERMANENTLY      301
@@ -420,10 +421,15 @@ static int ws_connect(esp_transport_handle_t t, const char *host, int port, int 
 static int _ws_write(esp_transport_handle_t t, int opcode, int mask_flag, const char *b, int len, int timeout_ms)
 {
     transport_ws_t *ws = esp_transport_get_context_data(t);
-    char *buffer = (char *)b;
+    const char *buffer = b;
     char ws_header[MAX_WEBSOCKET_HEADER_SIZE];
-    char *mask;
-    int header_len = 0, i;
+    char *mask = NULL;
+    int header_len = 0;
+
+    if (len < 0 || (len > 0 && buffer == NULL)) {
+        ESP_LOGE(TAG, "Invalid buffer or length");
+        return -1;
+    }
 
     int poll_write;
     if ((poll_write = esp_transport_poll_write(ws->parent, timeout_ms)) <= 0) {
@@ -459,10 +465,6 @@ static int _ws_write(esp_transport_handle_t t, int opcode, int mask_flag, const 
             return -1;
         }
         header_len += 4;
-
-        for (i = 0; i < len; ++i) {
-            buffer[i] = (buffer[i] ^ mask[i % 4]);
-        }
     }
 
     if (esp_transport_write(ws->parent, ws_header, header_len, timeout_ms) != header_len) {
@@ -473,16 +475,30 @@ static int _ws_write(esp_transport_handle_t t, int opcode, int mask_flag, const 
         return 0;
     }
 
-    int ret = esp_transport_write(ws->parent, buffer, len, timeout_ms);
-    // in case of masked transport we have to revert back to the original data, as ws layer
-    // does not create its own copy of data to be sent
-    if (mask_flag) {
-        mask = &ws_header[header_len - 4];
-        for (i = 0; i < len; ++i) {
-            buffer[i] = (buffer[i] ^ mask[i % 4]);
+    if (!mask_flag) {
+        return esp_transport_write(ws->parent, buffer, len, timeout_ms);
+    }
+
+    char masked_buf[WS_MASK_CHUNK_SIZE];
+    int total_written = 0;
+    while (total_written < len) {
+        int chunk_len = len - total_written;
+        if (chunk_len > WS_MASK_CHUNK_SIZE) {
+            chunk_len = WS_MASK_CHUNK_SIZE;
+        }
+        for (int i = 0; i < chunk_len; ++i) {
+            masked_buf[i] = (char)(buffer[total_written + i] ^ mask[(total_written + i) % 4]);
+        }
+        int ret = esp_transport_write(ws->parent, masked_buf, chunk_len, timeout_ms);
+        if (ret < 0) {
+            return ret;
+        }
+        total_written += ret;
+        if (ret < chunk_len) {
+            break;
         }
     }
-    return ret;
+    return total_written;
 }
 
 int esp_transport_ws_send_raw(esp_transport_handle_t t, ws_transport_opcodes_t opcode, const char *b, int len, int timeout_ms)
