@@ -970,7 +970,7 @@ static void sd_host_isr(void *arg)
     }
     event.dma_status = dma_pending & SDMMC_LL_EVENT_DMA_MASK;
 
-    if (pending != 0 || dma_pending != 0) {
+    if (pending != 0 || event.dma_status != 0) {
         xQueueSendFromISR(ctlr->event_queue, &event, &higher_priority_task_awoken);
         if (slot->cbs.on_trans_done) {
             sd_host_evt_data_t edata = {};
