@@ -10,5 +10,6 @@ Migration from 5.4 to 5.5
     security
     system
     peripherals
+    :SOC_BT_CLASSIC_SUPPORTED: bluetooth-classic
     protocols
     :SOC_WIFI_SUPPORTED: wifi

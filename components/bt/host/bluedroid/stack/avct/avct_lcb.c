@@ -83,6 +83,7 @@ enum {
     AVCT_LCB_BIND_CONN,
     AVCT_LCB_BIND_FAIL,
     AVCT_LCB_UNBIND_DISC,
+    AVCT_LCB_CANCEL_OPEN,
     AVCT_LCB_CHK_DISC,
     AVCT_LCB_DISCARD_MSG,
     AVCT_LCB_DEALLOC,
@@ -109,6 +110,7 @@ const tAVCT_LCB_ACTION avct_lcb_action[] = {
     avct_lcb_bind_conn,
     avct_lcb_bind_fail,
     avct_lcb_unbind_disc,
+    avct_lcb_cancel_open,
     avct_lcb_chk_disc,
     avct_lcb_discard_msg,
     avct_lcb_dealloc,
@@ -137,7 +139,7 @@ const UINT8 avct_lcb_st_idle[][AVCT_LCB_NUM_COLS] = {
 const UINT8 avct_lcb_st_opening[][AVCT_LCB_NUM_COLS] = {
     /* Event                Action 1                    Action 2                    Next state */
     /* UL_BIND_EVT */       {AVCT_LCB_IGNORE,           AVCT_LCB_IGNORE,            AVCT_LCB_OPENING_ST},
-    /* UL_UNBIND_EVT */     {AVCT_LCB_UNBIND_DISC,      AVCT_LCB_IGNORE,            AVCT_LCB_OPENING_ST},
+    /* UL_UNBIND_EVT */     {AVCT_LCB_CANCEL_OPEN,      AVCT_LCB_IGNORE,            AVCT_LCB_OPENING_ST},
     /* UL_MSG_EVT */        {AVCT_LCB_DISCARD_MSG,      AVCT_LCB_IGNORE,            AVCT_LCB_OPENING_ST},
     /* INT_CLOSE_EVT */     {AVCT_LCB_CHNL_DISC,        AVCT_LCB_IGNORE,            AVCT_LCB_CLOSING_ST},
     /* LL_OPEN_EVT */       {AVCT_LCB_OPEN_IND,         AVCT_LCB_IGNORE,            AVCT_LCB_OPEN_ST},
@@ -334,6 +336,30 @@ tAVCT_LCB *avct_lcb_alloc(BD_ADDR bd_addr)
 
 /*******************************************************************************
 **
+** Function         avct_lcb_has_ccb
+**
+** Description      See if any allocated CCB is still bound to this LCB.
+**
+**
+** Returns          TRUE if a live CCB references the link, FALSE otherwise.
+**
+*******************************************************************************/
+BOOLEAN avct_lcb_has_ccb(tAVCT_LCB *p_lcb)
+{
+    tAVCT_CCB   *p_ccb = &avct_cb.ccb[0];
+    int         i;
+
+    for (i = 0; i < AVCT_NUM_CONN; i++, p_ccb++) {
+        if (p_ccb->allocated && (p_ccb->p_lcb == p_lcb)) {
+            AVCT_TRACE_DEBUG("%s LCB in use; ccb index: %d", __func__, i);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/*******************************************************************************
+**
 ** Function         avct_lcb_dealloc
 **
 ** Description      Deallocate a link control block.
@@ -348,19 +374,10 @@ void avct_lcb_dealloc(tAVCT_LCB *p_lcb, tAVCT_LCB_EVT *p_data)
 
     AVCT_TRACE_DEBUG("%s allocated: %d", __func__, p_lcb->allocated);
 
-    // Check if the LCB is still referenced
-
-    tAVCT_CCB *p_ccb = &avct_cb.ccb[0];
-    for (size_t i = 0; i < AVCT_NUM_CONN; i++, p_ccb++)
-    {
-        if (p_ccb->allocated && p_ccb->p_lcb == p_lcb)
-        {
-            AVCT_TRACE_DEBUG("%s LCB in use; lcb index: %d", __func__, i);
-            return;
-        }
+    /* A live CCB still owns this link. Caller must leave the block alone. */
+    if (avct_lcb_has_ccb(p_lcb)) {
+        return;
     }
-
-    // If not, de-allocate now...
 
     AVCT_TRACE_DEBUG("%s Freeing LCB", __func__);
     osi_free(p_lcb->p_rx_msg);
