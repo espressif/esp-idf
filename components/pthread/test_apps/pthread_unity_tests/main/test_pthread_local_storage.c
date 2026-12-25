@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2022-2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  */
@@ -252,4 +252,99 @@ static void *s_test_repeat_destructor_thread(void *vp_state)
         pthread_setspecific(state->keys[i], state);
     }
     pthread_exit(NULL);
+}
+
+#define NUM_REARM 6 // number of times the destructor re-arms its key, more than POSIX' minimum of 4 iterations
+
+typedef struct {
+    pthread_key_t key_with_dtor;
+    pthread_key_t key_no_dtor;
+    void *no_dtor_value; // value stored for key_no_dtor
+    unsigned count; // number of destructor calls
+    unsigned seen_ok; // number of destructor calls which saw 'no_dtor_value' for key_no_dtor
+    void *value_in_dtor; // value of key_with_dtor seen from inside its destructor
+} keep_value_state_t;
+
+static void s_test_keep_value_destructor(void *vp_state)
+{
+    keep_value_state_t *state = vp_state;
+    state->count++;
+    // The value of a key without destructor must stay readable during all rounds of destructor calls
+    if (pthread_getspecific(state->key_no_dtor) == state->no_dtor_value) {
+        state->seen_ok++;
+    }
+    state->value_in_dtor = pthread_getspecific(state->key_with_dtor);
+    if (state->count <= NUM_REARM) {
+        pthread_setspecific(state->key_with_dtor, state); // re-arm, destructor is called again
+    }
+}
+
+static void *s_test_keep_value_thread(void *vp_state)
+{
+    keep_value_state_t *state = vp_state;
+    // Set the key without destructor first, then the one with destructor
+    pthread_setspecific(state->key_no_dtor, state->no_dtor_value);
+    pthread_setspecific(state->key_with_dtor, state);
+    return NULL;
+}
+
+// POSIX: at thread exit only keys with a destructor and a non-NULL value are touched. The value of a key without
+// destructor has to stay readable while destructors of other keys run, also when they run repeatedly.
+TEST_CASE("pthread local storage keeps values of keys without destructor during destructors", "[thread-specific]")
+{
+    int dummy;
+    keep_value_state_t state = { .no_dtor_value = &dummy };
+    pthread_t thread;
+
+    TEST_ASSERT_EQUAL(0, pthread_key_create(&state.key_with_dtor, s_test_keep_value_destructor));
+    TEST_ASSERT_EQUAL(0, pthread_key_create(&state.key_no_dtor, NULL));
+
+    TEST_ASSERT_EQUAL(0, pthread_create(&thread, NULL, s_test_keep_value_thread, &state));
+    TEST_ASSERT_EQUAL(0, pthread_join(thread, NULL));
+
+    // Cheating here to make sure compiler reads the values from memory not from a register
+    volatile keep_value_state_t *vstate = &state;
+    // The destructor ran once, plus once per re-arm, and always saw the value of the key without destructor
+    TEST_ASSERT_EQUAL(NUM_REARM + 1, vstate->count);
+    TEST_ASSERT_EQUAL(NUM_REARM + 1, vstate->seen_ok);
+    // The value of the key with destructor is NULL while its destructor runs
+    TEST_ASSERT_NULL(vstate->value_in_dtor);
+
+    TEST_ASSERT_EQUAL(0, pthread_key_delete(state.key_with_dtor));
+    TEST_ASSERT_EQUAL(0, pthread_key_delete(state.key_no_dtor));
+}
+
+typedef struct {
+    pthread_key_t key;
+    unsigned count;
+} rearm_state_t;
+
+static void s_test_rearm_destructor(void *vp_state)
+{
+    rearm_state_t *state = vp_state;
+    state->count++;
+    if (state->count <= NUM_REARM) {
+        pthread_setspecific(state->key, state);
+    }
+}
+
+static void *s_test_rearm_thread(void *vp_state)
+{
+    rearm_state_t *state = vp_state;
+    pthread_setspecific(state->key, state);
+    return NULL;
+}
+
+// A destructor which sets its own key again is called again, and the thread exit terminates once it stops doing that
+TEST_CASE("pthread local storage destructor which re-sets its own key", "[thread-specific]")
+{
+    rearm_state_t state = { 0 };
+    pthread_t thread;
+
+    TEST_ASSERT_EQUAL(0, pthread_key_create(&state.key, s_test_rearm_destructor));
+    TEST_ASSERT_EQUAL(0, pthread_create(&thread, NULL, s_test_rearm_thread, &state));
+    TEST_ASSERT_EQUAL(0, pthread_join(thread, NULL));
+
+    TEST_ASSERT_EQUAL(NUM_REARM + 1, ((volatile rearm_state_t *)&state)->count);
+    TEST_ASSERT_EQUAL(0, pthread_key_delete(state.key));
 }

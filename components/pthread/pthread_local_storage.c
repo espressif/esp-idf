@@ -136,21 +136,41 @@ static void pthread_cleanup_thread_specific_data_callback(int index, void *v_tls
     values_list_t *tls = (values_list_t *)v_tls;
     assert(tls != NULL);
 
-    /* Walk the list, freeing all entries and calling destructors if they are registered */
+    /* Only keys which have a destructor and a non-NULL value are processed in the loop below (POSIX 2.9.4).
+
+       Repeatedly take the first such entry from the list, remove it from the list (so pthread_getspecific() returns
+       NULL for its key inside the destructor, which matches "the value is set to NULL before the destructor is
+       called") and call the destructor. The destructor may call pthread_setspecific() to add new values. They are
+       appended at the end of the list, so they are processed after the values which already existed. As POSIX
+       allows, this repeats until no such value is left.
+
+       Entries of keys without a destructor are not touched by the loop, so their values stay readable from every
+       destructor, including destructors which run later (for example when a destructor re-arms itself). They are
+       freed after the last destructor has returned.
+
+       This is a little slow, walking the linked list of keys once per value, but it assumes that the thread's value
+       list will have less entries than the keys list. The destructor is called outside of the keys lock.
+    */
     while (1) {
-        value_entry_t *entry = SLIST_FIRST(tls);
+        pthread_destructor_t destructor = NULL;
+        value_entry_t *entry;
+        SLIST_FOREACH(entry, tls, next) {
+            if (entry->value != NULL && lookup_key(entry->key, &destructor) && destructor != NULL) {
+                break;
+            }
+        }
         if (entry == NULL) {
             break;
         }
-        SLIST_REMOVE_HEAD(tls, next);
+        void *value = entry->value;
+        SLIST_REMOVE(tls, entry, value_entry_t_, next);
+        free(entry);
+        destructor(value);
+    }
 
-        // This is a little slow, walking the linked list of keys once per value,
-        // but assumes that the thread's value list will have less entries
-        // than the keys list
-        pthread_destructor_t destructor = NULL;
-        if (lookup_key(entry->key, &destructor) && destructor != NULL) {
-            destructor(entry->value);
-        }
+    value_entry_t *entry;
+    while ((entry = SLIST_FIRST(tls)) != NULL) {
+        SLIST_REMOVE_HEAD(tls, next);
         free(entry);
     }
     free(tls);
