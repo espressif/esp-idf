@@ -29,12 +29,17 @@
 #include "esp_private/esp_clk_tree_common.h"
 #include "esp_cache.h"
 
-#if CONFIG_CAM_CTLR_MIPI_CSI_ISR_CACHE_SAFE
+// The CSI controller is also the DW_GDMA callback user context.
+#if CONFIG_CAM_CTLR_MIPI_CSI_ISR_CACHE_SAFE || CONFIG_DW_GDMA_ISR_IRAM_SAFE
 #define CSI_MEM_ALLOC_CAPS   (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
+#else
+#define CSI_MEM_ALLOC_CAPS   MALLOC_CAP_DEFAULT
+#endif
+
+#if CONFIG_CAM_CTLR_MIPI_CSI_ISR_CACHE_SAFE
 #define CSI_INTR_ALLOC_FLAGS (ESP_INTR_FLAG_LOWMED | ESP_INTR_FLAG_IRAM)
 #define CSI_ISR_ATTR         IRAM_ATTR
 #else
-#define CSI_MEM_ALLOC_CAPS   MALLOC_CAP_DEFAULT
 #define CSI_INTR_ALLOC_FLAGS ESP_INTR_FLAG_LOWMED
 #define CSI_ISR_ATTR
 #endif
