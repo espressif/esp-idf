@@ -118,8 +118,7 @@ typedef enum {
 /** @brief IP event base declaration */
 ESP_EVENT_DECLARE_BASE(IP_EVENT);
 
-/** Event structure for IP_EVENT_STA_GOT_IP, IP_EVENT_ETH_GOT_IP events  */
-
+/** IPv4 information about address, netmask and gateway. */
 typedef struct {
     esp_ip4_addr_t ip;      /**< Interface IPV4 address */
     esp_ip4_addr_t netmask; /**< Interface IPV4 netmask */
@@ -134,8 +133,10 @@ typedef struct {
 
 
 /**
- * @brief Event structure for IP_EVENT_GOT_IP event
- *
+ * @brief Event structure for IP_EVENT_STA_GOT_IP, IP_EVENT_ETH_GOT_IP,
+ *        IP_EVENT_PPP_GOT_IP and IP_EVENT_CUSTOM_GOT_IP.
+ *        Also used (with only esp_netif populated) for the corresponding
+ *        built-in LOST_IP events.
  */
 typedef struct {
     esp_netif_t *esp_netif;          /*!< Pointer to corresponding esp-netif object */
@@ -150,7 +151,11 @@ typedef struct {
     int ip_index;                    /*!< IPv6 address index */
 } ip_event_got_ip6_t;
 
-/** Event structure for ADD_IP6 event */
+/** Parameter structure used when adding an IPv6 address.
+ *
+ *  Also used as the event data for OPENTHREAD_EVENT_GOT_IP6. 
+ *  there is no IP_EVENT_ADD_IP6 event in ip_event_t.
+ */
 typedef struct {
     esp_ip6_addr_t addr;            /*!< The address to be added to the interface */
     bool preferred;                 /*!< The default preference of the address */
@@ -195,7 +200,7 @@ typedef enum {
 } esp_netif_tx_rx_direction_t;
 
 #ifdef CONFIG_ESP_NETIF_REPORT_DATA_TRAFFIC
-/** Event structure for IP_EVENT_TRANSMIT and IP_EVENT_RECEIVE */
+/** Event structure for IP_EVENT_TX_RX */
 typedef struct {
     esp_netif_t *esp_netif; /*!< Pointer to the associated netif handle */
     size_t len;             /*!< Length of the data */
@@ -203,7 +208,7 @@ typedef struct {
 } ip_event_tx_rx_t;
 #endif
 
-/** Event structure for IP_EVENT_LINK_UP/DOWN and IP_EVENT_NETIF_UP/DOWN */
+/** Event structure for IP_EVENT_NETIF_UP and IP_EVENT_NETIF_DOWN */
 typedef struct {
     esp_netif_t *esp_netif; /*!< Pointer to the associated netif handle */
 } ip_event_netif_status_t;
