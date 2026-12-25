@@ -16,7 +16,7 @@ Each UART controller is independently configurable with parameters such as baud 
 
 .. only:: SOC_UART_HAS_LP_UART
 
-    Additionally, the {IDF_TARGET_NAME} chip has one low-power (LP) UART controller. It is the cut-down version of regular UART. Usually, the LP UART controller only support basic UART functionality with a much smaller RAM size, and does not support IrDA or RS485 protocols. For a full list of difference between UART and LP UART, please refer to the **{IDF_TARGET_NAME} Technical Reference Manual** > **UART Controller (UART)** > **Features** [`PDF <{IDF_TARGET_TRM_EN_URL}#uart>`__]).
+    Additionally, the {IDF_TARGET_NAME} chip has one low-power (LP) UART controller. It is the cut-down version of regular UART. Usually, the LP UART controller only support basic UART functionality with a much smaller RAM size, and does not support IrDA or RS485 protocols. For a full list of difference between UART and LP UART, please refer to the **{IDF_TARGET_NAME} Technical Reference Manual** > **UART Controller (UART)** > **Features** [`PDF <{IDF_TARGET_TRM_EN_URL}#uart>`__].
 
 .. only:: SOC_UHCI_SUPPORTED
 
@@ -25,7 +25,7 @@ Each UART controller is independently configurable with parameters such as baud 
 
         uhci
 
-    The {IDF_TARGET_NAME} chip also supports using DMA with UART. For details, see to :doc:`uhci`.
+    The {IDF_TARGET_NAME} chip also supports using DMA with UART. For details, see :doc:`uhci`.
 
 Functional Overview
 -------------------
@@ -215,9 +215,12 @@ Once the data is received by the UART and saved in the RX FIFO buffer, it needs 
     // Read data from UART.
     const uart_port_t uart_num = {IDF_TARGET_UART_EXAMPLE_PORT};
     uint8_t data[128];
-    int length = 0;
-    ESP_ERROR_CHECK(uart_get_buffered_data_len(uart_num, (size_t*)&length));
-    length = uart_read_bytes(uart_num, data, length, 100);
+    size_t length = 0;
+    ESP_ERROR_CHECK(uart_get_buffered_data_len(uart_num, &length));
+    if (length > sizeof(data)) {
+        length = sizeof(data);
+    }
+    int bytes_read = uart_read_bytes(uart_num, data, length, 100);
 
 If the data in the RX FIFO buffer is no longer needed, you can clear the buffer by calling :cpp:func:`uart_flush`.
 
@@ -233,7 +236,7 @@ Communication Mode Selection
 
 The UART controller supports a number of communication modes. A mode can be selected using the function :cpp:func:`uart_set_mode`. Once a specific mode is selected, the UART driver handles the behavior of a connected UART device accordingly. As an example, it can control the RS485 driver chip using the RTS line to allow half-duplex RS485 communication.
 
-.. code-block:: bash
+.. code-block:: c
 
     // Setup UART in rs485 half duplex mode
     ESP_ERROR_CHECK(uart_set_mode(uart_num, UART_MODE_RS485_HALF_DUPLEX));
@@ -317,7 +320,7 @@ The API also defines several macros. For example, :c:macro:`UART_HW_FIFO_LEN` de
         :not SOC_LP_GPIO_MATRIX_SUPPORTED: - The GPIO pins for the LP UART controller are unalterable, because there is no LP GPIO matrix on the target. Please see **{IDF_TARGET_NAME} Technical Reference Manual** > **IO MUX and GPIO Matrix (GPIO, IO MUX)** > **LP IO MUX Functions List** [`PDF <{IDF_TARGET_TRM_EN_URL}#lp-io-mux-func-list>`__] for the specific pin numbers.
 
 
-Overview of RS485 Specific Communication 0ptions
+Overview of RS485 Specific Communication Options
 ------------------------------------------------
 
 .. note::
