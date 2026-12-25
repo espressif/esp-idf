@@ -14,7 +14,7 @@
 
 一般来说，使用官方的 ESP-IDF 开发板不会出现问题。但是， ``esptool`` 在以下情况下不能自动重置硬件：
 
-- 硬件未连接到 ``{IDF_TARGET_STRAP_GPIO}`` 和 ``CIHP_PU`` 的 DTR 和 RTS 控制线。
+- 硬件未连接到 ``{IDF_TARGET_STRAP_GPIO}`` 和 ``CHIP_PU`` 的 DTR 和 RTS 控制线。
 - DTR 和 RTS 控制线的配置方式不同。
 - 不存在这样的串行控制线路。
 
