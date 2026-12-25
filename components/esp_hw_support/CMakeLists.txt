@@ -19,6 +19,9 @@ if(${target} STREQUAL "esp32c6")
 endif()
 
 set(srcs "cpu.c" "port/${IDF_TARGET}/esp_cpu_intr.c" "esp_memory_utils.c" "port/${IDF_TARGET}/cpu_region_protect.c")
+if(CONFIG_SOC_MODEM_CLOCK_SUPPORTED)
+    list(APPEND srcs "modem/modem_init.c")
+endif()
 if(NOT non_os_build)
     list(APPEND srcs "esp_clk.c"
                      "clk_ctrl_os.c"
@@ -190,7 +193,7 @@ endif()
 set(public_include_dirs "include" "include/soc" "include/soc/${target}"
                         "dma/include" "ldo/include" "debug_probe/include"
                         "mspi_timing_tuning/include" "mspi_timing_tuning/tuning_scheme_impl/include"
-                        "power_supply/include")
+                        "power_supply/include" "modem/include")
 
 if(CONFIG_IDF_TARGET_ESP32H4)
     list(REMOVE_ITEM srcs
