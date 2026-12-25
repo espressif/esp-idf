@@ -850,6 +850,39 @@ menu "BLE 5.x Features"
                 Enable BLE Isochronous functionality.
 
         if BT_NIMBLE_ISO
+            config BT_NIMBLE_ISO_BROADCASTER
+                bool "Enable BLE ISO BIG Broadcaster"
+                default y
+                help
+                    Enable the Broadcast Isochronous Group (BIG) Broadcaster role
+                    (LE Create BIG / LE Terminate BIG).
+
+            config BT_NIMBLE_ISO_SYNC_RECEIVER
+                bool "Enable BLE ISO Synchronized Receiver"
+                default y
+                help
+                    Enable the Broadcast Isochronous Group (BIG) Synchronized Receiver role
+                    (LE BIG Create Sync / LE BIG Terminate Sync).
+
+            config BT_NIMBLE_ISO_CENTRAL
+                bool "Enable BLE ISO CIS Central"
+                default y
+                help
+                    Enable the Connected Isochronous Stream (CIS) Central role
+                    (LE Set CIG Parameters / LE Create CIS / LE Remove CIG).
+
+            config BT_NIMBLE_ISO_PERIPHERAL
+                bool "Enable BLE ISO CIS Peripheral"
+                default y
+                help
+                    Enable the Connected Isochronous Stream (CIS) Peripheral role
+                    (LE Accept CIS Request / LE Reject CIS Request).
+
+            if !BT_NIMBLE_ISO_BROADCASTER && !BT_NIMBLE_ISO_SYNC_RECEIVER && \
+                !BT_NIMBLE_ISO_CENTRAL && !BT_NIMBLE_ISO_PERIPHERAL
+                comment "At least one ISO role must be enabled, otherwise the build fails"
+            endif
+
             choice BT_NIMBLE_ISO_FLOW_CONTROL
                 prompt "ISO flow control mode"
                 default BT_NIMBLE_ISO_NON_STD_FLOW_CTRL
@@ -875,6 +908,7 @@ menu "BLE 5.x Features"
 
             config BT_NIMBLE_ISO_BIG
                 int "Maximum number of BIG"
+                depends on BT_NIMBLE_ISO_BROADCASTER || BT_NIMBLE_ISO_SYNC_RECEIVER
                 range 1 2
                 default 1
                 help
@@ -882,6 +916,7 @@ menu "BLE 5.x Features"
 
             config BT_NIMBLE_ISO_BIS
                 int "Maximum number of BIS"
+                depends on BT_NIMBLE_ISO_BROADCASTER || BT_NIMBLE_ISO_SYNC_RECEIVER
                 range 1 3
                 default 2
                 help
@@ -889,6 +924,7 @@ menu "BLE 5.x Features"
 
             config BT_NIMBLE_ISO_BIS_PER_BIG
                 int "Maximum number of BIS per BIG"
+                depends on BT_NIMBLE_ISO_BROADCASTER || BT_NIMBLE_ISO_SYNC_RECEIVER
                 range 1 3
                 default 2
                 help
@@ -896,6 +932,7 @@ menu "BLE 5.x Features"
 
             config BT_NIMBLE_ISO_CIG
                 int "Maximum number of CIG"
+                depends on BT_NIMBLE_ISO_CENTRAL || BT_NIMBLE_ISO_PERIPHERAL
                 range 1 2
                 default 1
                 help
@@ -903,6 +940,7 @@ menu "BLE 5.x Features"
 
             config BT_NIMBLE_ISO_CIS
                 int "Maximum number of CIS"
+                depends on BT_NIMBLE_ISO_CENTRAL || BT_NIMBLE_ISO_PERIPHERAL
                 range 1 3
                 default 2
                 help
@@ -910,6 +948,7 @@ menu "BLE 5.x Features"
 
             config BT_NIMBLE_ISO_CIS_PER_CIG
                 int "Maximum number of CIS per CIG"
+                depends on BT_NIMBLE_ISO_CENTRAL || BT_NIMBLE_ISO_PERIPHERAL
                 range 1 3
                 default 2
                 help
@@ -917,6 +956,7 @@ menu "BLE 5.x Features"
 
             config BT_NIMBLE_ISO_CIS_ESTAB_V2
                 bool "LE CIS Established event [v2]"
+                depends on BT_NIMBLE_ISO_CENTRAL || BT_NIMBLE_ISO_PERIPHERAL
                 help
                     Enable this to support LE CIS Established event [v2].
         endif
