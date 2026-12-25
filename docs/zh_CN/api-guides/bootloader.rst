@@ -68,7 +68,7 @@ ESP-IDF 二级引导加载程序位于 flash 的 {IDF_TARGET_CONFIG_BOOTLOADER_O
 
 在更新出现问题时，最好能有一种方法让设备回到已知的正常状态，这时可选择恢复出厂设置。
 
-要回到原始出厂设置并清除所有用户设置，请在引导加载程序中配置 :menuitem:`CONFIG_BOOTLOADER_FACTORY_RESET`。
+要回到原始出厂设置并清除所有用户设置，请在引导加载程序中启用下文所述的一种恢复出厂设置触发方式。
 
 以下两种方式可以将设备恢复出厂设置。
 
@@ -82,14 +82,6 @@ ESP-IDF 二级引导加载程序位于 flash 的 {IDF_TARGET_CONFIG_BOOTLOADER_O
 
 这两个配置选项都可以独立启用。
 
-此外，以下配置选项用于配置触发恢复出厂设置的条件：
-
-- :menuitem:`CONFIG_BOOTLOADER_NUM_PIN_FACTORY_RESET`- 输入管脚 (GPIO) 的编号，该管脚用于触发恢复出厂设置。必须在重置时将此管脚拉低或拉高（可配置）才能触发出厂重置事件。
-
-- :menuitem:`CONFIG_BOOTLOADER_HOLD_TIME_GPIO`- 管脚电平保持时间（默认为 5 秒）。设备重置后，管脚电平必须保持该设定的时间，才能执行恢复出厂设置或引导测试分区（如适用）。
-
-- :menuitem:`CONFIG_BOOTLOADER_FACTORY_RESET_PIN_LEVEL` - 设置管脚电平高低。设备重置后，根据此设置将管脚拉高或拉低，才能触发出厂重置事件。如果管脚具有内部上拉，则上拉会在管脚采样前生效。有关管脚内部上拉的详细信息，请参考 {IDF_TARGET_NAME} 的技术规格书。
-
 .. only:: SOC_RTC_FAST_MEM_SUPPORTED
 
     如果应用程序需要知道设备是否触发了出厂重置，可以通过调用 :cpp:func:`bootloader_common_get_rtc_retain_mem_factory_reset_state` 函数来确定：
@@ -102,6 +94,24 @@ ESP-IDF 二级引导加载程序位于 flash 的 {IDF_TARGET_CONFIG_BOOTLOADER_O
 .. only:: not SOC_RTC_FAST_MEM_SUPPORTED
 
     有时应用程序需要知道设备是否触发了出厂重置，但 {IDF_TARGET_NAME} 没有 RTC FAST 内存，因此没有相应的 API 可用于监测。然而也有方法实现出厂重置监测，比如，设置一个在出厂重置时会被引导加载程序擦除的 NVS 分区（需将此分区添加到 :menuitem:`CONFIG_BOOTLOADER_DATA_FACTORY_RESET` 中）。在这个 NVS 分区中保存一个令牌数据 "factory_reset_state"，让该令牌在应用程序中自增。"factory_reset_state" 为 0 时则表明触发了出厂重置。
+
+通过 GPIO 触发恢复出厂设置
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+启用 :menuitem:`CONFIG_BOOTLOADER_FACTORY_RESET_GPIO` 后，若启动时管脚保持在设定的电平，设备将恢复出厂设置。以下配置选项用于配置触发恢复出厂设置的条件：
+
+- :menuitem:`CONFIG_BOOTLOADER_NUM_PIN_FACTORY_RESET`- 输入管脚 (GPIO) 的编号，该管脚用于触发恢复出厂设置。必须在重置时将此管脚拉低或拉高（可配置）才能触发出厂重置事件。
+
+- :menuitem:`CONFIG_BOOTLOADER_HOLD_TIME_GPIO`- 管脚电平保持时间（默认为 5 秒）。设备重置后，管脚电平必须保持该设定的时间，才能执行恢复出厂设置或引导测试分区（如适用）。
+
+- :menuitem:`CONFIG_BOOTLOADER_FACTORY_RESET_PIN_LEVEL` - 设置管脚电平高低。设备重置后，根据此设置将管脚拉高或拉低，才能触发出厂重置事件。如果管脚具有内部上拉，则上拉会在管脚采样前生效。有关管脚内部上拉的详细信息，请参考 {IDF_TARGET_NAME} 的技术规格书。
+
+.. only:: SOC_RTC_FAST_MEM_SUPPORTED
+
+    由应用程序请求恢复出厂设置
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+    启用 :menuitem:`CONFIG_BOOTLOADER_FACTORY_RESET_REQUEST_FROM_APP` 后，应用程序可以调用 :cpp:func:`bootloader_common_set_rtc_retain_mem_factory_reset_request`，请求在下次启动时恢复出厂设置。该请求保存在 RTC FAST 内存中，断电后不会保留，因此发起请求后需调用 :cpp:func:`esp_restart` 重启。
 
 .. _bootloader_boot_from_test_firmware:
 

@@ -66,6 +66,19 @@ def test_app_update_with_rollback(dut: Dut) -> None:
     dut.run_all_single_board_cases(timeout=180)
 
 
+@pytest.mark.generic
+@pytest.mark.parametrize(
+    'config',
+    [
+        'factory_reset_request',
+    ],
+    indirect=True,
+)
+@idf_parametrize('target', ['esp32', 'esp32c3', 'esp32s3', 'esp32p4'], indirect=['target'])
+def test_app_update_factory_reset_request(dut: Dut) -> None:
+    dut.run_all_single_board_cases(timeout=180)
+
+
 @pytest.mark.recovery_bootloader
 @pytest.mark.parametrize(
     'config',
