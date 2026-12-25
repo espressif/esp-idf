@@ -238,6 +238,7 @@ bool IRAM_ATTR pau_regdma_enable_aon_link_entry(bool enable)
 #if SOC_PM_SUPPORT_REGDMA_TRIGGERED_PHY
 void IRAM_ATTR pau_regdma_set_etm_modem_link_config(void)
 {
+    pau_hal_clear_regdma_backup_done_intr_state(PAU_instance()->hal);
     pau_hal_set_etm_modem_link_config(PAU_instance()->hal);
 }
 

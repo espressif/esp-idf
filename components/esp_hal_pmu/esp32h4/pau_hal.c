@@ -94,7 +94,6 @@ void pau_hal_set_regdma_wait_timeout(pau_hal_context_t *hal, int count, int inte
 
 void IRAM_ATTR pau_hal_set_etm_modem_link_config(pau_hal_context_t *hal)
 {
-    pau_ll_clear_regdma_backup_done_intr_state(hal->dev);
     pau_ll_select_regdma_etm_entry_link0(hal->dev, SOC_PM_PAU_REGDMA_LINK_IDX_PHY);
     pau_ll_set_regdma_etm_entry_link0_backup_direction(hal->dev, false);
 }

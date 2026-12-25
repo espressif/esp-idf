@@ -72,6 +72,10 @@ config BT_CTRL_SLEEP_ETM_TRIGGERED_RF
         Use with caution: undefined behavior may arise when ADC or temperature
         sensor are enabled.
 
+config BT_CTRL_CPU_OFFLOADED_ENABLED
+    bool
+    default n
+
 config BT_CTRL_SLEEP_RELATED_CODE_IN_IRAM
     bool "Put sleep related code into IRAM to optimize power consumption"
     default n

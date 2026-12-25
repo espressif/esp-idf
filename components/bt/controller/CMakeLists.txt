@@ -140,6 +140,7 @@ elseif(CONFIG_BT_DUAL_MODE_ARCH)
 else()
     list(APPEND bt_ctrl_ldscripts "${CMAKE_CURRENT_LIST_DIR}/linker_esp_ble_controller.lf")
 endif()
+list(APPEND bt_ctrl_ldscripts "${CMAKE_CURRENT_LIST_DIR}/linker_cross_comp.lf")
 
 # Export the variables to the parent scope
 set(bt_ctrl_srcs "${bt_ctrl_srcs}" PARENT_SCOPE)
