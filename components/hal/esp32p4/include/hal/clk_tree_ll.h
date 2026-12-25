@@ -527,8 +527,8 @@ static inline __attribute__((always_inline)) void clk_ll_mpll_rst_ana(void)
 {
     REGI2C_CLOCK_ENABLE();
     REGI2C_ENTER_CRITICAL();
-    regi2c_write_reg_mask_raw(I2C_MPLL, I2C_MPLL_HOSTID, I2C_MPLL_IR_CAL_RSTB, I2C_MPLL_IR_CAL_RSTB_MSB, I2C_MPLL_IR_CAL_RSTB_lSB, 0);
-    regi2c_write_reg_mask_raw(I2C_MPLL, I2C_MPLL_HOSTID, I2C_MPLL_IR_CAL_RSTB, I2C_MPLL_IR_CAL_RSTB_MSB, I2C_MPLL_IR_CAL_RSTB_lSB, 1);
+    esp_rom_regi2c_write_mask(I2C_MPLL, I2C_MPLL_HOSTID, I2C_MPLL_IR_CAL_RSTB, I2C_MPLL_IR_CAL_RSTB_MSB, I2C_MPLL_IR_CAL_RSTB_lSB, 0);
+    esp_rom_regi2c_write_mask(I2C_MPLL, I2C_MPLL_HOSTID, I2C_MPLL_IR_CAL_RSTB, I2C_MPLL_IR_CAL_RSTB_MSB, I2C_MPLL_IR_CAL_RSTB_lSB, 1);
     REGI2C_EXIT_CRITICAL();
     REGI2C_CLOCK_DISABLE();
 }
