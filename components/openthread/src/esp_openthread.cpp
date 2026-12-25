@@ -92,24 +92,37 @@ esp_err_t esp_openthread_init(const esp_openthread_platform_config_t *config)
 {
 #if CONFIG_FREERTOS_USE_TICKLESS_IDLE && CONFIG_OPENTHREAD_RADIO_NATIVE
     ESP_RETURN_ON_ERROR(esp_openthread_sleep_init(), OT_PLAT_LOG_TAG,
-                        "Failed to initialize OpenThread esp pm_lock");
+                        "Failed to initialize OpenThread PM lock");
 #endif /* CONFIG_FREERTOS_USE_TICKLESS_IDLE && CONFIG_OPENTHREAD_RADIO_NATIVE */
-    ESP_RETURN_ON_ERROR(esp_openthread_platform_init(config), OT_PLAT_LOG_TAG,
-                        "Failed to initialize OpenThread platform driver");
-    esp_openthread_lock_acquire(portMAX_DELAY);
     esp_err_t ret = ESP_OK;
-    ESP_GOTO_ON_FALSE(esp_openthread_instances_init(), ESP_FAIL, exit, OT_PLAT_LOG_TAG,
+    bool instances_initialized = false;
+    ESP_GOTO_ON_ERROR(esp_openthread_platform_init(config), deinit_sleep, OT_PLAT_LOG_TAG,
+                      "Failed to initialize OpenThread platform driver");
+    esp_openthread_lock_acquire(portMAX_DELAY);
+    instances_initialized = esp_openthread_instances_init();
+    ESP_GOTO_ON_FALSE(instances_initialized, ESP_FAIL, exit, OT_PLAT_LOG_TAG,
                       "Failed to initialize OpenThread instance");
 #if CONFIG_OPENTHREAD_DNS64_CLIENT
     ESP_GOTO_ON_ERROR(esp_openthread_dns64_client_init(), exit, OT_PLAT_LOG_TAG,
-                      "Failed to initialize OpenThread dns64 client");
+                      "Failed to initialize OpenThread DNS64 client");
 #endif
 #if !CONFIG_OPENTHREAD_RADIO
     ESP_GOTO_ON_ERROR(esp_openthread_state_event_init(esp_openthread_get_instance()), exit, OT_PLAT_LOG_TAG,
                       "Failed to initialize OpenThread state event");
 #endif
 exit:
+    if (ret != ESP_OK && instances_initialized) {
+        esp_openthread_instances_deinit(esp_openthread_get_instance());
+    }
     esp_openthread_lock_release();
+    if (ret == ESP_OK) {
+        return ESP_OK;
+    }
+    esp_openthread_platform_deinit();
+deinit_sleep:
+#if CONFIG_FREERTOS_USE_TICKLESS_IDLE && CONFIG_OPENTHREAD_RADIO_NATIVE
+    esp_openthread_sleep_deinit();
+#endif
     return ret;
 }
 
@@ -273,7 +286,14 @@ esp_err_t esp_openthread_deinit(void)
     esp_openthread_lock_acquire(portMAX_DELAY);
     esp_openthread_instances_deinit(esp_openthread_get_instance());
     esp_openthread_lock_release();
-    return esp_openthread_platform_deinit();
+    esp_err_t ret = esp_openthread_platform_deinit();
+#if CONFIG_FREERTOS_USE_TICKLESS_IDLE && CONFIG_OPENTHREAD_RADIO_NATIVE
+    esp_err_t sleep_ret = esp_openthread_sleep_deinit();
+    if (ret == ESP_OK) {
+        ret = sleep_ret;
+    }
+#endif
+    return ret;
 }
 
 static void ot_task_worker(void *aContext)
