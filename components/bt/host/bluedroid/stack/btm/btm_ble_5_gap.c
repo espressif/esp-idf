@@ -661,6 +661,10 @@ tBTM_STATUS BTM_BleStartExtAdvRestart(uint16_t con_handle)
 {
    tBTM_BLE_EXT_ADV ext_adv;
    uint8_t index = INVALID_VALUE_8BIT;
+   /* A set that has not ended holds this value, so it must not match one */
+   if (con_handle == INVALID_VALUE_16BIT) {
+       return BTM_WRONG_MODE;
+   }
    for (uint8_t i = 0; i < MAX_BLE_ADV_INSTANCE; i++)
    {
        if(adv_record[i].ter_con_handle == con_handle) {

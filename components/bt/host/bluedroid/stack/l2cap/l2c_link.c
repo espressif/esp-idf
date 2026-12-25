@@ -482,7 +482,7 @@ void l2c_link_sec_comp (BD_ADDR p_bda, tBT_TRANSPORT transport, void *p_ref_data
 **                  the rest of that link's CoC channels.
 **
 *******************************************************************************/
-static void l2c_link_acl_disconnected(tL2C_LCB *p_lcb, void *p_data)
+void l2c_link_acl_disconnected(tL2C_LCB *p_lcb, void *p_data)
 {
     tL2C_CCB *p_ccb;
 
