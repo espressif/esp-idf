@@ -1134,13 +1134,6 @@ static esp_err_t SLEEP_FN_ATTR esp_sleep_start(uint32_t sleep_flags, uint32_t cl
     // Enter sleep
     esp_err_t result;
 #if SOC_PMU_SUPPORTED
-#if SOC_DCDC_SUPPORTED
-    if (deep_sleep) {
-        s_config.rtc_ticks_at_ldo_prepare = rtc_time_get();
-        pmu_sleep_increase_ldo_volt();
-    }
-#endif
-
     pmu_sleep_config_t config;
     pmu_sleep_init(pmu_sleep_config_default(&config, sleep_flags, clk_flags, s_config.sleep_time_adjustment,
             rtc_clk_slow_src_get(), s_config.rtc_clk_cal_period, s_config.fast_clk_cal_period,
@@ -1168,6 +1161,12 @@ static esp_err_t SLEEP_FN_ATTR esp_sleep_start(uint32_t sleep_flags, uint32_t cl
         esp_sleep_cpu_skip_retention();
 #endif
     } else {
+#if SOC_PMU_SUPPORTED && SOC_DCDC_SUPPORTED
+        if (deep_sleep) {
+            s_config.rtc_ticks_at_ldo_prepare = rtc_time_get();
+            pmu_sleep_increase_ldo_volt();
+        }
+#endif
         result = esp_sleep_start_safe(sleep_flags, reject_triggers, deep_sleep, &config);
     }
 #if CONFIG_ESP_SLEEP_CACHE_SAFE_ASSERTION
