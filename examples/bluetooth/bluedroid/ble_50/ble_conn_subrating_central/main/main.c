@@ -128,6 +128,10 @@ static void gattc_profile_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
             break;
         }
         gl_profile_tab[PROFILE_A_APP_ID].gattc_if = gattc_if;
+        esp_err_t feat_ret = esp_ble_gap_set_host_feature(ESP_BLE_HOST_FEATURE_CONN_SUBRATING_HOST_SUPPORT, 1);
+        if (feat_ret != ESP_OK) {
+            ESP_LOGE(TAG, "Failed to set Connection Subrating host feature, error = 0x%x", feat_ret);
+        }
         // Set default subrate parameters
         esp_ble_default_subrate_param_t default_subrate_params = {
             .subrate_min = 0x0001,  // Minimum subrate factor

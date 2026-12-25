@@ -5057,6 +5057,9 @@ esp_err_t esp_ble_gap_set_default_subrate(esp_ble_default_subrate_param_t *defau
  */
 esp_err_t esp_ble_gap_subrate_request(esp_ble_subrate_req_param_t *subrate_req_params);
 
+/** Host Feature Set bit position: Connection Subrating Host Support (Bluetooth Core, bit 38) */
+#define ESP_BLE_HOST_FEATURE_CONN_SUBRATING_HOST_SUPPORT    38
+
 /** Host Feature Set bit position: Channel Sounding Host Support (Bluetooth Core, bit 47) */
 #define ESP_BLE_HOST_FEATURE_CS_HOST_SUPPORT    47
 

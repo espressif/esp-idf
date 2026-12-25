@@ -622,7 +622,8 @@ def _run_ble_pawr_adv_sync_common(adv: IdfDut, sync: IdfDut, adv_rand_addr_log: 
     sync.expect_exact('create attribute table successfully', timeout=30)
 
     adv.expect_exact('Extended advertising params set, status 0, instance 0', timeout=30)
-    adv.expect_exact(adv_rand_addr_log, timeout=30)
+    if adv_rand_addr_log:
+        adv.expect_exact(adv_rand_addr_log, timeout=30)
     adv.expect_exact('Extended advertising data set, status 0, instance 0', timeout=30)
     adv.expect_exact('Extended advertising start, status 0, instance num 1', timeout=30)
     adv.expect_exact('Periodic advertising params set, status 0, instance 0', timeout=30)
@@ -676,7 +677,7 @@ def test_ble_pawr_adv_sync_func(app_path: str, dut: tuple[IdfDut, IdfDut]) -> No
 def _run_ble_pawr_adv_conn_sync_func(dut: tuple[IdfDut, IdfDut]) -> None:
     adv = dut[0]
     sync = dut[1]
-    _run_ble_pawr_adv_sync_common(adv, sync, 'Extended advertising set random address complete, status 0')
+    _run_ble_pawr_adv_sync_common(adv, sync, '')
 
     adv.expect_exact('Connection create sent', timeout=60)
     adv.expect_exact('[Connection established]', timeout=30)

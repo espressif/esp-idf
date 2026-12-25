@@ -20,6 +20,8 @@
 #include "stack/l2c_api.h"
 
 #if (GATTC_INCLUDED == TRUE)
+#define BTC_GATTC_APP_UUID_BYTE     0x9B
+
 static inline void btc_gattc_cb_to_app(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if, esp_ble_gattc_cb_param_t *param)
 {
     esp_gattc_cb_t btc_gattc_cb = (esp_gattc_cb_t )btc_profile_cb_get(BTC_PID_GATTC);
@@ -204,9 +206,13 @@ static void btc_gattc_cback(tBTA_GATTC_EVT event, tBTA_GATTC *p_data)
 
 static void btc_gattc_app_register(btc_ble_gattc_args_t *arg)
 {
-    tBT_UUID app_uuid = {0};
-    app_uuid.len = 2;
-    app_uuid.uu.uuid16 = arg->app_reg.app_id;
+    tBT_UUID app_uuid;
+
+    memset(&app_uuid, 0, sizeof(tBT_UUID));
+    app_uuid.len = LEN_UUID_128;
+    /* GATTC and GATTS share the registry, so keep a role-specific suffix after app_id. */
+    memset(app_uuid.uu.uuid128, BTC_GATTC_APP_UUID_BYTE, LEN_UUID_128);
+    memcpy(app_uuid.uu.uuid128, &arg->app_reg.app_id, sizeof(arg->app_reg.app_id));
     BTA_GATTC_AppRegister(&app_uuid, btc_gattc_cback);
 }
 

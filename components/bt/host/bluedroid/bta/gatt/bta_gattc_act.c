@@ -215,6 +215,7 @@ void bta_gattc_register(tBTA_GATTC_CB *p_cb, tBTA_GATTC_DATA *p_data)
             if ((p_app_uuid == NULL) || (p_cb->cl_rcb[i].client_if = GATT_Register(p_app_uuid, &bta_gattc_cl_cback)) == 0) {
                 APPL_TRACE_ERROR("Register with GATT stack failed.\n");
                 status = BTA_GATT_ERROR;
+                break;
             } else {
                 p_cb->cl_rcb[i].in_use = TRUE;
                 p_cb->cl_rcb[i].p_cback = p_data->api_reg.p_cback;

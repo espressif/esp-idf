@@ -25,6 +25,8 @@
 #define A2C_GATTS_EVT(_bta_event) (_bta_event) //BTA TO BTC EVT
 #define C2A_GATTS_EVT(_btc_event) (_btc_event) //BTC TO BTA EVT
 
+#define BTC_GATTS_APP_UUID_BYTE     0x9A
+
 #if GATT_DYNAMIC_MEMORY == FALSE
 static esp_btc_creat_tab_t btc_creat_tab_env;
 #else
@@ -825,8 +827,11 @@ void btc_gatts_call_handler(btc_msg_t *msg)
     case BTC_GATTS_ACT_APP_REGISTER: {
         tBT_UUID uuid;
 
-        uuid.len = LEN_UUID_16;
-        uuid.uu.uuid16 = arg->app_reg.app_id;
+        memset(&uuid, 0, sizeof(tBT_UUID));
+        uuid.len = LEN_UUID_128;
+        /* GATTC and GATTS share the registry, so keep a role-specific suffix after app_id. */
+        memset(uuid.uu.uuid128, BTC_GATTS_APP_UUID_BYTE, LEN_UUID_128);
+        memcpy(uuid.uu.uuid128, &arg->app_reg.app_id, sizeof(arg->app_reg.app_id));
 
         BTA_GATTS_AppRegister(&uuid, btc_gatts_inter_cb);
 
