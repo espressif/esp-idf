@@ -11,6 +11,7 @@
 #include "test_utils.h"
 #include "test_spi_utils.h"
 #include "unity.h"
+#include "esp_heap_caps.h"
 
 #if CONFIG_IDF_TARGET_ESP32
 // The SPI3 pins on UT_T1_ESP_FLASH are connected to a external flash
@@ -157,7 +158,7 @@ static void write_large_buffer(esp_flash_t *chip, const esp_partition_t *part, c
 static void read_and_check(esp_flash_t *chip, const esp_partition_t *part, const uint8_t *source, size_t length)
 {
     printf("Checking chip %p, %d bytes\n", chip, length);
-    uint8_t *buf = malloc(length);
+    uint8_t *buf = heap_caps_malloc(length, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     TEST_ASSERT_NOT_NULL(buf);
     TEST_ESP_OK(esp_flash_read(chip, buf, part->address + 1, length));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(source, buf, length);
