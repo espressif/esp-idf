@@ -819,9 +819,14 @@ bool esp_intr_ptr_in_isr_region(void* ptr)
     }
 
 #if SOC_CPU_HAS_FLEXIBLE_INTC
-    //Extract the level from the interrupt passed flags
-    int level = esp_intr_flags_to_level(flags);
-    vd->flags |= level << VECDESC_FL_LEVEL_SHIFT;
+    //A shared interrupt that is already in use keeps its level.
+    //is_vect_desc_usable() has checked that the flags allow this level.
+    int level = VECDESC_FL_LEVEL(vd->flags);
+    if (level == 0) {
+        //Extract the level from the interrupt passed flags
+        level = esp_intr_flags_to_level(flags);
+        vd->flags |= level << VECDESC_FL_LEVEL_SHIFT;
+    }
     if (!remote_core) {
         esp_cpu_intr_set_priority(intr, level);
 
