@@ -213,6 +213,9 @@ void esp_system_reset_modules_on_exit(void)
     // Reset crypto clk mux to XTAL (always-on); otherwise if the parent is gated off,
     // next-boot ROM encryption ops can hang.
     sec_ll_crypto_clk_src_sel(SOC_MOD_CLK_XTAL);
+    // Safety guard: set back UART0 to XTAL and enable sclk to avoid trigger LP_WDT in the ROM
+    _uart_ll_set_sclk(&UART0, UART_SCLK_XTAL);
+    _uart_ll_sclk_enable(&UART0);
 }
 
 /* Mask of the mutually-exclusive sync-operation "enable" bits in CACHE_SYNC_CTRL_REG.

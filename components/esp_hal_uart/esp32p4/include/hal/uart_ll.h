@@ -482,7 +482,7 @@ FORCE_INLINE_ATTR void _uart_ll_sclk_disable(uart_dev_t *hw)
  *
  * @return None.
  */
-FORCE_INLINE_ATTR void uart_ll_set_sclk(uart_dev_t *hw, soc_module_clk_t source_clk)
+FORCE_INLINE_ATTR void _uart_ll_set_sclk(uart_dev_t *hw, soc_module_clk_t source_clk)
 {
     uint32_t sel_value = 0;
     switch (source_clk) {
@@ -517,7 +517,7 @@ FORCE_INLINE_ATTR void uart_ll_set_sclk(uart_dev_t *hw, soc_module_clk_t source_
 //HP_SYS_CLKRST.peri_clk_ctrlxxx are shared registers, so this function must be used in an atomic way
 #define uart_ll_set_sclk(...) do { \
         (void)__DECLARE_RCC_ATOMIC_ENV; \
-        uart_ll_set_sclk(__VA_ARGS__); \
+        _uart_ll_set_sclk(__VA_ARGS__); \
     } while(0)
 
 /**
