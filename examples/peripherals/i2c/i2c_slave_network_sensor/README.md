@@ -18,16 +18,15 @@ To run this example, you should have one  ESP32-S, ESP32-C based development boa
 
 #### Pin Assignment:
 
-**Note:** The following pin assignments are used by default, you can change these in the `menuconfig` .
+To configure the slave GPIOs, run `idf.py menuconfig` and go to `Example Configuration` > `I2C Slave` to view or change `SDA GPIO Num` and `SCL GPIO Num`. If the master runs the [I2C Tools example](../i2c_tools/README.md), use `i2cconfig --sda=<gpio> --scl=<gpio>` to specify the master GPIOs.
 
-|                                | SDA            | SCL            |
-| ------------------------------ | -------------- | -------------- |
-| ESP I2C Master (this example)  | I2C_MASTER_SDA | I2C_MASTER_SCL |
-| ESP I2C Slave  (this example)  | I2C_SLAVE_SDA  | I2C_SLAVE_SCL  |
+| Signal | I2C Master                               | I2C Slave (this example) |
+| ------ | ---------------------------------------- | ------------------------ |
+| SDA    | Master SDA (`--sda=<gpio>` in I2C Tools) | `SDA GPIO Num`           |
+| SCL    | Master SCL (`--scl=<gpio>` in I2C Tools) | `SCL GPIO Num`           |
+| GND    | GND                                      | GND                      |
 
-For the actual default value of `I2C_SLAVE_SDA` and `I2C_SLAVE_SCL` see `Example Configuration` in `menuconfig`.
-
-**Note:** There's no need to add an external pull-up resistors for SDA/SCL pin, because the driver will enable the internal pull-up resistors.
+Ensure SDA and SCL have pull-ups. The I2C Tools example enables weak internal pull-ups on the master; external pull-ups are recommended for more reliable communication.
 
 
 ### Command Assignment:
@@ -77,7 +76,7 @@ I (16280) HTTP_CLIENT: HTTP GET Status = 200, content_length = 6165
 
 Then you can read the information from an I2C master device.
 
-We can get information via `i2c_tool` example with another esp chip plays in a i2c master role:
+The following output is from another board running the I2C Tools example as the master. Replace the sample `--sda` and `--scl` values with the GPIO numbers wired on your master board.
 
 ```
 I (203) main_task: Calling app_main()
@@ -99,7 +98,7 @@ Type 'help' to get the list of commands.
 Use UP/DOWN arrows to navigate through command history.
 Press TAB when typing command name to auto-complete.
 I (303) main_task: Returned from app_main()
-i2c-tools> i2cconfig --port=0 --freq=100000 --sda=5 --scl=4
+i2c-tools> i2cconfig --freq=100000 --sda=5 --scl=4
 i2c-tools> i2cdetect
      0  1  2  3  4  5  6  7  8  9  a  b  c  d  e  f
 00: -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --

@@ -15,9 +15,37 @@ This example drives a TPS55288 buck-boost converter over I2C. Register access go
 
 To run this example, you should have an Espressif development board based on a chip listed in supported targets as well as a TPS55288. The EN/UVLO pin must be high before the device answers on I2C. The 7-bit address is `0x74` or `0x75`, selected by the MODE pin resistor. See the [TPS55288 datasheet](https://www.ti.com/lit/ds/symlink/tps55288.pdf).
 
-#### Module supply path
+#### Pin Assignment
 
-The board used with this example switches the converter output between two current ranges before it reaches the module.
+Run `idf.py menuconfig` and open `Example Configuration` to view or change the `SCL GPIO Num` and `SDA GPIO Num` settings for your target. The three optional switch-network GPIO settings appear only when `Board has the current-range switch network` is enabled.
+
+```text
+   ESP Board                         TPS55288
++------------------+              +------------------------------------+
+|                  |              |                                    |
+|              SCL +------------->| SCL                                |
+|                  |              |                                    |
+|              SDA +------------->| SDA                                |
+|                  |              +------------------------------------+
+|                  |
+|                  |                 Switch Network (optional)
+|                  |              +------------------------------------+
+|     10 mA-1 A EN +------------->| 80 milliohm path enable            |
+|                  |              |                                    |
+|    1 uA-10 mA EN +------------->| 2 ohm path enable                  |
+|                  |              |                                    |
+|     shunt select +------------->| shunt select                       |
+|                  |              |                                    |
++------------------+              +------------------------------------+
+```
+
+**Note:** The driver enables weak internal pull-ups on SDA and SCL; external pull-ups are recommended for more reliable communication.
+
+#### Optional: Current-Range Switch Network
+
+If your board connects the TPS55288 output straight to the load, leave `Board has the current-range switch network` disabled (the default) under `Example Configuration`; no switch GPIOs are driven at boot and you can skip the rest of this section.
+
+Boards with an external dual-range current-sensing switch network (such as the VDDBAT test board, which enables this option via `sdkconfig.ci.factory_test_board`) insert two selectable shunt paths between `TPS55288 VOUT` and the powered module:
 
 ```text
               10 mA-1 A enable                 shunt select low
@@ -27,32 +55,7 @@ TPS55288 VOUT --- 80 milliohm (10 mA to 1 A) ---+--- module
 TPS55288 VOUT --- 2 ohm (1 uA to 10 mA) --------+
 ```
 
-GPIO10 enables the 80 milliohm path. GPIO11 enables the 2 ohm path. GPIO9 selects which of those shunts is measured. `Board has the current-range switch network` is disabled by default. The VDDBAT test turns it on with `sdkconfig.ci.factory_test_board`. Boot then drives GPIO10 high and GPIO11 and GPIO9 low, so the module is powered through the 10 mA to 1 A path. The pins are under `Example Configuration`. On ESP32-P4 the default I2C pins are GPIO5 and GPIO6. Other targets default to GPIO4 and GPIO5, because GPIO6 is the SPI flash clock on ESP32. GPIO9, GPIO10, and GPIO11 are SPI flash or PSRAM pins on ESP32 and ESP32-H4, so leave the switch network disabled on those chips.
-
-A board that connects the TPS55288 output straight to the load does not have these switches. Leave `Board has the current-range switch network` disabled under `Example Configuration`. Nothing is driven at boot.
-
-#### Pin Assignment
-
-Default wiring on ESP32-P4. Change the GPIOs under `Example Configuration` in `menuconfig`. The three path GPIOs appear only when `Board has the current-range switch network` is enabled.
-
-```text
-   ESP Board                         TPS55288
-+------------------+              +--------------------------+
-|                  |              |                          |
-|              SCL +------------->| SCL                      |
-|                  |              |                          |
-|              SDA +------------->| SDA                      |
-|                  |              |                          |
-|     10 mA-1 A EN +------------->| 80 milliohm path enable  |
-|                  |              |                          |
-|    1 uA-10 mA EN +------------->| 2 ohm path enable        |
-|                  |              |                          |
-|     shunt select +------------->| shunt select             |
-|                  |              |                          |
-+------------------+              +--------------------------+
-```
-
-**Note:** There's no need to add an external pull-up resistors for SDA/SCL pin, because the driver will enable the internal pull-up resistors.
+When `Board has the current-range switch network` is enabled under `Example Configuration`, `10 mA to 1 A path enable GPIO` enables the 80 milliohm path, `1 uA to 10 mA path enable GPIO` enables the 2 ohm path, and `Current-range select GPIO` selects which shunt is measured. At boot, the example drives the 10 mA to 1 A path enable high and the 1 uA to 10 mA path enable and current-range select low, powering the module through the 10 mA to 1 A path. On ESP32 and ESP32-H4, the default switch GPIOs overlap with SPI flash or PSRAM pins, so leave the switch network disabled on those chips unless reassigned.
 
 ### Build and Flash
 
