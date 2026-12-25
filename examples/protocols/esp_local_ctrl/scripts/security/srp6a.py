@@ -196,11 +196,13 @@ def H_N_xor_g(hash_class: Callable, N: int, g: int) -> bytes:
     return b''.join(long_to_bytes(hN[i] ^ hg[i]) for i in range(0, len(hN)))
 
 
-def calculate_x(hash_class: Callable, s: Any, Iu: str, p: str) -> int:
+def calculate_x(hash_class: Callable, s: bytes, Iu: str, p: str) -> int:
     _Iu = Iu.encode()
     _p = p.encode()
 
-    return H(hash_class, s, H(hash_class, _Iu + b':' + _p))
+    # Both the salt and the inner digest must be hashed as raw bytes, i.e. with
+    # any leading zero bytes preserved, to match the device (esp_srp.c).
+    return H(hash_class, s, hash_class(_Iu + b':' + _p).digest())
 
 
 def generate_salt_and_verifier(
@@ -209,18 +211,22 @@ def generate_salt_and_verifier(
     hash_class = _hash_map[hash_alg]
     N, g = get_ng(ng_type)
 
-    _s = long_to_bytes(get_random(len_s))
+    # Exactly len_s bytes. Like the device (esp_srp.c), avoid a leading zero byte:
+    # some clients (Android app, esp_prov) drop it before hashing the salt.
+    _s = os.urandom(len_s)
+    while _s[0] == 0:
+        _s = os.urandom(len_s)
     _v = long_to_bytes(pow(g, calculate_x(hash_class, _s, Iu, p), N))
 
     return _s, _v
 
 
-def calculate_M(hash_class: Callable, N: int, g: int, Iu: str, s: int, A: int, B: int, K: bytes) -> Any:
+def calculate_M(hash_class: Callable, N: int, g: int, Iu: str, s: bytes, A: int, B: int, K: bytes) -> Any:
     _Iu = Iu.encode()
     h = hash_class()
     h.update(H_N_xor_g(hash_class, N, g))
     h.update(hash_class(_Iu).digest())
-    h.update(long_to_bytes(s))
+    h.update(s)
     h.update(long_to_bytes(A))
     h.update(long_to_bytes(B))
     h.update(K)
@@ -275,7 +281,7 @@ class Srp6a:
 
     # Returns M or None if SRP-6a safety check is violated
     def process_challenge(self, bytes_s: bytes, bytes_B: bytes) -> Any:
-        s = bytes_to_long(bytes_s)
+        s = bytes_s
         B = bytes_to_long(bytes_B)
 
         N = self.N
