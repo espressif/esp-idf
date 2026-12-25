@@ -17,6 +17,7 @@
 #include "freertos/queue.h"
 #include "unity.h"
 #include "esp_intr_alloc.h"
+#include "esp_timer.h"
 #include "driver/gptimer.h"
 #include "hal/timer_periph.h"
 #include "soc/system_intr.h"
@@ -596,6 +597,141 @@ TEST_CASE("Intr_alloc test, shared ints bind to a group owned by the other core"
 
     TEST_ASSERT_EQUAL(1, isr_count);
     TEST_ASSERT_EQUAL(core_id, isr_cpu);
+}
+
+#if __XTENSA__
+#define TEST_FROM_CPU_REG_READ(reg) DPORT_REG_READ(reg)
+#else
+#define TEST_FROM_CPU_REG_READ(reg) REG_READ(reg)
+#endif
+
+#define TEST_EDGE_BIND_ROUNDS       100
+#define TEST_EDGE_BIND_TIMEOUT_US   10000
+
+typedef struct {
+    TaskHandle_t main_task;
+    esp_err_t result;
+    int lost;
+} edge_bind_args_t;
+
+static volatile bool s_edge_bind_stop;
+static volatile uint32_t s_edge_bind_b_count;
+
+static void IRAM_ATTR test_edge_bind_a_isr(void *arg)
+{
+    (void)arg;
+    TEST_FROM_CPU_REG_WRITE(SYSTEM_CPU_INTR_FROM_CPU_2_REG, 0);
+}
+
+static void IRAM_ATTR test_edge_bind_b_isr(void *arg)
+{
+    (void)arg;
+    TEST_FROM_CPU_REG_WRITE(SYSTEM_CPU_INTR_FROM_CPU_3_REG, 0);
+    s_edge_bind_b_count++;
+}
+
+/* Raises source A again as soon as its handler has cleared it, so that the
+ * group's ISR runs often while the other core binds to the group. */
+static void test_edge_bind_trigger_task(void *arg)
+{
+    TaskHandle_t main_task = (TaskHandle_t)arg;
+    while (!s_edge_bind_stop) {
+        TEST_FROM_CPU_REG_WRITE(SYSTEM_CPU_INTR_FROM_CPU_2_REG, SYSTEM_CPU_INTR_FROM_CPU_2);
+        while (!s_edge_bind_stop &&
+                (TEST_FROM_CPU_REG_READ(SYSTEM_CPU_INTR_FROM_CPU_2_REG) & SYSTEM_CPU_INTR_FROM_CPU_2)) {
+        }
+    }
+    xTaskNotifyGive(main_task);
+    vTaskDelete(NULL);
+}
+
+static void test_edge_bind_task(void *arg)
+{
+    edge_bind_args_t *args = (edge_bind_args_t *)arg;
+#if CONFIG_ESP_IPC_ISR_ENABLE
+    /* FROM_CPU_3 is also the IPC ISR source of this core. Masking the IPC ISR
+     * line here stops this core from taking source B as an IPC ISR request. */
+    esp_cpu_intr_disable(BIT(ETS_IPC_ISR_INUM));
+#endif
+    for (int i = 0; i < TEST_EDGE_BIND_ROUNDS; i++) {
+        esp_intr_alloc_info_t info = {
+            .source = SYS_CPU_INTR_FROM_CPU_3_SOURCE,
+            .flags = ESP_INTR_FLAG_LEVEL1 | ESP_INTR_FLAG_SHARED_PRIVATE | ESP_INTR_FLAG_EDGE | ESP_INTR_FLAG_IRAM,
+            .handler = test_edge_bind_b_isr,
+            .arg = NULL,
+            .bind_by.name = "test_edge_bind_group",
+        };
+        intr_handle_t handle = NULL;
+        const uint32_t b_count = s_edge_bind_b_count;
+        /* Source B is pending before it is bound, so the group's ISR must call
+         * its handler once the bind returns. */
+        TEST_FROM_CPU_REG_WRITE(SYSTEM_CPU_INTR_FROM_CPU_3_REG, SYSTEM_CPU_INTR_FROM_CPU_3);
+        args->result = esp_intr_alloc_info(&info, &handle);
+        if (args->result != ESP_OK) {
+            TEST_FROM_CPU_REG_WRITE(SYSTEM_CPU_INTR_FROM_CPU_3_REG, 0);
+            break;
+        }
+        const int64_t start = esp_timer_get_time();
+        while (s_edge_bind_b_count == b_count && esp_timer_get_time() - start < TEST_EDGE_BIND_TIMEOUT_US) {
+        }
+        if (s_edge_bind_b_count == b_count) {
+            args->lost++;
+        }
+        TEST_FROM_CPU_REG_WRITE(SYSTEM_CPU_INTR_FROM_CPU_3_REG, 0);
+        args->result = esp_intr_free(handle);
+        if (args->result != ESP_OK) {
+            break;
+        }
+    }
+#if CONFIG_ESP_IPC_ISR_ENABLE
+    /* Clear the IPC ISR request that raising source B latched if the IPC ISR line is edge-triggered */
+    esp_cpu_intr_edge_ack(ETS_IPC_ISR_INUM);
+    esp_cpu_intr_enable(BIT(ETS_IPC_ISR_INUM));
+#endif
+    /* The trigger task runs at a higher priority than the main task, so the bind task stops it. */
+    s_edge_bind_stop = true;
+    xTaskNotifyGive(args->main_task);
+    vTaskDelete(NULL);
+}
+
+TEST_CASE("Intr_alloc test, edge-triggered private group serves a handler bound from the other core", "[intr_alloc]")
+{
+    TEST_ASSERT_EQUAL(0, esp_cpu_get_core_id());
+    edge_bind_args_t args = {
+        .main_task = xTaskGetCurrentTaskHandle(),
+        .result = ESP_FAIL,
+        .lost = 0,
+    };
+    s_edge_bind_stop = false;
+    s_edge_bind_b_count = 0;
+    TEST_FROM_CPU_REG_WRITE(SYSTEM_CPU_INTR_FROM_CPU_2_REG, 0);
+    TEST_FROM_CPU_REG_WRITE(SYSTEM_CPU_INTR_FROM_CPU_3_REG, 0);
+
+    esp_intr_alloc_info_t info = {
+        .source = SYS_CPU_INTR_FROM_CPU_2_SOURCE,
+        .flags = ESP_INTR_FLAG_LEVEL1 | ESP_INTR_FLAG_SHARED_PRIVATE | ESP_INTR_FLAG_EDGE | ESP_INTR_FLAG_IRAM,
+        .handler = test_edge_bind_a_isr,
+        .arg = NULL,
+        .bind_by.name = "test_edge_bind_group",
+    };
+    intr_handle_t a_handle;
+    TEST_ESP_OK(esp_intr_alloc_info(&info, &a_handle));
+
+    /* The trigger task preempts this task on core 0, so it is created last. */
+    TEST_ASSERT_EQUAL(pdPASS, xTaskCreatePinnedToCore(test_edge_bind_task, "edge_bind", 4096, &args, 5, NULL, 1));
+    TEST_ASSERT_EQUAL(pdPASS, xTaskCreatePinnedToCore(test_edge_bind_trigger_task, "edge_trigger", 2048,
+                                                      xTaskGetCurrentTaskHandle(), 5, NULL, 0));
+    ulTaskNotifyTake(pdFALSE, portMAX_DELAY);
+    ulTaskNotifyTake(pdFALSE, portMAX_DELAY);
+
+    TEST_ESP_OK(esp_intr_free(a_handle));
+    TEST_FROM_CPU_REG_WRITE(SYSTEM_CPU_INTR_FROM_CPU_2_REG, 0);
+#if CONFIG_ESP_IPC_ISR_ENABLE
+    esp_rom_route_intr_matrix(0, SYS_CPU_INTR_FROM_CPU_2_SOURCE, ETS_IPC_ISR_INUM);
+#endif
+
+    TEST_ESP_OK(args.result);
+    TEST_ASSERT_EQUAL(0, args.lost);
 }
 #endif
 
