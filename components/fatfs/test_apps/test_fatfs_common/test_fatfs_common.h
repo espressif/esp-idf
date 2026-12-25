@@ -51,6 +51,8 @@ void test_fatfs_truncate_file(const char* path, bool allow_expanding_files);
 
 void test_fatfs_ftruncate_file(const char* path, bool allow_expanding_files);
 
+void test_fatfs_resize_on_full_volume(const char* target_path, const char* filler_path);
+
 void test_fatfs_stat(const char* filename, const char* root_dir);
 
 void test_fatfs_size(const char* filename, const char* content);
