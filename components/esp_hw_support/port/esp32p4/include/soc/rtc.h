@@ -127,10 +127,13 @@ void pvt_dig_dbias_init(void);
 /**
  * @brief Enable or disable auto dbias functions
  *
- * @param enable   true to enable, false to disable
- * @param reconfig true: soft-reset + rewrite channel/cmd/threshold/timer config;
- *                 false: only gate clocks/monitor/timer, keep existing config
- *                 (e.g. after TOP retention restore). Ignored when enable is false.
+ * @param enable   true to enable (then hand dbias to PVT), false to disable
+ * @param reconfig when enable is true:
+ *                   true: soft-reset + rewrite channel/cmd/threshold/timer config;
+ *                   false: only restart timer, keep existing config (e.g. after TOP retention)
+ *                 when enable is false:
+ *                   true: also hand dbias to PMU (deep sleep);
+ *                   false: leave DBIAS_SEL unchanged (light sleep)
  */
 void pvt_auto_dbias_enable(bool enable, bool reconfig);
 
