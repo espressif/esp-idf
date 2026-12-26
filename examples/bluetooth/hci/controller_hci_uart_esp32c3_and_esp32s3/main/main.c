@@ -11,6 +11,7 @@
 #include "driver/uhci.h"
 #include "nvs_flash.h"
 #include "esp_bt.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 
 static const char *tag = "UHCI";
@@ -196,7 +197,9 @@ static void uhci_rx_done_process_task(void *arg)
 
 static void uhci_rx_prepare(void)
 {
-    uart_env.ringbufhandle = xRingbufferCreate(UHCI_MAX_RX_BUFFER_SIZE * 2, RINGBUF_TYPE_BYTEBUF);
+    // Internal RAM: with CONFIG_UHCI_ISR_CACHE_SAFE, uhci_rx_event_cb() writes here while the cache is disabled.
+    uart_env.ringbufhandle = xRingbufferCreateWithCaps(UHCI_MAX_RX_BUFFER_SIZE * 2, RINGBUF_TYPE_BYTEBUF,
+                                                       MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (uart_env.ringbufhandle == NULL) {
         ESP_LOGE(tag, "Ringbuffer create failed");
         return;
