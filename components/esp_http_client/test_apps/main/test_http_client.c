@@ -49,6 +49,62 @@ TEST_CASE("Test in common case: Only URL and hostname are specified.", "[ESP HTT
     TEST_ASSERT(esp_http_client_cleanup(client) == ESP_OK);
 }
 
+static const char *s_fail_transport_scheme = NULL;
+
+esp_err_t __real_esp_transport_list_add(esp_transport_list_handle_t list, esp_transport_handle_t t, const char *scheme);
+
+esp_err_t __wrap_esp_transport_list_add(esp_transport_list_handle_t list, esp_transport_handle_t t, const char *scheme)
+{
+    if (s_fail_transport_scheme != NULL && scheme != NULL && strcmp(scheme, s_fail_transport_scheme) == 0) {
+        return ESP_ERR_NO_MEM;
+    }
+    return __real_esp_transport_list_add(list, t, scheme);
+}
+
+TEST_CASE("esp_http_client_init() cleanup on transport registration failure", "[esp_http_client]")
+{
+    esp_http_client_config_t config = {
+        .url = "http://httpbin.org/get",
+    };
+
+    /* 1. Fault injection: fail when adding "http" transport */
+    s_fail_transport_scheme = "http";
+
+    /* Warm-up run to allow any one-time lazy allocations */
+    esp_http_client_handle_t client = esp_http_client_init(&config);
+    TEST_ASSERT_NULL(client);
+
+    uint32_t before_heap = esp_get_free_heap_size();
+    for (int i = 0; i < 10; i++) {
+        client = esp_http_client_init(&config);
+        TEST_ASSERT_NULL(client);
+    }
+    uint32_t after_heap = esp_get_free_heap_size();
+    TEST_ASSERT_EQUAL_UINT32(before_heap, after_heap);
+
+#if CONFIG_ESP_HTTP_CLIENT_ENABLE_HTTPS
+    /* 2. Fault injection: fail when adding "https" transport.
+     * This verifies that when HTTPS registration fails, the newly allocated SSL transport
+     * is destroyed AND the already registered HTTP (TCP) transport in client->transport_list
+     * is properly cleaned up without memory leaks.
+     */
+    s_fail_transport_scheme = "https";
+
+    client = esp_http_client_init(&config);
+    TEST_ASSERT_NULL(client);
+
+    before_heap = esp_get_free_heap_size();
+    for (int i = 0; i < 10; i++) {
+        client = esp_http_client_init(&config);
+        TEST_ASSERT_NULL(client);
+    }
+    after_heap = esp_get_free_heap_size();
+    TEST_ASSERT_EQUAL_UINT32(before_heap, after_heap);
+#endif
+
+    s_fail_transport_scheme = NULL;
+}
+
 TEST_CASE("Get username and password after initialization.", "[ESP HTTP CLIENT]")
 {
     esp_http_client_config_t config_with_auth = {
