@@ -165,26 +165,71 @@ uint8_t  *wpa_ap_get_wpa_ie(size_t *ie_len)
     return hapd->wpa_auth->wpa_ie;
 }
 
-bool wpa_ap_rx_eapol(void *hapd_data, void *sm_data, u8 *data, size_t data_len)
+#ifdef CONFIG_WPS_REGISTRAR
+/* EAPOL dispatch is per association, not per AP-wide WPS setting. */
+static bool wpa_ap_sta_uses_wps(const struct sta_info *sta, int wps_type)
+{
+    /* The WPS type/status globals are shared with the STA enrollee path;
+     * only an AP registrar session may route EAPOL to 802.1X. */
+    return sta && sta->wps_ie && sta->eapol_sm && !sta->wpa_sm &&
+           (wps_type == WPS_TYPE_PBC || wps_type == WPS_TYPE_PIN) &&
+           wps_get_owner() == WPS_OWNER_REGISTRAR;
+}
+
+#endif
+
+bool wpa_ap_rx_eapol(void *hapd_data, void *sm_data,
+                     u8 *data, size_t data_len)
 {
     struct hostapd_data *hapd = (struct hostapd_data *)hapd_data;
-    struct sta_info *sta = (struct sta_info *)sm_data;
-    if (!hapd || !sta) {
-        wpa_printf(MSG_DEBUG, "hapd=%p sta=%p", hapd, sta);
+    struct sta_info *sta = NULL;
+    struct sta_info *iter;
+    if (!hapd || !sm_data) {
+        wpa_printf(MSG_DEBUG, "hapd=%p sta=%p", hapd, sm_data);
+        return false;
+    }
+    /*
+     * sm_data is an opaque pointer handed back by the driver and may refer
+     * to a STA that was already freed. Validate it by pointer identity
+     * against the live list instead of dereferencing it (an address-based
+     * ap_get_sta() lookup would need sta->addr). The list is bounded by
+     * max_num_sta (<= WPA_AUTH_MAX_STA), EAPOL is low-rate, and sta_list is
+     * only modified on the Wi-Fi task, so no lock is needed here.
+     */
+    for (iter = hapd->sta_list; iter; iter = iter->next) {
+        if (iter == sm_data) {
+            sta = iter;
+            break;
+        }
+    }
+    if (!sta) {
+        wpa_printf(MSG_DEBUG, "stale AP station pointer for EAPOL");
         return false;
     }
 #ifdef CONFIG_WPS_REGISTRAR
     int wps_type = esp_wifi_get_wps_type_internal();
 
-    if (((wps_type == WPS_TYPE_PBC) ||
-            (wps_type == WPS_TYPE_PIN)) &&
-            wps_get_owner() == WPS_OWNER_REGISTRAR) {
+    /*
+     * WPS being globally enabled does not make every station a WPS peer.
+     * Route only the station's accepted WPS exchange to 802.1X. A newly
+     * accepted WPA/SAE station must use its own WPA key state machine.
+     */
+    if (wpa_ap_sta_uses_wps(sta, wps_type)) {
         ieee802_1x_receive(hapd, sta->addr, data, data_len);
         return true;
     }
 #endif
+#ifdef CONFIG_OWE_SOFTAP
+    if (sta->owe_job && !sta->owe_pmk) {
+        return false;
+    }
+#endif
+    if (!sta->wpa_sm) {
+        wpa_printf(MSG_DEBUG, "AP: no current WPA/WPS EAPOL state for " MACSTR,
+                   MAC2STR(sta->addr));
+        return false;
+    }
     wpa_receive(hapd->wpa_auth, sta->wpa_sm, data, data_len);
-
     return true;
 }
 
@@ -387,12 +432,12 @@ static int check_n_add_wps_sta(struct hostapd_data *hapd, struct sta_info *sta_i
 
     /* Condition for this, WPS is running and WPS IEs are part of assoc req */
     if ((wps_type == WPS_TYPE_DISABLE) || (wps_get_owner() != WPS_OWNER_REGISTRAR)) {
-        return 0;
+        return 0; /* No new WPS association. */
     }
 
     wps_ie = ieee802_11_vendor_ie_concat(ies, ies_len, WPS_DEV_OUI_WFA);
     if (!wps_ie) {
-        return 0;
+        return 0; /* No new WPS association. */
     }
 
     if (wps_type == WPS_TYPE_PBC) {
@@ -403,23 +448,34 @@ static int check_n_add_wps_sta(struct hostapd_data *hapd, struct sta_info *sta_i
         }
     }
 
+    if (sta_info->wpa_sm) {
+        wpa_auth_sta_deinit(sta_info->wpa_sm);
+        sta_info->wpa_sm = NULL;
+    }
+    ieee802_1x_free_station(hapd, sta_info);
+    wpabuf_free(sta_info->wps_ie);
     sta_info->wps_ie = wps_ie;
-
-    if (sta_info->eapol_sm) {
-        ieee802_1x_free_station(hapd, sta_info);
-    }
-
     sta_info->eapol_sm = ieee802_1x_alloc_eapol_sm(hapd, sta_info);
-
-    if (sta_info->eapol_sm) {
-        wpa_printf(MSG_DEBUG, "considering station " MACSTR " for WPS", MAC2STR(sta_info->addr));
-        if (esp_send_assoc_resp(hapd, sta_info->addr, WLAN_STATUS_SUCCESS, true, subtype) != WLAN_STATUS_SUCCESS) {
-            wpa_printf(MSG_ERROR, "failed to send assoc response " MACSTR, MAC2STR(sta_info->addr));
-            return -1;
-        }
+    if (!sta_info->eapol_sm) {
+        wpa_printf(MSG_ERROR, "WPS: cannot allocate EAPOL state machine");
+        wpabuf_free(sta_info->wps_ie);
+        sta_info->wps_ie = NULL;
+        return -1;
     }
 
-    return 0;
+    if (esp_send_assoc_resp(hapd, sta_info->addr, WLAN_STATUS_SUCCESS,
+                            true, subtype) != WLAN_STATUS_SUCCESS) {
+        ieee802_1x_free_station(hapd, sta_info);
+        wpabuf_free(sta_info->wps_ie);
+        sta_info->wps_ie = NULL;
+        return -1;
+    }
+#if defined(CONFIG_SAE) && defined(CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT)
+    /* The WPS candidate is committed: discard obsolete SAE credentials,
+     * including queued/detached crypto, only after successful association. */
+    wpa3_hostap_auth_retire_sae(hapd, sta_info);
+#endif
+    return 1; /* A WPS Association Response was actually sent. */
 }
 #endif
 
@@ -436,13 +492,24 @@ static bool hostap_omit_rsnxe(struct hostapd_data *hapd, const u8 *rsnxe)
 }
 #endif /* CONFIG_SAE */
 
+/*
+ * The driver bounds-checks the complete optional RSN Selection and OWE DH IEs
+ * before calling wpa_ap_join(). Their backing buffers remain valid until return.
+ * For RSN Selection, at least 2 + rsn_selection_ie[1] bytes are readable.
+ * owe_dh_len is the Extension IE Length field, so owe_dhie has at least
+ * 2 + owe_dh_len readable bytes. The supplicant validates the IE semantics.
+ */
 static bool hostap_sta_join(wpa_station_join_param_t *join)
 {
     struct sta_info *sta_info = NULL;
     struct hostapd_data *hapd = hostapd_get_hapd_data();
     uint8_t reason = WLAN_REASON_PREV_AUTH_NOT_VALID;
+    bool sta_created = false;
 
-    if (!join) {
+    if (!join || !join->sm || !join->bssid || !join->wpa_ie ||
+            !join->pmf_enable || !join->pairwise_cipher ||
+            (join->rsnxe_len && !join->rsnxe) ||
+            (join->owe_dh_len && !join->owe_dhie)) {
         return false;
     }
 
@@ -465,25 +532,25 @@ static bool hostap_sta_join(wpa_station_join_param_t *join)
 
     if (*sta) {
         struct sta_info *old_sta = *sta;
+        /*
+         * Do not dereference an opaque driver station pointer until the
+         * Wi-Fi-task-owned table confirms it is still the current entry.
+         */
+        if (ap_get_sta(hapd, bssid) != old_sta) {
+            wpa_printf(MSG_ERROR, "AP: stale driver station pointer on join");
+            return false;
+        }
 #ifdef CONFIG_SAE
-        if (old_sta->lock && os_semphr_take(old_sta->lock, 0) != TRUE) {
-            wpa_printf(MSG_INFO, "Ignore assoc request as softap is busy with sae calculation for station "MACSTR, MAC2STR(bssid));
-            if (esp_send_assoc_resp(hapd, bssid, WLAN_STATUS_ASSOC_REJECTED_TEMPORARILY, hostap_omit_rsnxe(hapd, rsnxe), subtype) != WLAN_STATUS_SUCCESS) {
-                goto fail;
-            }
+        if (old_sta->crypto_busy || old_sta->sae_accepted) {
+            wpa_printf(MSG_INFO, "Reject assoc request while SAE reauthentication is pending for station " MACSTR, MAC2STR(bssid));
+            (void) esp_send_assoc_resp(hapd, bssid,
+                                       WLAN_STATUS_ASSOC_REJECTED_TEMPORARILY,
+                                       hostap_omit_rsnxe(hapd, rsnxe), subtype);
             return false;
         }
 #endif /* CONFIG_SAE */
-        if (!esp_wifi_ap_is_sta_sae_reauth_node(bssid)) {
-            ap_free_sta(hapd, old_sta);
-            *sta = NULL;
-        }
-#ifdef CONFIG_SAE
-        else if (old_sta && old_sta->lock) {
-            sta_info = old_sta;
-            goto process_old_sta;
-        }
-#endif /* CONFIG_SAE */
+        sta_info = old_sta;
+        goto process_existing_sta;
     }
 
     sta_info = ap_get_sta(hapd, bssid);
@@ -493,26 +560,29 @@ static bool hostap_sta_join(wpa_station_join_param_t *join)
             wpa_printf(MSG_ERROR, "failed to add station " MACSTR, MAC2STR(bssid));
             goto fail;
         }
+        sta_created = true;
     }
 #ifdef CONFIG_SAE
-    if (sta_info->lock && os_semphr_take(sta_info->lock, 0) != TRUE) {
-        wpa_printf(MSG_INFO, "Ignore assoc request as softap is busy with sae calculation for station "MACSTR, MAC2STR(bssid));
+    if (sta_info->crypto_busy || sta_info->sae_accepted) {
+        wpa_printf(MSG_INFO, "Reject assoc request while SAE reauthentication is pending for station "MACSTR, MAC2STR(bssid));
         if (esp_send_assoc_resp(hapd, bssid, WLAN_STATUS_ASSOC_REJECTED_TEMPORARILY, hostap_omit_rsnxe(hapd, rsnxe), subtype) != WLAN_STATUS_SUCCESS) {
             goto fail;
         }
         return false;
     }
-
-process_old_sta:
 #endif /* CONFIG_SAE */
 
+process_existing_sta:
+    ; /* Label must precede a statement in C11, not a declaration. */
+
 #ifdef CONFIG_WPS_REGISTRAR
-    if (check_n_add_wps_sta(hapd, sta_info, wpa_ie, wpa_ie_len, pmf_enable, subtype) == 0) {
-        if (sta_info->eapol_sm) {
-            goto done;
-        }
-    } else {
+    int wps_res = check_n_add_wps_sta(hapd, sta_info, wpa_ie,
+                                      wpa_ie_len, pmf_enable, subtype);
+    if (wps_res < 0) {
         goto fail;
+    }
+    if (wps_res > 0) {
+        goto done;
     }
 #endif
 
@@ -534,23 +604,22 @@ process_old_sta:
     }
 done:
     *sta = sta_info;
-#ifdef CONFIG_SAE
-    if (sta_info->lock) {
-        os_semphr_give(sta_info->lock);
-    }
-#endif /* CONFIG_SAE */
     return true;
 
 fail:
-
-#ifdef CONFIG_SAE
-    if (sta_info && sta_info->lock) {
-        os_semphr_give(sta_info->lock);
+    /*
+     * Do not retain a station-table entry that was allocated solely for an
+     * Association Request which failed before it could be published back to
+     * the driver. Driver-owned entries follow the normal removal path.
+     */
+    if (sta_created && sta_info) {
+        ap_free_sta(hapd, sta_info);
+        sta_info = NULL;
     }
-#endif /* CONFIG_SAE */
     esp_wifi_ap_deauth_internal(bssid, reason);
     return false;
 }
+
 #endif
 
 int esp_supplicant_init(void)
@@ -566,6 +635,13 @@ int esp_supplicant_init(void)
         return ESP_ERR_NO_MEM;
     }
 
+    /*
+     * The driver invokes all registered wpa_cb callbacks synchronously on
+     * the Wi-Fi task, which owns AP station and WPA/SAE state. Callback
+     * buffers are borrowed and valid through return. Before wpa_ap_deinit(),
+     * the driver quiesces other AP callbacks and stops using the borrowed
+     * WPA IE from wpa_ap_get_wpa_ie().
+     */
     wpa_cb->wpa_sta_init       = wpa_attach;
     wpa_cb->wpa_sta_deinit     = wpa_deattach;
     wpa_cb->wpa_sta_rx_eapol   = wpa_sm_rx_eapol;

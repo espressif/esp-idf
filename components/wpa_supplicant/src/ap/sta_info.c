@@ -19,66 +19,39 @@
 #include "ap_config.h"
 #include "sta_info.h"
 #include "esp_wps_i.h"
+#ifdef CONFIG_OWE_SOFTAP
+#include "esp_owe_i.h"
+#endif
+#if defined(CONFIG_SAE) && defined(CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT) && defined(ESP_SUPPLICANT)
+#include "esp_wpa3_i.h"
+#endif
 
 static void ap_sta_delayed_1x_auth_fail_cb(void *eloop_ctx, void *timeout_ctx);
 void hostapd_wps_eap_completed(struct hostapd_data *hapd);
 
-/*
- * CAUTION: cb is invoked while HOSTAPD_STA_LIST_LOCK is held.
- * The mutex is non-recursive (os_mutex_create), so cb must NEVER
- * call ap_get_sta, ap_free_sta, ap_sta_add, or any other function
- * that acquires HOSTAPD_STA_LIST_LOCK — doing so will deadlock.
- * Use the lock-free variants (e.g. ap_get_sta_internal) if needed.
- */
 int ap_for_each_sta(struct hostapd_data *hapd,
 		    int (*cb)(struct hostapd_data *hapd, struct sta_info *sta,
 			      void *ctx),
 		    void *ctx)
 {
 	struct sta_info *sta;
-	int ret;
 
-	HOSTAPD_STA_LIST_LOCK(hapd);
 	for (sta = hapd->sta_list; sta; sta = sta->next) {
-		if (cb(hapd, sta, ctx)) {
-			ret = 1;
-			HOSTAPD_STA_LIST_UNLOCK(hapd);
-			return ret;
-		}
+		if (cb(hapd, sta, ctx))
+			return 1;
 	}
-	HOSTAPD_STA_LIST_UNLOCK(hapd);
 
 	return 0;
 }
 
 
-/**
- * ap_get_sta - Look up a station by MAC address
- * @hapd: hostapd data structure
- * @sta: MAC address to look up
- * Returns: Pointer to sta_info structure, or NULL if not found
- *
- * This function acquires and releases HOSTAPD_STA_LIST_LOCK internally.
- * The returned pointer is NOT protected after the lock is released.
- * Use-after-free can occur if the station is freed by another task
- * (via ap_free_sta) between the unlock here and the caller's use.
- *
- * For safe access to sta fields, callers should either:
- * - Use ap_get_sta_internal() while holding HOSTAPD_STA_LIST_LOCK, OR
- * - Take sta->lock immediately after (for SAE stations), OR
- * - Copy needed data while lock is still held
- *
- * Note: This is particularly important for wpa3_task callers.
- */
 struct sta_info * ap_get_sta(struct hostapd_data *hapd, const u8 *sta)
 {
 	struct sta_info *s;
 
-	HOSTAPD_STA_LIST_LOCK(hapd);
 	s = hapd->sta_hash[STA_HASH(sta)];
 	while (s != NULL && os_memcmp(s->addr, sta, 6) != 0)
 		s = s->hnext;
-	HOSTAPD_STA_LIST_UNLOCK(hapd);
 	return s;
 }
 
@@ -102,16 +75,6 @@ static void ap_sta_list_del(struct hostapd_data *hapd, struct sta_info *sta)
 		tmp->next = sta->next;
 }
 
-/* Caller MUST hold HOSTAPD_STA_LIST_LOCK (see sta_info.h). */
-struct sta_info * ap_get_sta_internal(struct hostapd_data *hapd, const u8 *sta)
-{
-	struct sta_info *s;
-
-	s = hapd->sta_hash[STA_HASH(sta)];
-	while (s != NULL && os_memcmp(s->addr, sta, 6) != 0)
-		s = s->hnext;
-	return s;
-}
 
 
 void ap_sta_hash_add(struct hostapd_data *hapd, struct sta_info *sta)
@@ -144,22 +107,32 @@ static void ap_sta_hash_del(struct hostapd_data *hapd, struct sta_info *sta)
 
 void ap_free_sta(struct hostapd_data *hapd, struct sta_info *sta)
 {
-	HOSTAPD_STA_LIST_LOCK(hapd);
+#if defined(CONFIG_SAE) && defined(CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT) && defined(ESP_SUPPLICANT)
+    /* Never leave a timeout referring to a freed STA or hostap instance. */
+    wpa3_hostap_auth_cancel_pending_timeout(hapd, sta);
+#endif
 	ap_sta_hash_del(hapd, sta);
 	ap_sta_list_del(hapd, sta);
 
 	hapd->num_sta--;
-	HOSTAPD_STA_LIST_UNLOCK(hapd);
 
 #ifdef CONFIG_SAE
-	sae_clear_data(sta->sae);
-	os_free(sta->sae);
-	if (sta->lock) {
-		os_semphr_give(sta->lock);
-		os_mutex_delete(sta->lock);
-		sta->lock = NULL;
-	}
 #ifdef ESP_SUPPLICANT
+	/*
+	 * When crypto_busy is set the SAE context has been detached and is owned by
+	 * an in-flight crypto job (sta->sae is NULL here); the completion handler
+	 * frees it after detecting the STA is gone, so we must not touch it.
+	 */
+	if (sta->sae) {
+		sae_clear_data(sta->sae);
+		os_free(sta->sae);
+		sta->sae = NULL;
+	}
+	if (sta->sae_accepted) {
+		sae_clear_data(sta->sae_accepted);
+		os_free(sta->sae_accepted);
+		sta->sae_accepted = NULL;
+	}
 	if (sta->sae_data) {
 		wpabuf_free(sta->sae_data);
 		sta->sae_data = NULL;
@@ -176,35 +149,22 @@ void ap_free_sta(struct hostapd_data *hapd, struct sta_info *sta)
 	wpabuf_free(sta->wps_ie);
 #endif
 #ifdef CONFIG_OWE_SOFTAP
-       bin_clear_free(sta->owe_pmk, PMK_LEN);
-       crypto_ecdh_deinit(sta->owe_ecdh);
+       esp_owe_sta_clear_exchange(sta);
 #endif /* CONFIG_OWE_SOFTAP */
 
 	os_free(sta);
 }
 
 
-/* Called during teardown after WPA3 task is stopped, so sta->lock is always available. */
 void hostapd_free_stas(struct hostapd_data *hapd)
 {
 	struct sta_info *sta;
 
 	while (1) {
-		HOSTAPD_STA_LIST_LOCK(hapd);
 		sta = hapd->sta_list;
 		if (!sta) {
-			HOSTAPD_STA_LIST_UNLOCK(hapd);
 			break;
 		}
-#ifdef CONFIG_SAE
-		if (sta->lock) {
-			os_semphr_take(sta->lock, OS_BLOCK);
-			HOSTAPD_STA_LIST_UNLOCK(hapd);
-			ap_free_sta(hapd, sta);
-			continue;
-		}
-#endif /* CONFIG_SAE */
-		HOSTAPD_STA_LIST_UNLOCK(hapd);
 		ap_free_sta(hapd, sta);
 	}
 }
@@ -214,10 +174,8 @@ struct sta_info * ap_sta_add(struct hostapd_data *hapd, const u8 *addr)
 {
 	struct sta_info *sta;
 
-	HOSTAPD_STA_LIST_LOCK(hapd);
-	sta = ap_get_sta_internal(hapd, addr);
+	sta = ap_get_sta(hapd, addr);
 	if (sta) {
-		HOSTAPD_STA_LIST_UNLOCK(hapd);
 		return sta;
 	}
 
@@ -225,36 +183,21 @@ struct sta_info * ap_sta_add(struct hostapd_data *hapd, const u8 *addr)
 	if (hapd->num_sta >= hapd->conf->max_num_sta) {
 		wpa_printf(MSG_DEBUG, "no more room for new STAs (%d/%d)",
 			   hapd->num_sta, hapd->conf->max_num_sta);
-		HOSTAPD_STA_LIST_UNLOCK(hapd);
 		return NULL;
 	}
 
 	sta = os_zalloc(sizeof(struct sta_info));
 	if (sta == NULL) {
 		wpa_printf(MSG_ERROR, "malloc failed");
-		HOSTAPD_STA_LIST_UNLOCK(hapd);
 		return NULL;
 	}
 
 	/* initialize STA info data */
 	os_memcpy(sta->addr, addr, ETH_ALEN);
-#ifdef CONFIG_SAE
-	atomic_init(&sta->sae_commit_processing, false);
-	atomic_init(&sta->remove_pending, false);
-	sta->lock = os_semphr_create(1, 1);
-	if (!sta->lock) {
-		wpa_printf(MSG_ERROR, "Failed to create sta->lock for " MACSTR,
-			   MAC2STR(addr));
-		HOSTAPD_STA_LIST_UNLOCK(hapd);
-		os_free(sta);
-		return NULL;
-	}
-#endif /* CONFIG_SAE */
 	sta->next = hapd->sta_list;
 	hapd->sta_list = sta;
 	hapd->num_sta++;
 	ap_sta_hash_add(hapd, sta);
-	HOSTAPD_STA_LIST_UNLOCK(hapd);
 
 	return sta;
 }

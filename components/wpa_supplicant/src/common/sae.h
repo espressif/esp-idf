@@ -5,7 +5,7 @@
  * This software may be distributed under the terms of the BSD license.
  * See README for more details.
  */
-#ifdef CONFIG_WPA3_SAE
+#if defined(CONFIG_WPA3_SAE) || defined(CONFIG_SAE)
 
 #ifndef SAE_H
 #define SAE_H
@@ -62,6 +62,11 @@ struct sae_temporary_data {
 	struct wpabuf *anti_clogging_token;
 	char *pw_id;
 	int order_len;
+#if defined(CONFIG_SAE) && defined(CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT)
+    /* Raw untrusted peer point, checked only by the detached crypto worker. */
+    u8 deferred_ecc_point[2 * SAE_MAX_ECC_PRIME_LEN];
+    size_t deferred_ecc_point_len;
+#endif
 	struct wpabuf *own_rejected_groups;
 	struct wpabuf *peer_rejected_groups;
 	unsigned int own_addr_higher:1;
@@ -121,6 +126,10 @@ struct sae_data {
 	u16 rc; /* protocol instance variable: Rc (received send-confirm) */
 	unsigned int h2e:1;
 	unsigned int pk:1;
+#if defined(CONFIG_SAE) && defined(CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT)
+    /* Set only around SoftAP Commit parsing on the Wi-Fi task. */
+    unsigned int defer_commit_element_ecc:1;
+#endif
 	struct sae_temporary_data *tmp;
 };
 
@@ -178,4 +187,4 @@ u32 sae_pk_get_be19(const u8 *buf);
 void sae_pk_buf_shift_left_19(u8 *buf, size_t len);
 
 #endif /* SAE_H */
-#endif /* CONFIG_WPA3_SAE */
+#endif /* CONFIG_WPA3_SAE || CONFIG_SAE */
