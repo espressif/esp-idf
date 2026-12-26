@@ -1036,6 +1036,10 @@ static u8_t parse_options(dhcps_t *dhcps, u8_t *optptr, s16_t len)
 
     s.state = DHCPS_STATE_IDLE;
 
+#if CONFIG_LWIP_DHCPS_REPORT_CLIENT_HOSTNAME
+    dhcps->opt_hostname_present = false;
+#endif
+
     while (optptr < end) {
 #if DHCPS_DEBUG
         DHCPS_LOG("dhcps: (s16_t)*optptr = %d\n", (s16_t)*optptr);
