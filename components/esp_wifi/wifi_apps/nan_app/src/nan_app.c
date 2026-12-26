@@ -1517,8 +1517,10 @@ static void nan_app_ndp_confirm_cb(uint8_t status, struct ndp_cb_peer_info *peer
 
         install_keys = nan_sec_ndp_should_install_keys(csid, pairing_akmp, ndp_id);
         if (install_keys) {
+            /* ND-TK on the peer NDI, or its NMI when no NDI was assigned (as in nan_ndp_ptk_addrs). */
+            uint8_t *nd_tk_addr = MACADDR_EQUAL(peer_ndi, null_mac) ? peer_nmi : peer_ndi;
             int ret = esp_wifi_set_nan_key_internal(NAN_WIFI_WPA_ALG_CCMP,
-                                                    peer_ndi,
+                                                    nd_tk_addr,
                                                     0,
                                                     1,
                                                     key_rsc,
@@ -1533,26 +1535,23 @@ static void nan_app_ndp_confirm_cb(uint8_t status, struct ndp_cb_peer_info *peer
                 nan_ndp_confirm_teardown(peer_nmi, ndp_id);
                 goto done;
             }
-            /* Bind the pairwise key as NM-TK for unicast NAN management frames
-             * (Wi-Fi Aware v4.0 §7.1.3). Install unconditionally against
-             * peer_nmi: the tree allows peer_ndi to be unassigned (falls back
-             * to peer NMI in nan_ndp_ptk_addrs), and nan_app_clear_one_peer_tks
-             * deletes NM-TK by peer_nmi, so a conditional install would leave
-             * secured unicast NAN mgmt frames to a no-NDPE peer unkeyed. */
-            ret = esp_wifi_set_nan_key_internal(NAN_WIFI_WPA_ALG_CCMP,
-                                                peer_nmi,
-                                                0,
-                                                1,
-                                                key_rsc,
-                                                sizeof(key_rsc),
-                                                ndl->nd_tk,
-                                                NAN_NCS_SK_128_TK_LEN,
-                                                NAN_KEY_NM_TK);
-            if (ret != 0) {
-                ESP_LOGE(TAG, "NDP confirm: failed to install NM-TK (ndp_id=%d, ret=%d)", ndp_id, ret);
-                os_free(evt);
-                nan_ndp_confirm_teardown(peer_nmi, ndp_id);
-                goto done;
+            /* Only pairing yields an NM-TKSA (v4.0 §7.6.4.2, §7.6.6); NCS-SK NDPs have none. */
+            if (pairing_akmp) {
+                ret = esp_wifi_set_nan_key_internal(NAN_WIFI_WPA_ALG_CCMP,
+                                                    peer_nmi,
+                                                    0,
+                                                    1,
+                                                    key_rsc,
+                                                    sizeof(key_rsc),
+                                                    ndl->nd_tk,
+                                                    NAN_NCS_SK_128_TK_LEN,
+                                                    NAN_KEY_NM_TK);
+                if (ret != 0) {
+                    ESP_LOGE(TAG, "NDP confirm: failed to install NM-TK (ndp_id=%d, ret=%d)", ndp_id, ret);
+                    os_free(evt);
+                    nan_ndp_confirm_teardown(peer_nmi, ndp_id);
+                    goto done;
+                }
             }
             /* Commit SA only after firmware install succeeds so a failed
              * set_key cannot leave the §7.4 cache ahead of the driver. */
