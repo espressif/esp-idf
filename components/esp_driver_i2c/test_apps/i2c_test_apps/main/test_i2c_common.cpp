@@ -20,6 +20,8 @@
 #include "esp_log.h"
 #include "test_utils.h"
 #include "driver/uart.h"
+#include "driver/gpio.h"
+#include "esp_private/esp_gpio_reserve.h"
 #include "test_board.h"
 
 static const char TAG[] = "test-i2c";
@@ -41,40 +43,73 @@ TEST_CASE("I2C master initialize without pins pull-up ", "[i2c][ignore]")
     TEST_ESP_OK(i2c_del_master_bus(bus_handle));
 }
 
+static void check_i2c_bus_intact(i2c_master_bus_handle_t bus_handle, const gpio_io_config_t *sda_ref, const gpio_io_config_t *scl_ref, const char *stage)
+{
+    const gpio_num_t pins[] = { I2C_MASTER_SDA_IO, I2C_MASTER_SCL_IO };
+    const gpio_io_config_t *refs[] = { sda_ref, scl_ref };
+
+    for (int i = 0; i < 2; i++) {
+        gpio_io_config_t now = {};
+        TEST_ASSERT_TRUE_MESSAGE(esp_gpio_is_reserved(BIT64(pins[i])), stage);
+        TEST_ESP_OK(gpio_get_io_config(pins[i], &now));
+        TEST_ASSERT_EQUAL_MESSAGE(refs[i]->od, now.od, stage);
+        TEST_ASSERT_EQUAL_MESSAGE(refs[i]->oe, now.oe, stage);
+        TEST_ASSERT_EQUAL_MESSAGE(refs[i]->oe_ctrl_by_periph, now.oe_ctrl_by_periph, stage);
+        TEST_ASSERT_EQUAL_MESSAGE(refs[i]->sig_out, now.sig_out, stage);
+    }
+    // no device at this address: a working bus gets a NACK
+    TEST_ASSERT_EQUAL_HEX32_MESSAGE(ESP_ERR_NOT_FOUND, i2c_master_probe(bus_handle, 0x22, 200), stage);
+}
+
 TEST_CASE("I2C bus install-uninstall test", "[i2c]")
 {
-    i2c_master_bus_config_t i2c_mst_config_1 = {};
-    i2c_mst_config_1.i2c_port = TEST_I2C_PORT;
-    i2c_mst_config_1.sda_io_num = I2C_MASTER_SDA_IO;
-    i2c_mst_config_1.scl_io_num = I2C_MASTER_SCL_IO;
-    i2c_mst_config_1.clk_source = I2C_CLK_SRC_DEFAULT;
-    i2c_mst_config_1.flags.enable_internal_pullup = true;
-    i2c_master_bus_handle_t i2c_mst_handle1;
+    i2c_master_bus_config_t i2c_mst_config = {};
+    i2c_mst_config.i2c_port = TEST_I2C_PORT;
+    i2c_mst_config.sda_io_num = I2C_MASTER_SDA_IO;
+    i2c_mst_config.scl_io_num = I2C_MASTER_SCL_IO;
+    i2c_mst_config.clk_source = I2C_CLK_SRC_DEFAULT;
+    i2c_mst_config.flags.enable_internal_pullup = true;
+    i2c_master_bus_handle_t bus_handle;
+    i2c_master_bus_handle_t rejected_handle = NULL;
+
+    TEST_ESP_OK(i2c_new_master_bus(&i2c_mst_config, &bus_handle));
+
+    gpio_io_config_t sda_ref = {};
+    gpio_io_config_t scl_ref = {};
+    TEST_ESP_OK(gpio_get_io_config(I2C_MASTER_SDA_IO, &sda_ref));
+    TEST_ESP_OK(gpio_get_io_config(I2C_MASTER_SCL_IO, &scl_ref));
+    check_i2c_bus_intact(bus_handle, &sda_ref, &scl_ref, "before second install");
+
+    TEST_ESP_ERR(ESP_ERR_INVALID_STATE, i2c_new_master_bus(&i2c_mst_config, &rejected_handle));
+    TEST_ASSERT_NULL(rejected_handle);
+    check_i2c_bus_intact(bus_handle, &sda_ref, &scl_ref, "after rejected master install");
+
+#if SOC_I2C_SUPPORT_SLAVE
+    i2c_slave_config_t i2c_slv_config = {};
+    i2c_slv_config.i2c_port = TEST_I2C_PORT;
+    i2c_slv_config.sda_io_num = I2C_SLAVE_SDA_IO;
+    i2c_slv_config.scl_io_num = I2C_SLAVE_SCL_IO;
+    i2c_slv_config.clk_source = I2C_CLK_SRC_DEFAULT;
+    i2c_slv_config.send_buf_depth = DATA_LENGTH;
+    i2c_slv_config.receive_buf_depth = DATA_LENGTH;
+    i2c_slv_config.slave_addr = ESP_SLAVE_ADDR;
+    i2c_slv_config.flags.enable_internal_pullup = true;
+    i2c_slave_dev_handle_t slave_handle = NULL;
+
+    TEST_ESP_ERR(ESP_ERR_INVALID_STATE, i2c_new_slave_device(&i2c_slv_config, &slave_handle));
+    check_i2c_bus_intact(bus_handle, &sda_ref, &scl_ref, "after rejected slave install");
+#endif // SOC_I2C_SUPPORT_SLAVE
 
 #if SOC_HP_I2C_NUM > 1
-    i2c_master_bus_config_t i2c_mst_config_2 = {};
+    // Install the second port after the integrity checks because it uses the same pins.
+    i2c_master_bus_config_t i2c_mst_config_2 = i2c_mst_config;
     i2c_mst_config_2.i2c_port = 1;
-    i2c_mst_config_2.sda_io_num = I2C_MASTER_SDA_IO;
-    i2c_mst_config_2.scl_io_num = I2C_MASTER_SCL_IO;
-    i2c_mst_config_2.clk_source = I2C_CLK_SRC_DEFAULT;
-    i2c_mst_config_2.flags.enable_internal_pullup = true;
     i2c_master_bus_handle_t i2c_mst_handle2;
-#endif
-    // Install master bus 0
-    ESP_LOGI(TAG, "Initialize bus0");
-    TEST_ESP_OK(i2c_new_master_bus(&i2c_mst_config_1, &i2c_mst_handle1));
-#if SOC_HP_I2C_NUM > 1
-    // Install master bus 1
-    ESP_LOGI(TAG, "Initialize bus1");
     TEST_ESP_OK(i2c_new_master_bus(&i2c_mst_config_2, &i2c_mst_handle2));
 #endif
-    // Install master bus 0 again
-    ESP_LOGI(TAG, "Initialize bus0 again");
-    TEST_ESP_ERR(ESP_ERR_INVALID_STATE, i2c_new_master_bus(&i2c_mst_config_1, &i2c_mst_handle1));
-    ESP_LOGI(TAG, "Delete bus0");
-    TEST_ESP_OK(i2c_del_master_bus(i2c_mst_handle1));
+
+    TEST_ESP_OK(i2c_del_master_bus(bus_handle));
 #if SOC_HP_I2C_NUM > 1
-    ESP_LOGI(TAG, "Delete bus1");
     TEST_ESP_OK(i2c_del_master_bus(i2c_mst_handle2));
 #endif
 }
