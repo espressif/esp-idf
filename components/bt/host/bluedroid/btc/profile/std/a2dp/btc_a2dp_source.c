@@ -1680,6 +1680,16 @@ static void btc_a2dp_source_aa_stop_tx(void)
  *******************************************************************************/
 static void btc_a2dp_source_alarm_cb(UNUSED_ATTR void *context)
 {
+#if A2D_DYNAMIC_MEMORY == TRUE
+    if (a2dp_source_local_param_ptr == NULL) {
+        return;
+    }
+#endif
+    /* Deinit may free the source block before a queued tick runs. */
+    if (btc_a2dp_source_state != BTC_A2DP_SOURCE_STATE_ON) {
+        return;
+    }
+
     if (a2dp_source_local_param.btc_aa_src_task_hdl) {
         osi_thread_post_event(a2dp_source_local_param.btc_aa_src_cb.poll_data, OSI_THREAD_MAX_TIMEOUT);
     } else {
@@ -1750,6 +1760,9 @@ static void btc_a2dp_source_thread_cleanup(UNUSED_ATTR void *context)
 {
     /* Clear media task flag */
     btc_a2dp_source_state = BTC_A2DP_SOURCE_STATE_OFF;
+
+    /* CLOSE may be dropped after disable; stop the media timer here. */
+    btc_a2dp_source_aa_stop_tx();
 
     btc_a2dp_control_cleanup();
 
