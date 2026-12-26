@@ -133,7 +133,8 @@ static esp_err_t s_i2c_bus_handle_acquire(i2c_port_num_t port_num, i2c_bus_handl
         }
     } else {
         ESP_LOGE(TAG, "I2C bus id(%d) has already been acquired", port_num);
-        bus = s_i2c_platform.buses[port_num];
+        // Do not hand the occupant bus to the caller: the caller error path
+        // would deinit its pins and release a reference it does not own.
         ret = ESP_ERR_INVALID_STATE;
     }
     if (bus) {
