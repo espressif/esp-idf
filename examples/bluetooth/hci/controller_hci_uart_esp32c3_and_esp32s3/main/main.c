@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2021-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2021-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  */
@@ -19,7 +19,9 @@ static const char *tag = "UHCI";
 
 #define UART_RX_THRS       (120)
 
-#define UHCI_MAX_RX_BUFFER_SIZE (512)
+// The receive is continuous over this buffer, which the driver splits across its DMA nodes.
+// It is large enough for two nodes, so one fills while the callback copies the other.
+#define UHCI_MAX_RX_BUFFER_SIZE (4096)
 #define UHCI_MAX_TX_BUFFER_SIZE (512)
 
 #define GPIO_UART_TXD_OUT  (4)
@@ -52,7 +54,6 @@ struct uart_env_tag {
     uhci_controller_handle_t uhci_handle;
     SemaphoreHandle_t rx_process_sema;
     RingbufHandle_t ringbufhandle;
-    volatile bool rx_eof;
     uint8_t rx_data_buffer[UHCI_MAX_RX_BUFFER_SIZE];
 };
 
@@ -150,9 +151,6 @@ static IRAM_ATTR bool uhci_rx_event_cb(uhci_controller_handle_t uhci_ctrl, const
     if (!done) {
         assert(0);
     }
-    if (edata->flags.totally_received) {
-        uart_env.rx_eof = true;
-    }
 
     return true;
 }
@@ -166,12 +164,6 @@ static void uhci_rx_done_process_task(void *arg)
     xSemaphoreTake(uart_env.rx_process_sema, portMAX_DELAY);
     while (1) {
         data = xRingbufferReceiveUpTo(uart_env.ringbufhandle, &item_size, portMAX_DELAY, uart_env.rx.size);
-        // prepare next receive
-        if (uart_env.rx_eof) {
-            uhci_receive(uart_env.uhci_handle, uart_env.rx_data_buffer, UHCI_MAX_RX_BUFFER_SIZE);
-            uart_env.rx_eof = false;
-        }
-
         memcpy(uart_env.rx.buf, data, item_size);
         vRingbufferReturnItem(uart_env.ringbufhandle, data);
         uart_env.rx.size -= item_size;
@@ -204,9 +196,7 @@ static void uhci_rx_done_process_task(void *arg)
 
 static void uhci_rx_prepare(void)
 {
-    uhci_receive(uart_env.uhci_handle, uart_env.rx_data_buffer, UHCI_MAX_RX_BUFFER_SIZE);
-
-    uart_env.ringbufhandle = xRingbufferCreate(UHCI_MAX_RX_BUFFER_SIZE * 4, RINGBUF_TYPE_BYTEBUF);
+    uart_env.ringbufhandle = xRingbufferCreate(UHCI_MAX_RX_BUFFER_SIZE * 2, RINGBUF_TYPE_BYTEBUF);
     if (uart_env.ringbufhandle == NULL) {
         ESP_LOGE(tag, "Ringbuffer create failed");
         return;
@@ -214,6 +204,11 @@ static void uhci_rx_prepare(void)
 
     uart_env.rx_process_sema = xSemaphoreCreateBinary();
     xTaskCreate(uhci_rx_done_process_task, "trigger controller task", 4096, NULL, 5, NULL);
+
+    // Start receiving last: a byte on RxD runs uhci_rx_event_cb(), which needs the ring buffer.
+    // Start once: the DMA keeps running across idle EOFs, so no receive is re-armed and no byte is lost.
+    ESP_ERROR_CHECK(uhci_start_receive_continuous(uart_env.uhci_handle, uart_env.rx_data_buffer,
+                                                  UHCI_MAX_RX_BUFFER_SIZE));
 }
 
 
