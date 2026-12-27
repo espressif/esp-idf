@@ -25,6 +25,13 @@ static const char *tag = "UHCI";
 #define UHCI_MAX_RX_BUFFER_SIZE (4096)
 #define UHCI_MAX_TX_BUFFER_SIZE (512)
 
+// Data without a pause is delivered in blocks of this size, each in a DMA node of its own. A block must not be larger
+// than a node. This avoids a fault in the UHCI driver (https://github.com/espressif/esp-idf/issues/19796): if data runs
+// on into the next node and ends 1 to 7 bytes later, the driver gets "node full" and "end of frame" in one interrupt.
+// It then delivers all later data one transfer late, and an event can run past the end of the buffer.
+#define UHCI_RX_BLOCK_SIZE      (512)
+_Static_assert(UHCI_RX_BLOCK_SIZE <= UHCI_MAX_RX_BUFFER_SIZE / 2, "a block must fit in one DMA node");
+
 #define GPIO_UART_TXD_OUT  (4)
 #define GPIO_UART_RXD_IN   (5)
 #define GPIO_UART_RTS_OUT  (6)
@@ -198,6 +205,8 @@ static void uhci_rx_done_process_task(void *arg)
 static void uhci_rx_prepare(void)
 {
     // Internal RAM: with CONFIG_UHCI_ISR_CACHE_SAFE, uhci_rx_event_cb() writes here while the cache is disabled.
+    // No task empties it in that time, but the HCI flow control limits what the host can send. On ESP32-S3 with the
+    // default options that is 12 ACL data packets of 256 bytes and 5 commands of 259 bytes, 4367 bytes in all.
     uart_env.ringbufhandle = xRingbufferCreateWithCaps(UHCI_MAX_RX_BUFFER_SIZE * 2, RINGBUF_TYPE_BYTEBUF,
                                                        MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (uart_env.ringbufhandle == NULL) {
@@ -240,7 +249,9 @@ void uhci_uart_install(void)
         .max_receive_internal_mem = UHCI_MAX_RX_BUFFER_SIZE,
         .max_transmit_size = UHCI_MAX_TX_BUFFER_SIZE,
         .dma_burst_size = 32,
+        .max_packet_receive = UHCI_RX_BLOCK_SIZE,
         .rx_eof_flags.idle_eof = 1,
+        .rx_eof_flags.length_eof = 1,
     };
 
     ESP_ERROR_CHECK(uhci_new_controller(&uhci_cfg, &uart_env.uhci_handle));
