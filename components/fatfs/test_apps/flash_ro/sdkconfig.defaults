@@ -12,3 +12,6 @@ CONFIG_ESP_TASK_WDT_INIT=n
 # use custom partition table
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# The shared test_fatfs_common component asserts 64-bit time_t values.
+CONFIG_UNITY_ENABLE_64BIT=y
