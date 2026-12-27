@@ -586,12 +586,36 @@ void test_fatfs_size(const char* filename, const char* content) {
     TEST_ASSERT_EQUAL(wr, st.st_size);
 }
 
+static char *set_test_timezone(const char *tz)
+{
+    const char *current = getenv("TZ");
+    char *saved_tz = NULL;
+    if (current) {
+        saved_tz = strdup(current);
+        TEST_ASSERT_NOT_NULL(saved_tz);
+    }
+    TEST_ASSERT_EQUAL(0, setenv("TZ", tz, 1));
+    tzset();
+    return saved_tz;
+}
+
+static void restore_test_timezone(char *saved_tz)
+{
+    if (saved_tz) {
+        const int ret = setenv("TZ", saved_tz, 1);
+        free(saved_tz);
+        TEST_ASSERT_EQUAL(0, ret);
+    } else {
+        TEST_ASSERT_EQUAL(0, unsetenv("TZ"));
+    }
+    tzset();
+}
+
 void test_fatfs_mtime_dst(const char* filename, const char* root_dir)
 {
     struct timeval tv = { 1653638041, 0 };
     settimeofday(&tv, NULL);
-    setenv("TZ", "MST7MDT,M3.2.0,M11.1.0", 1);
-    tzset();
+    char *saved_tz = set_test_timezone("MST7MDT,M3.2.0,M11.1.0");
 
     struct tm tm;
     time_t sys_time = tv.tv_sec;
@@ -610,83 +634,118 @@ void test_fatfs_mtime_dst(const char* filename, const char* root_dir)
 
     TEST_ASSERT(llabs(mtime - sys_time) < 2);    // fatfs library stores time with 2 second precision
 
-    unsetenv("TZ");
-    tzset();
+    restore_test_timezone(saved_tz);
+}
+
+static time_t make_local_time(int year, int month, int day, int hour, int minute, int second)
+{
+    struct tm date = {
+        .tm_year = year - 1900,
+        .tm_mon = month - 1,
+        .tm_mday = day,
+        .tm_hour = hour,
+        .tm_min = minute,
+        .tm_sec = second,
+        .tm_isdst = -1,
+    };
+    time_t result = mktime(&date);
+    TEST_ASSERT_TRUE(result != (time_t)-1);
+    return result;
+}
+
+static struct timeval set_test_clock(time_t mtime)
+{
+    struct timeval saved_time;
+    const struct timeval now = { .tv_sec = mtime };
+    TEST_ASSERT_EQUAL(0, gettimeofday(&saved_time, NULL));
+    TEST_ASSERT_EQUAL(0, settimeofday(&now, NULL));
+    return saved_time;
+}
+
+static void check_automatic_timestamps(void)
+{
+    const struct {
+        time_t mtime;
+        DWORD packed;
+    } cases[] = {
+        { make_local_time(1979, 12, 31, 23, 59, 58), 0x019FBF7D }, // Preserve month/day/time with year clamped to 1980
+        { make_local_time(2000, 1, 2, 3, 4, 6), 0x28221883 },
+        { make_local_time(2107, 12, 31, 23, 59, 58), 0xFF9FBF7D },
+        { make_local_time(2108, 1, 1, 0, 0, 0), 0xFF9FBF7D },
+        { make_local_time(2108, 2, 29, 0, 0, 0), 0xFF9FBF7D },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        const struct timeval saved_time = set_test_clock(cases[i].mtime);
+        const DWORD packed = get_fattime();
+        TEST_ASSERT_EQUAL(0, settimeofday(&saved_time, NULL));
+        TEST_ASSERT_EQUAL_HEX32(cases[i].packed, packed);
+    }
+}
+
+static void check_utime(const char *filename)
+{
+    test_fatfs_create_file_with_text(filename, "");
+    struct stat achieved_stat;
+    const time_t test_now = make_local_time(2018, 10, 31, 10, 35, 22);
+    const struct timeval saved_time = set_test_clock(test_now);
+    const int current_ret = utime(filename, NULL);
+    TEST_ASSERT_EQUAL(0, settimeofday(&saved_time, NULL));
+    TEST_ASSERT_EQUAL(0, current_ret);
+    TEST_ASSERT_EQUAL(0, stat(filename, &achieved_stat));
+    TEST_ASSERT_EQUAL_INT64(test_now, achieved_stat.st_mtime);
+
+    const time_t latest_fat_time = make_local_time(2107, 12, 31, 23, 59, 58);
+    const time_t valid_times[] = {
+        make_local_time(1980, 1, 1, 0, 0, 0),
+        latest_fat_time,
+        make_local_time(2037, 12, 31, 23, 59, 8),
+        latest_fat_time + 1,
+        make_local_time(2050, 1, 1, 0, 0, 0),
+    };
+    for (size_t i = 0; i < sizeof(valid_times) / sizeof(valid_times[0]); ++i) {
+        const time_t mtime = valid_times[i];
+        const struct utimbuf desired_time = { .actime = 0, .modtime = mtime };
+        TEST_ASSERT_EQUAL(0, utime(filename, &desired_time));
+        TEST_ASSERT_EQUAL(0, stat(filename, &achieved_stat));
+        TEST_ASSERT_EQUAL_INT64(mtime - (mtime % 2), achieved_stat.st_mtime);
+    }
+
+    const time_t after_fat_range = make_local_time(2108, 1, 1, 0, 0, 0);
+    const time_t invalid_times[] = {
+        make_local_time(1970, 1, 1, 0, 0, 0),
+        make_local_time(1979, 12, 31, 23, 59, 58),
+        after_fat_range,
+    };
+    for (size_t i = 0; i < sizeof(invalid_times) / sizeof(invalid_times[0]); ++i) {
+        TEST_ASSERT_EQUAL(0, stat(filename, &achieved_stat));
+        const time_t previous_mtime = achieved_stat.st_mtime;
+        const struct utimbuf desired_time = { .actime = 0, .modtime = invalid_times[i] };
+        const int ret = utime(filename, &desired_time);
+        const int saved_errno = errno;
+        TEST_ASSERT_EQUAL(-1, ret);
+        TEST_ASSERT_EQUAL(EINVAL, saved_errno);
+        TEST_ASSERT_EQUAL(0, stat(filename, &achieved_stat));
+        TEST_ASSERT_EQUAL_INT64(previous_mtime, achieved_stat.st_mtime);
+    }
+
+    TEST_ASSERT_EQUAL(0, stat(filename, &achieved_stat));
+    const time_t previous_mtime = achieved_stat.st_mtime;
+    const struct timeval previous_time = set_test_clock(after_fat_range);
+    const int invalid_ret = utime(filename, NULL);
+    const int saved_errno = errno;
+    TEST_ASSERT_EQUAL(0, settimeofday(&previous_time, NULL));
+    TEST_ASSERT_EQUAL(-1, invalid_ret);
+    TEST_ASSERT_EQUAL(EINVAL, saved_errno);
+    TEST_ASSERT_EQUAL(0, stat(filename, &achieved_stat));
+    TEST_ASSERT_EQUAL_INT64(previous_mtime, achieved_stat.st_mtime);
 }
 
 void test_fatfs_utime(const char* filename, const char* root_dir)
 {
-    struct stat achieved_stat;
-    struct tm desired_tm;
-    struct utimbuf desired_time = {
-        .actime = 0, // access time is not supported
-        .modtime = 0,
-    };
-    time_t false_now = 0;
-    memset(&desired_tm, 0, sizeof(struct tm));
-
-    {
-        // Setting up a false actual time - used when the file is created and for modification with the current time
-        desired_tm.tm_mon = 10 - 1;
-        desired_tm.tm_mday = 31;
-        desired_tm.tm_year = 2018 - 1900;
-        desired_tm.tm_hour = 10;
-        desired_tm.tm_min = 35;
-        desired_tm.tm_sec = 23;
-
-        false_now = mktime(&desired_tm);
-
-        struct timeval now = { .tv_sec = false_now };
-        settimeofday(&now, NULL);
-    }
-    test_fatfs_create_file_with_text(filename, "");
-
-    // 00:00:00. January 1st, 1980 - FATFS cannot handle earlier dates
-    desired_tm.tm_mon = 1 - 1;
-    desired_tm.tm_mday = 1;
-    desired_tm.tm_year = 1980 - 1900;
-    desired_tm.tm_hour = 0;
-    desired_tm.tm_min = 0;
-    desired_tm.tm_sec = 0;
-    printf("Testing mod. time: %s", asctime(&desired_tm));
-    desired_time.modtime = mktime(&desired_tm);
-    TEST_ASSERT_EQUAL(0, utime(filename, &desired_time));
-    TEST_ASSERT_EQUAL(0, stat(filename, &achieved_stat));
-    TEST_ASSERT_EQUAL_UINT32(desired_time.modtime, achieved_stat.st_mtime);
-
-    // current time
-    TEST_ASSERT_EQUAL(0, utime(filename, NULL));
-    TEST_ASSERT_EQUAL(0, stat(filename, &achieved_stat));
-    printf("Mod. time changed to (false actual time): %s", ctime(&achieved_stat.st_mtime));
-    TEST_ASSERT_NOT_EQUAL(desired_time.modtime, achieved_stat.st_mtime);
-    TEST_ASSERT(false_now - achieved_stat.st_mtime <= 2); // two seconds of tolerance are given
-
-    // 23:59:08. December 31st, 2037
-    desired_tm.tm_mon = 12 - 1;
-    desired_tm.tm_mday = 31;
-    desired_tm.tm_year = 2037 - 1900;
-    desired_tm.tm_hour = 23;
-    desired_tm.tm_min = 59;
-    desired_tm.tm_sec = 8;
-    printf("Testing mod. time: %s", asctime(&desired_tm));
-    desired_time.modtime = mktime(&desired_tm);
-    TEST_ASSERT_EQUAL(0, utime(filename, &desired_time));
-    TEST_ASSERT_EQUAL(0, stat(filename, &achieved_stat));
-    TEST_ASSERT_EQUAL_UINT32(desired_time.modtime, achieved_stat.st_mtime);
-
-    //WARNING: it has the Unix Millennium bug (Y2K38)
-
-    // 00:00:00. January 1st, 1970 - FATFS cannot handle years before 1980
-    desired_tm.tm_mon = 1 - 1;
-    desired_tm.tm_mday = 1;
-    desired_tm.tm_year = 1970 - 1900;
-    desired_tm.tm_hour = 0;
-    desired_tm.tm_min = 0;
-    desired_tm.tm_sec = 0;
-    printf("Testing mod. time: %s", asctime(&desired_tm));
-    desired_time.modtime = mktime(&desired_tm);
-    TEST_ASSERT_EQUAL(-1, utime(filename, &desired_time));
-    TEST_ASSERT_EQUAL(EINVAL, errno);
+    char *saved_tz = set_test_timezone("UTC0");
+    check_automatic_timestamps();
+    check_utime(filename);
+    restore_test_timezone(saved_tz);
 }
 
 void test_fatfs_unlink(const char* filename)

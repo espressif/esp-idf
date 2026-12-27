@@ -1,10 +1,14 @@
 /*
- * SPDX-FileCopyrightText: 2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2025-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #pragma once
+
+/* FAT stores a 7-bit year offset from 1980. struct tm uses an offset from 1900. */
+#define FATFS_TM_YEAR_MIN (1980 - 1900)
+#define FATFS_TM_YEAR_MAX (FATFS_TM_YEAR_MIN + 127)
 
 #ifdef __cplusplus
 extern "C" {
