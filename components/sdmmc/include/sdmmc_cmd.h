@@ -172,12 +172,20 @@ esp_err_t sdmmc_mmc_can_sanitize(sdmmc_card_t* card);
 esp_err_t sdmmc_mmc_sanitize(sdmmc_card_t* card, uint32_t timeout_ms);
 
 /**
- * Erase complete SD/MMC card
+ * @brief Erase the entire SD or eMMC card.
+ *
+ * This function uses ERASE on SD cards. On eMMC cards that support SANITIZE,
+ * it uses DISCARD followed by SANITIZE. On other eMMC cards, it requires and
+ * uses TRIM.
+ *
+ * @note This function does not guarantee physical removal of all data.
  *
  * @param card  pointer to card information structure previously initialized
  *              using sdmmc_card_init
  * @return
  *      - ESP_OK on success
+ *      - ESP_ERR_NOT_SUPPORTED if the selected operation is not supported by
+ *        the card, for example if an eMMC card supports neither SANITIZE nor TRIM
  *      - One of the error codes from SDMMC host controller
  */
 esp_err_t sdmmc_full_erase(sdmmc_card_t* card);
