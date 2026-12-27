@@ -1548,7 +1548,8 @@
  *
  * Comment this macro to disable support for SSL session tickets
  */
-#ifdef CONFIG_MBEDTLS_CLIENT_SSL_SESSION_TICKETS
+#if defined(CONFIG_MBEDTLS_CLIENT_SSL_SESSION_TICKETS) || \
+    (defined(CONFIG_MBEDTLS_SERVER_SSL_SESSION_TICKETS) && defined(CONFIG_MBEDTLS_TLS_SERVER))
 #define MBEDTLS_SSL_SESSION_TICKETS
 #else
 #undef MBEDTLS_SSL_SESSION_TICKETS
