@@ -108,6 +108,7 @@ static const char *UART_TAG = "uart";
     .hal.dev = UART_LL_GET_HW(uart_num), \
     INIT_CRIT_SECTION_LOCK_IN_STRUCT(spinlock) \
     .hw_enabled = false, \
+    .sclk_sel = -1, \
     .tx_io_num = -1, \
     .rx_io_num = -1, \
     .rts_io_num = -1, \
@@ -172,6 +173,7 @@ typedef struct {
     uart_hal_context_t hal;        /*!< UART hal context*/
     DECLARE_CRIT_SECTION_LOCK_IN_STRUCT(spinlock)
     bool hw_enabled;
+    soc_module_clk_t sclk_sel;
 #if SOC_UART_SUPPORT_SLEEP_RETENTION && CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
     bool retention_link_inited;    /*!< Mark whether the retention link is inited */
     bool retention_link_created;   /*!< Mark whether the retention link is created */
@@ -207,14 +209,120 @@ static portMUX_TYPE uart_selectlock = portMUX_INITIALIZER_UNLOCKED;
 static esp_err_t uart_create_sleep_retention_link_cb(void *arg);
 #endif
 
-static void uart_module_enable(uart_port_t uart_num)
+static esp_err_t uart_acquire_sclk(soc_module_clk_t sclk)
 {
+#if SOC_UART_SUPPORT_RTC_CLK
+    if (sclk == (soc_module_clk_t)UART_SCLK_RTC) {
+        ESP_RETURN_ON_FALSE(periph_rtc_dig_clk8m_enable(), ESP_FAIL, UART_TAG, "failed to enable RTC source clock");
+    }
+#else
+    (void)sclk;
+#endif
+    return ESP_OK;
+}
+
+static void uart_release_sclk(soc_module_clk_t sclk)
+{
+#if SOC_UART_SUPPORT_RTC_CLK
+    if (sclk == (soc_module_clk_t)UART_SCLK_RTC) {
+        periph_rtc_dig_clk8m_disable();
+    }
+#else
+    (void)sclk;
+#endif
+}
+
+static esp_err_t uart_acquire_residual_sclk(uart_port_t uart_num)
+{
+    // Skip clock sources already managed by the UART driver or console
+    if (uart_context[uart_num].sclk_sel != -1 || uart_num == CONFIG_ESP_CONSOLE_UART_NUM) {
+        return ESP_OK;
+    }
+
+    soc_module_clk_t current_sclk = -1;
+    if (uart_num < SOC_UART_HP_NUM) {
+        uart_ll_get_sclk(uart_context[uart_num].hal.dev, &current_sclk);
+    }
+#if (SOC_UART_LP_NUM >= 1)
+    else {
+        lp_uart_ll_get_sclk(uart_context[uart_num].hal.dev, &current_sclk);
+    }
+#endif
+    // Keep the residual source active until the caller switches to its target source
+    ESP_RETURN_ON_FALSE(current_sclk != -1, ESP_ERR_INVALID_STATE, UART_TAG,
+                        "invalid residual source clock");
+    ESP_RETURN_ON_ERROR(uart_acquire_sclk(current_sclk), UART_TAG,
+                        "failed to acquire residual source clock");
+    uart_context[uart_num].sclk_sel = current_sclk;
+    return ESP_OK;
+}
+
+static esp_err_t uart_switch_sclk(uart_port_t uart_num, soc_module_clk_t target_sclk, int baud_rate)
+{
+    esp_err_t ret;
+    ESP_RETURN_ON_ERROR(uart_acquire_sclk(target_sclk), UART_TAG,
+                        "failed to acquire target source clock");
+    uint32_t target_sclk_freq;
+    ESP_GOTO_ON_ERROR(esp_clk_tree_src_get_freq_hz(target_sclk, ESP_CLK_TREE_SRC_FREQ_PRECISION_CACHED, &target_sclk_freq),
+                      err, UART_TAG, "invalid source clock");
+
+    bool success = false;
+    UART_ENTER_CRITICAL(&(uart_context[uart_num].spinlock));
+    soc_module_clk_t old_sclk = uart_context[uart_num].sclk_sel;
+
+    if (uart_num < SOC_UART_HP_NUM) {
+        HP_UART_SRC_CLK_ATOMIC() {
+            success = uart_hal_set_baudrate(&(uart_context[uart_num].hal), baud_rate, target_sclk_freq);
+        }
+    }
+#if (SOC_UART_LP_NUM >= 1)
+    else {
+        success = lp_uart_ll_set_baudrate(uart_context[uart_num].hal.dev, baud_rate, target_sclk_freq);
+    }
+#endif
+    // The mux is still on the old source. A failed baud rate only has to drop the target source.
+    if (!success) {
+        UART_EXIT_CRITICAL(&(uart_context[uart_num].spinlock));
+        ESP_GOTO_ON_FALSE(success, ESP_FAIL, err, UART_TAG, "baud rate unachievable");
+    }
+
+    if (uart_num < SOC_UART_HP_NUM) {
+        HP_UART_SRC_CLK_ATOMIC() {
+            uart_hal_set_sclk(&(uart_context[uart_num].hal), target_sclk);
+        }
+    }
+#if (SOC_UART_LP_NUM >= 1)
+    else {
+        LP_UART_SRC_CLK_ATOMIC() {
+            lp_uart_ll_set_source_clk(uart_context[uart_num].hal.dev, (soc_periph_lp_uart_clk_src_t)target_sclk);
+        }
+    }
+#endif
+    uart_context[uart_num].sclk_sel = target_sclk;
+    UART_EXIT_CRITICAL(&(uart_context[uart_num].spinlock));
+
+    uart_release_sclk(old_sclk);
+    return ESP_OK;
+
+err:
+    uart_release_sclk(target_sclk);
+    return ret;
+}
+
+static esp_err_t uart_module_enable(uart_port_t uart_num, bool *newly_enabled)
+{
+    esp_err_t ret = ESP_OK;
+    if (newly_enabled) {
+        *newly_enabled = false;
+    }
     _lock_acquire(&(uart_context[uart_num].mutex));
     if (uart_context[uart_num].hw_enabled != true) {
         if (uart_num < SOC_UART_HP_NUM) {
             HP_UART_BUS_CLK_ATOMIC() {
                 uart_ll_enable_bus_clock(uart_num, true);
             }
+            ESP_GOTO_ON_ERROR(uart_acquire_residual_sclk(uart_num), err, UART_TAG,
+                              "failed to enable source clock");
             if (uart_num != CONFIG_ESP_CONSOLE_UART_NUM) {
                 // Workaround: Set RX signal to high to avoid false RX BRK_DET interrupt raised after register reset
                 if (uart_context[uart_num].rx_io_num == -1) {
@@ -249,6 +357,11 @@ static void uart_module_enable(uart_port_t uart_num)
         }
 #if (SOC_UART_LP_NUM >= 1)
         else {
+            LP_UART_BUS_CLK_ATOMIC() {
+                lp_uart_ll_enable_bus_clock(uart_num - SOC_UART_HP_NUM, true);
+            }
+            ESP_GOTO_ON_ERROR(uart_acquire_residual_sclk(uart_num), err, UART_TAG,
+                              "failed to enable source clock");
             // Workaround: Set RX signal to high to avoid false RX BRK_DET interrupt raised after register reset
             if (uart_context[uart_num].rx_io_num == -1) { // if RX pin is already configured, then workaround not needed, skip
 #if SOC_LP_GPIO_MATRIX_SUPPORTED
@@ -260,14 +373,33 @@ static void uart_module_enable(uart_port_t uart_num)
 #endif
             }
             LP_UART_BUS_CLK_ATOMIC() {
-                lp_uart_ll_enable_bus_clock(uart_num - SOC_UART_HP_NUM, true);
                 lp_uart_ll_reset_register(uart_num - SOC_UART_HP_NUM);
             }
         }
 #endif
         uart_context[uart_num].hw_enabled = true;
+        if (newly_enabled) {
+            *newly_enabled = true;
+        }
     }
     _lock_release(&(uart_context[uart_num].mutex));
+    return ESP_OK;
+
+err:
+    if (uart_num < SOC_UART_HP_NUM) {
+        HP_UART_BUS_CLK_ATOMIC() {
+            uart_ll_enable_bus_clock(uart_num, false);
+        }
+    }
+#if (SOC_UART_LP_NUM >= 1)
+    else {
+        LP_UART_BUS_CLK_ATOMIC() {
+            lp_uart_ll_enable_bus_clock(uart_num - SOC_UART_HP_NUM, false);
+        }
+    }
+#endif
+    _lock_release(&(uart_context[uart_num].mutex));
+    return ret;
 }
 
 static void uart_module_disable(uart_port_t uart_num)
@@ -296,6 +428,11 @@ static void uart_module_disable(uart_port_t uart_num)
             }
         }
 #endif
+        // Release the source clock owned by this port. Console clock stays with the console.
+        if (uart_num != CONFIG_ESP_CONSOLE_UART_NUM) {
+            uart_release_sclk(uart_context[uart_num].sclk_sel);
+            uart_context[uart_num].sclk_sel = -1;
+        }
         uart_context[uart_num].hw_enabled = false;
     }
     _lock_release(&(uart_context[uart_num].mutex));
@@ -971,7 +1108,31 @@ esp_err_t uart_param_config(uart_port_t uart_num, const uart_config_t *uart_conf
     ESP_RETURN_ON_FALSE(uart_config->flags.backup_before_sleep == 0, ESP_ERR_NOT_SUPPORTED, UART_TAG, "register back up is not supported");
 #endif
 
-    uart_module_enable(uart_num);
+    soc_module_clk_t uart_sclk_sel = 0; // initialize to an invalid module clock ID
+    if (uart_num < SOC_UART_HP_NUM) {
+        uart_sclk_sel = (soc_module_clk_t)((uart_config->source_clk) ? uart_config->source_clk : UART_SCLK_DEFAULT); // if no specifying the clock source (soc_module_clk_t starts from 1), then just use the default clock
+    }
+#if (SOC_UART_LP_NUM >= 1)
+    else {
+        uart_sclk_sel = (soc_module_clk_t)((uart_config->lp_source_clk) ? uart_config->lp_source_clk : LP_UART_SCLK_DEFAULT);
+    }
+#endif
+    bool newly_enabled;
+    ESP_RETURN_ON_ERROR(uart_module_enable(uart_num, &newly_enabled), UART_TAG, "failed to enable UART module");
+    esp_err_t ret;
+    ESP_GOTO_ON_ERROR(uart_switch_sclk(uart_num, uart_sclk_sel, uart_config->baud_rate), err,
+                      UART_TAG, "failed to configure UART source clock and baud rate");
+
+    UART_ENTER_CRITICAL(&(uart_context[uart_num].spinlock));
+    uart_hal_init(&(uart_context[uart_num].hal), uart_num);
+    uart_hal_set_parity(&(uart_context[uart_num].hal), uart_config->parity);
+    uart_hal_set_data_bit_num(&(uart_context[uart_num].hal), uart_config->data_bits);
+    uart_hal_set_stop_bits(&(uart_context[uart_num].hal), uart_config->stop_bits);
+    uart_hal_set_tx_idle_num(&(uart_context[uart_num].hal), UART_TX_IDLE_NUM_DEFAULT);
+    uart_hal_set_hw_flow_ctrl(&(uart_context[uart_num].hal), uart_config->flow_ctrl, uart_config->rx_flow_ctrl_thresh);
+    uart_hal_rxfifo_rst(&(uart_context[uart_num].hal));
+    uart_hal_txfifo_rst(&(uart_context[uart_num].hal));
+    UART_EXIT_CRITICAL(&(uart_context[uart_num].spinlock));
 
 #if SOC_UART_SUPPORT_SLEEP_RETENTION && CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
     // Create sleep retention link if desired
@@ -997,52 +1158,13 @@ esp_err_t uart_param_config(uart_port_t uart_num, const uart_config_t *uart_conf
         _lock_release(&(uart_context[uart_num].mutex));
     }
 #endif
-
-    soc_module_clk_t uart_sclk_sel = 0; // initialize to an invalid module clock ID
-    if (uart_num < SOC_UART_HP_NUM) {
-        uart_sclk_sel = (soc_module_clk_t)((uart_config->source_clk) ? uart_config->source_clk : UART_SCLK_DEFAULT); // if no specifying the clock source (soc_module_clk_t starts from 1), then just use the default clock
-    }
-#if (SOC_UART_LP_NUM >= 1)
-    else {
-        uart_sclk_sel = (soc_module_clk_t)((uart_config->lp_source_clk) ? uart_config->lp_source_clk : LP_UART_SCLK_DEFAULT);
-    }
-#endif
-
-#if SOC_UART_SUPPORT_RTC_CLK
-    if (uart_sclk_sel == (soc_module_clk_t)UART_SCLK_RTC) {
-        periph_rtc_dig_clk8m_enable();
-    }
-#endif
-    uint32_t sclk_freq;
-    ESP_RETURN_ON_ERROR(esp_clk_tree_src_get_freq_hz(uart_sclk_sel, ESP_CLK_TREE_SRC_FREQ_PRECISION_CACHED, &sclk_freq), UART_TAG, "Invalid src_clk");
-
-    bool success = false;
-    UART_ENTER_CRITICAL(&(uart_context[uart_num].spinlock));
-    uart_hal_init(&(uart_context[uart_num].hal), uart_num);
-    if (uart_num < SOC_UART_HP_NUM) {
-        HP_UART_SRC_CLK_ATOMIC() {
-            uart_hal_set_sclk(&(uart_context[uart_num].hal), uart_sclk_sel);
-            success = uart_hal_set_baudrate(&(uart_context[uart_num].hal), uart_config->baud_rate, sclk_freq);
-        }
-    }
-#if (SOC_UART_LP_NUM >= 1)
-    else {
-        LP_UART_SRC_CLK_ATOMIC() {
-            lp_uart_ll_set_source_clk(uart_context[uart_num].hal.dev, (soc_periph_lp_uart_clk_src_t)uart_sclk_sel);
-        }
-        success = lp_uart_ll_set_baudrate(uart_context[uart_num].hal.dev, uart_config->baud_rate, sclk_freq);
-    }
-#endif
-    uart_hal_set_parity(&(uart_context[uart_num].hal), uart_config->parity);
-    uart_hal_set_data_bit_num(&(uart_context[uart_num].hal), uart_config->data_bits);
-    uart_hal_set_stop_bits(&(uart_context[uart_num].hal), uart_config->stop_bits);
-    uart_hal_set_tx_idle_num(&(uart_context[uart_num].hal), UART_TX_IDLE_NUM_DEFAULT);
-    uart_hal_set_hw_flow_ctrl(&(uart_context[uart_num].hal), uart_config->flow_ctrl, uart_config->rx_flow_ctrl_thresh);
-    uart_hal_rxfifo_rst(&(uart_context[uart_num].hal));
-    uart_hal_txfifo_rst(&(uart_context[uart_num].hal));
-    UART_EXIT_CRITICAL(&(uart_context[uart_num].spinlock));
-    ESP_RETURN_ON_FALSE(success, ESP_FAIL, UART_TAG, "baud rate unachievable");
     return ESP_OK;
+
+err:
+    if (newly_enabled && uart_num != CONFIG_ESP_CONSOLE_UART_NUM) {
+        uart_module_disable(uart_num);
+    }
+    return ret;
 }
 
 esp_err_t uart_intr_config(uart_port_t uart_num, const uart_intr_config_t *intr_conf)
@@ -1946,16 +2068,12 @@ esp_err_t uart_driver_install(uart_port_t uart_num, int rx_buffer_size, int tx_b
         p_uart_obj[uart_num]->uart_select_notif_callback = NULL;
         xSemaphoreGive(p_uart_obj[uart_num]->tx_space_sem);
         uart_pattern_queue_reset(uart_num, UART_PATTERN_DET_QLEN_DEFAULT);
-        if (uart_queue) {
-            *uart_queue = p_uart_obj[uart_num]->event_queue;
-            ESP_LOGI(UART_TAG, "queue free spaces: %" PRIu32, (uint32_t)uxQueueSpacesAvailable(p_uart_obj[uart_num]->event_queue));
-        }
     } else {
         ESP_LOGE(UART_TAG, "UART driver already installed");
         return ESP_FAIL;
     }
 
-    uart_module_enable(uart_num);
+    ESP_GOTO_ON_ERROR(uart_module_enable(uart_num, NULL), err_free_obj, UART_TAG, "failed to enable UART module");
     uart_hal_disable_intr_mask(&(uart_context[uart_num].hal), UART_LL_INTR_MASK);
     uart_hal_clr_intsts_mask(&(uart_context[uart_num].hal), UART_LL_INTR_MASK);
 
@@ -1979,10 +2097,20 @@ esp_err_t uart_driver_install(uart_port_t uart_num, int rx_buffer_size, int tx_b
     ret = uart_intr_config(uart_num, &uart_intr);
     ESP_GOTO_ON_ERROR(ret, err, UART_TAG, "Could not configure the interrupt for UART");
 
+    if (uart_queue) {
+        *uart_queue = p_uart_obj[uart_num]->event_queue;
+        ESP_LOGI(UART_TAG, "queue free spaces: %" PRIu32, (uint32_t)uxQueueSpacesAvailable(p_uart_obj[uart_num]->event_queue));
+    }
     return ret;
 
 err:
     uart_driver_delete(uart_num);
+    return ret;
+
+err_free_obj:
+    uart_pattern_link_free(uart_num);
+    uart_free_driver_obj(p_uart_obj[uart_num]);
+    p_uart_obj[uart_num] = NULL;
     return ret;
 }
 
@@ -2003,14 +2131,6 @@ esp_err_t uart_driver_delete(uart_port_t uart_num)
     uart_pattern_link_free(uart_num);
     uart_free_driver_obj(p_uart_obj[uart_num]);
     p_uart_obj[uart_num] = NULL;
-
-#if SOC_UART_SUPPORT_RTC_CLK
-    soc_module_clk_t sclk = 0;
-    uart_hal_get_sclk(&(uart_context[uart_num].hal), &sclk);
-    if (sclk == (soc_module_clk_t)UART_SCLK_RTC) {
-        periph_rtc_dig_clk8m_disable();
-    }
-#endif
 
 #if SOC_UART_SUPPORT_SLEEP_RETENTION && CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
     // Free sleep retention link for HP UART
