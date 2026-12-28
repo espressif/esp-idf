@@ -318,6 +318,11 @@ const char *bt_hex(const void *buf, size_t len);
 
 void mem_rcopy(uint8_t *dst, uint8_t const *src, uint16_t len);
 
+static inline unsigned int bt_mesh_fetch_add(unsigned int *target, unsigned int val)
+{
+    return __atomic_fetch_add(target, val, __ATOMIC_RELAXED);
+}
+
 /**
  * @brief Checks if a value is within range.
  *
