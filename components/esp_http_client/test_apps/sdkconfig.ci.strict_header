@@ -12,3 +12,8 @@ CONFIG_ESP_HTTP_CLIENT_ENABLE_CUSTOM_TRANSPORT=y
 # configs (see docs/en/contribute/esp-idf-tests-with-pytest.rst), so any
 # sdkconfig.ci.* file that suite parametrizes over must carry this option.
 CONFIG_ESP_HTTP_CLIENT_ENABLE_BASIC_AUTH=y
+
+# Digest authentication, for the case in test_http_client_redirect.c that checks
+# the method a Digest response hashes after a followed 303. Off by default
+# upstream; test-only, the mock transport never touches the network.
+CONFIG_ESP_HTTP_CLIENT_ENABLE_DIGEST_AUTH=y
