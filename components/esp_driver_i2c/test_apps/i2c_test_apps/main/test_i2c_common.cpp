@@ -385,7 +385,7 @@ TEST_CASE("I2C master transaction non-blocking mode with large amount of transac
     TEST_ESP_OK(i2c_del_master_bus(bus_handle));
 }
 
-static void _test_i2c_new_bus_device(i2c_master_bus_handle_t *bus_handle, i2c_master_dev_handle_t *dev_handle)
+static void setup_i2c_bus_and_device(i2c_master_bus_handle_t *bus_handle, i2c_master_dev_handle_t *dev_handle)
 {
     i2c_master_bus_config_t i2c_mst_config = {};
     i2c_mst_config.i2c_port = TEST_I2C_PORT;
@@ -404,7 +404,7 @@ static void _test_i2c_new_bus_device(i2c_master_bus_handle_t *bus_handle, i2c_ma
     TEST_ESP_OK(i2c_master_bus_add_device(*bus_handle, &dev_cfg, dev_handle));
 }
 
-static void _test_i2c_del_bus_device(i2c_master_bus_handle_t bus_handle, i2c_master_dev_handle_t dev_handle)
+static void teardown_i2c_bus_and_device(i2c_master_bus_handle_t bus_handle, i2c_master_dev_handle_t dev_handle)
 {
     TEST_ESP_OK(i2c_master_bus_rm_device(dev_handle));
     TEST_ESP_OK(i2c_del_master_bus(bus_handle));
@@ -421,9 +421,9 @@ TEST_CASE("I2C master rejects multi-byte NACK read operation", "[i2c]")
 
     i2c_master_bus_handle_t bus_handle;
     i2c_master_dev_handle_t dev_handle;
-    _test_i2c_new_bus_device(&bus_handle, &dev_handle);
+    setup_i2c_bus_and_device(&bus_handle, &dev_handle);
     TEST_ESP_ERR(ESP_ERR_INVALID_ARG, i2c_master_execute_defined_operations(dev_handle, i2c_ops, sizeof(i2c_ops) / sizeof(i2c_operation_job_t), -1));
-    _test_i2c_del_bus_device(bus_handle, dev_handle);
+    teardown_i2c_bus_and_device(bus_handle, dev_handle);
 }
 
 TEST_CASE("I2C master transaction transmit check nack return value", "[i2c]")
@@ -432,9 +432,9 @@ TEST_CASE("I2C master transaction transmit check nack return value", "[i2c]")
 
     i2c_master_bus_handle_t bus_handle;
     i2c_master_dev_handle_t dev_handle;
-    _test_i2c_new_bus_device(&bus_handle, &dev_handle);
+    setup_i2c_bus_and_device(&bus_handle, &dev_handle);
     TEST_ESP_ERR(ESP_ERR_INVALID_RESPONSE, i2c_master_transmit(dev_handle, data_wr, DATA_LENGTH, -1));
-    _test_i2c_del_bus_device(bus_handle, dev_handle);
+    teardown_i2c_bus_and_device(bus_handle, dev_handle);
 }
 
 TEST_CASE("I2C master transaction transmit receive check nack return value", "[i2c]")
@@ -444,9 +444,9 @@ TEST_CASE("I2C master transaction transmit receive check nack return value", "[i
 
     i2c_master_bus_handle_t bus_handle;
     i2c_master_dev_handle_t dev_handle;
-    _test_i2c_new_bus_device(&bus_handle, &dev_handle);
+    setup_i2c_bus_and_device(&bus_handle, &dev_handle);
     TEST_ESP_ERR(ESP_ERR_INVALID_RESPONSE, i2c_master_transmit_receive(dev_handle, data_wr, DATA_LENGTH, data_rd, DATA_LENGTH, -1));
-    _test_i2c_del_bus_device(bus_handle, dev_handle);
+    teardown_i2c_bus_and_device(bus_handle, dev_handle);
 }
 
 TEST_CASE("I2C master transaction receive check nack return value", "[i2c]")
@@ -456,9 +456,9 @@ TEST_CASE("I2C master transaction receive check nack return value", "[i2c]")
     i2c_master_bus_handle_t bus_handle;
     i2c_master_dev_handle_t dev_handle;
 
-    _test_i2c_new_bus_device(&bus_handle, &dev_handle);
+    setup_i2c_bus_and_device(&bus_handle, &dev_handle);
     TEST_ESP_ERR(ESP_ERR_INVALID_RESPONSE, i2c_master_receive(dev_handle, data_rd, DATA_LENGTH, -1));
-    _test_i2c_del_bus_device(bus_handle, dev_handle);
+    teardown_i2c_bus_and_device(bus_handle, dev_handle);
 }
 
 TEST_CASE("Test get handle with known port", "[i2c]")
@@ -471,12 +471,12 @@ TEST_CASE("Test get handle with known port", "[i2c]")
 
     i2c_master_bus_handle_t bus_handle;
     i2c_master_dev_handle_t dev_handle;
-    _test_i2c_new_bus_device(&bus_handle, &dev_handle);
+    setup_i2c_bus_and_device(&bus_handle, &dev_handle);
     TEST_ESP_OK(i2c_master_get_bus_handle(0, &handle));
 
     // Check the handle retrieved is as same as original handle
     TEST_ASSERT((uint32_t)bus_handle == (uint32_t)handle);
-    _test_i2c_del_bus_device(bus_handle, dev_handle);
+    teardown_i2c_bus_and_device(bus_handle, dev_handle);
     TEST_ESP_ERR(ESP_ERR_INVALID_STATE, i2c_master_get_bus_handle(0, &handle));
 
 #if SOC_I2C_SUPPORT_SLAVE
