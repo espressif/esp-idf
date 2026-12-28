@@ -165,7 +165,7 @@ When the I2C master handle has been initialized in one module (e.g. the audio mo
         #include "driver/i2c_master.h"
 
         i2c_master_bus_config_t i2c_mst_config = {
-            .clk_source = LP_I2C_SCLK_DEFAULT,    // clock source for LP I2C, might different from HP I2C
+            .lp_source_clk = LP_I2C_SCLK_DEFAULT, // clock source for LP I2C, might different from HP I2C
             .i2c_port = LP_I2C_NUM_0,             // Assign to LP I2C port
             .scl_io_num = 7,                      // SCL IO number. Please refer to technical reference manual
             .sda_io_num = 6,                      // SDA IO number. Please refer to technical reference manual
@@ -211,7 +211,7 @@ I2C slave requires the configuration specified by :cpp:type:`i2c_slave_config_t`
     :SOC_I2C_SLAVE_SUPPORT_BROADCAST: - :cpp:member:`i2c_slave_config_t::broadcast_en` Set this to true to enable the slave broadcast. When the slave receives the general call address 0x00 from the master and the R/W bit followed is 0, it responds to the master regardless of its own address.
     - :cpp:member:`i2c_slave_config_t::enable_internal_pullup` Set this to enable internal pull-up. Even though, an output pull-up resistance is strongly recommended.
 
-Once the :cpp:type:`i2c_slave_config_t` structure is populated with mandatory parameters, :cpp:func:`i2c_new_slave_device` can be called to allocate and initialize an I2C master bus. This function will return an I2C bus handle if it runs correctly. Specifically, when there are no more I2C port available, this function will return :c:macro:`ESP_ERR_NOT_FOUND` error.
+Once the :cpp:type:`i2c_slave_config_t` structure is populated with mandatory parameters, :cpp:func:`i2c_new_slave_device` can be called to allocate and initialize an I2C slave device. This function will return an I2C slave device handle if it runs correctly. Specifically, when there are no more I2C port available, this function will return :c:macro:`ESP_ERR_NOT_FOUND` error.
 
 .. code:: c
 
@@ -294,10 +294,14 @@ I2C master write also supports transmit multi-buffer in one transaction. Take fo
         control_phase_size = 1;
     }
 
+    uint8_t cmds[4] = {0};
     uint8_t *cmd_buffer = NULL;
     size_t cmd_buffer_size = 0;
     if (/*condition*/) {
-        uint8_t cmds[4] = {BYTESHIFT(lcd_cmd, 3), BYTESHIFT(lcd_cmd, 2), BYTESHIFT(lcd_cmd, 1), BYTESHIFT(lcd_cmd, 0)};
+        cmds[0] = BYTESHIFT(lcd_cmd, 3);
+        cmds[1] = BYTESHIFT(lcd_cmd, 2);
+        cmds[2] = BYTESHIFT(lcd_cmd, 1);
+        cmds[3] = BYTESHIFT(lcd_cmd, 0);
         cmd_buffer = cmds;
         cmd_buffer_size = 4;
     }
@@ -566,7 +570,7 @@ A simple example for transmitting data:
 I2C Slave Read
 ~~~~~~~~~~~~~~
 
-Same as write event, you can get I2C slave read event by registering :cpp:member:`i2c_slave_event_callbacks_t::on_receive` callback. Then, in a task where the request event is triggered, you can save the data and do what you want.
+Same as write event, you can get I2C slave read event by registering :cpp:member:`i2c_slave_event_callbacks_t::on_receive` callback. Then, in a task where the receive event is triggered, you can save the data and do what you want.
 
 A simple example for receiving data:
 
