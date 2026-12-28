@@ -27,27 +27,21 @@ elseif(esp_tee_build)
 # regular, OS build
 else()
     set(srcs "partition.c")
-    set(priv_reqs esp_system spi_flash partition_table efuse)
+    set(priv_reqs esp_system spi_flash partition_table efuse bootloader_support)
     set(reqs esp_blockdev)
-    set(private_include_dirs)
 
     idf_build_get_property(build_dir BUILD_DIR)
     idf_build_get_property(target IDF_TARGET)
 
     if(${target} STREQUAL "linux")
         list(APPEND srcs "partition_linux.c")
-
-        # Steal some include directories from bootloader_support components:
-        idf_component_get_property(bootloader_support_dir bootloader_support COMPONENT_DIR)
-        set(private_include_dirs ${bootloader_support_dir}/include)
     else()
-        list(APPEND priv_reqs bootloader_support app_update)
+        list(APPEND priv_reqs app_update)
         list(APPEND srcs "partition_target.c")
     endif()
 
     idf_component_register(SRCS "${srcs}"
         INCLUDE_DIRS "include"
-        PRIV_INCLUDE_DIRS ${private_include_dirs}
         REQUIRES ${reqs}
         PRIV_REQUIRES ${priv_reqs})
 
