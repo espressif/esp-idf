@@ -16,14 +16,14 @@
 
 /* 0000xxxx-8c26-476f-89a7-a108033a69c7 */
 #define THRPT_UUID_DECLARE(uuid16)                                \
-    ((const ble_uuid_t *) (&(ble_uuid128_t) BLE_UUID128_INIT(   \
+    ((const ble_uuid_t *) (&(const ble_uuid128_t) BLE_UUID128_INIT( \
     0xc7, 0x69, 0x3a, 0x03, 0x08, 0xa1, 0xa7, 0x89,             \
     0x6f, 0x47, 0x26, 0x8c, uuid16, uuid16 >> 8, 0x00, 0x00     \
     )))
 
 /* 0000xxxx-8c26-476f-89a7-a108033a69c6 */
 #define THRPT_UUID_DECLARE_ALT(uuid16)                            \
-    ((const ble_uuid_t *) (&(ble_uuid128_t) BLE_UUID128_INIT(   \
+    ((const ble_uuid_t *) (&(const ble_uuid128_t) BLE_UUID128_INIT( \
     0xc6, 0x69, 0x3a, 0x03, 0x08, 0xa1, 0xa7, 0x89,             \
     0x6f, 0x47, 0x26, 0x8c, uuid16, uuid16 >> 8, 0x00, 0x00     \
     )))
@@ -52,7 +52,7 @@ static const struct ble_gatt_svc_def gatts_test_svcs[] = {
         /*** Service: THRPT test. */
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
         .uuid = THRPT_UUID_DECLARE(THRPT_SVC),
-        .characteristics = (struct ble_gatt_chr_def[])
+        .characteristics = (const struct ble_gatt_chr_def[])
         { {
                 .uuid = THRPT_UUID_DECLARE(THRPT_CHR_READ_WRITE),
                 .access_cb = gatt_svr_read_write_long_test,

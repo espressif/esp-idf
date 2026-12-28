@@ -266,25 +266,29 @@ static int gatt_svr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                               struct ble_gatt_access_ctxt *ctxt,
                               void *arg);
 
+static const ble_uuid16_t uuid_svc_blufi = BLE_UUID16_INIT(BLUFI_SERVICE_UUID);
+static const ble_uuid16_t uuid_chr_p2e = BLE_UUID16_INIT(BLUFI_CHAR_P2E_UUID);
+static const ble_uuid16_t uuid_chr_e2p = BLE_UUID16_INIT(BLUFI_CHAR_E2P_UUID);
+
 static const struct ble_gatt_svc_def gatt_svr_svcs[] = {
     {
         /*** Service: Blufi */
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
-        .uuid = BLE_UUID16_DECLARE(BLUFI_SERVICE_UUID),
-        .characteristics = (struct ble_gatt_chr_def[])
+        .uuid = &uuid_svc_blufi.u,
+        .characteristics = (const struct ble_gatt_chr_def[])
         { {
                 /* FALSE POSITIVE: No BLE_GATT_CHR_F_WRITE_ENC/READ_ENC by design.
                  * BLUFI uses its own app-layer security (DH key exchange + AES + CRC).
                  * BLE link-layer pairing is impossible before provisioning credentials exist. */
                 /*** Characteristic: P2E */
-                .uuid = BLE_UUID16_DECLARE(BLUFI_CHAR_P2E_UUID),
+                .uuid = &uuid_chr_p2e.u,
                 .access_cb = gatt_svr_access_cb,
                 .flags = BLE_GATT_CHR_F_WRITE,
                 .arg = &gatt_values[0],
                 .val_handle = &gatt_values[0].val_handle,
             }, {
                 /*** Characteristic: E2P  */
-                .uuid = BLE_UUID16_DECLARE(BLUFI_CHAR_E2P_UUID),
+                .uuid = &uuid_chr_e2p.u,
                 .access_cb = gatt_svr_access_cb,
                 .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY,
                 .arg = &gatt_values[1],
