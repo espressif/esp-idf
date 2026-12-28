@@ -26,6 +26,14 @@ def test_wpa_supplicant_ut(dut: Dut) -> None:
     dut.run_all_single_board_cases(timeout=120)
 
 
+# the same cases, with Ethernet as a second owner of the event loop
+@pytest.mark.generic
+@pytest.mark.parametrize('config', ['shared_eloop'], indirect=True)
+@idf_parametrize('target', ['esp32'], indirect=['target'])
+def test_wpa_supplicant_ut_shared_eloop(dut: Dut) -> None:
+    dut.run_all_single_board_cases(timeout=120)
+
+
 @pytest.mark.two_duts
 @pytest.mark.parametrize(
     'count',

@@ -11,7 +11,6 @@
 #include "utils/common.h"
 #include "utils/eloop.h"
 #include "common/defs.h"
-#include "drivers/driver.h"
 #include "pae/ieee802_1x_kay.h"
 #include "pae/ieee802_1x_kay_i.h"
 #include "pae/ieee802_1x_secy_ops.h"
@@ -353,9 +352,10 @@ int secy_enable_receive_sa(struct ieee802_1x_kay *kay, struct receive_sa *rxsa)
 		return -1;
 	}
 
-	rxsa->enable_receive = true;
-
-	return ops->enable_receive_sa(ops->ctx, rxsa);
+	int ret = ops->enable_receive_sa(ops->ctx, rxsa);
+	if (ret == 0)
+		rxsa->enable_receive = true;
+	return ret;
 }
 
 
@@ -375,9 +375,10 @@ int secy_disable_receive_sa(struct ieee802_1x_kay *kay, struct receive_sa *rxsa)
 		return -1;
 	}
 
-	rxsa->enable_receive = false;
-
-	return ops->disable_receive_sa(ops->ctx, rxsa);
+	int ret = ops->disable_receive_sa(ops->ctx, rxsa);
+	if (ret == 0)
+		rxsa->enable_receive = false;
+	return ret;
 }
 
 
@@ -482,9 +483,10 @@ int secy_enable_transmit_sa(struct ieee802_1x_kay *kay,
 		return -1;
 	}
 
-	txsa->enable_transmit = true;
-
-	return ops->enable_transmit_sa(ops->ctx, txsa);
+	int ret = ops->enable_transmit_sa(ops->ctx, txsa);
+	if (ret == 0)
+		txsa->enable_transmit = true;
+	return ret;
 }
 
 
@@ -505,9 +507,10 @@ int secy_disable_transmit_sa(struct ieee802_1x_kay *kay,
 		return -1;
 	}
 
-	txsa->enable_transmit = false;
-
-	return ops->disable_transmit_sa(ops->ctx, txsa);
+	int ret = ops->disable_transmit_sa(ops->ctx, txsa);
+	if (ret == 0)
+		txsa->enable_transmit = false;
+	return ret;
 }
 
 

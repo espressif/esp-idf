@@ -49,7 +49,12 @@
 #endif
 
 bool g_wpa_pmk_caching_disabled = 0;
+#if CONFIG_ESP_SUPPLICANT_SHARED_ELOOP
+/* Ethernet may use the OS services before Wi-Fi is initialized. */
+const wifi_osi_funcs_t *wifi_funcs = WIFI_OSI_FUNCS_INITIALIZER();
+#else
 const wifi_osi_funcs_t *wifi_funcs;
+#endif
 struct wpa_funcs *wpa_cb;
 bool g_wpa_config_changed;
 
@@ -669,6 +674,17 @@ int esp_supplicant_init(void)
     wpa_cb->wpa_sta_clear_curr_pmksa = wpa_sta_clear_curr_pmksa;
     wpa_cb->wpa_config_reload = wpa_config_reload;
 
+#if CONFIG_ESP_SUPPLICANT_SHARED_ELOOP
+    /* Joining a loop that Ethernet already runs can fail. Do it before any
+     * callback table is published; the eloop_init() below is then a no-op. */
+    if (eloop_init() < 0) {
+        wpa_printf(MSG_ERROR, "Failed to initialize shared supplicant eloop");
+        os_free(wpa_cb);
+        wpa_cb = NULL;
+        return ESP_ERR_NO_MEM;
+    }
+#endif
+
     esp_wifi_register_wpa3_ap_cb(wpa_cb);
     esp_wifi_register_wpa3_cb(wpa_cb);
 #ifdef CONFIG_OWE_STA
@@ -698,15 +714,30 @@ int esp_supplicant_init(void)
 
 int esp_supplicant_deinit(void)
 {
+#if CONFIG_ESP_SUPPLICANT_SHARED_ELOOP
+    int ret;
+#endif
+
     esp_supplicant_common_deinit();
     esp_supplicant_unset_all_appie();
+#if !CONFIG_ESP_SUPPLICANT_SHARED_ELOOP
     eloop_destroy();
+#endif
     /* wpa_cb is freed by esp_wifi_unregister_wpa_cb_internal() */
     wpa_cb = NULL;
 #if CONFIG_ESP_WIFI_WAPI_PSK
     esp_wifi_internal_wapi_deinit();
 #endif
+#if CONFIG_ESP_SUPPLICANT_SHARED_ELOOP
+    /* Stop Wi-Fi callbacks before dropping the Wi-Fi eloop owner. If Ethernet
+     * keeps the loop alive, a late Wi-Fi callback must not queue work that
+     * would then run on the Ethernet fallback task. */
+    ret = esp_wifi_unregister_wpa_cb_internal();
+    eloop_destroy();
+    return ret;
+#else
     return esp_wifi_unregister_wpa_cb_internal();
+#endif
 }
 
 esp_err_t esp_supplicant_disable_pmk_caching(bool disable)

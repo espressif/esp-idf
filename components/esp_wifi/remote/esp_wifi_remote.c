@@ -12,7 +12,8 @@
 
 WEAK ESP_EVENT_DEFINE_BASE(WIFI_EVENT);
 
-#if !CONFIG_SOC_WIFI_SUPPORTED
+#if !CONFIG_SOC_WIFI_SUPPORTED || (!CONFIG_ESP_WIFI_ENABLED && !CONFIG_ESP_HOST_WIFI_ENABLED)
+/* No local Wi-Fi OS adapter exists in Ethernet-only builds. */
 struct wifi_osi_funcs_t { };
 #endif
 

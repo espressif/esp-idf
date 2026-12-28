@@ -13,6 +13,13 @@
 #include "esp_eth_driver.h"
 #include "esp_eth_sublayer.h"
 #include "esp_eth_sublayer_vlan.h"
+#include "esp_eth_spec.h"
+
+/* Keep the transform budget compatible with IPv6-capable network stacks
+ * without depending on a particular ESP-NETIF stack implementation. */
+#define ESP_ETH_SUBLAYER_MIN_NETIF_MTU          1280U
+#define ESP_ETH_SUBLAYER_MAX_NETIF_MTU_OVERHEAD (ETH_MAX_PAYLOAD_LEN - ESP_ETH_SUBLAYER_MIN_NETIF_MTU)
+
 #if CONFIG_ETH_SUBLAYER_SWITCH_SUPPORT
 #include "esp_eth_sublayer_switch.h"
 #endif
@@ -59,6 +66,11 @@ esp_err_t eth_sublayer_remove_vlan(esp_eth_sublayer_handle_t sub, esp_eth_sublay
  * @return ESP_OK if the MAC filter is set, ESP_ERR_INVALID_ARG if the sublayer is NULL, ESP_ERR_INVALID_ARG if the MAC address is NULL, ESP_ERR_INVALID_ARG if the MAC address length is not 6, ESP_ERR_INVALID_ARG if the add flag is not true or false.
  */
  esp_err_t eth_sublayer_set_mac_filter(esp_eth_sublayer_handle_t sub, const uint8_t *eth_mac, size_t mac_len, bool add);
+
+/**
+ * @brief Get additional transformed-frame overhead reserved from child MTU.
+ */
+uint16_t eth_sublayer_get_netif_mtu_overhead(esp_eth_sublayer_handle_t sublayer);
 
 /**
  * @brief Transmit a frame through the sublayer.

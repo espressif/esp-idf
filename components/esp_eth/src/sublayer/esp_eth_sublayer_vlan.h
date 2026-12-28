@@ -51,4 +51,10 @@ esp_err_t eth_vlan_input(esp_eth_sublayer_vlan_t *vlan_netif_driver, uint8_t *fr
 /**
  * @brief Extract VLAN ID from an Ethernet frame (or ESP_ETH_SUBLAYER_UNTAGGED_VID if untagged).
  */
-uint16_t eth_vlan_get_ether_type(uint8_t *buffer);
+uint16_t eth_vlan_get_ether_type(const uint8_t *buffer);
+
+/**
+ * @brief Cap a child netif MTU for transformations performed after its TX path.
+ */
+esp_err_t eth_vlan_apply_mtu_overhead(esp_eth_sublayer_vlan_t *vlan_netif_driver,
+                                      esp_netif_t *esp_netif);

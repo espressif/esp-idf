@@ -22,17 +22,57 @@
 
 static const char *TAG = "esp_eth.sublayer.vlan_child";
 
+typedef struct {
+    esp_netif_t *esp_netif;
+    uint16_t max_mtu;
+} eth_vlan_mtu_clamp_ctx_t;
 
-uint16_t eth_vlan_get_ether_type(uint8_t *buffer)
+static esp_err_t eth_vlan_clamp_mtu_in_tcpip(void *ctx)
+{
+    eth_vlan_mtu_clamp_ctx_t *clamp = (eth_vlan_mtu_clamp_ctx_t *)ctx;
+    uint16_t current_mtu = 0;
+
+    ESP_RETURN_ON_ERROR(esp_netif_get_mtu(clamp->esp_netif, &current_mtu), TAG,
+                        "failed to get netif MTU");
+    /* esp_netif reports 0 before its stack-side default MTU has been
+     * initialized. Treat that as "unset", not as an application-requested
+     * smaller MTU; positive MTUs below the cap are preserved. */
+    if (current_mtu == 0 || current_mtu > clamp->max_mtu) {
+        ESP_RETURN_ON_ERROR(esp_netif_set_mtu(clamp->esp_netif, clamp->max_mtu), TAG,
+                            "failed to cap netif MTU");
+    }
+    return ESP_OK;
+}
+
+esp_err_t eth_vlan_apply_mtu_overhead(esp_eth_sublayer_vlan_t *vlan_netif_driver,
+                                      esp_netif_t *esp_netif)
+{
+    ESP_RETURN_ON_FALSE(vlan_netif_driver && esp_netif, ESP_ERR_INVALID_ARG, TAG, "invalid arg");
+
+    uint16_t overhead = eth_sublayer_get_netif_mtu_overhead(vlan_netif_driver->parent);
+    if (overhead == 0) {
+        return ESP_OK;
+    }
+    ESP_RETURN_ON_FALSE(overhead <= ESP_ETH_SUBLAYER_MAX_NETIF_MTU_OVERHEAD,
+                        ESP_ERR_INVALID_SIZE, TAG, "sublayer MTU overhead is too large");
+
+    eth_vlan_mtu_clamp_ctx_t clamp = {
+        .esp_netif = esp_netif,
+        .max_mtu = ETH_MAX_PAYLOAD_LEN - overhead,
+    };
+    /* Serialize the read/conditional-write as one TCP/IP operation so a
+     * concurrent application MTU decrease cannot be overwritten by the cap. */
+    return esp_netif_tcpip_exec(eth_vlan_clamp_mtu_in_tcpip, &clamp);
+}
+
+uint16_t eth_vlan_get_ether_type(const uint8_t *buffer)
 {
     const eth_hdr_t *hdr = (const eth_hdr_t *)buffer;
     if (__builtin_bswap16(hdr->ether_type) != ETH_T_8021Q) {
         return ESP_ETH_SUBLAYER_UNTAGGED_VID;
     }
     const eth_vlan_hdr_t *vlan_hdr = (const eth_vlan_hdr_t *)buffer;
-    uint16_t vid = __builtin_bswap16(vlan_hdr->vlan_tag.tci) & 0x0FFF;
-
-    return vid;
+    return __builtin_bswap16(vlan_hdr->vlan_tag.tci) & 0x0FFF;
 }
 
 esp_err_t eth_vlan_input(esp_eth_sublayer_vlan_t *vlan_netif_driver, uint8_t *frame, uint32_t length,
@@ -82,7 +122,7 @@ esp_err_t eth_vlan_input(esp_eth_sublayer_vlan_t *vlan_netif_driver, uint8_t *fr
 
     // remove VLAN tag - just shift start of the frame over VLAN tag to avoid long memcpy of payload
     memmove(frame + ETH_VLAN_TAG_LEN, frame, ETH_HEADER_LEN - 2);
-    length = length - ETH_VLAN_TAG_LEN;
+    length -= ETH_VLAN_TAG_LEN;
 #if CONFIG_ESP_NETIF_L2_TAP
     // Process VLAN tagged frames through L2 TAP
     l2tap_eth_filter_info_t l2tap_info = {

@@ -28,6 +28,14 @@ components/esp_eth/test_apps/test_app_eth:
     - lwip
     - soc
 
+components/esp_eth/test_apps/test_app_macsec:
+  enable:
+    - if: SOC_EMAC_SUPPORTED == 1
+      reason: Software MACsec needs no PHY; built where the SoC has Ethernet, tested on ESP32 (board and QEMU) and ESP32-S31 (AES-GCM hardware).
+  depends_components:
+    - esp_eth
+    - mbedtls
+
 components/esp_eth/test_apps/test_app_sublayer:
   enable:
     - if: IDF_TARGET in ["esp32", "esp32p4"]

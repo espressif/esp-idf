@@ -24,7 +24,9 @@
 #include "common/eapol_common.h"
 #include "common/ieee802_11_defs.h"
 #include "utils/state_machine.h"
+#if CONFIG_ESP_WIFI_ENABLED || CONFIG_ESP_HOST_WIFI_ENABLED
 #include "rsn_supp/wpa.h"
+#endif
 
 #include "crypto/crypto.h"
 #include "crypto/sha256.h"
@@ -35,7 +37,9 @@
 #include "eap_peer/eap_config.h"
 #include "eap_peer/eap.h"
 #include "eap_peer/eap_tls.h"
+#if CONFIG_ESP_WIFI_ENABLED || CONFIG_ESP_HOST_WIFI_ENABLED
 #include "esp_wifi_driver.h"
+#endif
 #ifdef EAP_PEER_METHOD
 #include "eap_peer/eap_methods.h"
 #endif
