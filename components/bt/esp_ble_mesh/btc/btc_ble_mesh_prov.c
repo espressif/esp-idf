@@ -207,11 +207,13 @@ static void btc_ble_mesh_prov_copy_req_data(btc_msg_t *msg, void *p_dest, void *
     switch (msg->act) {
 #if CONFIG_BLE_MESH_CERT_BASED_PROV
     case ESP_BLE_MESH_PROVISIONER_RECV_PROV_RECORDS_LIST_EVT:
+        p_dest_data->recv_provisioner_records_list.msg = NULL;
         if (p_src_data->recv_provisioner_records_list.msg &&
                 p_src_data->recv_provisioner_records_list.len) {
             p_dest_data->recv_provisioner_records_list.msg = (uint8_t *)bt_mesh_calloc(p_src_data->recv_provisioner_records_list.len);
             if (!p_dest_data->recv_provisioner_records_list.msg) {
                 BT_ERR("%s, Out of memory, act %d", __func__, msg->act);
+                p_dest_data->recv_provisioner_records_list.len = 0;
                 return;
             }
 
@@ -221,11 +223,13 @@ static void btc_ble_mesh_prov_copy_req_data(btc_msg_t *msg, void *p_dest, void *
         }
         break;
     case ESP_BLE_MESH_PROVISIONER_PROV_RECORD_RECV_COMP_EVT:
+        p_dest_data->provisioner_prov_record_recv_comp.record = NULL;
         if (p_src_data->provisioner_prov_record_recv_comp.record &&
                 p_src_data->provisioner_prov_record_recv_comp.total_len) {
             p_dest_data->provisioner_prov_record_recv_comp.record = bt_mesh_calloc(p_src_data->provisioner_prov_record_recv_comp.total_len);
             if (!p_dest_data->provisioner_prov_record_recv_comp.record) {
                 BT_ERR("%s, Out of memory, act %d", __func__, msg->act);
+                p_dest_data->provisioner_prov_record_recv_comp.total_len = 0;
                 return;
             }
 
@@ -943,8 +947,8 @@ static void btc_ble_mesh_provisioner_record_recv_comp_cb(uint8_t status, uint16_
     mesh_param.provisioner_prov_record_recv_comp.link_idx = link_idx;
     mesh_param.provisioner_prov_record_recv_comp.record_id = record_id;
     mesh_param.provisioner_prov_record_recv_comp.frag_offset = frag_offset;
-    mesh_param.provisioner_prov_record_recv_comp.total_len = total_len;
-    mesh_param.provisioner_prov_record_recv_comp.record = record;
+    mesh_param.provisioner_prov_record_recv_comp.total_len = (status == 0x01U) ? 0U : total_len;
+    mesh_param.provisioner_prov_record_recv_comp.record = (status == 0U) ? record : NULL;
 
     btc_ble_mesh_prov_callback(&mesh_param, ESP_BLE_MESH_PROVISIONER_PROV_RECORD_RECV_COMP_EVT);
 }
