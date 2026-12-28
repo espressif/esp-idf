@@ -801,6 +801,28 @@ static bool rmt_dma_rx_one_block_cb(gdma_channel_handle_t dma_chan, gdma_event_d
     rmt_rx_trans_desc_t *trans_desc = &rx_chan->trans_desc;
     uint32_t channel_id = channel->channel_id;
 
+    // If another frame ends before the RX engine is disabled, this callback runs again after the receive is over.
+    // Such a stale event must be ignored. The current event is stale if:
+    // - there is no receive in progress, the user buffer isn't ours
+    // - the DMA hasn't written back the current descriptor, i.e. the event is from before the last `rmt_receive()`
+    // Check this before disabling the RX engine, to not stop a receive that was just started.
+    portENTER_CRITICAL_ISR(&channel->spinlock);
+    bool is_stale = atomic_load(&channel->fsm) != RMT_FSM_RUN;
+    if (!is_stale) {
+        gdma_lli_owner_t owner = GDMA_LLI_OWNER_CPU;
+        gdma_link_get_owner(rx_chan->dma_link, trans_desc->dma_desc_index, &owner);
+        is_stale = owner == GDMA_LLI_OWNER_DMA;
+    }
+    if (!is_stale && event_data->flags.normal_eof) {
+        // if the DMA received an EOF, it means the RMT peripheral has received an "end marker"
+        // disable the RX engine, it will be enabled again in the next `rmt_receive()`
+        rmt_ll_rx_enable(hal->regs, channel_id, false);
+    }
+    portEXIT_CRITICAL_ISR(&channel->spinlock);
+    if (is_stale) {
+        return false;
+    }
+
     uint32_t data_cache_line_size = esp_cache_get_line_size_by_addr(trans_desc->buffer);
     if (data_cache_line_size) {
         // invalidate the user buffer, so that the DMA modified data can be seen by CPU
@@ -808,12 +830,6 @@ static bool rmt_dma_rx_one_block_cb(gdma_channel_handle_t dma_chan, gdma_event_d
     }
 
     if (event_data->flags.normal_eof) {
-        // if the DMA received an EOF, it means the RMT peripheral has received an "end marker"
-        portENTER_CRITICAL_ISR(&channel->spinlock);
-        // disable the RX engine, it will be enabled again in the next `rmt_receive()`
-        rmt_ll_rx_enable(hal->regs, channel_id, false);
-        portEXIT_CRITICAL_ISR(&channel->spinlock);
-
         // switch back to the enable state, then user can call `rmt_receive` to start a new receive
         atomic_store(&channel->fsm, RMT_FSM_ENABLE);
 
