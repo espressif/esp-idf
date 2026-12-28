@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2018-2022 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2018-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -55,6 +55,16 @@ void esp_reset_reason_set_hint(esp_reset_reason_t hint);
  *          - ESP_RST_UNKNOWN if the value in RTC_RESET_CAUSE_REG is invalid
  */
 esp_reset_reason_t esp_reset_reason_get_hint(void);
+
+/**
+ * @brief  Internal function to get the reset reason from the reset cause register of the target
+ *
+ * Implemented by each target. Software resets are reported as ESP_RST_SW, the reset reason hint is not taken
+ * into account.
+ *
+ * @return  Reset reason detected by the hardware
+ */
+esp_reset_reason_t esp_reset_reason_get_hw_reason(void);
 
 /**
  * @brief Get the time in microseconds since startup
