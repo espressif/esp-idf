@@ -25,6 +25,9 @@
  * - esp_http_client_flush_response() leaves nothing that the next request on
  *   the handle reads as its body, with or without close() in between, and
  *   also when the flush fails part way.
+ * - "cancel_request() leaves no cached body for the next request" and
+ *   "cancel_request() after a partly read body leaves nothing for the next
+ *   request": the next request on the handle reads only its own body.
  */
 
 #include <stdio.h>
@@ -436,7 +439,8 @@ static esp_err_t flush_after_cached_read(esp_http_client_handle_t client)
 }
 
 /* Request 2: its body bytes arrive with its headers, so fetch_headers() caches
- * them. read() must return exactly those bytes, not a count left by the flush. */
+ * them. read() must return exactly those bytes, not bytes or a count left by the
+ * previous request. */
 static void read_next_body(esp_http_client_handle_t client, const char *expected, int expected_len)
 {
     char buf[FLUSH_BUFFER_SIZE] = {0};
@@ -498,6 +502,79 @@ TEST_CASE("a failed flush leaves no bytes for the next request", "[esp_http_clie
 
     esp_http_client_cleanup(client);
     mock_http_transport_destroy(mock);
+}
+
+TEST_CASE("cancel_request() drops the connection and dials again", "[esp_http_client][streaming][p0]")
+{
+    mock_http_transport_config_t mc = MOCK_HTTP_TRANSPORT_DEFAULT_CONFIG();
+    mc.response_data = resp_200;
+    mc.track_calls = true;  /* counts connect() calls */
+    esp_transport_handle_t mock = mock_http_transport_create(&mc);
+    TEST_ASSERT_NOT_NULL(mock);
+    esp_http_client_config_t cfg = { .url = "http://test-server.local/cancel", .transport = mock };
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    TEST_ASSERT_NOT_NULL(client);
+
+    TEST_ASSERT_EQUAL(ESP_OK, esp_http_client_open(client, 0));
+    TEST_ASSERT_EQUAL(5, esp_http_client_fetch_headers(client));
+    TEST_ASSERT_EQUAL(ESP_OK, esp_http_client_cancel_request(client));
+    /* The connection is closed and a new one dialed, rather than the closed one
+     * kept as connected. */
+    mock_http_transport_stats_t stats;
+    TEST_ASSERT_EQUAL(ESP_OK, mock_http_transport_get_stats(mock, &stats));
+    TEST_ASSERT_EQUAL(1, stats.close_calls);
+    TEST_ASSERT_EQUAL(2, stats.connect_calls);
+
+    esp_http_client_cleanup(client);
+    mock_http_transport_destroy(mock);
+}
+
+/* Response 2 for the cancel cases: a different body, so bytes left from the
+ * cancelled response cannot pass for it. */
+static const char *resp_200_world =
+    "HTTP/1.1 200 OK\r\n"
+    "Content-Length: 5\r\n"
+    "\r\n"
+    "world";
+
+/* Request 1 gets "hello" cached by fetch_headers(), reads read_first bytes of it
+ * and is cancelled. Request 2 on the same handle must read only "world": left
+ * in the cache, "hello" would come first, and a partly read cache would fail
+ * the assert in http_on_body() (or give corrupted bytes with assertions
+ * disabled). */
+static void cancel_then_read_next(int read_first)
+{
+    mock_http_transport_config_t mc = MOCK_HTTP_TRANSPORT_DEFAULT_CONFIG();
+    mc.response_data = resp_200;
+    esp_transport_handle_t mock = mock_http_transport_create(&mc);
+    TEST_ASSERT_NOT_NULL(mock);
+    esp_http_client_config_t cfg = { .url = "http://test-server.local/cancel", .transport = mock };
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    TEST_ASSERT_NOT_NULL(client);
+
+    char buf[5];
+    TEST_ASSERT_EQUAL(ESP_OK, esp_http_client_open(client, 0));
+    TEST_ASSERT_EQUAL(5, esp_http_client_fetch_headers(client));
+    if (read_first > 0) {
+        TEST_ASSERT_EQUAL(read_first, esp_http_client_read(client, buf, read_first));
+    }
+    TEST_ASSERT_EQUAL(ESP_OK, esp_http_client_cancel_request(client));
+
+    TEST_ASSERT_EQUAL(ESP_OK, mock_http_transport_set_response(mock, resp_200_world, 0));
+    read_next_body(client, "world", 5);
+
+    esp_http_client_cleanup(client);
+    mock_http_transport_destroy(mock);
+}
+
+TEST_CASE("cancel_request() leaves no cached body for the next request", "[esp_http_client][streaming][p0]")
+{
+    cancel_then_read_next(0);
+}
+
+TEST_CASE("cancel_request() after a partly read body leaves nothing for the next request", "[esp_http_client][streaming][p0]")
+{
+    cancel_then_read_next(2);
 }
 
 #endif // CONFIG_ESP_HTTP_CLIENT_ENABLE_CUSTOM_TRANSPORT

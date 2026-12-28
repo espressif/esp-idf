@@ -394,6 +394,8 @@ esp_err_t esp_http_client_request_send(esp_http_client_handle_t client, int writ
 /**
  * @brief       Cancel an ongoing HTTP request. This API closes the current socket and opens a new socket with the same esp_http_client context.
  *
+ * @note        Do not call this from the client's own event handler.
+ *
  * @param       client  The esp_http_client handle
  * @return
  *  - ESP_OK on successful
