@@ -520,15 +520,18 @@ FORCE_INLINE_ATTR bool rv_utils_compare_and_set(volatile uint32_t *addr, uint32_
     uint32_t old_value = 0;
     int error = 0;
 
-    /* Based on sample code for CAS from RISCV specs v2.2, atomic instructions */
+    /* Based on sample code for CAS from RISCV specs v2.2, atomic instructions.
+     * Use acquire/release ordering (.aq/.rl) for RVWMO, local numeric labels to allow
+     * multiple inlines per TU, earlyclobbers, and a memory clobber. */
     __asm__ __volatile__(
-        "cas: lr.w %0, 0(%2)     \n"                        // load 4 bytes from addr (%2) into old_value (%0)
-        "     bne  %0, %3, fail  \n"                        // fail if old_value if not equal to compare_value (%3)
-        "     sc.w %1, %4, 0(%2) \n"                        // store new_value (%4) into addr,
-        "     bnez %1, cas       \n"                        // if we failed to store the new value then retry the operation
-        "fail:                   \n"
-        : "+r" (old_value), "+r" (error)                    // output parameters
+        "1:   lr.w.aq %0, 0(%2)     \n"                     // load 4 bytes from addr (%2) into old_value (%0)
+        "     bne     %0, %3, 2f    \n"                     // fail if old_value is not equal to compare_value (%3)
+        "     sc.w.rl %1, %4, 0(%2) \n"                     // store new_value (%4) into addr,
+        "     bnez    %1, 1b        \n"                     // if we failed to store the new value then retry the operation
+        "2:                         \n"
+        : "=&r" (old_value), "+&r" (error)                  // output parameters
         : "r" (addr), "r" (compare_value), "r" (new_value)  // input parameters
+        : "memory"
     );
 #else
     // For a single core RV target has no atomic CAS instruction, we can achieve atomicity by disabling interrupts
