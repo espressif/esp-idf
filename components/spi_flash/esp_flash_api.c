@@ -178,6 +178,8 @@ DRAM_ATTR static rom_spiflash_api_func_t *esp_flash_api_funcs_patched_ptr = &esp
 // The ROM's original start does not pass flags, which would leave the parameter undefined.
 static esp_err_t spiflash_start_prog(esp_flash_t *chip);
 DRAM_ATTR static rom_spiflash_api_func_t esp_flash_api_funcs_patched;
+static esp_err_t spiflash_end_rom(esp_flash_t *chip, esp_err_t err);
+DRAM_ATTR static esp_err_t (*rom_spiflash_end_original)(esp_flash_t *chip, esp_err_t err);
 
 #   if ESP_ROM_HAS_ENCRYPTED_WRITES_USING_LEGACY_DRV
 static esp_err_t flash_end_flush_cache(esp_flash_t* chip, esp_err_t err, bool bus_acquired, uint32_t address, uint32_t length);
@@ -188,6 +190,8 @@ void esp_flash_rom_api_funcs_init(void)
     rom_spiflash_api_func_t *rom_ptr = esp_flash_api_funcs;
     memcpy(&esp_flash_api_funcs_patched, rom_ptr, sizeof(rom_spiflash_api_func_t));
     esp_flash_api_funcs_patched.start_prog = spiflash_start_prog;
+    rom_spiflash_end_original = rom_ptr->end;
+    esp_flash_api_funcs_patched.end = spiflash_end_rom;
 #   if ESP_ROM_HAS_ENCRYPTED_WRITES_USING_LEGACY_DRV
     esp_flash_api_funcs_patched.flash_end_flush_cache = flash_end_flush_cache;
 #   endif
@@ -211,7 +215,17 @@ static esp_err_t spiflash_start_core(esp_flash_t *chip, uint32_t flags)
             return err;
         }
     }
+
     chip->host->driver->dev_config(chip->host);
+    if (chip->chip_drv != NULL && chip->chip_drv->pre_operation != NULL) {
+        esp_err_t err = chip->chip_drv->pre_operation(chip, flags);
+        if (err != ESP_OK) {
+            if (chip->os_func != NULL && chip->os_func->end != NULL) {
+                chip->os_func->end(chip->os_func_data);
+            }
+            return err;
+        }
+    }
     return ESP_OK;
 }
 
@@ -232,6 +246,13 @@ static esp_err_t spiflash_start_read(esp_flash_t *chip)
  */
 static esp_err_t spiflash_end_default(esp_flash_t *chip, esp_err_t err)
 {
+    if (chip->chip_drv != NULL && chip->chip_drv->post_operation != NULL) {
+        esp_err_t post_err = chip->chip_drv->post_operation(chip, err);
+        if (err == ESP_OK) {
+            err = post_err; // Only return the post-operation error if the operation succeeded
+        }
+    }
+
     if (chip->os_func != NULL
         && chip->os_func->end != NULL) {
         esp_err_t end_err = chip->os_func->end(chip->os_func_data);
@@ -256,6 +277,21 @@ static esp_err_t check_chip_pointer_default(esp_flash_t **inout_chip)
     return ESP_OK;
 }
 #endif // !CONFIG_SPI_FLASH_ROM_IMPL
+
+#if CONFIG_SPI_FLASH_ROM_IMPL
+/* The ROM end function is wrapped so chip-specific cleanup runs before the
+ * ROM restores the cache and XIP state. */
+static esp_err_t IRAM_ATTR spiflash_end_rom(esp_flash_t *chip, esp_err_t err)
+{
+    if (chip->chip_drv != NULL && chip->chip_drv->post_operation != NULL) {
+        esp_err_t post_err = chip->chip_drv->post_operation(chip, err);
+        if (err == ESP_OK) {
+            err = post_err;
+        }
+    }
+    return rom_spiflash_end_original(chip, err);
+}
+#endif // CONFIG_SPI_FLASH_ROM_IMPL
 
 #if !CONFIG_SPI_FLASH_ROM_IMPL || ESP_ROM_HAS_ENCRYPTED_WRITES_USING_LEGACY_DRV
 /* ROM and patch information
@@ -539,16 +575,18 @@ static esp_err_t detect_spi_flash_chip(esp_flash_t *chip)
     // Detect the chip and set the chip_drv structure for it
     const spi_flash_chip_t **drivers = esp_flash_registered_chips;
     while (*drivers != NULL && !esp_flash_chip_driver_initialized(chip)) {
-        chip->chip_drv = *drivers;
+        const spi_flash_chip_t *candidate = *drivers;
         // start/end SPI operation each time, for multitasking
         // and also so esp_flash_registered_flash_drivers can live in flash
-        ESP_EARLY_LOGD(TAG, "trying chip: %s", chip->chip_drv->name);
+        ESP_EARLY_LOGD(TAG, "trying chip: %s", candidate->name);
 
         err = spiflash_start_read(chip);
         if (err != ESP_OK) {
             return err;
         }
 
+        // Install the candidate only after start to avoid running its hooks before identification.
+        chip->chip_drv = candidate;
         if (chip->chip_drv->probe(chip, flash_id) != ESP_OK) {
             chip->chip_drv = NULL;
         }
