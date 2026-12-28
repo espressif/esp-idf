@@ -999,7 +999,19 @@ static int send_seg(struct bt_mesh_net_tx *net_tx, struct net_buf_simple *sdu,
     tx->tag = net_tx->ctx->send_tag;
     tx->len = sdu->len;
     if (sdu->len) {
-        tx->seg_n = (sdu->len - 1) / seg_len(&si);
+        size_t seg_count = ((size_t)sdu->len - 1U) / seg_len(&si) + 1U;
+        size_t max_seg_count = MIN(ARRAY_SIZE(tx->seg), (size_t)32);
+#if CONFIG_BLE_MESH_LONG_PACKET
+        if (si.long_pkt) {
+            max_seg_count = MIN(max_seg_count, (size_t)CONFIG_BLE_MESH_LONG_PACKET_TX_SEG_CNT);
+        }
+#endif
+        if (seg_count > max_seg_count) {
+            BT_ERR("Too many SDU segments (%u > %u)", (unsigned)seg_count, (unsigned)max_seg_count);
+            seg_tx_reset(tx);
+            return -EMSGSIZE;
+        }
+        tx->seg_n = (uint32_t)(seg_count - 1U);
     } else {
         tx->seg_n = 0;
     }
@@ -2202,10 +2214,16 @@ static struct seg_rx *seg_rx_find(struct bt_mesh_net_rx *net_rx,
         uint8_t  *last_seg = rx->buf.data + (rx->seg_n * seg_len(&si));
 
         /* Update to long packet length */
-        si.long_pkt = 1;
-        ext_rx->buf.len = rx->seg_n * seg_len(&si) + last_seg_len;
-        ext_rx->block = rx->block;
         ext_rx->obo = rx->obo;
+        si.long_pkt = 1;
+        uint32_t new_len = (uint32_t)rx->seg_n * seg_len(&si) + last_seg_len;
+        if (new_len > ext_rx->buf.size) {
+            BT_ERR("Too large ext SDU len %lu/%u", (unsigned long)new_len, ext_rx->buf.size);
+            seg_rx_reset(ext_rx, true);
+            return rx;
+        }
+        ext_rx->buf.len = (uint16_t)new_len;
+        ext_rx->block = rx->block;
 
         memcpy(ext_rx->buf.data + (rx->seg_n * seg_len(&si)), last_seg, last_seg_len);
         seg_rx_reset(rx, true);
