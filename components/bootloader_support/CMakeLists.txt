@@ -2,7 +2,8 @@ idf_build_get_property(target IDF_TARGET)
 idf_build_get_property(esp_tee_build ESP_TEE_BUILD)
 
 if(${target} STREQUAL "linux")
-    return() # This component is not supported by the POSIX/Linux simulator
+    idf_component_register(INCLUDE_DIRS "include")
+    return()
 endif()
 
 # Secure-boot / flash-encryption "secure features" implementations are unified into
