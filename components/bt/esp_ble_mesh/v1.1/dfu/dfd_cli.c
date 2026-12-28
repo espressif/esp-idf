@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2025-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -42,6 +42,9 @@ static void timeout_handler(struct k_work *work)
 {
     struct k_delayed_work *timer = NULL;
     bt_mesh_client_node_t *node = NULL;
+    struct bt_mesh_model *model = NULL;
+    struct bt_mesh_msg_ctx ctx = {0};
+    bool post = false;
 
     BT_WARN("DFDRspTmo");
 
@@ -52,12 +55,18 @@ static void timeout_handler(struct k_work *work)
     if (timer && !k_delayed_work_free(timer)) {
         node = CONTAINER_OF(work, bt_mesh_client_node_t, timer.work);
         if (node) {
-            bt_mesh_dfd_client_cb_evt_to_btc(BTC_BLE_MESH_EVT_DFD_CLIENT_TIMEOUT, node->model, &node->ctx, NULL, 0);
+            memcpy(&ctx, &node->ctx, sizeof(ctx));
+            model = node->model;
             bt_mesh_client_free_node(node);
+            post = true;
         }
     }
 
     bt_mesh_mutex_unlock(&dfd_client_lock);
+
+    if (post) {
+        bt_mesh_dfd_client_cb_evt_to_btc(BTC_BLE_MESH_EVT_DFD_CLIENT_TIMEOUT, model, &ctx, NULL, 0);
+    }
 
     return;
 }
@@ -69,6 +78,8 @@ static void dfd_client_recv_status(struct bt_mesh_model *model,
     bt_mesh_client_node_t *node = NULL;
     struct net_buf_simple buf = {0};
     btc_ble_mesh_dfd_client_cb_evt_t evt = 0;
+    bt_mesh_client_publish_status_t publish = NULL;
+    bool post = false;
 
     if (!model || !ctx) {
         BT_ERR("%s,InvParam", __func__);
@@ -80,7 +91,7 @@ static void dfd_client_recv_status(struct bt_mesh_model *model,
 
     bt_mesh_mutex_lock(&dfd_client_lock);
 
-    node = bt_mesh_is_client_recv_publish_msg(model, ctx, &buf, true);
+    node = bt_mesh_is_client_recv_publish_msg_deferred(model, ctx, &buf, &publish);
     if (!node) {
         BT_DBG("UnexpDfdStus:0x%04x", ctx->recv_op);
     } else {
@@ -99,12 +110,18 @@ static void dfd_client_recv_status(struct bt_mesh_model *model,
         }
 
         if (!k_delayed_work_free(&node->timer)) {
-            bt_mesh_dfd_client_cb_evt_to_btc(evt, model, ctx, (const uint8_t *)status, len);
             bt_mesh_client_free_node(node);
+            post = true;
         }
     }
 
     bt_mesh_mutex_unlock(&dfd_client_lock);
+
+    if (publish) {
+        publish(ctx->recv_op, model, ctx, &buf);
+    } else if (post) {
+        bt_mesh_dfd_client_cb_evt_to_btc(evt, model, ctx, (const uint8_t *)status, len);
+    }
 }
 
 static void handle_receiver_status(struct bt_mesh_model *model,
@@ -489,21 +506,30 @@ int bt_mesh_dfd_cli_distribution_upload_start(bt_mesh_client_common_param_t *par
                                               dfd_cli_dist_upload_start_t *start)
 {
     struct net_buf_simple *msg = NULL;
-    uint16_t msg_length = 2;
+    size_t msg_length = 2U;
     int err = 0;
 
-    if (!param || !start) {
+    if (!param || !start || !start->fwid) {
         BT_ERR("Invalid param");
         return -EINVAL;
     }
 
-    msg_length += (1 + 2 + 8 + 4 + 1 + start->fwid->len);
-    if (start->fw_metadata) {
-        msg_length += start->fw_metadata->len;
+    if (start->fw_metadata && start->fw_metadata->len > UINT8_MAX) {
+        BT_ERR("Metadata too large (%u)", start->fw_metadata->len);
+        return -EMSGSIZE;
     }
 
+    msg_length += (1U + 2U + 8U + 4U + 1U + (size_t)start->fwid->len);
+    if (start->fw_metadata) {
+        msg_length += (size_t)start->fw_metadata->len;
+    }
 
-    msg = bt_mesh_alloc_buf(msg_length + BLE_MESH_MIC_SHORT);
+    if (msg_length > UINT16_MAX - BLE_MESH_MIC_SHORT) {
+        BT_ERR("Upload Start message too large (%u)", (unsigned)msg_length);
+        return -EMSGSIZE;
+    }
+
+    msg = bt_mesh_alloc_buf((uint16_t)(msg_length + BLE_MESH_MIC_SHORT));
     if (!msg) {
         BT_ERR("Failed to alloc buffer to send message");
         return -EINVAL;
@@ -532,15 +558,15 @@ int bt_mesh_dfd_cli_distribution_upload_oob_start(bt_mesh_client_common_param_t 
 {
     int err = 0;
     struct net_buf_simple *msg = NULL;
-    uint16_t msg_length = 2;
+    size_t msg_length = 2U;
 
     if (!param || !start) {
         BT_ERR("Invalid param");
         return -EINVAL;
     }
 
-    if (!start->url) {
-        BT_ERR("Null url info");
+    if (!start->url || start->url->len == 0U || start->url->len > UINT8_MAX) {
+        BT_ERR("Invalid url info");
         return -EINVAL;
     }
 
@@ -549,9 +575,13 @@ int bt_mesh_dfd_cli_distribution_upload_oob_start(bt_mesh_client_common_param_t 
         return -EINVAL;
     }
 
-    msg_length += (1 + start->url->len + start->fwid->len);
+    msg_length += (1U + (size_t)start->url->len + (size_t)start->fwid->len);
+    if (msg_length > UINT16_MAX - BLE_MESH_MIC_SHORT) {
+        BT_ERR("Upload OOB Start message too large (%u)", (unsigned)msg_length);
+        return -EMSGSIZE;
+    }
 
-    msg = bt_mesh_alloc_buf(msg_length + BLE_MESH_MIC_SHORT);
+    msg = bt_mesh_alloc_buf((uint16_t)(msg_length + BLE_MESH_MIC_SHORT));
     if (!msg) {
         BT_ERR("Failed to alloc buffer to send message");
         return -EINVAL;
@@ -578,18 +608,21 @@ int bt_mesh_dfd_cli_distribution_upload_oob_cancel(bt_mesh_client_common_param_t
 int bt_mesh_dfd_cli_firmware_get(bt_mesh_client_common_param_t *param, struct net_buf_simple *fwid)
 {
     struct net_buf_simple *msg = NULL;
-    uint16_t msg_length = 2;
+    size_t msg_length = 2U;
     int err;
-
 
     if (!fwid) {
         BT_ERR("NULL Firmware id");
         return -EINVAL;
     }
 
-    msg_length += fwid->len;
+    msg_length += (size_t)fwid->len;
+    if (msg_length > UINT16_MAX - BLE_MESH_MIC_SHORT) {
+        BT_ERR("Firmware Get message too large (%u)", (unsigned)msg_length);
+        return -EMSGSIZE;
+    }
 
-    msg = bt_mesh_alloc_buf(msg_length + BLE_MESH_MIC_SHORT);
+    msg = bt_mesh_alloc_buf((uint16_t)(msg_length + BLE_MESH_MIC_SHORT));
     if (!msg) {
         BT_ERR("Failed to alloc buffer to send message");
         return -EINVAL;
@@ -615,18 +648,21 @@ int bt_mesh_dfd_cli_firmware_get_by_index(bt_mesh_client_common_param_t *param, 
 int bt_mesh_dfd_cli_firmware_get_delete(bt_mesh_client_common_param_t *param, struct net_buf_simple *fwid)
 {
     struct net_buf_simple *msg = NULL;
-    uint16_t msg_length = 2;
+    size_t msg_length = 2U;
     int err;
-
 
     if (!fwid) {
         BT_ERR("NULL Firmware id");
         return -EINVAL;
     }
 
-    msg_length += fwid->len;
+    msg_length += (size_t)fwid->len;
+    if (msg_length > UINT16_MAX - BLE_MESH_MIC_SHORT) {
+        BT_ERR("Firmware Delete message too large (%u)", (unsigned)msg_length);
+        return -EMSGSIZE;
+    }
 
-    msg = bt_mesh_alloc_buf(msg_length + BLE_MESH_MIC_SHORT);
+    msg = bt_mesh_alloc_buf((uint16_t)(msg_length + BLE_MESH_MIC_SHORT));
     if (!msg) {
         BT_ERR("Failed to alloc buffer to send message");
         return -EINVAL;
@@ -708,6 +744,7 @@ static int dfd_cli_deinit(struct bt_mesh_model *model)
         return -EINVAL;
     }
 
+    bt_mesh_mutex_lock(&dfd_client_lock);
     if (client->internal_data) {
         /* Remove items from the list */
         bt_mesh_client_clear_list(client->internal_data);
@@ -716,8 +753,7 @@ static int dfd_cli_deinit(struct bt_mesh_model *model)
         bt_mesh_free(client->internal_data);
         client->internal_data = NULL;
     }
-
-    bt_mesh_mutex_free(&dfd_client_lock);
+    bt_mesh_mutex_unlock(&dfd_client_lock);
 
     return 0;
 }

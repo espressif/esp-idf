@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2017-2021 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2017-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -103,6 +103,24 @@ bt_mesh_client_node_t *bt_mesh_is_client_recv_publish_msg(struct bt_mesh_model *
                                                           struct bt_mesh_msg_ctx *ctx,
                                                           struct net_buf_simple *buf,
                                                           bool need_pub);
+
+typedef void (*bt_mesh_client_publish_status_t)(uint32_t opcode,
+                                                struct bt_mesh_model *model,
+                                                struct bt_mesh_msg_ctx *ctx,
+                                                struct net_buf_simple *buf);
+
+/**
+ * @brief Classify a received client status message without posting a publish event.
+ *
+ * @param publish Set to the publish callback when the message must be published;
+ *                the caller invokes it after releasing its client lock.
+ * @return Matching request node, or NULL for publish/invalid messages.
+ */
+bt_mesh_client_node_t *bt_mesh_is_client_recv_publish_msg_deferred(
+    struct bt_mesh_model *model,
+    struct bt_mesh_msg_ctx *ctx,
+    struct net_buf_simple *buf,
+    bt_mesh_client_publish_status_t *publish);
 
 int bt_mesh_client_send_msg(bt_mesh_client_common_param_t *param,
                             struct net_buf_simple *msg, bool need_ack,
