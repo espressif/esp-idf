@@ -559,6 +559,11 @@ static void unicast_discovery_complete_cb(esp_ble_conn_t *conn, int err,
 
     if (err) {
         ESP_LOGE(TAG, "Unicast discovery completed, err %d", err);
+
+        if (err == -ENOTCONN) {
+            peer_forget(conn->handle);
+        }
+
         peer_discovery_done();
         return;
     }
@@ -746,7 +751,11 @@ static int unicast_audio_start(void)
         stream_params[param.count].codec_cfg = &sink_preset(i)->codec_cfg;
         param.count++;
 
-        if (bindings[i].with_rx && peer->source_ep != NULL) {
+        /* Skip RX if the reused unicast group was created without the source
+         * stream (e.g. a peer disconnected during an earlier source read);
+         * passing a stream with group == NULL makes CAP reject the whole start. */
+        if (bindings[i].with_rx && peer->source_ep != NULL &&
+                unicast_source_streams[0].bap_stream.group != NULL) {
             stream_params[param.count].member = stream_params[param.count - 1].member;
             stream_params[param.count].stream = &unicast_source_streams[0];
             stream_params[param.count].ep = peer->source_ep;
@@ -947,6 +956,16 @@ static void peer_discovery_done(void)
 static void discover_cb(esp_ble_conn_t *conn, int err, esp_ble_audio_dir_t dir)
 {
     struct peer_eps *peer;
+
+    if (err == -ENOTCONN) {
+        ESP_LOGE(TAG, "[%s] Discovery failed on handle %u, err %d",
+                 dir_str(dir), conn->handle, err);
+
+        peer_forget(conn->handle);
+
+        peer_discovery_done();
+        return;
+    }
 
     peer = peer_slot_alloc(conn->handle);
     if (peer == NULL) {

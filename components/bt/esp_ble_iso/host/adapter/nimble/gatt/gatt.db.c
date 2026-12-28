@@ -1419,7 +1419,19 @@ void handle_gattc_db_disc_event_safe(struct bt_le_gattc_discover_event *event)
         goto end;
     }
 
+    /* Pointer comparison only (never dereference event->conn); cross-slot reuse can share gen. */
+    if (conn != event->conn || conn->gen != event->conn_gen) {
+        LOG_INF("[N]GattcDbDiscStale[%u][%u][%u]", event->conn_handle,
+                event->conn_gen, conn->gen);
+        goto end;
+    }
+
     BT_LE_ASSERT(event->params);
+
+    if (event->params->func == NULL) {
+        LOG_WRN("[N]GattcDbDiscNoFunc[%u][%u]", event->conn_handle, event->type);
+        goto end;
+    }
 
     switch (event->type) {
     case GATTC_DISC_TYPE_SVC_BY_UUID:
@@ -1458,7 +1470,7 @@ int bt_le_nimble_gattc_db_disc_svc_by_uuid(struct bt_conn *conn, ble_uuid16_t *u
 {
     LOG_DBG("[N]GattcDbDiscSvcByUuid[%u]", conn->handle);
 
-    return bt_le_nimble_gatt_post_disc_event(conn->handle, uuid, params, GATTC_DISC_TYPE_SVC_BY_UUID);
+    return bt_le_nimble_gatt_post_disc_event(conn, uuid, params, GATTC_DISC_TYPE_SVC_BY_UUID);
 }
 
 int bt_le_nimble_gattc_db_find_inc_svcs(struct bt_conn *conn,
@@ -1466,7 +1478,7 @@ int bt_le_nimble_gattc_db_find_inc_svcs(struct bt_conn *conn,
 {
     LOG_DBG("[N]GattcDbFindIncSvcs[%u]", conn->handle);
 
-    return bt_le_nimble_gatt_post_disc_event(conn->handle, NULL, params, GATTC_DISC_TYPE_INC_SVCS);
+    return bt_le_nimble_gatt_post_disc_event(conn, NULL, params, GATTC_DISC_TYPE_INC_SVCS);
 }
 
 int bt_le_nimble_gattc_db_disc_chrs_by_uuid(struct bt_conn *conn, ble_uuid16_t *uuid,
@@ -1474,7 +1486,7 @@ int bt_le_nimble_gattc_db_disc_chrs_by_uuid(struct bt_conn *conn, ble_uuid16_t *
 {
     LOG_DBG("[N]GattcDbDiscChrsByUuid[%u]", conn->handle);
 
-    return bt_le_nimble_gatt_post_disc_event(conn->handle, uuid, params, GATTC_DISC_TYPE_CHRS_BY_UUID);
+    return bt_le_nimble_gatt_post_disc_event(conn, uuid, params, GATTC_DISC_TYPE_CHRS_BY_UUID);
 }
 
 int bt_le_nimble_gattc_db_disc_all_chrs(struct bt_conn *conn,
@@ -1482,7 +1494,7 @@ int bt_le_nimble_gattc_db_disc_all_chrs(struct bt_conn *conn,
 {
     LOG_DBG("[N]GattcDbDiscAllChrs[%u]", conn->handle);
 
-    return bt_le_nimble_gatt_post_disc_event(conn->handle, NULL, params, GATTC_DISC_TYPE_ALL_CHRS);
+    return bt_le_nimble_gatt_post_disc_event(conn, NULL, params, GATTC_DISC_TYPE_ALL_CHRS);
 }
 
 static int handle_gattc_disc_all_dscs(struct bt_conn *conn,

@@ -43,7 +43,7 @@ static inline uint8_t BT_LE_NIMBLE_GATT_UUID_TO_Z(uint8_t type)
 
 void bt_le_nimble_gatt_post_event(void *event);
 
-int bt_le_nimble_gatt_post_disc_event(uint16_t conn_handle, ble_uuid16_t *uuid,
+int bt_le_nimble_gatt_post_disc_event(const struct bt_conn *conn, ble_uuid16_t *uuid,
                                       struct bt_gatt_discover_params *params,
                                       uint8_t type);
 

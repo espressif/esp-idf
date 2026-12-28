@@ -180,18 +180,26 @@ void bt_le_nimble_gatt_post_event(void *param)
     }
 }
 
-int bt_le_nimble_gatt_post_disc_event(uint16_t conn_handle, ble_uuid16_t *uuid,
+int bt_le_nimble_gatt_post_disc_event(const struct bt_conn *conn, ble_uuid16_t *uuid,
                                       struct bt_gatt_discover_params *params,
                                       uint8_t type)
 {
     struct bt_le_gatt_event_param *qev;
     int err;
 
-    LOG_DBG("[N]GattcDiscHdlr[%u][%u]", conn_handle, type);
+    BT_LE_ASSERT(conn);
+
+    LOG_DBG("[N]GattcDiscHdlr[%u][%u]", conn->handle, type);
 
     if (type == GATTC_DISC_TYPE_DUMMY || type >= GATTC_DISC_TYPE_MAX) {
         LOG_ERR("[N]InvDiscType[%u]", type);
         return -EINVAL;
+    }
+
+    /* Caller must hold bt_le_host_lock(). */
+    if (conn->state != BT_CONN_CONNECTED) {
+        LOG_WRN("[N]GattcDiscPostNotConn[%u][%u]", conn->handle, conn->state);
+        return -ENOTCONN;
     }
 
     qev = bt_le_ext_calloc(1, sizeof(*qev));
@@ -200,8 +208,10 @@ int bt_le_nimble_gatt_post_disc_event(uint16_t conn_handle, ble_uuid16_t *uuid,
     qev->type = BT_LE_GATTC_DISCOVER_EVENT;
 
     qev->gattc_discover.type = type;
-    qev->gattc_discover.conn_handle = conn_handle;
+    qev->gattc_discover.conn_gen = conn->gen;
+    qev->gattc_discover.conn_handle = conn->handle;
     qev->gattc_discover.uuid = (uuid ? uuid->value : 0x0000);
+    qev->gattc_discover.conn = conn;
     qev->gattc_discover.params = params;
 
     err = bt_le_iso_task_post(ISO_QUEUE_ITEM_TYPE_GATT_EVENT, qev, sizeof(*qev));

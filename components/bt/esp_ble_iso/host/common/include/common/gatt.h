@@ -68,8 +68,10 @@ enum {
 
 struct bt_le_gattc_discover_event {
     uint8_t type;
+    uint8_t conn_gen;
     uint16_t conn_handle;
     uint16_t uuid;
+    const struct bt_conn *conn;
     struct bt_gatt_discover_params *params;
 };
 

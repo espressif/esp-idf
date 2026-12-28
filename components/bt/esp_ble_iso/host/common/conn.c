@@ -289,7 +289,10 @@ struct bt_conn *bt_conn_new(struct bt_conn *conns, size_t size)
         struct bt_conn *conn = &conns[i];
 
         if (conn->type == BT_CONN_TYPE_NONE) {
+            uint8_t gen = conn->gen;
+
             (void)memset(conn, 0, sizeof(struct bt_conn));
+            conn->gen = gen;
             return conn;
         }
     }
@@ -474,10 +477,15 @@ int bt_le_acl_conn_delete_with_conn(struct bt_conn *conn)
     }
 
     /* Wipe this connection's LTK slot (key hygiene); the memset below then nulls
-     * conn->le.keys. */
+     * conn->le.keys. Preserve gen so slot reuse still rejects stale queued events. */
     memset(&conn_ltk[conn - acl_conns], 0, sizeof(conn_ltk[0]));
 
-    memset(conn, 0, sizeof(struct bt_conn));
+    {
+        uint8_t gen = conn->gen;
+
+        memset(conn, 0, sizeof(struct bt_conn));
+        conn->gen = gen;
+    }
 
     return 0;
 }
@@ -672,6 +680,7 @@ int bt_le_acl_conn_disconnected_listener(uint16_t conn_handle, uint8_t reason)
      * bt_conn_get_info().state. Otherwise BTA queues the send and the conn
      * is gone by the time BTU drains it ("Unknown connection ID"). */
     conn->state = BT_CONN_DISCONNECTED;
+    conn->gen++;
 
     SYS_SLIST_FOR_EACH_CONTAINER_SAFE(&conn_cbs, listener, tmp, _node) {
         if (listener->disconnected) {
