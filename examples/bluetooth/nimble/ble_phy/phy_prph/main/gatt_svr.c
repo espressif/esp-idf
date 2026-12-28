@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2021-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2021-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  */
@@ -20,15 +20,18 @@ gatt_svr_chr_access_le_phy(uint16_t conn_handle, uint16_t attr_handle,
                            struct ble_gatt_access_ctxt *ctxt,
                            void *arg);
 
+static const ble_uuid16_t uuid_svc_le_phy = BLE_UUID16_INIT(LE_PHY_UUID16);
+static const ble_uuid16_t uuid_chr_le_phy = BLE_UUID16_INIT(LE_PHY_CHR_UUID16);
+
 static const struct ble_gatt_svc_def gatt_svr_svcs_le_phy[] = {
     {
         /*** Service: LE PHY. */
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
-        .uuid = BLE_UUID16_DECLARE(LE_PHY_UUID16),
-        .characteristics = (struct ble_gatt_chr_def[])
+        .uuid = &uuid_svc_le_phy.u,
+        .characteristics = (const struct ble_gatt_chr_def[])
         { {
                 /*** Characteristic */
-                .uuid = BLE_UUID16_DECLARE(LE_PHY_CHR_UUID16),
+                .uuid = &uuid_chr_le_phy.u,
                 .access_cb = gatt_svr_chr_access_le_phy,
                 .val_handle = &gatt_svr_chr_val_handle,
                 .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE,
@@ -59,7 +62,7 @@ gatt_svr_chr_access_le_phy(uint16_t conn_handle, uint16_t attr_handle,
      * 128-bit UUID.
      */
 
-    if (ble_uuid_cmp(uuid, BLE_UUID16_DECLARE(LE_PHY_CHR_UUID16)) == 0) {
+    if (ble_uuid_cmp(uuid, &uuid_chr_le_phy.u) == 0) {
         switch (ctxt->op) {
         case BLE_GATT_ACCESS_OP_READ_CHR:
             rand_num = rand();

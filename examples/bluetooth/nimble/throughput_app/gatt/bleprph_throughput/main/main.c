@@ -21,14 +21,14 @@
 #if CONFIG_EXAMPLE_EXTENDED_ADV
 static uint8_t ext_adv_pattern[] = {
     0x02, BLE_HS_ADV_TYPE_FLAGS, 0x06,
-    0x03, BLE_HS_ADV_TYPE_COMP_UUIDS16, 0xab, 0xcd,
-    0x03, BLE_HS_ADV_TYPE_COMP_UUIDS16, 0xAB, 0xF2,
+    /* LE PHY UUID 0xABF2, little-endian */
+    0x03, BLE_HS_ADV_TYPE_COMP_UUIDS16, 0xF2, 0xAB,
     0x0c, BLE_HS_ADV_TYPE_COMP_NAME, 'n', 'i', 'm', 'b', 'l', 'e', '_', 'p', 'r', 'p', 'h'
 };
 
 /* Offset of the complete-name AD structure inside ext_adv_pattern. Keep in sync
  * with the pattern above; everything before it is flags plus service UUIDs. */
-#define EXT_ADV_PATTERN_NAME_OFFSET 11
+#define EXT_ADV_PATTERN_NAME_OFFSET 7
 
 static uint8_t s_current_phy;
 #endif

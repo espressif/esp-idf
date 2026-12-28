@@ -41,7 +41,7 @@ static const struct ble_gatt_svc_def gatt_svr_svcs[] = {
     {.type = BLE_GATT_SVC_TYPE_PRIMARY,
      .uuid = &heart_rate_svc_uuid.u,
      .characteristics =
-         (struct ble_gatt_chr_def[]){
+         (const struct ble_gatt_chr_def[]){
              {/* Heart rate characteristic */
               .uuid = &heart_rate_chr_uuid.u,
               .access_cb = heart_rate_chr_access,
@@ -57,7 +57,7 @@ static const struct ble_gatt_svc_def gatt_svr_svcs[] = {
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
         .uuid = &auto_io_svc_uuid.u,
         .characteristics =
-            (struct ble_gatt_chr_def[]){
+            (const struct ble_gatt_chr_def[]){
                 /* LED characteristic */
                 {.uuid = &led_chr_uuid.u,
                  .access_cb = led_chr_access,
