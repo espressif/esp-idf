@@ -1191,8 +1191,11 @@ static inline uint32_t ilog2(uint32_t i)
 // https://www.espressif.com/sites/default/files/documentation/esp32_technical_reference_manual_en.pdf#ledpwm
 uint32_t ledc_find_suitable_duty_resolution(uint32_t src_clk_freq, uint32_t timer_freq)
 {
+    if (timer_freq == 0 || timer_freq > src_clk_freq) {
+        return 0;
+    }
     // Highest resolution is calculated when LEDC_CLK_DIV = 1 (i.e. div_param = 1 << LEDC_LL_FRACTIONAL_BITS)
-    uint32_t div = (src_clk_freq + timer_freq / 2) / timer_freq; // rounded
+    uint32_t div = ((uint64_t)src_clk_freq + timer_freq / 2) / timer_freq; // rounded
     uint32_t ilog2_div = ilog2(div);
     uint32_t duty_resolution = MIN(ilog2_div, SOC_LEDC_TIMER_BIT_WIDTH);
     uint32_t div_param = ledc_calculate_divisor(src_clk_freq, timer_freq, 1 << duty_resolution);
@@ -1427,7 +1430,7 @@ static esp_err_t _ledc_set_fade_with_step(ledc_mode_t speed_mode, ledc_channel_t
     return ESP_OK;
 }
 
-static esp_err_t _ledc_set_fade_with_time(ledc_mode_t speed_mode, ledc_channel_t channel, uint32_t target_duty, int desired_fade_time_ms)
+static esp_err_t _ledc_set_fade_with_time(ledc_mode_t speed_mode, ledc_channel_t channel, uint32_t target_duty, uint32_t desired_fade_time_ms)
 {
     ledc_timer_t timer_sel;
     uint32_t duty_cur = 0;
@@ -1439,12 +1442,13 @@ static esp_err_t _ledc_set_fade_with_time(ledc_mode_t speed_mode, ledc_channel_t
     if (duty_delta == 0) {
         return _ledc_set_fade_with_step(speed_mode, channel, target_duty, 0, 0);
     }
-    uint32_t total_cycles = desired_fade_time_ms * freq / 1000;
+    uint64_t total_cycles = (uint64_t)desired_fade_time_ms * freq / 1000;
     if (total_cycles == 0) {
         ESP_LOGW(LEDC_TAG, LEDC_FADE_TOO_FAST_STR);
         return _ledc_set_fade_with_step(speed_mode, channel, target_duty, 0, 0);
     }
-    int scale, cycle_num;
+    int scale;
+    uint64_t cycle_num;
     if (total_cycles > duty_delta) {
         scale = 1;
         cycle_num = total_cycles / duty_delta;
@@ -1460,7 +1464,8 @@ static esp_err_t _ledc_set_fade_with_time(ledc_mode_t speed_mode, ledc_channel_t
             scale = LEDC_LL_DUTY_SCALE_MAX;
         }
     }
-    return _ledc_set_fade_with_step(speed_mode, channel, target_duty, scale, cycle_num);
+    // cycle_num fits in int after clamping to LEDC_LL_DUTY_CYCLE_MAX.
+    return _ledc_set_fade_with_step(speed_mode, channel, target_duty, scale, (int)cycle_num);
 }
 
 static void _ledc_fade_start(ledc_mode_t speed_mode, ledc_channel_t channel, ledc_fade_mode_t fade_mode)
@@ -1490,6 +1495,7 @@ esp_err_t ledc_set_fade_with_time(ledc_mode_t speed_mode, ledc_channel_t channel
 {
     LEDC_ARG_CHECK(speed_mode < LEDC_SPEED_MODE_MAX, "speed_mode");
     LEDC_ARG_CHECK(channel < LEDC_CHANNEL_MAX, "channel");
+    LEDC_ARG_CHECK(desired_fade_time_ms >= 0, "desired_fade_time_ms");
     LEDC_ARG_CHECK(target_duty <= ledc_get_max_duty(speed_mode, channel), "target_duty");
     LEDC_CHECK(p_ledc_obj[speed_mode] != NULL, LEDC_NOT_INIT, ESP_ERR_INVALID_STATE);
     LEDC_CHECK(ledc_fade_channel_init_check(speed_mode, channel) == ESP_OK, LEDC_FADE_INIT_ERROR_STR, ESP_FAIL);
@@ -1799,17 +1805,17 @@ esp_err_t ledc_fill_multi_fade_param_list(ledc_mode_t speed_mode, ledc_channel_t
     uint32_t freq = ledc_get_freq(speed_mode, timer_sel);
 
     uint32_t dir = (end_duty > start_duty) ? LEDC_DUTY_DIR_INCREASE : LEDC_DUTY_DIR_DECREASE;
-    uint32_t total_cycles = max_fade_time_ms * freq / 1000;
+    uint64_t total_cycles = (uint64_t)max_fade_time_ms * freq / 1000;
     // If no duty change is need, then simplify the case
     if (start_duty == end_duty) {
         total_cycles = 1;
         linear_phase_num = 1;
     }
-    uint32_t avg_cycles_per_phase = total_cycles / linear_phase_num;
-    if (avg_cycles_per_phase == 0) {
+    if (total_cycles < linear_phase_num) {
         ESP_LOGW(LEDC_TAG, LEDC_FADE_TOO_FAST_STR);
-        avg_cycles_per_phase = 1;
+        total_cycles = linear_phase_num;
     }
+    uint64_t avg_cycles_per_phase = total_cycles / linear_phase_num;
     int sgn = (dir == LEDC_DUTY_DIR_INCREASE) ? 1 : (-1);
     int32_t delta_brightness_per_phase = sgn * ((sgn * (end_duty - start_duty)) / linear_phase_num);
 
@@ -1820,13 +1826,14 @@ esp_err_t ledc_fill_multi_fade_param_list(ledc_mode_t speed_mode, ledc_channel_t
 
     // Compute raw fade parameters for each linear phase
     uint32_t total_fade_range = 0; // To record the required hw fade ranges
-    uint32_t surplus_cycles_last_phase = 0;
+    uint64_t surplus_cycles_last_phase = 0;
     for (int i = 0; i < linear_phase_num; i++) {
-        uint32_t cycle, scale, step;
+        uint64_t cycle;
+        uint32_t scale, step;
         gamma_corrected_phase_tail = gamma_correction_operator(phase_tail);
         uint32_t duty_delta = (dir == LEDC_DUTY_DIR_INCREASE) ? (gamma_corrected_phase_tail - gamma_corrected_phase_head) :
                               (gamma_corrected_phase_head - gamma_corrected_phase_tail);
-        uint32_t cycles_per_phase = avg_cycles_per_phase + surplus_cycles_last_phase;
+        uint64_t cycles_per_phase = avg_cycles_per_phase + surplus_cycles_last_phase;
         if (duty_delta == 0) {
             scale = 0;
             cycle = (cycles_per_phase > LEDC_LL_DUTY_CYCLE_MAX) ? LEDC_LL_DUTY_CYCLE_MAX : cycles_per_phase;
