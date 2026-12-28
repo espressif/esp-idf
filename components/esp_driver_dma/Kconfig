@@ -61,23 +61,6 @@ menu "DW_GDMA Configurations"
             Place DW_GDMA setter functions (e.g. dw_gdma_channel_set_block_markers) into IRAM,
             so that these functions can be IRAM-safe and able to be called in the other IRAM interrupt context.
 
-    config DW_GDMA_GETTER_FUNC_IN_IRAM
-        bool
-        default n
-        select DW_GDMA_OBJ_DRAM_SAFE
-        help
-            Place DW_GDMA getter functions (e.g. dw_gdma_link_list_get_item) into IRAM,
-            so that these functions can be IRAM-safe and able to be called in the other IRAM interrupt context.
-
-    config DW_GDMA_ISR_IRAM_SAFE
-        bool
-        default n
-        select DW_GDMA_OBJ_DRAM_SAFE
-        help
-            This will ensure the DW_GDMA interrupt handler is IRAM-Safe, allow to avoid flash
-            cache misses, and also be able to run whilst the cache is disabled.
-            (e.g. SPI Flash write).
-
     config DW_GDMA_OBJ_DRAM_SAFE
         bool
         default n

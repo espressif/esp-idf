@@ -90,9 +90,6 @@ entries:
         dw_gdma: dw_gdma_lli_set_block_markers (noflash)
         dw_gdma: dw_gdma_channel_use_link_list (noflash)
 
-    if DW_GDMA_GETTER_FUNC_IN_IRAM = y:
-        dw_gdma: dw_gdma_link_list_get_item (noflash)
-
 [mapping:dma2d_driver]
 archive: libesp_driver_dma.a
 entries:

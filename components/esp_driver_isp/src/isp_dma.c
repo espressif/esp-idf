@@ -174,6 +174,9 @@ esp_err_t isp_dma_new_frame_ctx(isp_proc_handle_t proc)
         },
         .flow_controller = DW_GDMA_FLOW_CTRL_SRC,
         .chan_priority = 1,
+#if CONFIG_ISP_ISR_IRAM_SAFE
+        .flags.isr_cache_safe = true,
+#endif
     };
     ESP_GOTO_ON_ERROR(dw_gdma_new_channel(&dma_out_alloc, &ctx->dma_out_chan), err, TAG, "create output dma channel failed");
 
@@ -192,6 +195,9 @@ esp_err_t isp_dma_new_frame_ctx(isp_proc_handle_t proc)
         },
         .flow_controller = DW_GDMA_FLOW_CTRL_DST,
         .chan_priority = 1,
+#if CONFIG_ISP_ISR_IRAM_SAFE
+        .flags.isr_cache_safe = true,
+#endif
     };
     ESP_GOTO_ON_ERROR(dw_gdma_new_channel(&dma_in_alloc, &ctx->dma_in_chan), err, TAG, "create input dma channel failed");
 

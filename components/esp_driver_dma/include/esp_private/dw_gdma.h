@@ -53,6 +53,10 @@ typedef struct {
     int chan_priority;                         /*!< DMA channel priority */
     int intr_priority;                         /*!< DMA interrupt priority,
                                                     if set to 0, the driver will try to allocate an interrupt with a relative low priority (1,2,3) */
+    struct {
+        int isr_cache_safe: 1;                 /*!< Allow the ISR to run while the cache is disabled.
+                                                    Channels sharing an interrupt must use the same setting. */
+    } flags;
 } dw_gdma_channel_alloc_config_t;
 
 /**
