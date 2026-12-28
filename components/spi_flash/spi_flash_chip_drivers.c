@@ -15,6 +15,7 @@
 #include "esp_flash_chips/spi_flash_chip_mxic.h"
 #include "esp_flash_chips/spi_flash_chip_gd.h"
 #include "esp_flash_chips/spi_flash_chip_winbond.h"
+#include "esp_flash_chips/spi_flash_chip_puya.h"
 #include "esp_flash_chips/spi_flash_chip_boya.h"
 #include "esp_flash_chips/spi_flash_chip_th.h"
 
@@ -33,6 +34,9 @@ ESP_LOG_ATTR_TAG(TAG, "spi_flash");
  * avoid possible issues, and speed up the auto-detecting.
  */
 static const spi_flash_chip_t *default_registered_chips[] = {
+#ifdef CONFIG_SPI_FLASH_SUPPORT_PUYA_CHIP
+    &esp_flash_chip_puya,
+#endif
 #ifdef CONFIG_SPI_FLASH_SUPPORT_ISSI_CHIP
     &esp_flash_chip_issi,
 #endif
