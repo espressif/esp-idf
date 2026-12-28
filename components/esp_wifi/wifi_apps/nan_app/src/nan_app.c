@@ -445,8 +445,11 @@ int esp_nan_app_nm_tk_install(const uint8_t *peer_nmi, const uint8_t *tk, size_t
     }
     NAN_DATA_UNLOCK();
 
-    if (released) {
+    if (released && ret == 0) {
         ESP_LOGI(TAG, "NM-TK of "MACSTR" released for "MACSTR, MAC2STR(old_nmi), MAC2STR(peer_nmi));
+    } else if (released) {
+        ESP_LOGW(TAG, "NM-TK of "MACSTR" released but install for "MACSTR" failed (%d), previous peer must pair again",
+                 MAC2STR(old_nmi), MAC2STR(peer_nmi), ret);
     }
     return ret;
 }

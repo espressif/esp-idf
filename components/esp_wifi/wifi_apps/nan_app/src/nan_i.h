@@ -83,6 +83,11 @@ extern "C" {
  * NAN_DATA_LOCK before initiator datapath_req`, `fix(nan): unlock
  * NAN_DATA on all paths in ndp_indication_cb`) trace back to forgotten
  * unlocks; new sites that call the blob must follow this pattern.
+ *
+ * The lock must stay a recursive mutex: some helpers take it while their
+ * caller already holds it (e.g. esp_nan_app_nm_tk_install() from
+ * nan_app_ndp_confirm_cb()). NAN_DATA_UNLOCK() in such a nested helper does
+ * not release the lock, so it must not call esp_nan_internal_* either.
  */
 extern void *s_nan_data_lock;
 #define NAN_DATA_LOCK()   os_mutex_lock(s_nan_data_lock)
