@@ -35,7 +35,7 @@ static const struct ble_gatt_svc_def gatt_svr_svcs[] = {
         /*** Service ***/
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
         .uuid = &gatt_svr_svc_uuid.u,
-        .characteristics = (struct ble_gatt_chr_def[])
+        .characteristics = (const struct ble_gatt_chr_def[])
         { {
                 .uuid = &gatt_svr_chr_uuid.u,
                 .access_cb = gatt_svc_access,

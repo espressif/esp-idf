@@ -361,10 +361,12 @@ enc_adv_data_cent_ext_should_connect(const struct ble_gap_ext_disc_desc *disc)
             break;
         }
 
-        /* Search if Custom UUID 0x2C01 is advertised */
+        /* Search if Custom UUID 0x2C01 is advertised (little-endian) */
         if (ad_struct_len >= 3 && (disc->data[offset + 1] == 0x02 || disc->data[offset + 1] == 0x03)) {
             for (int i = 2; i + 1 <= ad_struct_len; i+= 2) {
-                if (disc->data[offset + i] == 0x2C && disc->data[offset + i + 1] == 0x01) {
+                /* Older versions of the peripheral example send the UUID bytes swapped */
+                if ((disc->data[offset + i] == 0x01 && disc->data[offset + i + 1] == 0x2C) ||
+                    (disc->data[offset + i] == 0x2C && disc->data[offset + i + 1] == 0x01)) {
                     if (enc_adv_data_find_peer(disc->addr.val) != -1) {
                         MODLOG_DFLT(INFO, "Peer was already added with addr : %s",
                                     addr_str(&disc->addr.val));
