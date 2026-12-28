@@ -897,6 +897,17 @@ esp_http_client_transport_t esp_http_client_get_transport_type(esp_http_client_h
  *             This function will set the current URL to redirect to enable client to execute the redirection request.
  *             When `disable_auto_redirect` is set, the client will not call this function but the event `HTTP_EVENT_REDIRECT` will be dispatched giving the user control over the redirection event.
  *
+ * @note       A 303 See Other is followed with a GET and no body (RFC 9110, section 15.4.4).
+ *             These content headers are removed with the body (RFC 9110, section 15.4, item 5,
+ *             and RFC 9530), whether the client or the app set them: Content-Encoding,
+ *             Content-Language, Content-Location, Content-Type, Content-Length, Digest,
+ *             Content-Digest, Repr-Digest and Last-Modified. Other headers are kept.
+ *             The method, post field and these headers are changed only when the redirect is followed.
+ *             To send a request with a body on the same handle afterwards, set the method,
+ *             post field and content headers again.
+ *             A HEAD is the exception: it is followed with a HEAD, and its post field and
+ *             headers are left as the app set them.
+ *
  * @param[in]  client  The esp_http_client handle
  *
  * @return
