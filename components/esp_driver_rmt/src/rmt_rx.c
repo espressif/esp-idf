@@ -585,21 +585,20 @@ bool rmt_isr_handle_rx_done(rmt_rx_channel_t *rx_chan)
     rmt_rx_done_callback_t cb = rx_chan->on_recv_done;
     bool need_yield = false;
 
-    rmt_ll_clear_interrupt_status(hal->regs, RMT_LL_EVENT_RX_DONE(channel_id));
     portENTER_CRITICAL_ISR(&channel->spinlock);
     // disable the RX engine, it will be enabled again when next time user calls `rmt_receive()`
     rmt_ll_rx_enable(hal->regs, channel_id, false);
     portEXIT_CRITICAL_ISR(&channel->spinlock);
+    // clear the events only after the RX engine is disabled, otherwise a new one can become pending in between
+    // also clear the threshold event, it must not be handled as part of the next receive
+    rmt_ll_clear_interrupt_status(hal->regs, RMT_LL_EVENT_RX_DONE(channel_id) | RMT_LL_EVENT_RX_THRES(channel_id));
 
-#if !RMT_LL_SUPPORT(ASYNC_STOP)
-    // This is a workaround for ESP32.
-    // The RX engine can not be disabled once it is enabled in ESP32
-    // If the state isn't RMT_FSM_RUN, it means the RX engine was disabled
-    // and we shouldn't process the data.
+    // If the state isn't RMT_FSM_RUN, there is no receive in progress and the user buffer isn't ours:
+    // - an edge that arrived before the RX engine was disabled can leave a second RX done event pending
+    // - on ESP32, the RX engine can not be disabled once it is enabled
     if (atomic_load(&channel->fsm) != RMT_FSM_RUN) {
         return false;
     }
-#endif
 
     uint32_t offset = rmt_ll_rx_get_memory_writer_offset(hal->regs, channel_id);
 
@@ -692,6 +691,11 @@ bool rmt_isr_handle_rx_threshold(rmt_rx_channel_t *rx_chan)
     rmt_rx_trans_desc_t *trans_desc = &rx_chan->trans_desc;
 
     rmt_ll_clear_interrupt_status(hal->regs, RMT_LL_EVENT_RX_THRES(channel_id));
+
+    // no receive in progress, the user buffer isn't ours
+    if (atomic_load(&channel->fsm) != RMT_FSM_RUN) {
+        return false;
+    }
 
     size_t mem_want = rx_chan->ping_pong_symbols * sizeof(rmt_symbol_word_t);
     size_t mem_have = trans_desc->buffer_size - trans_desc->copy_dest_off;
