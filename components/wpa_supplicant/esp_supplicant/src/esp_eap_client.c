@@ -28,6 +28,7 @@
 #include "eap_peer/eap_tls.h"
 #ifdef EAP_PEER_METHOD
 #include "eap_peer/eap_methods.h"
+#include "esp_private/esp_supplicant_eap.h"
 #endif
 
 #include "esp_wifi_driver.h"
@@ -1057,8 +1058,14 @@ static esp_err_t esp_client_enable_fn(void *arg)
     wpa_printf(MSG_DEBUG, "WiFi Enterprise crypto init.\r");
 
 #ifdef EAP_PEER_METHOD
-    if (eap_peer_register_methods()) {
+    if (esp_supplicant_eap_methods_acquire()) {
         wpa_printf(MSG_ERROR, "Register EAP Peer methods Failure");
+#if CONFIG_ESP_SUPPLICANT_SHARED_ELOOP
+        /* No registry reference is held, so a later disable must not drop
+         * the one that belongs to Ethernet. */
+        esp_wifi_unregister_wpa2_cb_internal();
+        return ESP_FAIL;
+#endif
     }
 #endif
     g_wpa_config_changed = true;
@@ -1173,7 +1180,7 @@ static esp_err_t eap_client_disable_fn(void *param)
 
     eap_globals_reset();
 #ifdef EAP_PEER_METHOD
-    eap_peer_unregister_methods();
+    esp_supplicant_eap_methods_release();
 #endif
 
     sm->wpa_sm_eap_disable = NULL;

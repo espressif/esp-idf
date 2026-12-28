@@ -1,3 +1,8 @@
 config ESP_WIFI_TESTING_OPTIONS
     bool
     default y
+
+config ESP_SUPPLICANT_TEST_SHARED_ELOOP
+    bool "Test the supplicant event loop shared with Ethernet"
+    default n
+    select ESP_SUPPLICANT_SHARED_ELOOP

@@ -82,6 +82,10 @@ typedef struct tls_context {
     mbedtls_x509_crt clientcert;        /*!< Container for X.509 client certificate */
     mbedtls_pk_context clientkey;       /*!< Private key of client certificate */
     int ciphersuite[MAX_CIPHERSUITE];
+#if CONFIG_ETH_802_1X_ENABLE
+    uint32_t verify_flags;
+    uint32_t reported_verify_flags;
+#endif
 } tls_context_t;
 
 struct tls_connection {
@@ -444,14 +448,57 @@ static void tls_enable_sha1_config(tls_context_t *tls)
     mbedtls_ssl_conf_cert_profile(&tls->conf, crt_profile);
     //mbedtls_ssl_conf_sig_algs(&tls->conf, tls_sig_algs_for_eap);
 }
+#if CONFIG_ETH_802_1X_ENABLE
+static void tls_report_verify_flags(tls_context_t *tls, uint32_t flags)
+{
+    if (tls == NULL || flags == 0 || flags == 0xFFFFFFFFU) {
+        return;
+    }
+
+    uint32_t new_verify_flags = flags & ~tls->reported_verify_flags;
+
+    /*
+     * wpa_printf() is compiled out when DEBUG_PRINT is disabled, while
+     * certificate verification failures must remain observable in normal
+     * Ethernet EAP builds. Use the ESP logging path for these terminal errors.
+     */
+    if (new_verify_flags & MBEDTLS_X509_BADCERT_CN_MISMATCH) {
+        ESP_LOGE("wpa", "TLS: certificate hostname verification failed");
+    }
+    if (new_verify_flags & MBEDTLS_X509_BADCERT_NOT_TRUSTED) {
+        ESP_LOGE("wpa", "TLS: certificate chain verification failed: untrusted CA");
+    }
+
+    tls->reported_verify_flags |= new_verify_flags;
+}
+
+static int tls_verify_callback(void *data, mbedtls_x509_crt *cert, int depth, uint32_t *flags)
+{
+    tls_context_t *tls = (tls_context_t *)data;
+
+    (void)depth;
 #ifdef CONFIG_ESP_WIFI_DISABLE_KEY_USAGE_CHECK
+    cert->MBEDTLS_PRIVATE(ext_types) &= ~MBEDTLS_X509_EXT_KEY_USAGE;
+    cert->MBEDTLS_PRIVATE(ext_types) &= ~MBEDTLS_X509_EXT_EXTENDED_KEY_USAGE;
+#else
+    (void)cert;
+#endif
+
+    if (tls != NULL && flags != NULL) {
+        tls->verify_flags |= *flags;
+        tls_report_verify_flags(tls, *flags);
+    }
+
+    return 0;
+}
+#elif defined(CONFIG_ESP_WIFI_DISABLE_KEY_USAGE_CHECK)
 static int tls_disable_key_usages(void *data, mbedtls_x509_crt *cert, int depth, uint32_t *flags)
 {
     cert->MBEDTLS_PRIVATE(ext_types) &= ~MBEDTLS_X509_EXT_KEY_USAGE;
     cert->MBEDTLS_PRIVATE(ext_types) &= ~MBEDTLS_X509_EXT_EXTENDED_KEY_USAGE;
     return 0;
 }
-#endif /*CONFIG_ESP_WIFI_DISABLE_KEY_USAGE_CHECK*/
+#endif
 
 #ifdef CONFIG_SUITEB192
 static const int suiteb_rsa_ciphersuite_preference[] = {
@@ -573,7 +620,7 @@ static int set_client_config(const struct tls_connection_params *cfg, tls_contex
      * but require less processing power. */
     tls_set_ciphersuite(cfg, tls);
 
-#ifdef CONFIG_ESP_WIFI_DISABLE_KEY_USAGE_CHECK
+#if defined(CONFIG_ESP_WIFI_DISABLE_KEY_USAGE_CHECK) && !CONFIG_ETH_802_1X_ENABLE
     mbedtls_ssl_set_verify(&tls->ssl, tls_disable_key_usages, NULL);
 #endif /*CONFIG_ESP_WIFI_DISABLE_KEY_USAGE_CHECK*/
     ret = mbedtls_ssl_set_hostname(&tls->ssl, cfg->domain_match);
@@ -666,6 +713,14 @@ static int tls_create_mbedtls_handle(struct tls_connection *conn,
         wpa_printf(MSG_ERROR, "mbedtls_ssl_setup returned -0x%x", -ret);
         goto exit;
     }
+#if CONFIG_ETH_802_1X_ENABLE
+    /*
+     * Capture verification flags at the point mbedTLS evaluates the peer
+     * certificate.  Failed handshakes can discard or replace the negotiated
+     * session before the EAP layer gets another chance to query the result.
+     */
+    mbedtls_ssl_set_verify(&tls->ssl, tls_verify_callback, tls);
+#endif
     mbedtls_ssl_set_export_keys_cb(&tls->ssl, tls_key_derivation, conn);
 #if defined(MBEDTLS_SSL_CBC_RECORD_SPLITTING)
     /* Disable BEAST attack countermeasures for Windows 2008 interoperability */
@@ -791,6 +846,26 @@ static void esp_mbedtls_free_cacert(mbedtls_ssl_context *ssl)
 }
 #endif
 
+#if CONFIG_ETH_802_1X_ENABLE
+static uint32_t tls_mbedtls_get_handshake_verify_result(const mbedtls_ssl_context *ssl)
+{
+    /*
+     * mbedtls_ssl_get_verify_result() prefers ssl->session when it exists.
+     * During a handshake, certificate verification records the current
+     * failure in session_negotiate.  Reading an older established session
+     * here can therefore hide the reason that aborted the new handshake.
+     */
+    const mbedtls_ssl_session *session_negotiate =
+        ssl->MBEDTLS_PRIVATE(session_negotiate);
+
+    if (session_negotiate != NULL) {
+        return session_negotiate->MBEDTLS_PRIVATE(verify_result);
+    }
+
+    return mbedtls_ssl_get_verify_result(ssl);
+}
+#endif
+
 struct wpabuf * tls_connection_handshake(void *tls_ctx,
                                          struct tls_connection *conn,
                                          const struct wpabuf *in_data,
@@ -828,6 +903,25 @@ struct wpabuf * tls_connection_handshake(void *tls_ctx,
         }
 #endif
     }
+#if CONFIG_ETH_802_1X_ENABLE
+    /*
+     * mbedTLS can record certificate verification failure on a successful
+     * handshake step and only return WANT_READ/WANT_WRITE while emitting the
+     * fatal alert.  Inspect the verification result after every step sequence,
+     * not only when the final step returned an error.  0xFFFFFFFF means that
+     * certificate verification has not run yet.
+     */
+    uint32_t verify_flags = tls->verify_flags;
+    uint32_t handshake_verify_flags =
+        tls_mbedtls_get_handshake_verify_result(&tls->ssl);
+
+    /* 0xFFFFFFFF means "verification result not available", not flags. */
+    if (handshake_verify_flags != 0xFFFFFFFFU) {
+        verify_flags |= handshake_verify_flags;
+    }
+
+    tls_report_verify_flags(tls, verify_flags);
+#endif
     if (ret < 0 && ret != MBEDTLS_ERR_SSL_WANT_READ) {
         wpa_printf(MSG_INFO, "%s: ret is %d line:%d", __func__, ret, __LINE__);
         goto end;
@@ -1223,6 +1317,10 @@ int tls_connection_shutdown(void *tls_ctx, struct tls_connection *conn)
 
     /* Output buffer ownership is transferred to caller before return. */
     conn->tls_io_data.out_data = NULL;
+#if CONFIG_ETH_802_1X_ENABLE
+    conn->tls->verify_flags = 0;
+    conn->tls->reported_verify_flags = 0;
+#endif
 
     return mbedtls_ssl_session_reset(&conn->tls->ssl);
 }

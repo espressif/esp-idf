@@ -23,7 +23,7 @@
 static u64 cs_id[] = { CS_ID_GCM_AES_128, CS_ID_GCM_AES_256 };
 
 /* The variable defined in clause 12 in IEEE Std 802.1X-2010 */
-enum connect_type { PENDING, UNAUTHENTICATED, AUTHENTICATED, SECURE };
+enum connect_type { CP_CONNECT_PENDING, CP_CONNECT_UNAUTHENTICATED, CP_CONNECT_AUTHENTICATED, CP_CONNECT_SECURE };
 
 struct ieee802_1x_cp_sm {
 	enum cp_states {
@@ -91,6 +91,9 @@ static void ieee802_1x_cp_retire_when_timeout(void *eloop_ctx,
 					      void *timeout_ctx);
 static void ieee802_1x_cp_transmit_when_timeout(void *eloop_ctx,
 						void *timeout_ctx);
+static void ieee802_1x_cp_secy_retry_timeout(void *eloop_ctx,
+					     void *timeout_ctx);
+static void ieee802_1x_cp_step_run(struct ieee802_1x_cp_sm *sm);
 
 
 static int changed_cipher(struct ieee802_1x_cp_sm *sm)
@@ -102,7 +105,39 @@ static int changed_cipher(struct ieee802_1x_cp_sm *sm)
 
 static int changed_connect(struct ieee802_1x_cp_sm *sm)
 {
-	return sm->connect != SECURE || sm->chgd_server || changed_cipher(sm);
+	return sm->connect != CP_CONNECT_SECURE || sm->chgd_server || changed_cipher(sm);
+}
+
+
+static void cp_secy_fail_closed(struct ieee802_1x_cp_sm *sm,
+				const char *operation)
+{
+	wpa_printf(MSG_ERROR, "CP: SecY operation failed: %s", operation);
+	sm->controlled_port_enabled = false;
+	(void) secy_cp_control_enable_port(sm->kay, false);
+	sm->port_valid = false;
+	sm->using_receive_sas = false;
+	sm->using_transmit_sa = false;
+
+	/* CHANGE removes the partially provisioned SAs and their SAK from KaY,
+	 * so the failed generation must not remain pending in CP. A non-key-server
+	 * will rebuild it from a retransmitted Distributed-SAK. A local key-server
+	 * cannot receive such a retransmission, so retry at MKA cadence by
+	 * reconnecting CP only while a live principal peer still exists and then
+	 * asking KaY to generate a fresh SAK. */
+	sm->new_sak = false;
+	sm->kay->secured = false;
+	sm->kay->failed = true;
+	sm->connect = CP_CONNECT_PENDING;
+
+	if (sm->elected_self && !sm->kay->backend_faulted) {
+		eloop_cancel_timeout(ieee802_1x_cp_secy_retry_timeout, sm, NULL);
+		if (eloop_register_timeout(MKA_HELLO_TIME / 1000, 0,
+					   ieee802_1x_cp_secy_retry_timeout,
+					   sm, NULL) != 0)
+			wpa_printf(MSG_ERROR,
+				   "CP: failed to schedule local key-server SecY retry");
+	}
 }
 
 
@@ -138,10 +173,14 @@ SM_STATE(CP, CHANGE)
 	sm->controlled_port_enabled = false;
 	secy_cp_control_enable_port(sm->kay, sm->controlled_port_enabled);
 
-	if (sm->lki)
-		ieee802_1x_kay_delete_sas(sm->kay, sm->lki);
-	if (sm->oki)
-		ieee802_1x_kay_delete_sas(sm->kay, sm->oki);
+	if (sm->lki && ieee802_1x_kay_delete_sas(sm->kay, sm->lki) != 0) {
+		cp_secy_fail_closed(sm, "delete latest SAs during CHANGE");
+		return;
+	}
+	if (sm->oki && ieee802_1x_kay_delete_sas(sm->kay, sm->oki) != 0) {
+		cp_secy_fail_closed(sm, "delete old SAs during CHANGE");
+		return;
+	}
 	/* The standard doesn't say it but we should clear out the latest
 	 * and old key values. Why would we keep advertising them if
 	 * they've been deleted and the key server has been changed?
@@ -194,12 +233,19 @@ SM_STATE(CP, AUTHENTICATED)
 	sm->port_valid = false;
 	sm->controlled_port_enabled = true;
 
-	secy_cp_control_enable_port(sm->kay, sm->controlled_port_enabled);
-	secy_cp_control_protect_frames(sm->kay, sm->protect_frames);
-	secy_cp_control_encrypt(sm->kay, sm->kay->macsec_encrypt);
-	secy_cp_control_validate_frames(sm->kay, sm->validate_frames);
-	secy_cp_control_replay(sm->kay, sm->replay_protect, sm->replay_window);
-	secy_cp_control_offload(sm->kay, sm->offload);
+	/* A SecY backend may reject authenticated-only operation. Apply policy
+	 * while the data port is still closed and propagate every failure. */
+	if (secy_cp_control_protect_frames(sm->kay, sm->protect_frames) != 0 ||
+	    secy_cp_control_encrypt(sm->kay, sm->kay->macsec_encrypt) != 0 ||
+	    secy_cp_control_validate_frames(sm->kay, sm->validate_frames) != 0 ||
+	    secy_cp_control_replay(sm->kay, sm->replay_protect,
+				   sm->replay_window) != 0 ||
+	    secy_cp_control_offload(sm->kay, sm->offload) != 0 ||
+	    secy_cp_control_enable_port(sm->kay,
+				       sm->controlled_port_enabled) != 0) {
+		cp_secy_fail_closed(sm, "apply authenticated-only SecY policy");
+		return;
+	}
 }
 
 
@@ -215,39 +261,56 @@ SM_STATE(CP, SECURED)
 	sm->validate_frames = sm->kay->macsec_validate;
 
 	sm->current_cipher_suite = sm->cipher_suite;
-	secy_cp_control_current_cipher_suite(sm->kay, sm->current_cipher_suite);
-
 	sm->confidentiality_offset = sm->cipher_offset;
 
-	sm->port_valid = true;
+	/* Do not make the port valid unless the complete negotiated SecY policy
+	 * was accepted. A partial policy (for example an unsupported replay
+	 * window or cipher) must remain fail-closed. */
+	if (secy_cp_control_current_cipher_suite(sm->kay,
+						 sm->current_cipher_suite) != 0 ||
+	    secy_cp_control_confidentiality_offset(sm->kay,
+						    sm->confidentiality_offset) != 0 ||
+	    secy_cp_control_protect_frames(sm->kay, sm->protect_frames) != 0 ||
+	    secy_cp_control_encrypt(sm->kay, sm->kay->macsec_encrypt) != 0 ||
+	    secy_cp_control_validate_frames(sm->kay, sm->validate_frames) != 0 ||
+	    secy_cp_control_replay(sm->kay, sm->replay_protect,
+				   sm->replay_window) != 0 ||
+	    secy_cp_control_offload(sm->kay, sm->offload) != 0) {
+		cp_secy_fail_closed(sm, "apply secure-channel policy");
+		return;
+	}
 
-	secy_cp_control_confidentiality_offset(sm->kay,
-					       sm->confidentiality_offset);
-	secy_cp_control_protect_frames(sm->kay, sm->protect_frames);
-	secy_cp_control_encrypt(sm->kay, sm->kay->macsec_encrypt);
-	secy_cp_control_validate_frames(sm->kay, sm->validate_frames);
-	secy_cp_control_replay(sm->kay, sm->replay_protect, sm->replay_window);
-	secy_cp_control_offload(sm->kay, sm->offload);
+	sm->port_valid = true;
 }
 
 
 SM_STATE(CP, RECEIVE)
 {
-	SM_ENTRY(CP, RECEIVE);
+	struct ieee802_1x_mka_ki *lki;
 
-	sm->lki = os_malloc(sizeof(*sm->lki));
-	if (!sm->lki) {
+	lki = os_malloc(sizeof(*lki));
+	if (!lki) {
 		wpa_printf(MSG_ERROR, "CP-%s: Out of memory", __func__);
 		return;
 	}
+
+	SM_ENTRY(CP, RECEIVE);
+
+	sm->lki = lki;
 	os_memcpy(sm->lki, &sm->distributed_ki, sizeof(*sm->lki));
 	sm->lan = sm->distributed_an;
 	sm->ltx = false;
 	sm->lrx = false;
 	ieee802_1x_kay_set_latest_sa_attr(sm->kay, sm->lki, sm->lan,
 					  sm->ltx, sm->lrx);
-	ieee802_1x_kay_create_sas(sm->kay, sm->lki);
-	ieee802_1x_kay_enable_rx_sas(sm->kay, sm->lki);
+	if (ieee802_1x_kay_create_sas(sm->kay, sm->lki) != 0) {
+		cp_secy_fail_closed(sm, "create secure associations");
+		return;
+	}
+	if (ieee802_1x_kay_enable_rx_sas(sm->kay, sm->lki) != 0) {
+		cp_secy_fail_closed(sm, "enable receive secure associations");
+		return;
+	}
 	sm->new_sak = false;
 	sm->all_receiving = false;
 }
@@ -262,8 +325,12 @@ SM_STATE(CP, RECEIVING)
 					  sm->ltx, sm->lrx);
 	sm->transmit_when = sm->transmit_delay;
 	eloop_cancel_timeout(ieee802_1x_cp_transmit_when_timeout, sm, NULL);
-	eloop_register_timeout(sm->transmit_when / 1000, 0,
-			       ieee802_1x_cp_transmit_when_timeout, sm, NULL);
+	if (eloop_register_timeout(sm->transmit_when / 1000, 0,
+				   ieee802_1x_cp_transmit_when_timeout,
+				   sm, NULL) != 0) {
+		cp_secy_fail_closed(sm, "schedule transmit transition");
+		return;
+	}
 	/* the electedSelf have been set before CP entering to RECEIVING
 	 * but the CP will transmit from RECEIVING to READY under
 	 * the !electedSelf when KaY is not key server */
@@ -285,12 +352,21 @@ SM_STATE(CP, TRANSMIT)
 {
 	SM_ENTRY(CP, TRANSMIT);
 
-	sm->controlled_port_enabled = true;
-	secy_cp_control_enable_port(sm->kay, sm->controlled_port_enabled);
+	/* Activate the TX SA before opening the controlled port. This keeps the
+	 * transition fail-closed if SecY provisioning fails. */
 	sm->ltx = true;
 	ieee802_1x_kay_set_latest_sa_attr(sm->kay, sm->lki, sm->lan,
 					  sm->ltx, sm->lrx);
-	ieee802_1x_kay_enable_tx_sas(sm->kay,  sm->lki);
+	if (ieee802_1x_kay_enable_tx_sas(sm->kay, sm->lki) != 0) {
+		cp_secy_fail_closed(sm, "enable transmit secure association");
+		return;
+	}
+	sm->controlled_port_enabled = true;
+	if (secy_cp_control_enable_port(sm->kay,
+						 sm->controlled_port_enabled) != 0) {
+		cp_secy_fail_closed(sm, "enable controlled port");
+		return;
+	}
 	sm->all_receiving = false;
 	sm->server_transmitting = false;
 }
@@ -305,8 +381,12 @@ SM_STATE(CP, TRANSMITTING)
 				       sm->otx, sm->orx);
 	ieee802_1x_kay_enable_new_info(sm->kay);
 	eloop_cancel_timeout(ieee802_1x_cp_retire_when_timeout, sm, NULL);
-	eloop_register_timeout(sm->retire_when / 1000, 0,
-			       ieee802_1x_cp_retire_when_timeout, sm, NULL);
+	if (eloop_register_timeout(sm->retire_when / 1000, 0,
+				   ieee802_1x_cp_retire_when_timeout,
+				   sm, NULL) != 0) {
+		cp_secy_fail_closed(sm, "schedule retire transition");
+		return;
+	}
 	sm->using_transmit_sa = false;
 }
 
@@ -317,7 +397,10 @@ SM_STATE(CP, ABANDON)
 	sm->lrx = false;
 	ieee802_1x_kay_set_latest_sa_attr(sm->kay, sm->lki, sm->lan,
 					  sm->ltx, sm->lrx);
-	ieee802_1x_kay_delete_sas(sm->kay, sm->lki);
+	if (ieee802_1x_kay_delete_sas(sm->kay, sm->lki) != 0) {
+		cp_secy_fail_closed(sm, "abandon latest SA generation");
+		return;
+	}
 
 	os_free(sm->lki);
 	sm->lki = NULL;
@@ -330,7 +413,10 @@ SM_STATE(CP, RETIRE)
 {
 	SM_ENTRY(CP, RETIRE);
 	if (sm->oki) {
-		ieee802_1x_kay_delete_sas(sm->kay, sm->oki);
+		if (ieee802_1x_kay_delete_sas(sm->kay, sm->oki) != 0) {
+			cp_secy_fail_closed(sm, "retire old SA generation");
+			return;
+		}
 		os_free(sm->oki);
 		sm->oki = NULL;
 	}
@@ -347,6 +433,8 @@ SM_STATE(CP, RETIRE)
 	ieee802_1x_kay_set_latest_sa_attr(sm->kay, sm->lki, sm->lan,
 					  sm->ltx, sm->lrx);
 }
+
+
 
 
 /**
@@ -367,21 +455,21 @@ SM_STEP(CP)
 		break;
 
 	case CP_CHANGE:
-		if (sm->connect == UNAUTHENTICATED)
+		if (sm->connect == CP_CONNECT_UNAUTHENTICATED)
 			SM_ENTER(CP, ALLOWED);
-		else if (sm->connect == AUTHENTICATED)
+		else if (sm->connect == CP_CONNECT_AUTHENTICATED)
 			SM_ENTER(CP, AUTHENTICATED);
-		else if (sm->connect == SECURE)
+		else if (sm->connect == CP_CONNECT_SECURE)
 			SM_ENTER(CP, SECURED);
 		break;
 
 	case CP_ALLOWED:
-		if (sm->connect != UNAUTHENTICATED)
+		if (sm->connect != CP_CONNECT_UNAUTHENTICATED)
 			SM_ENTER(CP, CHANGE);
 		break;
 
 	case CP_AUTHENTICATED:
-		if (sm->connect != AUTHENTICATED)
+		if (sm->connect != CP_CONNECT_AUTHENTICATED)
 			SM_ENTER(CP, CHANGE);
 		break;
 
@@ -526,6 +614,33 @@ static void ieee802_1x_cp_step_cb(void *eloop_ctx, void *timeout_ctx)
 }
 
 
+static void ieee802_1x_cp_secy_retry_timeout(void *eloop_ctx,
+					     void *timeout_ctx)
+{
+	struct ieee802_1x_cp_sm *sm = eloop_ctx;
+
+	if (!sm || sm->connect != CP_CONNECT_PENDING || !sm->elected_self ||
+	    !ieee802_1x_kay_can_retry_secy(sm->kay))
+		return;
+
+	/* The failed generation was deleted by CHANGE. Re-establish the secure
+	 * CP state first, then ask the local key-server for a new generation.
+	 * Until that SAK is created and both directions are enabled, the
+	 * controlled port remains closed. */
+	sm->kay->secured = true;
+	sm->kay->failed = false;
+	sm->connect = CP_CONNECT_SECURE;
+	ieee802_1x_cp_step_run(sm);
+
+	if (sm->connect == CP_CONNECT_SECURE && ieee802_1x_kay_new_sak(sm->kay) != 0) {
+		cp_secy_fail_closed(sm, "request replacement SAK");
+		ieee802_1x_cp_step_run(sm);
+	}
+
+	(void) timeout_ctx;
+}
+
+
 /**
  * ieee802_1x_cp_sm_deinit -
  */
@@ -537,6 +652,7 @@ void ieee802_1x_cp_sm_deinit(struct ieee802_1x_cp_sm *sm)
 
 	eloop_cancel_timeout(ieee802_1x_cp_retire_when_timeout, sm, NULL);
 	eloop_cancel_timeout(ieee802_1x_cp_transmit_when_timeout, sm, NULL);
+	eloop_cancel_timeout(ieee802_1x_cp_secy_retry_timeout, sm, NULL);
 	eloop_cancel_timeout(ieee802_1x_cp_step_cb, sm, NULL);
 	os_free(sm->lki);
 	os_free(sm->oki);
@@ -551,7 +667,7 @@ void ieee802_1x_cp_connect_pending(void *cp_ctx)
 {
 	struct ieee802_1x_cp_sm *sm = cp_ctx;
 
-	sm->connect = PENDING;
+	sm->connect = CP_CONNECT_PENDING;
 }
 
 
@@ -562,7 +678,7 @@ void ieee802_1x_cp_connect_unauthenticated(void *cp_ctx)
 {
 	struct ieee802_1x_cp_sm *sm = (struct ieee802_1x_cp_sm *)cp_ctx;
 
-	sm->connect = UNAUTHENTICATED;
+	sm->connect = CP_CONNECT_UNAUTHENTICATED;
 }
 
 
@@ -573,7 +689,7 @@ void ieee802_1x_cp_connect_authenticated(void *cp_ctx)
 {
 	struct ieee802_1x_cp_sm *sm = cp_ctx;
 
-	sm->connect = AUTHENTICATED;
+	sm->connect = CP_CONNECT_AUTHENTICATED;
 }
 
 
@@ -584,7 +700,7 @@ void ieee802_1x_cp_connect_secure(void *cp_ctx)
 {
 	struct ieee802_1x_cp_sm *sm = cp_ctx;
 
-	sm->connect = SECURE;
+	sm->connect = CP_CONNECT_SECURE;
 }
 
 
@@ -716,7 +832,10 @@ void ieee802_1x_cp_sm_step(void *cp_ctx)
 	 */
 	struct ieee802_1x_cp_sm *sm = cp_ctx;
 	eloop_cancel_timeout(ieee802_1x_cp_step_cb, sm, NULL);
-	eloop_register_timeout(0, 0, ieee802_1x_cp_step_cb, sm, NULL);
+	if (eloop_register_timeout(0, 0, ieee802_1x_cp_step_cb, sm, NULL) != 0) {
+		/* A lost CP transition can leave stale authorization active. */
+		cp_secy_fail_closed(sm, "schedule CP state transition");
+	}
 }
 
 
@@ -736,3 +855,64 @@ ieee802_1x_cp_transmit_when_timeout(void *eloop_ctx, void *timeout_ctx)
 	sm->transmit_when = 0;
 	ieee802_1x_cp_step_run(sm);
 }
+
+#if CONFIG_ETH_MACSEC_TEST_ENABLE
+/* Test-only state-machine entry points used by Ethernet fail-closed tests. */
+int ieee802_1x_cp_test_enter_receiving(struct ieee802_1x_cp_sm *sm)
+{
+	if (!sm || !sm->kay)
+		return -1;
+	sm_CP_RECEIVING_Enter(sm, 0);
+	return sm->kay->failed ? -1 : 0;
+}
+
+int ieee802_1x_cp_test_enter_transmitting(struct ieee802_1x_cp_sm *sm)
+{
+	if (!sm || !sm->kay)
+		return -1;
+	sm_CP_TRANSMITTING_Enter(sm, 0);
+	return sm->kay->failed ? -1 : 0;
+}
+
+int ieee802_1x_cp_test_enter_abandon(struct ieee802_1x_cp_sm *sm,
+				    const struct ieee802_1x_mka_ki *ki, u8 an)
+{
+	if (!sm || !sm->kay || !ki)
+		return -1;
+	if (!sm->lki) {
+		sm->lki = os_malloc(sizeof(*ki));
+		if (!sm->lki)
+			return -1;
+	}
+	os_memcpy(sm->lki, ki, sizeof(*ki));
+	sm->lan = an;
+	sm_CP_ABANDON_Enter(sm, 0);
+	return sm->kay->failed ? -1 : 0;
+}
+
+int ieee802_1x_cp_test_enter_retire(struct ieee802_1x_cp_sm *sm,
+				   const struct ieee802_1x_mka_ki *ki, u8 an)
+{
+	if (!sm || !sm->kay || !ki)
+		return -1;
+	if (!sm->oki) {
+		sm->oki = os_malloc(sizeof(*ki));
+		if (!sm->oki)
+			return -1;
+	}
+	os_memcpy(sm->oki, ki, sizeof(*ki));
+	sm->oan = an;
+	sm_CP_RETIRE_Enter(sm, 0);
+	return sm->kay->failed ? -1 : 0;
+}
+
+bool ieee802_1x_cp_test_has_latest_ki(const struct ieee802_1x_cp_sm *sm)
+{
+	return sm && sm->lki != NULL;
+}
+
+bool ieee802_1x_cp_test_has_old_ki(const struct ieee802_1x_cp_sm *sm)
+{
+	return sm && sm->oki != NULL;
+}
+#endif /* CONFIG_ETH_MACSEC_TEST_ENABLE */

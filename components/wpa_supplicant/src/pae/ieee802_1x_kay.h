@@ -12,6 +12,9 @@
 #include "utils/list.h"
 #include "common/defs.h"
 #include "common/ieee802_1x_defs.h"
+#ifdef ESP_SUPPLICANT
+#include "esp_mka_compat.h"
+#endif
 
 struct macsec_init_params;
 
@@ -176,6 +179,9 @@ struct ieee802_1x_kay {
 	bool authenticated;
 	bool secured;
 	bool failed;
+	/* Terminal and permanent SecY failure fences for SA teardown. */
+	bool terminating;
+	bool backend_faulted;
 
 	struct ieee802_1x_mka_sci actor_sci;
 	u8 actor_priority;
@@ -260,6 +266,7 @@ void ieee802_1x_kay_mka_participate(struct ieee802_1x_kay *kay,
 				    struct mka_key_name *ckn,
 				    bool status);
 int ieee802_1x_kay_new_sak(struct ieee802_1x_kay *kay);
+bool ieee802_1x_kay_can_retry_secy(struct ieee802_1x_kay *kay);
 int ieee802_1x_kay_change_cipher_suite(struct ieee802_1x_kay *kay,
 				       unsigned int cs_index);
 
@@ -278,9 +285,11 @@ int ieee802_1x_kay_enable_tx_sas(struct ieee802_1x_kay *kay,
 int ieee802_1x_kay_enable_rx_sas(struct ieee802_1x_kay *kay,
 				 struct ieee802_1x_mka_ki *lki);
 int ieee802_1x_kay_enable_new_info(struct ieee802_1x_kay *kay);
+#ifdef CONFIG_CTRL_IFACE
 int ieee802_1x_kay_get_status(struct ieee802_1x_kay *kay, char *buf,
 			      size_t buflen);
 int ieee802_1x_kay_get_mib(struct ieee802_1x_kay *kay, char *buf,
 			   size_t buflen);
+#endif /* CONFIG_CTRL_IFACE */
 
 #endif /* IEEE802_1X_KAY_H */
