@@ -274,6 +274,8 @@ esp_err_t esp_nan_app_end_peer_datapaths(uint8_t publish_id);
   * The latest pairing wins: pairing a second peer replaces the NM-TK of an idle
   * first peer. The first peer stays in the paired-peer cache, but its protected
   * unicast management frames are dropped until an NM-TK is installed for it again.
+  * This also applies if the delete succeeds but the install then fails: the old
+  * key cannot be restored, so no NM-TK is left and a warning is logged.
   *
   * @param      peer_nmi  Peer NMI the key is bound to.
   * @param      tk        Temporal key.
