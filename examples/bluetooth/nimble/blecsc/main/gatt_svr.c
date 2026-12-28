@@ -75,30 +75,39 @@ gatt_svr_chr_access_device_info(uint16_t conn_handle,
                                 struct ble_gatt_access_ctxt *ctxt,
                                 void *arg);
 
+static const ble_uuid16_t uuid_svc_csc = BLE_UUID16_INIT(GATT_CSC_UUID);
+static const ble_uuid16_t uuid_chr_csc_measurement = BLE_UUID16_INIT(GATT_CSC_MEASUREMENT_UUID);
+static const ble_uuid16_t uuid_chr_csc_feature = BLE_UUID16_INIT(GATT_CSC_FEATURE_UUID);
+static const ble_uuid16_t uuid_chr_sensor_location = BLE_UUID16_INIT(GATT_SENSOR_LOCATION_UUID);
+static const ble_uuid16_t uuid_chr_sc_control_point = BLE_UUID16_INIT(GATT_SC_CONTROL_POINT_UUID);
+static const ble_uuid16_t uuid_svc_dev_info = BLE_UUID16_INIT(GATT_DEVICE_INFO_UUID);
+static const ble_uuid16_t uuid_chr_manuf_name = BLE_UUID16_INIT(GATT_MANUFACTURER_NAME_UUID);
+static const ble_uuid16_t uuid_chr_model_num = BLE_UUID16_INIT(GATT_MODEL_NUMBER_UUID);
+
 static const struct ble_gatt_svc_def gatt_svr_svcs[] = {
     {
         /* Service: Cycling Speed and Cadence */
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
-        .uuid = BLE_UUID16_DECLARE(GATT_CSC_UUID),
-        .characteristics = (struct ble_gatt_chr_def[]) { {
+        .uuid = &uuid_svc_csc.u,
+        .characteristics = (const struct ble_gatt_chr_def[]) { {
             /* Characteristic: Cycling Speed and Cadence Measurement */
-            .uuid = BLE_UUID16_DECLARE(GATT_CSC_MEASUREMENT_UUID),
+            .uuid = &uuid_chr_csc_measurement.u,
             .access_cb = gatt_svr_chr_access_csc_measurement,
             .val_handle = &csc_measurement_handle,
             .flags = BLE_GATT_CHR_F_NOTIFY,
         }, {
             /* Characteristic: Cycling Speed and Cadence features */
-            .uuid = BLE_UUID16_DECLARE(GATT_CSC_FEATURE_UUID),
+            .uuid = &uuid_chr_csc_feature.u,
             .access_cb = gatt_svr_chr_access_csc_feature,
             .flags = BLE_GATT_CHR_F_READ,
         }, {
             /* Characteristic: Sensor Location */
-            .uuid = BLE_UUID16_DECLARE(GATT_SENSOR_LOCATION_UUID),
+            .uuid = &uuid_chr_sensor_location.u,
             .access_cb = gatt_svr_chr_access_sensor_location,
             .flags = BLE_GATT_CHR_F_READ,
         }, {
             /* Characteristic: SC Control Point*/
-            .uuid = BLE_UUID16_DECLARE(GATT_SC_CONTROL_POINT_UUID),
+            .uuid = &uuid_chr_sc_control_point.u,
             .access_cb = gatt_svr_chr_access_sc_control_point,
             .val_handle = &csc_control_point_handle,
             .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_INDICATE,
@@ -110,15 +119,15 @@ static const struct ble_gatt_svc_def gatt_svr_svcs[] = {
     {
         /* Service: Device Information */
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
-        .uuid = BLE_UUID16_DECLARE(GATT_DEVICE_INFO_UUID),
-        .characteristics = (struct ble_gatt_chr_def[]) { {
+        .uuid = &uuid_svc_dev_info.u,
+        .characteristics = (const struct ble_gatt_chr_def[]) { {
             /* Characteristic: * Manufacturer name */
-            .uuid = BLE_UUID16_DECLARE(GATT_MANUFACTURER_NAME_UUID),
+            .uuid = &uuid_chr_manuf_name.u,
             .access_cb = gatt_svr_chr_access_device_info,
             .flags = BLE_GATT_CHR_F_READ,
         }, {
             /* Characteristic: Model number string */
-            .uuid = BLE_UUID16_DECLARE(GATT_MODEL_NUMBER_UUID),
+            .uuid = &uuid_chr_model_num.u,
             .access_cb = gatt_svr_chr_access_device_info,
             .flags = BLE_GATT_CHR_F_READ,
         }, {
