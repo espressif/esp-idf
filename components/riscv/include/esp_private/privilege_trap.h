@@ -56,12 +56,18 @@ STRUCT_END(RvUserCallCtx)
 #define RV_UCTX_SIZE      ALIGNUP(16, sizeof(RvUserCallCtx))
 #endif /* defined(_ASMLANGUAGE) || defined(__ASSEMBLER__) */
 
-/* Status of a run of U-mode code. The status is RV_UEXIT_RETURNED until the run ends. */
+/* Status of a run of U-mode code. The status is RV_UEXIT_RETURNED until the run ends or until a stop takes effect. */
 #define RV_UEXIT_RETURNED 0
 #define RV_UEXIT_FAULT    1
+#define RV_UEXIT_STOPPED  2
+
+/* Offset of the field of privilege_domain_run_context_t that the assembly code reads. The structure itself is defined
+ * by esp_privilege, which checks the offset. */
+#define RV_URUN_STOP 0
 
 /* Virtual address that the entry function of the U-mode code returns to. The address is outside the range that
- * can be mapped for U-mode code, so the return raises an instruction page fault, which ends the run. */
+ * can be mapped for U-mode code, so the return raises an instruction page fault, which ends the run. A stopped run
+ * resumes at the same address. */
 #define RV_USER_RETURN_ADDRESS 0xfffff000
 
 #if !(defined(_ASMLANGUAGE) || defined(__ASSEMBLER__))
