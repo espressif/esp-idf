@@ -665,3 +665,151 @@ TEST_CASE("rmt rx unaligned buffer", "[rmt]")
 #endif
 #endif
 }
+
+// The stale event depends on the timing, so repeat the test to not miss it
+#define TEST_RMT_STALE_EVENT_LOOPS 200
+
+typedef struct {
+    rmt_symbol_word_t *buf;
+    size_t buf_size;
+    const rmt_receive_config_t *restart_config; // if not NULL, start another receive from the first callback
+    volatile esp_err_t restart_err;             // result of starting the other receive
+    volatile uint32_t done_count;               // number of callbacks since the test started the first receive
+} test_rx_stale_event_data_t;
+
+TEST_RMT_CALLBACK_ATTR
+static bool test_rmt_rx_stale_event_done_callback(rmt_channel_handle_t channel, const rmt_rx_done_event_data_t *edata, void *user_data)
+{
+    test_rx_stale_event_data_t *test_user_data = (test_rx_stale_event_data_t *)user_data;
+    uint32_t done_count = test_user_data->done_count;
+    test_user_data->done_count = done_count + 1;
+    if (done_count == 0) {
+        if (test_user_data->restart_config) {
+            // the driver is in the running state again, so it can't use the state to recognize a stale event
+            test_user_data->restart_err = rmt_receive(channel, test_user_data->buf, test_user_data->buf_size, test_user_data->restart_config);
+        } else {
+            // the receive is over, the driver must not touch the buffer from now on
+            // fill it with a pattern, the test checks later that it's still there
+            memset(test_user_data->buf, 0xA5, test_user_data->buf_size);
+        }
+    }
+    return false;
+}
+
+// Edges keep arriving after the end of a frame. They must not lead to another receive done event.
+//
+// The RX channel receives an endless square wave, with an idle threshold that is shorter than the levels of the wave.
+// So a receive ends at the first level, and more frames end until the ISR disables the RX engine. This can leave another
+// done event pending, which the driver must ignore.
+//
+// - restart_in_callback = false: The channel is idle when the stale event is handled.
+//   There must be no second callback, and no write to the user buffer.
+// - restart_in_callback = true: The callback starts another receive, which is running when the stale event is handled.
+//   The stale event must not end the new receive. The new receive must only end when the wave stops.
+static void test_rmt_rx_stale_event(size_t mem_block_symbols, bool with_dma, bool restart_in_callback)
+{
+    size_t const buf_size = 128 * sizeof(rmt_symbol_word_t);
+    rmt_symbol_word_t *receive_user_buf = heap_caps_calloc(1, buf_size, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    TEST_ASSERT_NOT_NULL(receive_user_buf);
+
+    // use TX channel to generate an endless square wave, on the same GPIO as the RX channel
+    // not on TEST_RMT_GPIO_NUM_A: it's a boot pin on some chips, a capacitor there can filter out the wave
+    rmt_tx_channel_config_t tx_channel_cfg = {
+        .clk_src = RMT_CLK_SRC_DEFAULT,
+        .resolution_hz = 8000000, // 8MHz, 1 tick = 125ns
+        .mem_block_symbols = SOC_RMT_MEM_WORDS_PER_CHANNEL,
+        .trans_queue_depth = 1,
+        .gpio_num = TEST_RMT_GPIO_NUM_B,
+    };
+    rmt_channel_handle_t tx_channel = NULL;
+    TEST_ESP_OK(rmt_new_tx_channel(&tx_channel_cfg, &tx_channel));
+    rmt_encoder_handle_t copy_encoder = NULL;
+    rmt_copy_encoder_config_t encoder_cfg = {};
+    TEST_ESP_OK(rmt_new_copy_encoder(&encoder_cfg, &copy_encoder));
+    rmt_symbol_word_t wave = {
+        .level0 = 1,
+        .duration0 = 8, // 1us
+        .level1 = 0,
+        .duration1 = 8,
+    };
+    rmt_transmit_config_t transmit_config = {
+        .loop_count = -1, // repeat until the TX channel is disabled
+    };
+
+    rmt_rx_channel_config_t rx_channel_cfg = {
+        .clk_src = RMT_CLK_SRC_DEFAULT,
+        .resolution_hz = 8000000,
+        .mem_block_symbols = mem_block_symbols,
+        .gpio_num = TEST_RMT_GPIO_NUM_B,
+        .flags.with_dma = with_dma,
+    };
+    rmt_channel_handle_t rx_channel = NULL;
+    TEST_ESP_OK(rmt_new_rx_channel(&rx_channel_cfg, &rx_channel));
+
+    // for the first receive: every level of the wave (1us) is long enough to end it
+    rmt_receive_config_t short_config = {
+        .signal_range_max_ns = 125, // 1 tick
+    };
+    // for the receive that is started from the callback: it can only end after the wave stops
+    rmt_receive_config_t long_config = {
+        .signal_range_max_ns = 100000, // 100us
+    };
+    test_rx_stale_event_data_t test_user_data = {
+        .buf = receive_user_buf,
+        .buf_size = buf_size,
+        .restart_config = restart_in_callback ? &long_config : NULL,
+    };
+    rmt_rx_event_callbacks_t cbs = {
+        .on_recv_done = test_rmt_rx_stale_event_done_callback,
+    };
+    TEST_ESP_OK(rmt_rx_register_event_callbacks(rx_channel, &cbs, &test_user_data));
+    TEST_ESP_OK(rmt_enable(rx_channel));
+
+    for (int i = 0; i < TEST_RMT_STALE_EVENT_LOOPS; i++) {
+        test_user_data.done_count = 0;
+        TEST_ESP_OK(rmt_enable(tx_channel));
+        TEST_ESP_OK(rmt_transmit(tx_channel, copy_encoder, &wave, sizeof(wave), &transmit_config));
+        TEST_ESP_OK(rmt_receive(rx_channel, receive_user_buf, buf_size, &short_config));
+
+        // wait for the end of the first receive
+        // on ESP32, it can take a few milliseconds until the first wave after boot starts
+        for (int us = 0; us < 20000 && test_user_data.done_count == 0; us++) {
+            esp_rom_delay_us(1);
+        }
+        // a stale event would follow right after the first one, give it time to arrive while the wave is still running
+        esp_rom_delay_us(30);
+        TEST_ASSERT_EQUAL(1, test_user_data.done_count);
+        TEST_ESP_OK(rmt_disable(tx_channel));
+
+        if (restart_in_callback) {
+            // The wave has stopped, so the second receive must end now.
+            // If the stale event had disabled the RX engine, there would be no second callback.
+            TEST_ESP_OK(test_user_data.restart_err);
+            esp_rom_delay_us(200);
+            TEST_ASSERT_EQUAL(2, test_user_data.done_count);
+        } else {
+            // the pattern from the callback must still be there
+            TEST_ASSERT_EACH_EQUAL_HEX8(0xA5, receive_user_buf, buf_size);
+        }
+    }
+
+    TEST_ESP_OK(rmt_disable(rx_channel));
+    TEST_ESP_OK(rmt_del_channel(rx_channel));
+    TEST_ESP_OK(rmt_del_channel(tx_channel));
+    TEST_ESP_OK(rmt_del_encoder(copy_encoder));
+    free(receive_user_buf);
+}
+
+TEST_CASE("rmt rx no stale done event", "[rmt]")
+{
+    test_rmt_rx_stale_event(SOC_RMT_MEM_WORDS_PER_CHANNEL, false, false);
+    test_rmt_rx_stale_event(SOC_RMT_MEM_WORDS_PER_CHANNEL, false, true);
+}
+
+#if SOC_RMT_SUPPORT_DMA
+TEST_CASE("rmt rx no stale done event with dma", "[rmt]")
+{
+    test_rmt_rx_stale_event(256, true, false);
+    test_rmt_rx_stale_event(256, true, true);
+}
+#endif // SOC_RMT_SUPPORT_DMA
