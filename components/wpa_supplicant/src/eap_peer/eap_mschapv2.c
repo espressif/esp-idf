@@ -7,9 +7,14 @@
  */
 
 
+#include "utils/includes.h"
+
 #ifdef EAP_MSCHAPv2
 
+#include "utils/common.h"
+#if CONFIG_ESP_WIFI_ENABLED || CONFIG_ESP_HOST_WIFI_ENABLED
 #include "rsn_supp/wpa.h"
+#endif
 #include "crypto/random.h"
 #include "crypto/ms_funcs.h"
 #include "crypto/tls.h"

@@ -76,10 +76,13 @@ static void eap_tls_params_from_conf1(struct tls_connection_params *params,
 	params->private_key_passwd = (char *) config->private_key_passwd;
 	params->domain_match = config->domain_match;
 	eap_tls_params_flags(params, config->phase1);
+#if CONFIG_ESP_WIFI_ENABLED || CONFIG_ESP_HOST_WIFI_ENABLED
+	/* The Wi-Fi enterprise setting does not exist in Ethernet-only builds. */
 	if (wifi_sta_get_enterprise_disable_time_check())
 		params->flags |= TLS_CONN_DISABLE_TIME_CHECKS;
 	else
 		params->flags &= (~TLS_CONN_DISABLE_TIME_CHECKS);
+#endif
 
 	if (config->flags & TLS_CONN_SUITEB)
 		params->flags |= TLS_CONN_SUITEB;

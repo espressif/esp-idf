@@ -392,6 +392,10 @@ if(CONFIG_ESP_WIFI_11R_SUPPORT)
 endif()
 if(CONFIG_ESP_WIFI_TESTING_OPTIONS)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE CONFIG_TESTING_OPTIONS)
+elseif(CONFIG_ETH_MACSEC_TEST_ENABLE)
+    # Ethernet fault injection is limited to eloop: avoid enabling unrelated
+    # Wi-Fi DPP/WPS test declarations in non-DPP configurations.
+    set_source_files_properties(port/eloop.c PROPERTIES COMPILE_DEFINITIONS CONFIG_TESTING_OPTIONS)
 endif()
 if(NOT CONFIG_ESP_WIFI_MBEDTLS_TLS_CLIENT)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE CONFIG_TLS_INTERNAL_CLIENT
