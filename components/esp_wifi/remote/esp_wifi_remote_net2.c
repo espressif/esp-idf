@@ -360,6 +360,7 @@ static const esp_netif_ip_info_t s_wifi_remote_soft_ap_ip = {
     }
 #endif
 
+#ifdef CONFIG_WIFI_RMT_SOFTAP_SUPPORT
 /**
  * @brief User init default AP (official API)
  */
@@ -372,6 +373,7 @@ esp_netif_t* esp_wifi_remote_create_default_ap(void)
     esp_wifi_set_default_wifi_remote_ap_handlers();
     return netif;
 }
+#endif
 
 /**
  * @brief User init default station (official API)
