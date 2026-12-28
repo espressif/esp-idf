@@ -58,6 +58,7 @@ if(CONFIG_ETH_ENABLED)
                          "src/phy/esp_eth_phy_generic.c")
     endif()
 
+    # MACsec support
     if(CONFIG_ETH_MACSEC_ENABLE)
         list(APPEND srcs "src/macsec/esp_eth_macsec.c")
         if(CONFIG_ETH_MACSEC_CRYPTO_PSA)
@@ -65,6 +66,11 @@ if(CONFIG_ETH_ENABLED)
         else()
             list(APPEND srcs "src/macsec/esp_eth_macsec_crypto_mbedtls.c")
         endif()
+    endif()
+
+    # Security layer
+    if(CONFIG_ETH_802_1X_ENABLE OR CONFIG_ETH_MACSEC_MKA_ENABLE)
+        list(APPEND srcs "src/esp_eth_security.c")
     endif()
 endif()
 

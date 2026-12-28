@@ -93,6 +93,14 @@ esp_err_t eth_sublayer_transmit(esp_eth_sublayer_handle_t sub, esp_eth_sublayer_
  */
 void eth_sublayer_buf_free(esp_eth_sublayer_handle_t sub, void *buffer);
 
+#if CONFIG_ETH_MACSEC_TEST_ENABLE
+/**
+ * @brief Test-only access to the internal RX entry point.
+ */
+esp_err_t eth_sublayer_input(esp_eth_handle_t eth_handle, uint8_t *buffer,
+                             uint32_t length, void *priv, void *info);
+#endif
+
 #if CONFIG_ETH_SUBLAYER_SWITCH_SUPPORT
 /**
  * @brief Attach the single integrated switch instance to the sublayer.

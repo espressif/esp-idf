@@ -7,6 +7,8 @@
 #include "unity_test_utils_memory.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_err.h"
+#include "esp_netif.h"
 #include "sdkconfig.h"
 #include "test_sublayer_common.h"
 
@@ -27,6 +29,8 @@ void setUp(void)
 void tearDown(void)
 {
     sublayer_test_force_teardown();
+    /* The idle task frees the stacks of deleted tasks. Let it run first. */
+    vTaskDelay(pdMS_TO_TICKS(100));
     unity_utils_evaluate_leaks_direct(TEST_MEMORY_LEAK_THRESHOLD);
 }
 
@@ -37,6 +41,11 @@ static void test_task(void *pvParameters)
 
 void app_main(void)
 {
+    /* esp_netif_init() performs one-time lwIP allocations that intentionally
+     * live for the process lifetime. Do that before Unity records a per-test
+     * heap baseline so security tests measure their own ownership only. */
+    ESP_ERROR_CHECK(esp_netif_init());
+
     xTaskCreatePinnedToCore(test_task, "testTask", TEST_TASK_STACK_SIZE,
                             NULL, TEST_TASK_PRIORITY, NULL, tskNO_AFFINITY);
 }

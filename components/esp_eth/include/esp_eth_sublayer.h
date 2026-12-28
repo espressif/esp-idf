@@ -51,7 +51,7 @@ typedef struct
  * @brief Extra information for RX hook callbacks.
  */
 typedef struct {
-    void *l2_buffer;  /*!< Starting address of the original Ethernet driverRX allocation */
+    void *l2_buffer;   /*!< Starting address of the original Ethernet driver RX allocation */
     void *driver_info; /*!< Opaque per-frame metadata from MAC / stack_input_info, may be NULL */
 } esp_eth_sublayer_rx_info_t;
 
@@ -111,9 +111,10 @@ typedef void (*esp_eth_sublayer_post_tx_hook_t)(esp_eth_handle_t eth,
  * @p buf must remain within the original allocation.
  *
  * Set @c *len to 0 to take ownership of the original allocation and stop further sublayer processing.
- * The hook must then release or forward @c info->alloc_base itself.
+ * The hook must then release or forward @c info->l2_buffer itself.
  *
- * @param eth        Underlying Ethernet driver handle (when integrated switch is used, this is per port handle)
+ * @param eth        Driver handle for querying ingress properties. With an integrated
+ *                   switch this identifies the ingress port.
  * @param[in,out] buf in: frame start; out: frame start with hook-specific header/trailer removed
  * @param[in,out] len frame length; set to 0 to stop further processing
  * @param info       Per-frame RX metadata; never NULL
@@ -121,6 +122,33 @@ typedef void (*esp_eth_sublayer_post_tx_hook_t)(esp_eth_handle_t eth,
  * @return ESP_OK to continue processing; other values cause the sublayer to free the allocation and stop
  */
 typedef esp_err_t (*esp_eth_sublayer_rx_hook_t)(esp_eth_handle_t eth, uint8_t **buf, uint32_t *len, esp_eth_sublayer_rx_info_t *info, void *ctx);
+
+/**
+ * @brief Acquire resources that require the constructed sublayer, such as its IO provider.
+ *
+ * Called synchronously by esp_eth_sublayer_new() just before it installs the RX
+ * path, while Ethernet is stopped. On error the hook must release any resources
+ * it acquired. Creation then returns the hook error without calling the detach
+ * hook and leaves the driver's current RX path unchanged.
+ *
+ * @param sublayer The new sublayer
+ * @param ctx User context from esp_eth_sublayer_config_t::hook_ctx
+ * @return ESP_OK on success or an error to abort creation
+ */
+typedef esp_err_t (*esp_eth_sublayer_attach_hook_t)(esp_eth_sublayer_handle_t sublayer, void *ctx);
+
+/**
+ * @brief Release resources while the sublayer and its IO provider are still valid.
+ *
+ * Called synchronously by esp_eth_sublayer_del() before clearing the RX path.
+ * On error the hook must leave the binding intact for retry. Once it succeeds,
+ * retrying deletion skips this hook.
+ *
+ * @param sublayer The sublayer being deleted
+ * @param ctx User context from esp_eth_sublayer_config_t::hook_ctx
+ * @return ESP_OK on success or an error to abort deletion
+ */
+typedef esp_err_t (*esp_eth_sublayer_detach_hook_t)(esp_eth_sublayer_handle_t sublayer, void *ctx);
 
 /**
  * @brief Sublayer configuration structure.
@@ -152,7 +180,9 @@ typedef struct
     esp_eth_sublayer_tx_hook_t tx_hook;           /*!< Optional TX hook, see esp_eth_sublayer_tx_hook_t (NULL to disable) */
     esp_eth_sublayer_post_tx_hook_t post_tx_hook; /*!< Optional post-TX hook, see esp_eth_sublayer_post_tx_hook_t (NULL to disable) */
     esp_eth_sublayer_rx_hook_t rx_hook;           /*!< Optional RX hook, see esp_eth_sublayer_rx_hook_t (NULL to disable) */
-    void *hook_ctx;                              /*!< User context passed to tx_hook, post_tx_hook, and rx_hook */
+    esp_eth_sublayer_attach_hook_t attach_hook;   /*!< Optional hook called once during construction */
+    esp_eth_sublayer_detach_hook_t detach_hook;   /*!< Optional hook called before destruction */
+    void *hook_ctx;                               /*!< Context shared by all hooks. Must remain valid until sublayer deletion succeeds. */
 
     /**
      * Timeout (ms) to acquire the CONFIG_ETH_SUBLAYER_TRANSMIT_MUTEX before failing with ESP_ERR_TIMEOUT.
@@ -260,19 +290,25 @@ typedef struct
         .tx_hook = NULL,                                \
         .post_tx_hook = NULL,                           \
         .rx_hook = NULL,                                \
+        .attach_hook = NULL,                            \
+        .detach_hook = NULL,                            \
         .hook_ctx = NULL,                               \
         .transmit_mutex_timeout_ms = 0,                 \
         .netif_mtu_overhead = 0,                        \
     }
 
 /**
- * @brief Create a Ethernet sublayer for an Ethernet driver.
+ * @brief Create an Ethernet sublayer for an Ethernet driver.
  *
  * @note The interface base sublayer is required to be created. Derived child
  *       interfaces can be used and attached to netifs (e.g. VLAN interfaces).
  *
  * @warning Management of the Ethernet-Netif sublayer is not thread-safe for performance reasons.
  *          Configure it only from a single task/context (for example during initialization).
+ *
+ * @note Create the sublayer before starting Ethernet. Hooks are fixed for the
+ *       lifetime of the sublayer. Lifecycle hooks must not recursively create
+ *       or delete the sublayer.
  *
  * @param config Sublayer configuration
  * @param[out] sublayer Location to store the created sublayer handle
@@ -283,7 +319,8 @@ esp_err_t esp_eth_sublayer_new(const esp_eth_sublayer_config_t *config, esp_eth_
 /**
  * @brief Delete Ethernet sublayer and all child entries (VLANs).
  *
- * Caller must detach and destroy esp_netif instances before calling this.
+ * Stop Ethernet, drain outstanding IO and destroy attached esp_netif instances
+ * before calling this. On failure keep Ethernet stopped and retry deletion.
  *
  * @param sublayer Sublayer handle
  * @return ESP_OK on success
