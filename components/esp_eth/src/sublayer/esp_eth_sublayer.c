@@ -64,6 +64,7 @@ struct esp_eth_sublayer_s {
     esp_eth_sublayer_post_tx_hook_t post_tx_hook;
     esp_eth_sublayer_rx_hook_t rx_hook;
     void *hook_ctx;
+    uint16_t netif_mtu_overhead;
 
 #if CONFIG_ETH_SUBLAYER_TRANSMIT_MUTEX
     SemaphoreHandle_t transmit_mutex;
@@ -301,6 +302,10 @@ static void eth_action_start(void *handler_args, esp_event_base_t base, int32_t 
     SLIST_FOREACH(netif_iodriver, &sub->vlan_child, next) {
         if (netif_iodriver->base.netif) {
             esp_netif_action_start(netif_iodriver->base.netif, base, event_id, event_data);
+            esp_err_t mtu_ret = eth_vlan_apply_mtu_overhead(netif_iodriver, netif_iodriver->base.netif);
+            if (mtu_ret != ESP_OK) {
+                ESP_LOGE(TAG, "failed to reapply child MTU cap after start: %s", esp_err_to_name(mtu_ret));
+            }
         }
     }
 }
@@ -399,6 +404,10 @@ static void eth_action_got_ip(void *handler_args, esp_event_base_t base, int32_t
     SLIST_FOREACH(netif_iodriver, &sub->vlan_child, next) {
         if (netif_iodriver->base.netif == ip_event->esp_netif) {
             esp_netif_action_got_ip(ip_event->esp_netif, base, event_id, event_data);
+            esp_err_t mtu_ret = eth_vlan_apply_mtu_overhead(netif_iodriver, ip_event->esp_netif);
+            if (mtu_ret != ESP_OK) {
+                ESP_LOGE(TAG, "failed to reapply child MTU cap after DHCP: %s", esp_err_to_name(mtu_ret));
+            }
             return;
         }
     }
@@ -596,6 +605,8 @@ esp_err_t esp_eth_sublayer_del(esp_eth_sublayer_handle_t sublayer)
 esp_err_t esp_eth_sublayer_new(const esp_eth_sublayer_config_t *config, esp_eth_sublayer_handle_t *sublayer)
 {
     ESP_RETURN_ON_FALSE(config && sublayer, ESP_ERR_INVALID_ARG, TAG, "invalid arg");
+    ESP_RETURN_ON_FALSE(config->netif_mtu_overhead <= ESP_ETH_SUBLAYER_MAX_NETIF_MTU_OVERHEAD,
+                        ESP_ERR_INVALID_SIZE, TAG, "netif MTU overhead is too large");
     ESP_RETURN_ON_ERROR(esp_eth_increase_reference(config->eth_handle), TAG, "failed to increase reference");
 
     esp_err_t ret = ESP_OK;
@@ -611,6 +622,7 @@ esp_err_t esp_eth_sublayer_new(const esp_eth_sublayer_config_t *config, esp_eth_
     sub->post_tx_hook = config->post_tx_hook;
     sub->rx_hook = config->rx_hook;
     sub->hook_ctx = config->hook_ctx;
+    sub->netif_mtu_overhead = config->netif_mtu_overhead;
 
 #if CONFIG_ETH_SUBLAYER_TRANSMIT_MUTEX
     sub->transmit_mutex = xSemaphoreCreateMutex();
@@ -648,4 +660,9 @@ esp_eth_handle_t esp_eth_sublayer_get_eth_handle(esp_eth_sublayer_handle_t subla
 {
     ESP_RETURN_ON_FALSE(sublayer, NULL, TAG, "sublayer can't be null");
     return sublayer->eth_driver;
+}
+
+uint16_t eth_sublayer_get_netif_mtu_overhead(esp_eth_sublayer_handle_t sublayer)
+{
+    return sublayer ? sublayer->netif_mtu_overhead : 0;
 }

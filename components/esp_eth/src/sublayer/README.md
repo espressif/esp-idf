@@ -174,6 +174,17 @@ eth_sublayer_transmit()                            [esp_eth_sublayer.c]
 
 ---
 
+### Transform MTU budget
+
+If a hook makes frames longer (for example, MACsec adds up to 32 bytes), set `esp_eth_sublayer_config_t::netif_mtu_overhead` to the largest number of bytes it can add. The sublayer then caps the MTU of every child netif at `ETH_MAX_PAYLOAD_LEN - netif_mtu_overhead`, and applies the cap again after the netif starts or gets an IPv4 address. A smaller MTU set by the application is kept.
+
+* Do not count the 4-byte 802.1Q tag of a VLAN child: the maximum tagged frame size already allows for it.
+* 0 leaves the MTU unchanged.
+* An overhead that would reduce the MTU below 1280 bytes, the IPv6 minimum, is rejected.
+* An application that raises a child MTU after start must respect the cap itself.
+
+---
+
 ## L2TAP Integration
 
 L2TAP provides POSIX-like file-descriptor access to raw Ethernet frames
