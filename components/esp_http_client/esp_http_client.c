@@ -567,7 +567,11 @@ esp_err_t esp_http_client_cancel_request(esp_http_client_handle_t client)
         ESP_LOGD(TAG, "Invalid State: %d", client->state);
         return ESP_ERR_INVALID_STATE;
     }
-    if (esp_transport_close(client->transport) != 0) {
+    esp_err_t close_err = esp_http_client_close(client);
+    /* Drop the body this request cached in fetch_headers(), even if the close
+     * failed */
+    esp_http_client_clear_response_buffer(client);
+    if (close_err != ESP_OK) {
         return ESP_FAIL;
     }
 
@@ -1859,9 +1863,7 @@ static esp_err_t esp_http_client_connect(esp_http_client_handle_t client)
         }
         client->state = HTTP_STATE_CONNECTED;
 #ifdef CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS
-        /* Perform handle-dependent session-ticket bookkeeping before dispatching the user
-         * callback: a synchronous HTTP_EVENT_ON_CONNECTED handler is permitted to destroy
-         * the client, so dereferencing the handle afterwards would be a UAF (CWE-416). */
+        /* Save the ticket while this TLS session is still open, before user code runs. */
         if (client->session_ticket_state != SESSION_TICKET_UNUSED) {
             esp_transport_ssl_session_ticket_operation(client->transport, ESP_TRANSPORT_SESSION_TICKET_SAVE);
             client->session_ticket_state = SESSION_TICKET_SAVED;
