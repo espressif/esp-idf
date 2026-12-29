@@ -307,9 +307,15 @@ _ill_check_pie_bit:
 #endif /* SOC_CPU_HAS_PIE */
 
 #if SOC_CPU_HAS_DSP
-    /* Check if the DSP bit is set. */
+    /* DSP trap only if the DSP bit is set and the DSP is off. DSP instructions that write FPU
+     * registers (e.g. `esp.flw.xp`) also set the DSP bit when only the FPU is off: leave those
+     * to the FPU check below, or the instruction would trap forever. */
     andi a1, a0, EXT_ILL_RSN_DSP
-    bnez a1, rtos_save_dsp_coproc
+    beqz a1, .Lill_not_dsp
+    csrr a1, CSR_ESP_DSP_STATE
+    andi a1, a1, CSR_ESP_DSP_STATE_MASK
+    beqz a1, rtos_save_dsp_coproc
+.Lill_not_dsp:
 #endif /* SOC_CPU_HAS_DSP */
 
     /* We cannot check the HWLP bit in a0 since a hardware bug may set this bit even though no HWLP
