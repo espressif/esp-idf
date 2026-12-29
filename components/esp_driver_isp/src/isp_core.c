@@ -26,6 +26,7 @@
 #include "esp_private/isp_private.h"
 
 #define ISP_DIV_ROUND_UP(x, y)    (((x) + (y) - 1) / (y))
+#define ISP_RECOVERABLE_ERROR_MASK    ISP_LL_EVENT_ASYNC_FIFO_OVF
 
 typedef struct isp_platform_t {
     _lock_t         mutex;
@@ -165,7 +166,9 @@ esp_err_t esp_isp_new_processor(const esp_isp_processor_cfg_t *proc_config, isp_
     }
 
     isp_ll_clk_enable(proc->hal.hw, true);
+    esp_os_enter_critical(&proc->spinlock);
     isp_ll_enable_intr(proc->hal.hw, ISP_LL_EVENT_ERROR_MASK, true);
+    esp_os_exit_critical(&proc->spinlock);
     isp_ll_set_input_data_source(proc->hal.hw, proc_config->input_data_source);
     isp_ll_enable_line_start_packet_exist(proc->hal.hw, proc_config->has_line_start_packet);
     isp_ll_enable_line_end_packet_exist(proc->hal.hw, proc_config->has_line_end_packet);
@@ -256,6 +259,9 @@ esp_err_t esp_isp_register_event_callbacks(isp_proc_handle_t proc, const esp_isp
     ESP_RETURN_ON_FALSE(atomic_load(&proc->isp_fsm) == ISP_FSM_INIT, ESP_ERR_INVALID_STATE, TAG, "processor isn't in the init state");
 
 #if CONFIG_ISP_ISR_IRAM_SAFE
+    if (cbs->on_error) {
+        ESP_RETURN_ON_FALSE(esp_ptr_in_iram(cbs->on_error), ESP_ERR_INVALID_ARG, TAG, "on_error callback not in IRAM");
+    }
     if (cbs->on_sharpen_frame_done) {
         ESP_RETURN_ON_FALSE(esp_ptr_in_iram(cbs->on_sharpen_frame_done), ESP_ERR_INVALID_ARG, TAG, "on_sharpen_frame_done callback not in IRAM");
     }
@@ -263,14 +269,32 @@ esp_err_t esp_isp_register_event_callbacks(isp_proc_handle_t proc, const esp_isp
         ESP_RETURN_ON_FALSE(esp_ptr_internal(user_data), ESP_ERR_INVALID_ARG, TAG, "user context not in internal RAM");
     }
 #endif
+    proc->cbs.on_error = cbs->on_error;
     proc->cbs.on_sharpen_frame_done = cbs->on_sharpen_frame_done;
     proc->user_data = user_data;
 
-    if (cbs->on_sharpen_frame_done) {
+    bool sharpen_isr_added;
+    esp_os_enter_critical(&proc->spinlock);
+    sharpen_isr_added = proc->isr_users.sharp_isr_added;
+    esp_os_exit_critical(&proc->spinlock);
+
+    if (cbs->on_sharpen_frame_done && !sharpen_isr_added) {
         ESP_RETURN_ON_ERROR(esp_isp_register_isr(proc, ISP_SUBMODULE_SHARPEN), TAG, "fail to register ISR");
-    } else {
+    } else if (!cbs->on_sharpen_frame_done && sharpen_isr_added) {
         ESP_RETURN_ON_ERROR(esp_isp_deregister_isr(proc, ISP_SUBMODULE_SHARPEN), TAG, "fail to deregister ISR");
     }
+
+    return ESP_OK;
+}
+
+esp_err_t esp_isp_recover_from_error(isp_proc_handle_t proc)
+{
+    ESP_RETURN_ON_FALSE(proc, ESP_ERR_INVALID_ARG, TAG, "invalid argument: null pointer");
+
+    esp_os_enter_critical(&proc->spinlock);
+    isp_ll_clear_intr(proc->hal.hw, ISP_RECOVERABLE_ERROR_MASK);
+    isp_ll_enable_intr(proc->hal.hw, ISP_RECOVERABLE_ERROR_MASK, true);
+    esp_os_exit_critical(&proc->spinlock);
 
     return ESP_OK;
 }
@@ -368,11 +392,23 @@ static void IRAM_ATTR s_isp_isr_dispatcher(void *arg)
     }
 
     if (error_events) {
+        uint32_t recoverable_error_events = error_events & ISP_RECOVERABLE_ERROR_MASK;
+        if (recoverable_error_events) {
+            esp_os_enter_critical_isr(&proc->spinlock);
+            isp_ll_enable_intr(proc->hal.hw, recoverable_error_events, false);
+            esp_os_exit_critical_isr(&proc->spinlock);
+
+            if (proc->cbs.on_error) {
+                esp_isp_error_evt_data_t edata = {
+                    .error_type = ESP_ISP_ERROR_TYPE_ASYNC_FIFO_OVF,
+                };
+                need_yield |= proc->cbs.on_error(proc, &edata, proc->user_data);
+            } else {
+                ESP_EARLY_LOGE(TAG, "fifo overflow");
+            }
+        }
         if ((error_events & ISP_LL_EVENT_DATA_TYPE_ERR) || (error_events & ISP_LL_EVENT_DATA_TYPE_SETTING_ERR)) {
             ESP_EARLY_LOGE(TAG, "data type error");
-        }
-        if ((error_events & ISP_LL_EVENT_ASYNC_FIFO_OVF)) {
-            ESP_EARLY_LOGE(TAG, "fifo overflow");
         }
         if ((error_events & ISP_LL_EVENT_BUF_FULL)) {
             //This error does not affect the operation of the ISP

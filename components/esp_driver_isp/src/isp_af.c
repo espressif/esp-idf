@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2024-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2024-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -170,7 +170,9 @@ esp_err_t esp_isp_af_controller_enable(isp_af_ctlr_t af_ctlr)
     ESP_RETURN_ON_FALSE(atomic_compare_exchange_strong(&af_ctlr->fsm, &expected_fsm, ISP_FSM_ENABLE),
                         ESP_ERR_INVALID_STATE, TAG, "controller not in init state");
 
+    esp_os_enter_critical(&af_ctlr->isp_proc->spinlock);
     isp_ll_enable_intr(af_ctlr->isp_proc->hal.hw, ISP_LL_EVENT_AF_MASK, true);
+    esp_os_exit_critical(&af_ctlr->isp_proc->spinlock);
     isp_ll_af_enable(af_ctlr->isp_proc->hal.hw, true);
 
     return ESP_OK;
@@ -183,7 +185,9 @@ esp_err_t esp_isp_af_controller_disable(isp_af_ctlr_t af_ctlr)
     ESP_RETURN_ON_FALSE(atomic_compare_exchange_strong(&af_ctlr->fsm, &expected_fsm, ISP_FSM_INIT),
                         ESP_ERR_INVALID_STATE, TAG, "controller not in enable state");
 
+    esp_os_enter_critical(&af_ctlr->isp_proc->spinlock);
     isp_ll_enable_intr(af_ctlr->isp_proc->hal.hw, ISP_LL_EVENT_AF_MASK, false);
+    esp_os_exit_critical(&af_ctlr->isp_proc->spinlock);
     isp_ll_af_enable(af_ctlr->isp_proc->hal.hw, false);
     esp_intr_disable(af_ctlr->intr_handle);
 
@@ -247,7 +251,9 @@ esp_err_t esp_isp_af_controller_set_env_detector(isp_af_ctlr_t af_ctlr, const es
 
     isp_ll_af_env_detector_set_mode(af_ctlr->isp_proc->hal.hw, ISP_LL_AF_ENV_DETECTOR_MODE_ABS);
     isp_ll_af_env_detector_set_period(af_ctlr->isp_proc->hal.hw, af_ctlr->config.interval);
+    esp_os_enter_critical(&af_ctlr->isp_proc->spinlock);
     isp_ll_enable_intr(af_ctlr->isp_proc->hal.hw, ISP_LL_EVENT_AF_ENV, true);
+    esp_os_exit_critical(&af_ctlr->isp_proc->spinlock);
 
     return ESP_OK;
 }

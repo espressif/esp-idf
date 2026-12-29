@@ -1057,6 +1057,7 @@ ISP 模块启动后，会动态生成特定事件。
 启用 ISP 处理器后，会动态生成多个 ISP 子模块的事件。可以通过调用 :cpp:func:`esp_isp_register_event_callbacks` 将函数挂接到中断服务例程。所有支持的事件回调函数可参见 :cpp:type:`esp_isp_evt_cbs_t`：
 
 - :cpp:member:`esp_isp_evt_cbs_t::on_sharpen_frame_done` 在完成锐化帧后设置回调函数。ISP 锐化子模块完成一帧的操作后会调用此函数。函数原型在 :cpp:type:`esp_isp_sharpen_callback_t` 中声明。
+- :cpp:member:`esp_isp_evt_cbs_t::on_error` 为可恢复的 ISP 错误设置回调函数。支持的错误类型由 :cpp:type:`esp_isp_error_type_t` 定义，具体错误类型通过回调的事件数据传入。默认启用所有支持的 ISP 错误中断。发生可恢复错误时，驱动只关闭该中断再调用回调函数，避免错误持续时重复进入 ISR。回调函数应只通知恢复任务；恢复任务修复数据路径后，调用 :cpp:func:`esp_isp_recover_from_error` 清除待处理中断并重新启用该中断。配置错误中断保持启用，并由驱动报告。函数原型在 :cpp:type:`esp_isp_error_callback_t` 中声明。
 
 注册 ISP AF 环境检测器事件回调函数
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

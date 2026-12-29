@@ -205,7 +205,9 @@ esp_err_t esp_isp_awb_controller_enable(isp_awb_ctlr_t awb_ctlr)
                         ESP_ERR_INVALID_STATE, TAG, "controller not in init state");
 
     esp_err_t ret = ESP_OK;
+    esp_os_enter_critical(&awb_ctlr->isp_proc->spinlock);
     isp_ll_enable_intr(awb_ctlr->isp_proc->hal.hw, ISP_LL_EVENT_AWB_MASK, true);
+    esp_os_exit_critical(&awb_ctlr->isp_proc->spinlock);
 
     return ret;
 }
@@ -217,7 +219,9 @@ esp_err_t esp_isp_awb_controller_disable(isp_awb_ctlr_t awb_ctlr)
     ESP_RETURN_ON_FALSE(atomic_compare_exchange_strong(&awb_ctlr->fsm, &expected_fsm, ISP_FSM_INIT),
                         ESP_ERR_INVALID_STATE, TAG, "controller not in enable state");
 
+    esp_os_enter_critical(&awb_ctlr->isp_proc->spinlock);
     isp_ll_enable_intr(awb_ctlr->isp_proc->hal.hw, ISP_LL_EVENT_AWB_MASK, false);
+    esp_os_exit_critical(&awb_ctlr->isp_proc->spinlock);
     esp_intr_disable(awb_ctlr->intr_handle);
 
     return ESP_OK;

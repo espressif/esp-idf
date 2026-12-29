@@ -57,7 +57,9 @@ esp_err_t esp_isp_sharpen_enable(isp_proc_handle_t proc)
     isp_fsm_t expected_fsm = ISP_FSM_INIT;
     ESP_RETURN_ON_FALSE(atomic_compare_exchange_strong(&proc->sharpen_fsm, &expected_fsm, ISP_FSM_ENABLE), ESP_ERR_INVALID_STATE, TAG, "sharpen is enabled already");
 
+    esp_os_enter_critical(&proc->spinlock);
     isp_ll_enable_intr(proc->hal.hw, ISP_LL_EVENT_SHARP_FRAME, true);
+    esp_os_exit_critical(&proc->spinlock);
     isp_ll_sharp_enable(proc->hal.hw, true);
 
     return ESP_OK;
@@ -70,7 +72,9 @@ esp_err_t esp_isp_sharpen_disable(isp_proc_handle_t proc)
     ESP_RETURN_ON_FALSE(atomic_compare_exchange_strong(&proc->sharpen_fsm, &expected_fsm, ISP_FSM_INIT), ESP_ERR_INVALID_STATE, TAG, "sharpen isn't enabled yet");
 
     isp_ll_sharp_enable(proc->hal.hw, false);
+    esp_os_enter_critical(&proc->spinlock);
     isp_ll_enable_intr(proc->hal.hw, ISP_LL_EVENT_SHARP_FRAME, false);
+    esp_os_exit_critical(&proc->spinlock);
 
     return ESP_OK;
 }
