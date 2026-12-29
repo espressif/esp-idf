@@ -21,6 +21,7 @@
 #include "host/ble_gatt.h"
 #include "host/ble_hs_mbuf.h"
 
+#include "nimble/init.h"
 #include "nimble/server.h"
 
 #include "common/host.h"
@@ -159,6 +160,8 @@ static const struct ble_gatt_svc_def gatt_svc_pacs[] = {
     },
 };
 
+static BT_AUDIO_EXT_RAM_BSS_ATTR bool pacs_registered;
+
 int bt_le_nimble_pacs_attr_handle_set(void)
 {
     struct bt_gatt_service *pacs_svc;
@@ -173,13 +176,25 @@ int bt_le_nimble_pacs_attr_handle_set(void)
     }
 
 #if CONFIG_BT_PAC_SNK
-    BT_LE_ASSERT(pacs_snk_handle >= 2);
+    if (pacs_snk_handle < 2) {
+        LOG_ERR("[N]PacsNoAttrHdl");
+        return -ENODEV;
+    }
+
     start_handle = pacs_snk_handle - 2;     /* server attr handle & char def handle */
 #elif CONFIG_BT_PAC_SRC
-    BT_LE_ASSERT(pacs_src_handle >= 2);
+    if (pacs_src_handle < 2) {
+        LOG_ERR("[N]PacsNoAttrHdl");
+        return -ENODEV;
+    }
+
     start_handle = pacs_src_handle - 2;     /* server attr handle & char def handle */
 #else
-    BT_LE_ASSERT(pacs_ava_ctx_handle >= 2);
+    if (pacs_ava_ctx_handle < 2) {
+        LOG_ERR("[N]PacsNoAttrHdl");
+        return -ENODEV;
+    }
+
     start_handle = pacs_ava_ctx_handle - 2; /* server attr handle & char def handle */
 #endif
 #if CONFIG_BT_PACS_SUPPORTED_CONTEXT_NOTIFIABLE
@@ -254,19 +269,19 @@ int bt_le_nimble_pacs_init(void)
 {
     int rc;
 
-    LOG_DBG("[N]PacsInit");
-
-    rc = ble_gatts_count_cfg(gatt_svc_pacs);
-    if (rc) {
-        LOG_ERR("[N]PacsCountCfgFail[%d]", rc);
-        return rc;
+    if (pacs_registered) {
+        return 0;
     }
 
-    rc = ble_gatts_add_svcs(gatt_svc_pacs);
+    LOG_DBG("[N]PacsInit");
+
+    rc = bt_le_nimble_svc_add(gatt_svc_pacs);
     if (rc) {
         LOG_ERR("[N]PacsAddSvcsFail[%d]", rc);
         return rc;
     }
+
+    pacs_registered = true;
 
     rc = pacs_svc_check();
     if (rc) {

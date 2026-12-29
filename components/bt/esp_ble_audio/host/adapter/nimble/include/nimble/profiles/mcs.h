@@ -21,6 +21,8 @@ int bt_le_nimble_gmcs_attr_handle_set(void);
 
 void bt_le_nimble_mcs_state_reset(void);
 
+bool bt_le_nimble_mcs_is_registered(void);
+
 int bt_le_nimble_gmcs_init(bool ots_included);
 
 int bt_le_nimble_mcs_attr_handle_set(void);

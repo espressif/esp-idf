@@ -23,7 +23,10 @@
 
 LOG_MODULE_REGISTER(LEA_OTS, CONFIG_BT_ISO_LOG_LEVEL);
 
-#define OACP_PROC_TYPE_SIZE 1
+#define OACP_PROC_TYPE_SIZE     1
+#define OACP_XFER_TIMEOUT_MS    30000
+
+static void oacp_proc_clear(struct bt_ots *ots);
 
 #if defined(CONFIG_BT_OTS_OACP_WRITE_SUPPORT)
 static ssize_t oacp_write_proc_cb(struct bt_gatt_ots_l2cap *l2cap_ctx,
@@ -35,18 +38,13 @@ static void oacp_l2cap_closed(struct bt_gatt_ots_l2cap *l2cap_ctx,
 {
     struct bt_ots *ots;
 
+    ARG_UNUSED(conn);
+
     ots = CONTAINER_OF(l2cap_ctx, struct bt_ots, l2cap);
 
-    /* Always drop procedure sinks — cur_obj may already be cleared (e.g.
-     * deleted while idle after a failed send that left callbacks set). */
-    l2cap_ctx->rx_done = NULL;
-    l2cap_ctx->tx_done = NULL;
-
-    if (!ots->cur_obj) {
-        return;
-    }
-
-    ots->cur_obj->state.type = BT_GATT_OTS_OBJECT_IDLE_STATE;
+    /* Always drop procedure sinks and cancel timeout — cur_obj may already be
+     * cleared (e.g. deleted while idle after a failed send). */
+    oacp_proc_clear(ots);
 }
 
 #if defined(CONFIG_BT_OTS_OACP_CREATE_SUPPORT)
@@ -252,9 +250,12 @@ static enum bt_gatt_ots_oacp_res_code oacp_read_proc_validate(
     }
 
     ots->cur_obj->state.type = BT_GATT_OTS_OBJECT_READ_OP_STATE;
+    ots->proc_conn = conn;
     ots->cur_obj->state.read_op.sent_len = 0;
     memcpy(&ots->cur_obj->state.read_op.oacp_params, &proc->read_params,
            sizeof(ots->cur_obj->state.read_op.oacp_params));
+
+    (void)k_work_reschedule(&ots->xfer_work, K_MSEC(OACP_XFER_TIMEOUT_MS));
 
     LOG_DBG("OtsOacpRdAccepted");
 
@@ -321,12 +322,22 @@ static enum bt_gatt_ots_oacp_res_code oacp_write_proc_validate(
         return BT_GATT_OTS_OACP_RES_OBJ_LOCKED;
     }
 
+    /* Zero-length write transfers no L2CAP SDU; complete immediately without
+     * locking cur_obj into WRITE_OP_STATE. */
+    if (params->len == 0) {
+        LOG_DBG("OtsOacpWrZeroLen");
+        return BT_GATT_OTS_OACP_RES_SUCCESS;
+    }
+
     ots->l2cap.rx_done = oacp_write_proc_cb;
     ots->l2cap.closed = oacp_l2cap_closed;
     ots->cur_obj->state.type = BT_GATT_OTS_OBJECT_WRITE_OP_STATE;
+    ots->proc_conn = conn;
     ots->cur_obj->state.write_op.recv_len = 0;
     memcpy(&ots->cur_obj->state.write_op.oacp_params, params,
            sizeof(ots->cur_obj->state.write_op.oacp_params));
+
+    (void)k_work_reschedule(&ots->xfer_work, K_MSEC(OACP_XFER_TIMEOUT_MS));
 
     LOG_DBG("OtsOacpWrAccepted");
 
@@ -460,6 +471,19 @@ static int oacp_command_decode(const uint8_t *buf, uint16_t len,
     return -ENOTSUP;
 }
 
+static void oacp_tx_progress(struct bt_gatt_ots_l2cap *l2cap_ctx,
+                             struct bt_conn *conn)
+{
+    struct bt_ots *ots = CONTAINER_OF(l2cap_ctx, struct bt_ots, l2cap);
+
+    ARG_UNUSED(conn);
+
+    if (ots->cur_obj != NULL &&
+            ots->cur_obj->state.type == BT_GATT_OTS_OBJECT_READ_OP_STATE) {
+        (void)k_work_reschedule(&ots->xfer_work, K_MSEC(OACP_XFER_TIMEOUT_MS));
+    }
+}
+
 static void oacp_read_proc_cb(struct bt_gatt_ots_l2cap *l2cap_ctx,
                               struct bt_conn *conn)
 {
@@ -479,7 +503,7 @@ static void oacp_read_proc_cb(struct bt_gatt_ots_l2cap *l2cap_ctx,
 
     if (ots->cb->obj_read == NULL &&
             !(IS_ENABLED(CONFIG_BT_OTS_DIR_LIST_OBJ) && ots->cur_obj->id == OTS_OBJ_ID_DIR_LIST)) {
-        ots->cur_obj->state.type = BT_GATT_OTS_OBJECT_IDLE_STATE;
+        oacp_proc_clear(ots);
         LOG_ERR("OtsOacpRdNoCb");
 
         return;
@@ -495,7 +519,7 @@ static void oacp_read_proc_cb(struct bt_gatt_ots_l2cap *l2cap_ctx,
             LOG_WRN("OtsOacpSentMoreThanReq");
         }
 
-        ots->cur_obj->state.type = BT_GATT_OTS_OBJECT_IDLE_STATE;
+        oacp_proc_clear(ots);
 
         if (IS_ENABLED(CONFIG_BT_OTS_DIR_LIST_OBJ) &&
                 ots->cur_obj->id == OTS_OBJ_ID_DIR_LIST) {
@@ -520,8 +544,8 @@ static void oacp_read_proc_cb(struct bt_gatt_ots_l2cap *l2cap_ctx,
     if (len < 0) {
         LOG_ERR("OtsOacpRdOpFail[%zd]", len);
 
+        oacp_proc_clear(ots);
         bt_gatt_ots_l2cap_disconnect(&ots->l2cap);
-        ots->cur_obj->state.type = BT_GATT_OTS_OBJECT_IDLE_STATE;
 
         return;
     }
@@ -533,8 +557,8 @@ static void oacp_read_proc_cb(struct bt_gatt_ots_l2cap *l2cap_ctx,
         LOG_WRN("OtsOacpRdEofEarly[%u][%u]", read_op->sent_len,
                 read_op->oacp_params.len);
 
+        oacp_proc_clear(ots);
         bt_gatt_ots_l2cap_disconnect(&ots->l2cap);
-        ots->cur_obj->state.type = BT_GATT_OTS_OBJECT_IDLE_STATE;
 
         if (IS_ENABLED(CONFIG_BT_OTS_DIR_LIST_OBJ) &&
                 ots->cur_obj->id == OTS_OBJ_ID_DIR_LIST) {
@@ -546,14 +570,16 @@ static void oacp_read_proc_cb(struct bt_gatt_ots_l2cap *l2cap_ctx,
     }
 
     ots->l2cap.tx_done = oacp_read_proc_cb;
+    ots->l2cap.tx_progress = oacp_tx_progress;
     ots->l2cap.closed = oacp_l2cap_closed;
     err = bt_gatt_ots_l2cap_send(&ots->l2cap, obj_chunk, len);
     if (err) {
         LOG_WRN("OtsOacpL2capErr[%d]", err);
+        oacp_proc_clear(ots);
         bt_gatt_ots_l2cap_disconnect(&ots->l2cap);
-        ots->cur_obj->state.type = BT_GATT_OTS_OBJECT_IDLE_STATE;
     } else {
         read_op->sent_len += len;
+        (void)k_work_reschedule(&ots->xfer_work, K_MSEC(OACP_XFER_TIMEOUT_MS));
     }
 }
 
@@ -601,8 +627,7 @@ static ssize_t oacp_write_proc_cb(struct bt_gatt_ots_l2cap *l2cap_ctx,
 
     if (!ots->cb->obj_write) {
         LOG_ERR("OtsOacpWrNoCb");
-        ots->cur_obj->state.type = BT_GATT_OTS_OBJECT_IDLE_STATE;
-        l2cap_ctx->rx_done = NULL;
+        oacp_proc_clear(ots);
         return -ENODEV;
     }
 
@@ -611,7 +636,9 @@ static ssize_t oacp_write_proc_cb(struct bt_gatt_ots_l2cap *l2cap_ctx,
     len = buf->len;
     if (write_op->recv_len + len > write_op->oacp_params.len) {
         LOG_WRN("OtsOacpRecvMoreThanInd");
-        len = write_op->oacp_params.len - write_op->recv_len;
+        oacp_proc_clear(ots);
+        (void)bt_gatt_ots_l2cap_disconnect(&ots->l2cap);
+        return -EMSGSIZE;
     }
     rem = write_op->oacp_params.len - (write_op->recv_len + len);
 
@@ -630,65 +657,128 @@ static ssize_t oacp_write_proc_cb(struct bt_gatt_ots_l2cap *l2cap_ctx,
         }
 
         LOG_ERR("OtsOacpWrOpFail[%zd]", rc);
-        ots->cur_obj->state.type = BT_GATT_OTS_OBJECT_IDLE_STATE;
-    } else {
-        /* Return -EIO as an error if all of data was not written */
-        if (rc != len) {
-            len = 0;
-            rc = -EIO;
-            LOG_ERR("OtsOacpWrPartialFail");
-            ots->cur_obj->state.type = BT_GATT_OTS_OBJECT_IDLE_STATE;
-        }
+        oacp_proc_clear(ots);
+        return rc;
+    }
+
+    /* Return -EIO as an error if all of data was not written */
+    if (rc != len) {
+        LOG_ERR("OtsOacpWrPartialFail");
+        oacp_proc_clear(ots);
+        return -EIO;
     }
 
     write_op->recv_len += len;
-    if (write_op->recv_len == write_op->oacp_params.len) {
-        LOG_DBG("OtsOacpWrL2capComp");
-        ots->cur_obj->state.type = BT_GATT_OTS_OBJECT_IDLE_STATE;
-    }
-
     if (offset + len > ots->cur_obj->metadata.size.cur) {
         ots->cur_obj->metadata.size.cur = offset + len;
     }
 
-    /* Back to idle means this write is over (completed or failed above). The
-     * CoC stays open, so drop the sink or a later procedure's inbound data
-     * would still land here. */
-    if (ots->cur_obj->state.type == BT_GATT_OTS_OBJECT_IDLE_STATE) {
-        l2cap_ctx->rx_done = NULL;
+    if (write_op->recv_len == write_op->oacp_params.len) {
+        LOG_DBG("OtsOacpWrL2capComp");
+        oacp_proc_clear(ots);
+    } else {
+        (void)k_work_reschedule(&ots->xfer_work, K_MSEC(OACP_XFER_TIMEOUT_MS));
     }
 
     return rc;
 }
 #endif
 
+static void oacp_proc_clear(struct bt_ots *ots)
+{
+    (void)k_work_cancel_delayable(&ots->xfer_work);
+
+    if (ots->cur_obj != NULL &&
+            (ots->cur_obj->state.type == BT_GATT_OTS_OBJECT_READ_OP_STATE ||
+             ots->cur_obj->state.type == BT_GATT_OTS_OBJECT_WRITE_OP_STATE)) {
+        ots->cur_obj->state.type = BT_GATT_OTS_OBJECT_IDLE_STATE;
+    }
+    ots->proc_conn = NULL;
+    ots->l2cap.rx_done = NULL;
+    ots->l2cap.tx_done = NULL;
+    ots->l2cap.tx_progress = NULL;
+    ots->l2cap.closed = NULL;
+}
+
+void bt_gatt_ots_oacp_xfer_timeout_handler(struct k_work *work)
+{
+    struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+    struct bt_ots *ots = CONTAINER_OF(dwork, struct bt_ots, xfer_work);
+
+    if (ots->cur_obj == NULL || ots->proc_conn == NULL) {
+        return;
+    }
+
+    if (ots->cur_obj->state.type != BT_GATT_OTS_OBJECT_READ_OP_STATE &&
+            ots->cur_obj->state.type != BT_GATT_OTS_OBJECT_WRITE_OP_STATE) {
+        return;
+    }
+
+    LOG_WRN("OtsOacpXferTimeout[%04x][%d]",
+            ots->proc_conn->handle, ots->cur_obj->state.type);
+
+    oacp_proc_clear(ots);
+    (void)bt_gatt_ots_l2cap_disconnect(&ots->l2cap);
+}
+
+void bt_gatt_ots_oacp_abort(struct bt_ots *ots)
+{
+    bool proc_locked = ots->oacp_ind.proc_locked;
+
+    ots->oacp_ind.ind_in_flight = false;
+    ots->oacp_ind.conn = NULL;
+    ots->oacp_ind.proc_locked = false;
+
+    /* Only release the procedure that this indication locked; an error
+     * response for a rejected command must not abort another transfer. */
+    if (proc_locked) {
+        oacp_proc_clear(ots);
+        (void)bt_gatt_ots_l2cap_disconnect(&ots->l2cap);
+    }
+}
+
+void bt_gatt_ots_oacp_conn_disconnected(struct bt_ots *ots, struct bt_conn *conn)
+{
+    if (ots->proc_conn == conn) {
+        oacp_proc_clear(ots);
+    }
+}
+
 static void oacp_ind_cb(struct bt_conn *conn,
                         struct bt_gatt_indicate_params *params,
                         uint8_t err)
 {
     struct bt_ots *ots = (struct bt_ots *) params->attr->user_data;
+    bool proc_locked;
 
     LOG_DBG("OtsOacpRecvIndAck[%04x]", err);
 
-    ots->oacp_ind.ind_in_flight = false;
-    ots->oacp_ind.conn = NULL;
-
-    if (!ots->cur_obj) {
-        LOG_DBG("OtsOacpNoObjForAck");
+    /* A CCC change/disconnect can clear the tracking while the old ATT
+     * indication is still queued in GATT; do not apply its late callback to a
+     * newer indication or object procedure. */
+    if (!ots->oacp_ind.ind_in_flight || ots->oacp_ind.conn != conn) {
+        LOG_WRN("OtsOacpStaleIndAck[%02x]", err);
         return;
     }
 
     if (err) {
         /* Client did not ACK the OACP response — do not start L2CAP I/O.
          * Leave READ/WRITE would permanently OBJ_LOCKED. */
-        LOG_WRN("OtsOacpIndFail[%02x][%d]", err, ots->cur_obj->state.type);
-        if (ots->cur_obj->state.type == BT_GATT_OTS_OBJECT_READ_OP_STATE ||
-                ots->cur_obj->state.type == BT_GATT_OTS_OBJECT_WRITE_OP_STATE) {
-            ots->cur_obj->state.type = BT_GATT_OTS_OBJECT_IDLE_STATE;
-            ots->l2cap.rx_done = NULL;
-            ots->l2cap.tx_done = NULL;
-            (void)bt_gatt_ots_l2cap_disconnect(&ots->l2cap);
-        }
+        LOG_WRN("OtsOacpIndFail[%02x][%d]", err,
+                ots->cur_obj ? (int)ots->cur_obj->state.type : -1);
+        bt_gatt_ots_oacp_abort(ots);
+        return;
+    }
+
+    proc_locked = ots->oacp_ind.proc_locked;
+    ots->oacp_ind.ind_in_flight = false;
+    ots->oacp_ind.conn = NULL;
+    ots->oacp_ind.proc_locked = false;
+
+    /* Only the accepted Read/Write indication may start/continue its own
+     * procedure; an ACK for an error response must not touch another transfer. */
+    if (!ots->cur_obj || !proc_locked) {
+        LOG_DBG("OtsOacpNoObjForAck");
         return;
     }
 
@@ -742,11 +832,16 @@ static void oacp_ind_send(struct bt_conn *conn,
 
     ots->oacp_ind.conn = conn;
     ots->oacp_ind.ind_in_flight = true;
+    ots->oacp_ind.proc_locked =
+        (oacp_status == BT_GATT_OTS_OACP_RES_SUCCESS &&
+         (oacp_proc.type == BT_GATT_OTS_OACP_PROC_READ ||
+          (oacp_proc.type == BT_GATT_OTS_OACP_PROC_WRITE &&
+           oacp_proc.write_params.len > 0)));
+
     err = k_work_schedule(&ots->oacp_ind.work, K_NO_WAIT_ASYNC);
     if (err < 0) {
         LOG_ERR("OtsOacpSchIndFail[%u][%d]", conn->handle, err);
-        ots->oacp_ind.ind_in_flight = false;
-        ots->oacp_ind.conn = NULL;
+        bt_gatt_ots_oacp_abort(ots);
     }
 }
 
@@ -763,7 +858,11 @@ ssize_t bt_gatt_ots_oacp_write(struct bt_conn *conn,
 
     LOG_DBG("OtsOacpGattWr");
 
-    if (!ots->oacp_ind.is_enabled) {
+    if (!bt_ots_conn_acquire(ots, conn)) {
+        return BT_GATT_ERR(BT_GATT_OTS_CONCURRENCY_LIMIT_EXCEEDED);
+    }
+
+    if (!bt_gatt_is_subscribed(conn, attr, BT_GATT_CCC_INDICATE)) {
         LOG_WRN("OtsOacpIndNotEnabled");
         return BT_GATT_ERR(BT_ATT_ERR_CCC_IMPROPER_CONF);
     }
@@ -812,16 +911,17 @@ void bt_gatt_ots_oacp_cfg_changed(const struct bt_gatt_attr *attr,
     struct bt_gatt_ots_indicate *oacp_ind =
         CONTAINER_OF((struct bt_gatt_ccc_managed_user_data *) attr->user_data,
                      struct bt_gatt_ots_indicate, ccc);
+    struct bt_ots *ots = CONTAINER_OF(oacp_ind, struct bt_ots, oacp_ind);
+    bool is_enabled;
 
     LOG_DBG("OtsOacpCccd[%04x]", value);
 
-    oacp_ind->is_enabled = false;
-    if (value == BT_GATT_CCC_INDICATE) {
-        oacp_ind->is_enabled = true;
-    } else {
+    is_enabled = ((value & BT_GATT_CCC_INDICATE) != 0U);
+    if (!is_enabled ||
+            (oacp_ind->ind_in_flight && oacp_ind->conn != NULL &&
+             !bt_gatt_is_subscribed(oacp_ind->conn, attr, BT_GATT_CCC_INDICATE))) {
         LOG_DBG("OtsOacpIndClrOnCcc");
         (void)k_work_cancel_delayable(&oacp_ind->work);
-        oacp_ind->ind_in_flight = false;
-        oacp_ind->conn = NULL;
+        bt_gatt_ots_oacp_abort(ots);
     }
 }

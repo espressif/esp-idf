@@ -5,6 +5,7 @@
  */
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <errno.h>
 
@@ -12,14 +13,17 @@
 
 #include <zephyr/sys/util.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/bluetooth/uuid.h>
 #include <zephyr/bluetooth/audio/vcp.h>
 
 #include "host/ble_gatt.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
+#include "../../../nimble/host/src/ble_hs_priv.h"
 
 #include "nimble/init.h"
 #include "common/init.h"
+#include "common/host.h"
 #include "common/audio_attr.h"
 
 #include "../../../lib/include/lib_exports.h"
@@ -74,11 +78,16 @@ LOG_MODULE_REGISTER(LEA_NINIT, CONFIG_BT_ISO_LOG_LEVEL);
 #define SCAN_DELEGATOR_RECV_STATE_CCCD_COUNT    0
 #endif /* CONFIG_BT_BAP_SCAN_DELEGATOR_RECV_STATE_COUNT */
 
-#if CONFIG_BT_CSIP_SET_MEMBER_SIRK_NOTIFIABLE
-#define CSIP_SET_MEMBER_CCCD_COUNT              1
-#else /* CONFIG_BT_CSIP_SET_MEMBER_SIRK_NOTIFIABLE */
-#define CSIP_SET_MEMBER_CCCD_COUNT              0
-#endif /* CONFIG_BT_CSIP_SET_MEMBER_SIRK_NOTIFIABLE */
+#if CONFIG_BT_CSIP_SET_MEMBER
+#define CSIS_PER_INST_CCCD_COUNT    (IS_ENABLED(CONFIG_BT_CSIP_SET_MEMBER_SIRK_NOTIFIABLE) + \
+                                     IS_ENABLED(CONFIG_BT_CSIP_SET_MEMBER_SIZE_NOTIFIABLE) + \
+                                     IS_ENABLED(CONFIG_BT_CSIP_SET_MEMBER_LOCK_SUPPORT) + \
+                                     IS_ENABLED(CONFIG_BT_CSIP_SET_MEMBER_SET_NAME_NOTIFIABLE))
+#define CSIP_SET_MEMBER_CCCD_COUNT  (CSIS_PER_INST_CCCD_COUNT * \
+                                     CONFIG_BT_CSIP_SET_MEMBER_MAX_INSTANCE_COUNT)
+#else /* CONFIG_BT_CSIP_SET_MEMBER */
+#define CSIP_SET_MEMBER_CCCD_COUNT  0
+#endif /* CONFIG_BT_CSIP_SET_MEMBER */
 
 #if CONFIG_BT_VCP_VOL_REND_VOL_FLAGS_NOTIFIABLE
 #define VCP_VOL_REND_VOL_FLAGS_CCCD_COUNT       1
@@ -97,6 +106,25 @@ LOG_MODULE_REGISTER(LEA_NINIT, CONFIG_BT_ISO_LOG_LEVEL);
 #else /* CONFIG_BT_AICS_MAX_INSTANCE_COUNT */
 #define AICS_CCCD_COUNT                         0
 #endif /* CONFIG_BT_AICS_MAX_INSTANCE_COUNT */
+
+#if CONFIG_BT_VCP_VOL_REND && defined(CONFIG_BT_VCP_VOL_REND_AICS_INSTANCE_COUNT)
+#define VCS_AICS_CNT                            CONFIG_BT_VCP_VOL_REND_AICS_INSTANCE_COUNT
+#else /* CONFIG_BT_VCP_VOL_REND && CONFIG_BT_VCP_VOL_REND_AICS_INSTANCE_COUNT */
+#define VCS_AICS_CNT                            0
+#endif /* CONFIG_BT_VCP_VOL_REND && CONFIG_BT_VCP_VOL_REND_AICS_INSTANCE_COUNT */
+
+#if CONFIG_BT_MICP_MIC_DEV && defined(CONFIG_BT_MICP_MIC_DEV_AICS_INSTANCE_COUNT)
+#define MICS_AICS_CNT                           CONFIG_BT_MICP_MIC_DEV_AICS_INSTANCE_COUNT
+#else /* CONFIG_BT_MICP_MIC_DEV && CONFIG_BT_MICP_MIC_DEV_AICS_INSTANCE_COUNT */
+#define MICS_AICS_CNT                           0
+#endif /* CONFIG_BT_MICP_MIC_DEV && CONFIG_BT_MICP_MIC_DEV_AICS_INSTANCE_COUNT */
+
+#if defined(CONFIG_BT_AICS_MAX_INSTANCE_COUNT)
+_Static_assert(VCS_AICS_CNT + MICS_AICS_CNT <= CONFIG_BT_AICS_MAX_INSTANCE_COUNT,
+               "VCP + MICP AICS instances exceed BT_AICS_MAX_INSTANCE_COUNT");
+#elif (VCS_AICS_CNT + MICS_AICS_CNT) > 0
+_Static_assert(0, "VCP + MICP AICS instances require BT_AICS_MAX_INSTANCE_COUNT");
+#endif
 
 #if CONFIG_BT_HAS_FEATURES_NOTIFIABLE
 #define HAS_FEATURES_CCCD_COUNT                 1
@@ -124,23 +152,22 @@ LOG_MODULE_REGISTER(LEA_NINIT, CONFIG_BT_ISO_LOG_LEVEL);
 #endif /* CONFIG_BT_OTS */
 
 #if CONFIG_BT_TBS
-/* GTBS + one discrete bearer (NimBLE maps a single discrete instance). */
-#define TBS_CCCD_COUNT                          (12 + (CONFIG_BT_TBS_BEARER_COUNT > 0 ? 12 : 0))
+/* GTBS + CONFIG_BT_TBS_BEARER_COUNT discrete bearers (12 CCCDs each). */
+#define TBS_CCCD_COUNT                          (12 * (1 + CONFIG_BT_TBS_BEARER_COUNT))
 #else /* CONFIG_BT_TBS */
 #define TBS_CCCD_COUNT                          0
 #endif /* CONFIG_BT_TBS */
 
 #if CONFIG_BT_MCS
-/* GMCS + CONFIG_BT_MCS_INSTANCE_COUNT discrete instances, all sharing 11 chars. */
-#define MCS_CCCD_COUNT                          (11 * (1 + CONFIG_BT_MCS_INSTANCE_COUNT))
+/* GMCS + CONFIG_BT_MCS_INSTANCE_COUNT discrete instances: 17 CCCDs with OTS, 11 without. */
+#define MCS_CCCD_COUNT                          ((IS_ENABLED(CONFIG_BT_OTS) ? 17 : 11) * \
+                                                 (1 + CONFIG_BT_MCS_INSTANCE_COUNT))
 #else /* CONFIG_BT_MCS */
 #define MCS_CCCD_COUNT                          0
 #endif /* CONFIG_BT_MCS */
 
-/* 6 is reserved for other GATT services.
- * TODO:
- * - OTS
- */
+/* Single-peer lower bound (6 is reserved for other GATT services).
+ * Multi-bond deployments should size BT_NIMBLE_MAX_CCCDS accordingly. */
 #define TOTAL_CCCDS_COUNT   (6 + \
                              (IS_ENABLED(CONFIG_BT_ASCS) ? (1 + ASCS_ASE_SNK_CCCD_COUNT + \
                                                             ASCS_ASE_SRC_CCCD_COUNT) : 0) + \
@@ -149,8 +176,9 @@ LOG_MODULE_REGISTER(LEA_NINIT, CONFIG_BT_ISO_LOG_LEVEL);
                                                             1 + PACS_SUPPORTED_CONTEXT_CCCD_COUNT) : 0) + \
                              (IS_ENABLED(CONFIG_BT_BAP_SCAN_DELEGATOR) ? SCAN_DELEGATOR_RECV_STATE_CCCD_COUNT : 0) + \
                              MCS_CCCD_COUNT + \
-                             (IS_ENABLED(CONFIG_BT_CSIP_SET_MEMBER) ? (CSIP_SET_MEMBER_CCCD_COUNT + 2) : 0) + \
+                             CSIP_SET_MEMBER_CCCD_COUNT + \
                              (IS_ENABLED(CONFIG_BT_VCP_VOL_REND) ? (1 + VCP_VOL_REND_VOL_FLAGS_CCCD_COUNT) : 0) + \
+                             (IS_ENABLED(CONFIG_BT_MICP_MIC_DEV) ? 1 : 0) + \
                              VOCS_CCCD_COUNT + \
                              AICS_CCCD_COUNT + \
                              TBS_CCCD_COUNT + \
@@ -161,8 +189,152 @@ LOG_MODULE_REGISTER(LEA_NINIT, CONFIG_BT_ISO_LOG_LEVEL);
 
 _Static_assert(TOTAL_CCCDS_COUNT <= CONFIG_BT_NIMBLE_MAX_CCCDS, "Too small BT_NIMBLE_MAX_CCCDS");
 
+#if CONFIG_BT_TBS && defined(CONFIG_BT_TBS_BEARER_COUNT)
+#define TBS_BEARER_CNT                          CONFIG_BT_TBS_BEARER_COUNT
+#else
+#define TBS_BEARER_CNT                          0
+#endif
+
+/* Derived from Kconfig so large multi-instance configs never silently drop entries. */
+#define NIMBLE_MAX_TRACKED_SVCS_CALC ( \
+    (IS_ENABLED(CONFIG_BT_PACS) ? 1 : 0) + \
+    (IS_ENABLED(CONFIG_BT_ASCS) ? 1 : 0) + \
+    (IS_ENABLED(CONFIG_BT_BAP_SCAN_DELEGATOR) ? 1 : 0) + \
+    (IS_ENABLED(CONFIG_BT_CAP_ACCEPTOR) ? 1 : 0) + \
+    (IS_ENABLED(CONFIG_BT_CSIP_SET_MEMBER) ? 1 : 0) + \
+    (IS_ENABLED(CONFIG_BT_TMAP) ? 1 : 0) + \
+    (IS_ENABLED(CONFIG_BT_HAS) ? 1 : 0) + \
+    (IS_ENABLED(CONFIG_BT_GMAP) ? 1 : 0) + \
+    (IS_ENABLED(CONFIG_BT_TBS) ? (1 + TBS_BEARER_CNT) : 0) + \
+    (IS_ENABLED(CONFIG_BT_VCP_VOL_REND) ? 3 : 0) + \
+    (IS_ENABLED(CONFIG_BT_MICP_MIC_DEV) ? 2 : 0) + \
+    (IS_ENABLED(CONFIG_BT_MCS) ? 3 : 0))
+
+#define NIMBLE_MAX_TRACKED_SVCS     ((NIMBLE_MAX_TRACKED_SVCS_CALC) > 0 ? (NIMBLE_MAX_TRACKED_SVCS_CALC) : 1)
+
+_Static_assert(NIMBLE_MAX_TRACKED_SVCS >= 1 && NIMBLE_MAX_TRACKED_SVCS <= UINT16_MAX,
+               "Invalid NIMBLE_MAX_TRACKED_SVCS");
+
+struct nimble_tracked_svc {
+    const struct ble_gatt_svc_def *defs;
+    uint16_t probe_uuid16;
+    bool counted;
+    bool in_pending_list;
+};
+
+/* GATT services tracked for start retry and host-restart recovery */
+static BT_AUDIO_EXT_RAM_BSS_ATTR struct nimble_tracked_svc tracked_svcs[NIMBLE_MAX_TRACKED_SVCS];
+/* Number of valid entries currently stored in tracked_svcs[] */
+static BT_AUDIO_EXT_RAM_BSS_ATTR uint16_t tracked_svc_count;
+
+/* True after NimBLE GAP/GATT base services have been registered */
 static BT_AUDIO_EXT_RAM_BSS_ATTR bool nimble_svcs_registered;
+/* True after ble_gatts_start() succeeds for the current NimBLE host lifecycle */
 static BT_AUDIO_EXT_RAM_BSS_ATTR bool nimble_gatts_started;
+/* True if a failed ble_gatts_start() requires re-registering GAP/GATT on retry */
+static BT_AUDIO_EXT_RAM_BSS_ATTR bool nimble_gap_gatt_need_reinit;
+/* True if ble_gatts_reset() failed during ble_gatts_start() failure handling
+ * (e.g. GAP became active) and must be retried once mutable. */
+static BT_AUDIO_EXT_RAM_BSS_ATTR bool nimble_gatts_need_reset;
+
+bool bt_le_nimble_is_gatts_started(void)
+{
+    return nimble_gatts_started;
+}
+
+bool bt_le_nimble_svc_add_allowed(uint16_t svc_uuid)
+{
+    if (!nimble_gatts_started) {
+        return true;
+    }
+
+    switch (svc_uuid) {
+#if CONFIG_BT_HAS
+    case BT_UUID_HAS_VAL:
+        return bt_le_nimble_has_is_registered();
+#endif
+#if CONFIG_BT_TMAP
+    case BT_UUID_TMAS_VAL:
+        return bt_le_nimble_tmas_is_registered();
+#endif
+#if CONFIG_BT_VCP_VOL_REND
+    case BT_UUID_VCS_VAL:
+        return bt_le_nimble_vcs_is_registered();
+#endif
+#if CONFIG_BT_MICP_MIC_DEV
+    case BT_UUID_MICS_VAL:
+        return bt_le_nimble_mics_is_registered();
+#endif
+#if CONFIG_BT_MCS
+    case BT_UUID_MCS_VAL:
+    case BT_UUID_GMCS_VAL:
+        return bt_le_nimble_mcs_is_registered();
+#endif
+#if CONFIG_BT_CSIP_SET_MEMBER
+    case BT_UUID_CSIS_VAL:
+        return bt_le_nimble_csis_is_registered();
+#endif
+#if CONFIG_BT_CAP_ACCEPTOR
+    case BT_UUID_CAS_VAL:
+        return bt_le_nimble_cas_is_registered();
+#endif
+#if CONFIG_BT_GMAP
+    case BT_UUID_GMAS_VAL:
+        return bt_le_nimble_gmas_is_registered();
+#endif
+    default:
+        return false;
+    }
+}
+
+int bt_le_nimble_svc_add(const struct ble_gatt_svc_def *defs)
+{
+    uint16_t probe_uuid16 = 0;
+    int rc;
+
+    if (defs == NULL) {
+        return -EINVAL;
+    }
+
+    if (nimble_gatts_started) {
+        LOG_ERR("[N]SvcAddAfterStart");
+        return -EBUSY;
+    }
+
+    rc = ble_gatts_count_cfg(defs);
+    if (rc) {
+        return rc;
+    }
+
+    rc = ble_gatts_add_svcs(defs);
+    if (rc) {
+        return rc;
+    }
+
+    for (uint16_t i = 0; i < tracked_svc_count; i++) {
+        if (tracked_svcs[i].defs == defs) {
+            tracked_svcs[i].counted = true;
+            tracked_svcs[i].in_pending_list = true;
+            return 0;
+        }
+    }
+
+    if (defs[0].type != 0 && defs[0].uuid != NULL && defs[0].uuid->type == BLE_UUID_TYPE_16) {
+        probe_uuid16 = ((const ble_uuid16_t *)defs[0].uuid)->value;
+    }
+
+    if (tracked_svc_count < ARRAY_SIZE(tracked_svcs)) {
+        tracked_svcs[tracked_svc_count].defs = defs;
+        tracked_svcs[tracked_svc_count].probe_uuid16 = probe_uuid16;
+        tracked_svcs[tracked_svc_count].counted = true;
+        tracked_svcs[tracked_svc_count].in_pending_list = true;
+        tracked_svc_count++;
+    } else {
+        LOG_WRN("[N]TrackedSvcFull");
+    }
+
+    return 0;
+}
 
 int bt_le_nimble_audio_init(void)
 {
@@ -230,9 +402,11 @@ int bt_le_nimble_audio_init(void)
         return err;
     }
 
-    err = bt_le_nimble_tbs_init();
-    if (err) {
-        return err;
+    for (int i = 0; i < CONFIG_BT_TBS_BEARER_COUNT; i++) {
+        err = bt_le_nimble_tbs_init((uint8_t)i);
+        if (err) {
+            return err;
+        }
     }
 #endif /* CONFIG_BT_TBS */
 
@@ -358,12 +532,12 @@ static int nimble_gatt_csis_init(struct bt_le_audio_start_info *info,
     uint8_t count;
     int err;
 
-    if (info == NULL) {
-        return 0;
-    }
-
     *inc_csis_svc = NULL;
     count = 0;
+
+    if (info == NULL) {
+        return bt_le_nimble_csis_init(NULL, 0);
+    }
 
     for (size_t i = 0; i < ARRAY_SIZE(info->csis_insts); i++) {
         if (info->csis_insts[i].svc_inst == NULL) {
@@ -474,10 +648,72 @@ void bt_le_nimble_audio_deinit(void)
      * NimBLE holds reference no lib memory, so resources_deinit() is safe. */
 }
 
+static bool nimble_host_was_restarted(void)
+{
+    uint16_t probe_uuid = 0;
+
+    for (uint16_t i = 0; i < tracked_svc_count; i++) {
+        if (tracked_svcs[i].probe_uuid16 != 0) {
+            probe_uuid = tracked_svcs[i].probe_uuid16;
+            break;
+        }
+    }
+
+    if (probe_uuid == 0) {
+        return false;
+    }
+
+    return (ble_gatts_find_svc(BLE_UUID16_DECLARE(probe_uuid), NULL) == BLE_HS_ENOENT);
+}
+
 int bt_le_nimble_audio_start(void *info)
 {
     struct bt_gatt_service *inc_csis_svc = NULL;
+    int first_err = 0;
     int err = 0;
+
+    /* Path B: detect NimBLE host restart by probing an audio-owned service
+     * (never GAP/GATT which ble_hs_start re-adds). Host stop zeroed ATT DB
+     * counts, so re-run gap/gatt init plus count_cfg + add_svcs for all
+     * tracked defs. */
+    if (nimble_gatts_started && nimble_host_was_restarted()) {
+        if (!ble_gatts_mutable()) {
+            LOG_ERR("[N]GattsNotMutable");
+            return -EBUSY;
+        }
+
+        LOG_INF("[N]HostRestartDetected");
+
+        nimble_gatts_started = false;
+        nimble_gap_gatt_need_reinit = false;
+        nimble_gatts_need_reset = false;
+
+        for (uint16_t i = 0; i < tracked_svc_count; i++) {
+            tracked_svcs[i].counted = false;
+            tracked_svcs[i].in_pending_list = false;
+        }
+
+        ble_svc_gap_init();
+        ble_svc_gatt_init();
+
+        for (uint16_t i = 0; i < tracked_svc_count; i++) {
+            err = ble_gatts_count_cfg(tracked_svcs[i].defs);
+            if (err) {
+                LOG_ERR("[N]RestartCountCfgFail[%u][%d]", i, err);
+                return err;
+            }
+
+            tracked_svcs[i].counted = true;
+
+            err = ble_gatts_add_svcs(tracked_svcs[i].defs);
+            if (err) {
+                LOG_ERR("[N]RestartAddSvcsFail[%u][%d]", i, err);
+                return err;
+            }
+
+            tracked_svcs[i].in_pending_list = true;
+        }
+    }
 
 #if CONFIG_BT_CSIP_SET_MEMBER
     /* Note:
@@ -486,14 +722,26 @@ int bt_le_nimble_audio_start(void *info)
      */
     err = nimble_gatt_csis_init(info, &inc_csis_svc);
     if (err) {
-        return err;
+        if (!nimble_gatts_started) {
+            return err;
+        }
+
+        if (first_err == 0) {
+            first_err = err;
+        }
     }
 #endif /* CONFIG_BT_CSIP_SET_MEMBER */
 
 #if CONFIG_BT_CAP_ACCEPTOR
     err = bt_le_nimble_cas_init(inc_csis_svc);
     if (err) {
-        return err;
+        if (!nimble_gatts_started) {
+            return err;
+        }
+
+        if (first_err == 0) {
+            first_err = err;
+        }
     }
 #else /* CONFIG_BT_CAP_ACCEPTOR */
     ARG_UNUSED(inc_csis_svc);
@@ -527,21 +775,102 @@ int bt_le_nimble_audio_start(void *info)
      * only at esp_ble_audio_gmap_register, which runs before this start phase. */
     err = bt_le_nimble_gmas_init();
     if (err) {
-        return err;
+        if (!nimble_gatts_started) {
+            return err;
+        }
+
+        if (first_err == 0) {
+            first_err = err;
+        }
     }
 #endif /* CONFIG_BT_GMAP */
 
-    /* Once per boot: ble_gatts_start() resets the whole ATT database and only
-     * re-registers defs added since the last start, so calling it again drops
-     * other owners' services. attr_handle_set() still runs every cycle. */
+    /* Once per boot (or after host restart): ble_gatts_start() resets the ATT
+     * DB and only registers defs added since the last start. */
     if (!nimble_gatts_started) {
+        if (!ble_gatts_mutable()) {
+            LOG_ERR("[N]GattsNotMutable");
+            return -EBUSY;
+        }
+
+        /* Path A: prior ble_gatts_start() failure freed the entire pending list
+         * (including GAP/GATT). If ble_gatts_reset() could not run at failure
+         * time (e.g. GAP became active), retry it here once mutable — note that
+         * on this rare fallback path ble_gatts_reset() also resets HID/SPS
+         * service state if those services were re-registered before retry. */
+        if (nimble_gap_gatt_need_reinit) {
+            if (nimble_gatts_need_reset) {
+                err = ble_gatts_reset();
+                if (err) {
+                    LOG_ERR("[N]GattsResetFail[%d]", err);
+                    return err;
+                }
+
+                nimble_gatts_need_reset = false;
+            }
+
+            ble_svc_gap_init();
+            ble_svc_gatt_init();
+            nimble_gap_gatt_need_reinit = false;
+        }
+
+        for (uint16_t i = 0; i < tracked_svc_count; i++) {
+            if (tracked_svcs[i].in_pending_list) {
+                continue;
+            }
+
+            if (!tracked_svcs[i].counted) {
+                err = ble_gatts_count_cfg(tracked_svcs[i].defs);
+                if (err) {
+                    LOG_ERR("[N]RetryCountCfgFail[%u][%d]", i, err);
+                    return err;
+                }
+
+                tracked_svcs[i].counted = true;
+            }
+
+            err = ble_gatts_add_svcs(tracked_svcs[i].defs);
+            if (err) {
+                LOG_ERR("[N]RetryAddSvcsFail[%u][%d]", i, err);
+                return err;
+            }
+
+            tracked_svcs[i].in_pending_list = true;
+        }
+
         err = ble_gatts_start();
         if (err) {
             LOG_ERR("[N]GattsStartFail[%d]", err);
+
+            /* Reset stale ATT DB and ble_gatts_num_cfgable_chrs immediately
+             * before the application re-registers custom services (HID/SPS
+             * state is freed inside ble_gatts_reset()). Must run outside
+             * ble_hs_lock() because ble_gatts_reset() acquires it internally. */
+            if (ble_gatts_reset() != 0) {
+                nimble_gatts_need_reset = true;
+            } else {
+                nimble_gatts_need_reset = false;
+            }
+
+            /* No service is pending any more. Clear the limits here, not on the
+             * retry: the application may count its own services before that. */
+            ble_hs_lock();
+            ble_hs_max_services = 0;
+            ble_hs_max_attrs = 0;
+            ble_hs_max_client_configs = 0;
+            ble_hs_unlock();
+
+            nimble_gap_gatt_need_reinit = true;
+            for (uint16_t i = 0; i < tracked_svc_count; i++) {
+                tracked_svcs[i].counted = false;
+                tracked_svcs[i].in_pending_list = false;
+            }
             return err;
         }
 
         nimble_gatts_started = true;
+        nimble_gap_gatt_need_reinit = false;
+        nimble_gatts_need_reset = false;
     }
 
     err = nimble_gatt_attr_handle_set();
@@ -549,5 +878,5 @@ int bt_le_nimble_audio_start(void *info)
         return err;
     }
 
-    return err;
+    return (first_err != 0) ? first_err : err;
 }

@@ -81,6 +81,39 @@ _Static_assert(offsetof(struct bt_le_audio_start_info, csis_insts) ==
 _Static_assert(0, "Currently only support using OTS as Secondary Service");
 #endif /* CONFIG_BT_OTS && !CONFIG_BT_OTS_SECONDARY_SVC */
 
+#if CONFIG_BT_NIMBLE_ENABLED
+_Static_assert(CONFIG_BT_MAX_PAIRED >= 0 && CONFIG_BT_MAX_PAIRED <= UINT8_MAX,
+               "CONFIG_BT_MAX_PAIRED exceeds lib_ext_cfgs uint8_t width");
+#endif /* CONFIG_BT_NIMBLE_ENABLED */
+#if CONFIG_BT_ASCS
+_Static_assert(CONFIG_BT_ASCS_MAX_ACTIVE_ASES >= 1 && CONFIG_BT_ASCS_MAX_ACTIVE_ASES <= UINT8_MAX,
+               "CONFIG_BT_ASCS_MAX_ACTIVE_ASES exceeds lib_ext_cfgs uint8_t width");
+#endif /* CONFIG_BT_ASCS */
+#if CONFIG_BT_MCC && CONFIG_BT_MCC_OTS
+_Static_assert(CONFIG_BT_MCC_OTC_OBJ_BUF_SIZE >= 1 && CONFIG_BT_MCC_OTC_OBJ_BUF_SIZE <= UINT16_MAX,
+               "CONFIG_BT_MCC_OTC_OBJ_BUF_SIZE exceeds lib_ext_cfgs uint16_t width");
+_Static_assert(CONFIG_BT_MCC_TOTAL_OBJ_CONTENT_MEM >= 0 &&
+               CONFIG_BT_MCC_TOTAL_OBJ_CONTENT_MEM <= UINT16_MAX,
+               "CONFIG_BT_MCC_TOTAL_OBJ_CONTENT_MEM exceeds lib_ext_cfgs uint16_t width");
+#endif /* CONFIG_BT_MCC && CONFIG_BT_MCC_OTS */
+#if CONFIG_BT_MPL && CONFIG_BT_MPL_OBJECTS
+_Static_assert(CONFIG_BT_MPL_MAX_OBJ_SIZE >= 0 && CONFIG_BT_MPL_MAX_OBJ_SIZE <= UINT16_MAX,
+               "CONFIG_BT_MPL_MAX_OBJ_SIZE exceeds lib_ext_cfgs uint16_t width");
+_Static_assert(CONFIG_BT_MPL_ICON_BITMAP_SIZE >= 0 && CONFIG_BT_MPL_ICON_BITMAP_SIZE <= UINT16_MAX,
+               "CONFIG_BT_MPL_ICON_BITMAP_SIZE exceeds lib_ext_cfgs uint16_t width");
+_Static_assert(CONFIG_BT_MPL_TRACK_MAX_SIZE >= 0 && CONFIG_BT_MPL_TRACK_MAX_SIZE <= UINT16_MAX,
+               "CONFIG_BT_MPL_TRACK_MAX_SIZE exceeds lib_ext_cfgs uint16_t width");
+#endif /* CONFIG_BT_MPL && CONFIG_BT_MPL_OBJECTS */
+#if CONFIG_BT_TBS_CLIENT
+_Static_assert(CONFIG_BT_TBS_CLIENT_MAX_CALLS >= 1 && CONFIG_BT_TBS_CLIENT_MAX_CALLS <= UINT8_MAX,
+               "CONFIG_BT_TBS_CLIENT_MAX_CALLS exceeds lib_ext_cfgs uint8_t width");
+#endif /* CONFIG_BT_TBS_CLIENT */
+
+/* True after bt_le_audio_start() succeeds; cleared on init/deinit */
+static bool audio_started;
+/* Monotonic counter incremented on each bt_le_audio_init() cycle */
+static uint32_t audio_init_gen;
+
 static const struct lib_ext_cfgs ext_cfgs = {
     /* BLE */
     .config_past_sender = CONFIG_BT_PER_ADV_SYNC_TRANSFER_SENDER,
@@ -1541,6 +1574,13 @@ static void lib_audio_resources_deinit(void)
         LOG_ERR("LibCcidDeinitFail");
     }
 
+#if CONFIG_BT_CAP_HANDOVER
+    /* No matching lib_cap_handover_init(): only clears the app callback pointer registered at runtime. */
+    if (lib_cap_handover_deinit()) {
+        LOG_ERR("LibCapHandoverDeinitFail");
+    }
+#endif /* CONFIG_BT_CAP_HANDOVER */
+
 #if CONFIG_BT_CAP_COMMANDER
     if (lib_cap_commander_deinit()) {
         LOG_ERR("LibCapComDeinitFail");
@@ -1652,6 +1692,9 @@ int bt_le_audio_init(void)
 {
     int err;
 
+    audio_started = false;
+    audio_init_gen++;
+
     err = lib_audio_ext_cfgs_set(&ext_cfgs);
     if (err) {
         LOG_ERR("LibExtCfgsSetFail");
@@ -1711,6 +1754,8 @@ deinit_lib:
 
 void bt_le_audio_deinit(void)
 {
+    audio_started = false;
+
 #if CONFIG_BT_BLUEDROID_ENABLED
     bt_le_bluedroid_audio_deinit();
 #else
@@ -1809,14 +1854,14 @@ int bt_le_gtbs_deinit(void)
 #endif
 }
 
-int bt_le_tbs_init(void)
+int bt_le_tbs_init(uint8_t bearer_index)
 {
-    LOG_DBG("TbsInit");
+    LOG_DBG("TbsInit[%u]", bearer_index);
 
 #if CONFIG_BT_BLUEDROID_ENABLED
-    return bt_le_bluedroid_tbs_init();
+    return bt_le_bluedroid_tbs_init(bearer_index);
 #else
-    return bt_le_nimble_tbs_init();
+    return bt_le_nimble_tbs_init(bearer_index);
 #endif
 }
 
@@ -1886,6 +1931,17 @@ int bt_le_micp_mic_dev_init(void)
 #endif /* BLE_AUDIO_SVC_DEFERRED_ADD */
 
 #if CONFIG_BT_PACS
+int bt_le_pacs_init(void)
+{
+    LOG_DBG("PacsInit");
+
+#if CONFIG_BT_BLUEDROID_ENABLED
+    return bt_le_bluedroid_pacs_init();
+#else
+    return bt_le_nimble_pacs_init();
+#endif
+}
+
 int bt_le_pacs_deinit(void)
 {
     LOG_DBG("PacsDeinit");
@@ -1921,19 +1977,59 @@ int bt_le_csis_deinit(const void *svc_inst)
 
 int bt_le_audio_start(void *info)
 {
+    int err;
+
     LOG_DBG("AudioStart");
 
 #if CONFIG_BT_BLUEDROID_ENABLED
-    return bt_le_bluedroid_audio_start(info);
+    err = bt_le_bluedroid_audio_start(info);
 #else
-    return bt_le_nimble_audio_start(info);
+    err = bt_le_nimble_audio_start(info);
+#endif
+    if (err == 0) {
+        audio_started = true;
+    }
+
+    return err;
+}
+
+bool bt_le_audio_is_started(void)
+{
+    return audio_started;
+}
+
+bool bt_le_audio_gmas_role_locked(void)
+{
+    if (audio_started) {
+        return true;
+    }
+
+#if CONFIG_BT_NIMBLE_ENABLED && CONFIG_BT_GMAP
+    return bt_le_nimble_gmas_is_registered();
+#else
+    return false;
+#endif
+}
+
+uint32_t bt_le_audio_init_gen_get(void)
+{
+    return audio_init_gen;
+}
+
+bool bt_le_audio_svc_add_allowed(uint16_t svc_uuid)
+{
+#if CONFIG_BT_BLUEDROID_ENABLED
+    ARG_UNUSED(svc_uuid);
+    return true;
+#else
+    return bt_le_nimble_svc_add_allowed(svc_uuid);
 #endif
 }
 
 void bt_le_audio_lib_compressed_out(uint8_t log_level, uint32_t log_index, size_t arg_cnt, ...)
 {
-#if CONFIG_BLE_ISO_COMPRESSED_LOG_ENABLE
-    if (CONFIG_BT_ISO_LOG_LEVEL >= log_level) {
+#if CONFIG_BLE_ISO_COMPRESSED_LOG_ENABLE && !CONFIG_BT_AUDIO_NO_LOG
+    if (CONFIG_BT_AUDIO_LOG_LEVEL >= log_level) {
         va_list args;
         va_start(args, arg_cnt);
         extern int ble_log_compressed_hex_printv(uint8_t source, uint32_t log_index,
@@ -1952,8 +2048,8 @@ void bt_le_audio_lib_compressed_out(uint8_t log_level, uint32_t log_index, size_
 void bt_le_audio_lib_compressed_buf_out(uint8_t log_level, uint32_t log_index, uint8_t buf_idx,
                                         const uint8_t *buf, size_t len)
 {
-#if CONFIG_BLE_ISO_COMPRESSED_LOG_ENABLE
-    if (CONFIG_BT_ISO_LOG_LEVEL >= log_level) {
+#if CONFIG_BLE_ISO_COMPRESSED_LOG_ENABLE && !CONFIG_BT_AUDIO_NO_LOG
+    if (CONFIG_BT_AUDIO_LOG_LEVEL >= log_level) {
         extern int ble_log_compressed_hex_print_buf(uint8_t source, uint32_t log_index,
                                                     uint8_t buf_idx, const uint8_t *buf,
                                                     size_t len);

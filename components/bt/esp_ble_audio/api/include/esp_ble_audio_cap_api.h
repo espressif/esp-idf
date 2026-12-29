@@ -44,7 +44,12 @@ typedef struct bt_cap_broadcast_source  esp_ble_audio_cap_broadcast_source_t;
 /** Common Audio Unicast Group structure */
 typedef struct bt_cap_unicast_group     esp_ble_audio_cap_unicast_group_t;
 
-/** Callback structure for CAP procedures */
+/**
+ * @brief Callback structure for CAP procedures
+ *
+ * @note If a failing member disconnects before a deferred completion callback runs,
+ *       the @c conn parameter passed to the completion callback is NULL.
+ */
 typedef struct bt_cap_initiator_cb      esp_ble_audio_cap_initiator_cb_t;
 
 /** Union represents a Common Audio Set member that are either in a Coordinated or ad-hoc set */
@@ -94,7 +99,12 @@ typedef struct bt_cap_initiator_broadcast_subgroup_param \
 typedef struct bt_cap_initiator_broadcast_create_param \
     esp_ble_audio_cap_initiator_broadcast_create_param_t;
 
-/** Callback structure for CAP Handover procedures */
+/**
+ * @brief Callback structure for CAP Handover procedures
+ *
+ * @note If a failing member disconnects before a deferred completion callback runs,
+ *       the @c conn parameter passed to the completion callback is NULL.
+ */
 typedef struct bt_cap_handover_cb   esp_ble_audio_cap_handover_cb_t;
 
 /** CAP Handover unicast audio to broadcast audio specific parameters */
@@ -105,7 +115,12 @@ typedef struct bt_cap_handover_unicast_to_broadcast_param \
 typedef struct bt_cap_handover_broadcast_to_unicast_param \
     esp_ble_audio_cap_handover_broadcast_to_unicast_param_t;
 
-/** Callback structure for CAP Commander procedures */
+/**
+ * @brief Callback structure for CAP Commander procedures
+ *
+ * @note If a failing member disconnects before a deferred completion callback runs,
+ *       the @c conn parameter passed to the completion callback is NULL.
+ */
 typedef struct bt_cap_commander_cb  esp_ble_audio_cap_commander_cb_t;
 
 /** CAP Commander broadcast audio member specific parameters for starting audio reception */
@@ -170,7 +185,14 @@ typedef struct bt_cap_commander_change_microphone_gain_setting_param \
  * @param   param       Coordinated Set Identification Service register parameters.
  * @param   svc_inst    Pointer to the registered Coordinated Set Identification Service.
  *
- * @return  ESP_OK on success, or an error code on failure.
+ * @note    On NimBLE, first-time registration must happen before the boot's
+ *          esp_ble_audio_common_start(). If rejected with ESP_ERR_INVALID_STATE
+ *          in a later cycle, deinit audio and re-init without enabling a new
+ *          profile that was absent at boot start.
+ *
+ * @return  ESP_OK on success, ESP_ERR_INVALID_STATE if first-time registration
+ *          is attempted after esp_ble_audio_common_start() on NimBLE (or before
+ *          esp_ble_audio_common_init()), or an error code on failure.
  */
 esp_err_t esp_ble_audio_cap_acceptor_register(const esp_ble_audio_csip_set_member_register_param_t *param,
                                               esp_ble_audio_csip_set_member_svc_inst_t **svc_inst);
@@ -500,7 +522,9 @@ esp_err_t esp_ble_audio_cap_handover_unregister_cb(const esp_ble_audio_cap_hando
  *
  * @param   param   The parameters for the handover. Its @c ext_adv field is resolved
  *                  internally from @c param->adv_handle, so the caller sets adv_handle
- *                  and leaves ext_adv NULL.
+ *                  and leaves ext_adv NULL. Nested pointed-to parameters (such as
+ *                  @c broadcast_create_param and its arrays) must remain valid until
+ *                  the handover completion callback fires.
  *
  * @return  ESP_OK on success, or an error code on failure.
  */
@@ -513,7 +537,10 @@ esp_err_t esp_ble_audio_cap_handover_unicast_to_broadcast(
  * The streams in the broadcast source will be stopped and the broadcast source
  * will be deleted.
  *
- * @param   param   The parameters for the handover.
+ * @param   param   The parameters for the handover. Nested pointed-to parameters
+ *                  (@c unicast_group_param, @c unicast_start_param, and the arrays/
+ *                  structs they reference) must remain valid until the handover
+ *                  completion callback fires.
  *
  * @return  ESP_OK on success, or an error code on failure.
  */

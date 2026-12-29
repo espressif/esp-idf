@@ -23,7 +23,7 @@ extern esp_bt_status_t cap_op_status;
 
 #define WAIT_API(_call) EXAMPLE_WAIT_API_CHECK(_call, cap_sem, portMAX_DELAY, cap_op_status)
 
-#if CONFIG_EXAMPLE_SCAN_SELF
+#if CONFIG_EXAMPLE_BROADCAST
 static esp_ble_ext_scan_params_t ext_scan_params = {
     .own_addr_type = BLE_ADDR_TYPE_PUBLIC,
     .filter_policy = BLE_SCAN_FILTER_ALLOW_ALL,
@@ -35,9 +35,7 @@ static esp_ble_ext_scan_params_t ext_scan_params = {
         .scan_window = SCAN_WINDOW,
     },
 };
-#endif /* CONFIG_EXAMPLE_SCAN_SELF */
 
-#if CONFIG_EXAMPLE_SCAN_SELF
 int ext_scan_start(void)
 {
     WAIT_API(esp_ble_gap_set_ext_scan_params(&ext_scan_params));
@@ -52,7 +50,7 @@ int ext_scan_stop(void)
     WAIT_API(esp_ble_gap_stop_ext_scan());
     return 0;
 }
-#endif /* CONFIG_EXAMPLE_SCAN_SELF */
+#endif /* CONFIG_EXAMPLE_BROADCAST */
 
 int pa_sync_create(uint8_t addr_type, const uint8_t addr[6], uint8_t sid)
 {
@@ -69,6 +67,13 @@ int pa_sync_create(uint8_t addr_type, const uint8_t addr[6], uint8_t sid)
     /* Fire-and-forget: sync establishment (PERIODIC_ADV_SYNC_ESTAB_EVT) is
      * air-dependent and surfaces asynchronously. */
     return esp_ble_gap_periodic_adv_create_sync(&params);
+}
+
+int pa_sync_cancel(void)
+{
+    /* Fire-and-forget: PERIODIC_ADV_SYNC_ESTAB_EVT arrives asynchronously
+     * with either Operation Cancelled by Host or an already-established sync. */
+    return esp_ble_gap_periodic_adv_sync_cancel();
 }
 
 int pa_sync_with_past(uint16_t conn_handle, uint8_t addr_type, const uint8_t addr[6])

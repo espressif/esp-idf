@@ -343,7 +343,9 @@ typedef struct bt_bap_scan_delegator_mod_src_param      esp_ble_audio_bap_scan_d
  *
  * @param   param   Registration parameters for ascs.
  *
- * @return  ESP_OK on success, or an error code on failure.
+ * @return  ESP_OK on success, ESP_ERR_INVALID_STATE if first-time registration
+ *          is attempted after esp_ble_audio_common_start() on NimBLE (or before
+ *          esp_ble_audio_common_init()), or an error code on failure.
  */
 esp_err_t esp_ble_audio_bap_unicast_server_register(const esp_ble_audio_bap_unicast_server_register_param_t *param);
 
@@ -932,12 +934,16 @@ esp_err_t esp_ble_audio_bap_broadcast_sink_delete(esp_ble_audio_bap_broadcast_si
  * Register the scan delegator and Broadcast Audio Scan Service (BASS)
  * dynamically at runtime.
  *
- * Only one set of callbacks can be registered at any one time, and calling this
- * function multiple times will override any previously registered callbacks.
+ * @note    Only one set of callbacks can be registered at any one time. Calling
+ *          this function while already registered fails with ESP_FAIL; unregister
+ *          first via esp_ble_audio_bap_scan_delegator_unregister() to replace the
+ *          callbacks.
  *
  * @param   cb  Pointer to the callback struct.
  *
- * @return  ESP_OK on success, or an error code on failure.
+ * @return  ESP_OK on success, ESP_ERR_INVALID_STATE if first-time registration
+ *          is attempted after esp_ble_audio_common_start() on NimBLE (or before
+ *          esp_ble_audio_common_init()), or an error code on failure.
  */
 esp_err_t esp_ble_audio_bap_scan_delegator_register(esp_ble_audio_bap_scan_delegator_cb_t *cb);
 
@@ -1327,10 +1333,16 @@ esp_err_t esp_ble_audio_bap_base_get_subgroup_codec_meta(const esp_ble_audio_bap
 /**
  * @brief   Store subgroup codec data in a esp_ble_audio_codec_cfg_t.
  *
+ * @note    @p codec_cfg->data and @p codec_cfg->meta must point to writable
+ *          buffers of at least CONFIG_BT_AUDIO_CODEC_CFG_MAX_DATA_SIZE and
+ *          CONFIG_BT_AUDIO_CODEC_CFG_MAX_METADATA_SIZE bytes respectively.
+ *
  * @param   subgroup    The subgroup pointer.
  * @param   codec_cfg   Pointer to the struct where the results are placed.
  *
- * @return  ESP_OK on success, or an error code on failure.
+ * @return  ESP_OK on success, ESP_ERR_INVALID_ARG if @p subgroup, @p codec_cfg,
+ *          @p codec_cfg->data, or @p codec_cfg->meta is NULL, or an error code
+ *          on failure.
  */
 esp_err_t esp_ble_audio_bap_base_subgroup_codec_to_codec_cfg(const esp_ble_audio_bap_base_subgroup_t *subgroup,
                                                              esp_ble_audio_codec_cfg_t *codec_cfg);
@@ -1378,10 +1390,14 @@ esp_err_t esp_ble_audio_bap_base_subgroup_foreach_bis(const esp_ble_audio_bap_ba
  * data_len, but is useful to use the BIS codec configuration data with the
  * esp_ble_audio_codec_cfg_* functions.
  *
+ * @note    @p codec_cfg->data must point to a writable buffer of at least
+ *          CONFIG_BT_AUDIO_CODEC_CFG_MAX_DATA_SIZE bytes.
+ *
  * @param   bis         The BIS pointer.
  * @param   codec_cfg   Pointer to the struct where the results are placed.
  *
- * @return  ESP_OK on success, or an error code on failure.
+ * @return  ESP_OK on success, ESP_ERR_INVALID_ARG if @p bis, @p codec_cfg, or
+ *          @p codec_cfg->data is NULL, or an error code on failure.
  */
 esp_err_t esp_ble_audio_bap_base_subgroup_bis_codec_to_codec_cfg(const esp_ble_audio_bap_base_subgroup_bis_t *bis,
                                                                  esp_ble_audio_codec_cfg_t *codec_cfg);

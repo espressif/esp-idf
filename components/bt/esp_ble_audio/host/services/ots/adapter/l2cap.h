@@ -37,6 +37,9 @@ extern "C" {
 #define L2CAP_LE_ERR_UNACCEPT_PARAMS    0x000B
 #define L2CAP_LE_ERR_INVALID_PARAMS     0x000C
 
+/* Design boundary (EBAR-91097): a single ACL connection supports at most one
+ * OTS L2CAP channel on PSM 0x0025 (event routing keys on (conn, psm));
+ * simultaneous OTS client and server roles on the same ACL are not supported. */
 #define L2CAP_LE_OTS_PSM                0x0025
 #define L2CAP_LE_OTS_MTU                MIN(CONFIG_BT_OTS_L2CAP_CHAN_TX_MTU, \
                                             CONFIG_BT_OTS_L2CAP_CHAN_RX_MTU)
@@ -45,6 +48,7 @@ extern "C" {
 enum bt_le_l2cap_event_type {
     BT_LE_L2CAP_EVENT_CONNECTED,
     BT_LE_L2CAP_EVENT_DISCONNECTED,
+    BT_LE_L2CAP_EVENT_DISCONNECTED_CHAN,
     BT_LE_L2CAP_EVENT_RECEIVED,
     BT_LE_L2CAP_EVENT_SENT,
 #if CONFIG_BT_BLUEDROID_ENABLED
@@ -53,6 +57,8 @@ enum bt_le_l2cap_event_type {
     BT_LE_L2CAP_EVENT_ACCEPT,
 #endif /* CONFIG_BT_BLUEDROID_ENABLED */
 };
+
+struct bt_l2cap_chan;
 
 struct bt_le_l2cap_event {
     uint8_t type;
@@ -68,6 +74,11 @@ struct bt_le_l2cap_event {
         } connected;
 
         struct {
+            struct bt_l2cap_chan *chan;
+            uint32_t gen;
+        } disc_chan;
+
+        struct {
             uint8_t *data;      /* heap copy, freed after dispatch */
             uint16_t len;
         } received;
@@ -76,6 +87,7 @@ struct bt_le_l2cap_event {
         struct {
             uint16_t chan_handle;
             uint8_t l2cap_id;
+            uint8_t sec_level;
         } accept;
 #endif /* CONFIG_BT_BLUEDROID_ENABLED */
     };
@@ -83,7 +95,8 @@ struct bt_le_l2cap_event {
 
 #if CONFIG_BT_BLUEDROID_ENABLED
 int bt_le_l2cap_post_accept(uint16_t conn_handle, uint16_t psm,
-                            uint16_t chan_handle, uint8_t l2cap_id);
+                            uint16_t chan_handle, uint8_t l2cap_id,
+                            uint8_t sec_level);
 #else /* !CONFIG_BT_BLUEDROID_ENABLED */
 int bt_le_l2cap_accept_safe(uint16_t conn_handle, uint16_t psm,
                             uint16_t scid, uint16_t mtu,
@@ -96,6 +109,8 @@ int bt_le_l2cap_post_connected(uint16_t conn_handle, uint16_t psm,
                                uint16_t rx_cid, uint16_t rx_mtu);
 
 int bt_le_l2cap_post_disconnected(uint16_t conn_handle, uint16_t psm);
+
+void bt_le_l2cap_chan_force_detach(struct bt_l2cap_chan *chan);
 
 int bt_le_l2cap_post_received(uint16_t conn_handle, uint16_t psm,
                               const uint8_t *data, uint16_t len);

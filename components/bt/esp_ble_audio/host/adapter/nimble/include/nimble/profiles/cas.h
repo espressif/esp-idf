@@ -16,6 +16,8 @@ extern "C" {
 
 int bt_le_nimble_cas_attr_handle_set(void);
 
+bool bt_le_nimble_cas_is_registered(void);
+
 int bt_le_nimble_cas_init(void *csis_svc);
 
 #ifdef __cplusplus

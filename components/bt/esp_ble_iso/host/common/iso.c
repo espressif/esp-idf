@@ -955,8 +955,10 @@ void bt_le_iso_handle_rx_data(uint8_t *data, size_t data_len)
     }
 
     bt_le_host_lock();
+
     net_buf_simple_init_with_data(&buf.b, (void *)data, data_len);
     hci_iso(&buf);
+
     bt_le_host_unlock();
 
     free(data);

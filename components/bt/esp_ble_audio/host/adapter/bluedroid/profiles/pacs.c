@@ -33,6 +33,10 @@ int bt_le_bluedroid_pacs_init(void)
         return -ENODEV;
     }
 
+    if (pacs_svc->attrs && pacs_svc->attrs[0].handle != 0) {
+        return 0;
+    }
+
     bt_le_bluedroid_set_svc_in_progress(PACS_IN_PROGRESS);
 
     return bt_le_bluedroid_svc_init(pacs_svc);

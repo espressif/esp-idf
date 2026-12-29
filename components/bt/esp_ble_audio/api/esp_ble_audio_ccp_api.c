@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <string.h>
+
 #include "esp_ble_audio_ccp_api.h"
 
 #if CONFIG_BT_CCP_CALL_CONTROL_SERVER
@@ -20,6 +22,11 @@ esp_err_t esp_ble_audio_ccp_call_control_server_register_bearer(
         return ESP_ERR_INVALID_ARG;
     }
 
+    if (param->provider_name != NULL &&
+            strlen(param->provider_name) > CONFIG_BT_CCP_CALL_CONTROL_SERVER_PROVIDER_NAME_MAX_LEN) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
     /* The lib only reads optional_opcodes; keep apps that still set the old field working */
     reg_param = *param;
 #pragma GCC diagnostic push
@@ -27,7 +34,7 @@ esp_err_t esp_ble_audio_ccp_call_control_server_register_bearer(
     reg_param.optional_opcodes |= param->supported_features;
 #pragma GCC diagnostic pop
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_ccp_call_control_server_register_bearer(&reg_param, bearer);
     if (err) {
@@ -52,10 +59,24 @@ esp_err_t esp_ble_audio_ccp_call_control_server_register_bearer(
 
 #if BLE_AUDIO_SVC_DEFERRED_ADD
     /* Same as esp_ble_audio_tbs_register_bearer(): the host has not added this service yet */
-    if (param->gtbs ? bt_le_gtbs_init() : bt_le_tbs_init()) {
+    int tbs_index = -1;
+
+    if (param->gtbs) {
+        err = bt_le_gtbs_init();
+    } else {
+        tbs_index = lib_ccp_call_control_server_tbs_index_get(*bearer);
+        err = (tbs_index < 0) ? tbs_index : bt_le_tbs_init((uint8_t)tbs_index);
+    }
+    if (err) {
+        if (param->gtbs) {
+            (void)bt_le_gtbs_deinit();
+        } else if (tbs_index >= 0) {
+            (void)bt_le_tbs_deinit((uint8_t)tbs_index);
+        }
         bt_ccp_call_control_server_unregister_bearer(*bearer);
         *bearer = NULL;
-        ret = ESP_FAIL;
+
+        ret = (err == -EBUSY) ? ESP_ERR_INVALID_STATE : ESP_FAIL;
         goto end;
     }
 #endif /* BLE_AUDIO_SVC_DEFERRED_ADD */
@@ -76,7 +97,7 @@ esp_err_t esp_ble_audio_ccp_call_control_server_unregister_bearer(
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     /* Read before unregistering, which invalidates it */
     tbs_index = lib_ccp_call_control_server_tbs_index_get(bearer);
@@ -111,7 +132,7 @@ esp_err_t esp_ble_audio_ccp_call_control_server_set_bearer_provider_name(
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_ccp_call_control_server_set_bearer_provider_name(bearer, name);
 
@@ -133,7 +154,7 @@ esp_err_t esp_ble_audio_ccp_call_control_server_get_bearer_provider_name(
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_ccp_call_control_server_get_bearer_provider_name(bearer, name, name_size);
 
@@ -162,7 +183,7 @@ esp_err_t esp_ble_audio_ccp_call_control_server_get_bearer_uci(
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_ccp_call_control_server_get_bearer_uci(bearer, uci);
 
@@ -178,25 +199,32 @@ esp_err_t esp_ble_audio_ccp_call_control_server_get_bearer_uci(
 
 #if CONFIG_BT_CCP_CALL_CONTROL_CLIENT
 esp_err_t esp_ble_audio_ccp_call_control_client_discover(
-    esp_ble_conn_t *conn, esp_ble_audio_ccp_call_control_client_t **out_client)
+    uint16_t conn_handle, esp_ble_audio_ccp_call_control_client_t **out_client)
 {
-    esp_err_t err;
+    esp_err_t ret = ESP_OK;
+    void *conn;
+    int err;
 
-    if (conn == NULL || out_client == NULL) {
+    if (out_client == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
-    err = bt_ccp_call_control_client_discover(conn, out_client);
-
-    bt_le_host_unlock();
-
-    if (err) {
-        return ESP_FAIL;
+    conn = bt_le_acl_conn_find(conn_handle);
+    if (conn == NULL) {
+        ret = ESP_ERR_NOT_FOUND;
+        goto unlock;
     }
 
-    return ESP_OK;
+    err = bt_ccp_call_control_client_discover(conn, out_client);
+    if (err) {
+        ret = ESP_FAIL;
+    }
+
+unlock:
+    bt_le_host_unlock();
+    return ret;
 }
 
 esp_err_t esp_ble_audio_ccp_call_control_client_register_cb(
@@ -208,7 +236,7 @@ esp_err_t esp_ble_audio_ccp_call_control_client_register_cb(
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_ccp_call_control_client_register_cb(cb);
 
@@ -230,7 +258,7 @@ esp_err_t esp_ble_audio_ccp_call_control_client_unregister_cb(
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_ccp_call_control_client_unregister_cb(cb);
 
@@ -253,7 +281,7 @@ esp_err_t esp_ble_audio_ccp_call_control_client_get_bearers(
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_ccp_call_control_client_get_bearers(client, bearers);
 
@@ -277,7 +305,7 @@ esp_err_t esp_ble_audio_ccp_call_control_client_read_bearer_provider_name(
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_ccp_call_control_client_read_bearer_provider_name(bearer);
 

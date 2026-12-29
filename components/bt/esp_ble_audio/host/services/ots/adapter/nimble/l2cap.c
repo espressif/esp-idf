@@ -15,12 +15,15 @@
 
 #include <../host/conn_internal.h>
 
+#include "freertos/FreeRTOS.h"
+#include "freertos/portmacro.h"
+
 #include "host/ble_hs.h"
 #include "host/ble_l2cap.h"
 #include "host/ble_hs_mbuf.h"
 #include "host/ble_gap.h"
 
-#include "../../../nimble/host/src/ble_l2cap_priv.h"
+#include "../../../nimble/host/src/ble_hs_priv.h"
 
 #include "common/host.h"
 #include "common/audio_attr.h"
@@ -40,22 +43,29 @@ _Static_assert(CONFIG_BT_NIMBLE_L2CAP_COC_MAX_NUM && "At least one L2CAP coc sha
 static BT_AUDIO_EXT_RAM_BSS_ATTR os_membuf_t ots_mem[OTS_L2CAP_MEM_SIZE];
 static BT_AUDIO_EXT_RAM_BSS_ATTR struct os_mempool ots_mbuf_mempool;
 static BT_AUDIO_EXT_RAM_BSS_ATTR struct os_mbuf_pool ots_mbuf_pool;
+static BT_AUDIO_EXT_RAM_BSS_ATTR bool ots_mempool_inited;
 
 /* One slot per connection (OTS is single-PSM); pending bridges the async gap
  * between ble_l2cap_connect and COC_CONNECTED.
  *
- * Read without host_lock on both sides: the event callback must not take it
- * (NimBLE emits COC events under ble_hs_lock, so that would invert the ISO
- * path's host_lock -> ble_hs_lock order). psm is cached so a stale slot never
- * has to dereference chan; see chan_send for the residual window. */
+ * Protected by ots_chans_mux (spinlock, never held across NimBLE calls or
+ * logging) to prevent slot tearing between NimBLE host task and iso_task
+ * without inverting host_lock -> ble_hs_lock. Residual risk: after snapshotting
+ * ble_chan and exiting the spinlock, a concurrent COC_DISCONNECTED can still
+ * free and reuse the NimBLE channel block in the narrow window before
+ * ble_l2cap_send/disconnect acquires ble_hs_lock. */
 struct ots_chan_slot {
     struct ble_l2cap_chan *chan;
     uint16_t conn_handle;
     uint16_t psm;
     bool used;
     bool pending;
+    bool orphan;
 };
 
+/* Spinlock protecting ots_chans[] between NimBLE host task and iso_task */
+static portMUX_TYPE ots_chans_mux = portMUX_INITIALIZER_UNLOCKED;
+/* Active and pending NimBLE OTS L2CAP CoC channel slot table */
 static BT_AUDIO_EXT_RAM_BSS_ATTR struct ots_chan_slot ots_chans[L2CAP_OTS_MAX_CHAN];
 
 static struct ots_chan_slot *ots_chan_find_used_by_chan(struct ble_l2cap_chan *chan)
@@ -161,42 +171,79 @@ static int ots_l2cap_event_cb(struct ble_l2cap_event *event, void *arg)
     switch (event->type) {
     case BLE_L2CAP_EVENT_COC_CONNECTED: {
         struct ots_chan_slot *slot;
+        bool already_exist = false;
+        bool was_orphan = false;
+        bool no_slot = false;
 
         if (event->connect.status) {
             LOG_ERR("[N]L2capCocConnectFail[%d]", event->connect.status);
-            ots_chan_free(ots_chan_find_pending_by_conn(event->connect.conn_handle));
-            /* Unwind the optimistic chan_add done by bt_l2cap_chan_connect()/
-             * l2cap_accept(), else the upper layer waits for a result forever. */
-            bt_le_l2cap_post_disconnected(event->connect.conn_handle, L2CAP_LE_OTS_PSM);
+            portENTER_CRITICAL(&ots_chans_mux);
+            slot = ots_chan_find_pending_by_conn(event->connect.conn_handle);
+            if (slot != NULL) {
+                was_orphan = slot->orphan;
+                ots_chan_free(slot);
+            }
+            portEXIT_CRITICAL(&ots_chans_mux);
+
+            if (!was_orphan) {
+                /* Unwind the optimistic chan_add done by bt_l2cap_chan_connect()/
+                 * l2cap_accept(), else the upper layer waits for a result forever. */
+                bt_le_l2cap_post_disconnected(event->connect.conn_handle, L2CAP_LE_OTS_PSM);
+            }
             return 0;
         }
 
+        portENTER_CRITICAL(&ots_chans_mux);
         if (ots_chan_find_used_by_chan(event->connect.chan) != NULL) {
+            already_exist = true;
+        } else {
+            /* Outgoing connect: reuse the pending slot reserved at chan_connect.
+             * Incoming accept: no pending slot, allocate a fresh one. */
+            slot = ots_chan_find_pending_by_conn(event->connect.conn_handle);
+            if (slot != NULL) {
+                if (slot->orphan) {
+                    was_orphan = true;
+                    ots_chan_free(slot);
+                } else {
+                    slot->pending = false;
+                    slot->chan = event->connect.chan;
+                    slot->psm = event->connect.chan->psm;
+                    slot->used = true;
+                }
+            } else {
+                slot = ots_chan_alloc_used(event->connect.chan, event->connect.conn_handle);
+                if (slot == NULL) {
+                    no_slot = true;
+                }
+            }
+        }
+        portEXIT_CRITICAL(&ots_chans_mux);
+
+        if (was_orphan) {
+            LOG_WRN("[N]L2capCocOrphanDisc[%u]", event->connect.conn_handle);
+            (void)ble_l2cap_disconnect(event->connect.chan);
+            return 0;
+        }
+
+        if (already_exist) {
             LOG_ERR("[N]L2capCocChanExist");
             return 0;
         }
 
-        /* Outgoing connect: reuse the pending slot reserved at chan_connect.
-         * Incoming accept: no pending slot, allocate a fresh one. */
-        slot = ots_chan_find_pending_by_conn(event->connect.conn_handle);
-        if (slot != NULL) {
-            slot->pending = false;
-            slot->chan = event->connect.chan;
-            slot->psm = event->connect.chan->psm;
-            slot->used = true;
-        } else {
-            slot = ots_chan_alloc_used(event->connect.chan, event->connect.conn_handle);
-            if (slot == NULL) {
-                LOG_ERR("[N]L2capCocNoSlot");
-                bt_le_l2cap_post_disconnected(event->connect.conn_handle, L2CAP_LE_OTS_PSM);
-                return -EIO;
-            }
+        if (no_slot) {
+            LOG_ERR("[N]L2capCocNoSlot");
+            bt_le_l2cap_post_disconnected(event->connect.conn_handle, L2CAP_LE_OTS_PSM);
+            return -EIO;
         }
 
         if (ble_l2cap_get_chan_info(event->connect.chan, &chan_info)) {
             LOG_ERR("[N]L2capCocGetChanInfoFail");
+
             /* Roll back the slot so the next COC_CONNECTED isn't refused. */
+            portENTER_CRITICAL(&ots_chans_mux);
             ots_chan_free(ots_chan_find_used_by_chan(event->connect.chan));
+            portEXIT_CRITICAL(&ots_chans_mux);
+
             bt_le_l2cap_post_disconnected(event->connect.conn_handle, L2CAP_LE_OTS_PSM);
             return -EIO;
         }
@@ -214,17 +261,23 @@ static int ots_l2cap_event_cb(struct ble_l2cap_event *event, void *arg)
 
     case BLE_L2CAP_EVENT_COC_DISCONNECTED: {
         struct ots_chan_slot *slot;
+        bool found = false;
 
+        portENTER_CRITICAL(&ots_chans_mux);
         slot = ots_chan_find_used_by_chan(event->disconnect.chan);
-        if (slot == NULL) {
+        if (slot != NULL) {
+            psm = slot->psm;
+            /* Drop the slot before posting: NimBLE frees the chan once this returns,
+             * and the queue pairing then makes iso_task not find a dead chan. */
+            ots_chan_free(slot);
+            found = true;
+        }
+        portEXIT_CRITICAL(&ots_chans_mux);
+
+        if (!found) {
             LOG_ERR("[N]L2capDisconnectInvCocChan");
             return 0;
         }
-
-        psm = slot->psm;
-        /* Drop the slot before posting: NimBLE frees the chan once this returns,
-         * and the queue pairing then makes iso_task not find a dead chan. */
-        ots_chan_free(slot);
 
         LOG_INF("[N]L2capCocDisconnect[%u][%04x]", event->disconnect.conn_handle, psm);
 
@@ -250,10 +303,27 @@ static int ots_l2cap_event_cb(struct ble_l2cap_event *event, void *arg)
                                       event->accept.chan->coc_tx.credits,
                                       &result);
         if (err) {
-            return err;
+            switch (result) {
+            case L2CAP_LE_ERR_ENCRYPTION:
+                return BLE_HS_EENCRYPT;
+            case L2CAP_LE_ERR_AUTHENTICATION:
+                return BLE_HS_EAUTHEN;
+            case L2CAP_LE_ERR_AUTHORIZATION:
+                return BLE_HS_EAUTHOR;
+            case L2CAP_LE_ERR_KEY_SIZE:
+                return BLE_HS_EENCRYPT_KEY_SZ;
+            case L2CAP_LE_ERR_PSM_NOT_SUPP:
+                return BLE_HS_ENOTSUP;
+            case L2CAP_LE_ERR_INVALID_PARAMS:
+            case L2CAP_LE_ERR_UNACCEPT_PARAMS:
+                return BLE_HS_EINVAL;
+            case L2CAP_LE_ERR_SCID_IN_USE:
+            case L2CAP_LE_ERR_INVALID_SCID:
+                return BLE_HS_EALREADY;
+            default:
+                return BLE_HS_ENOMEM;
+            }
         }
-
-        ARG_UNUSED(result);
 
         return ots_l2cap_recv_ready(event->accept.chan);
 
@@ -315,19 +385,28 @@ static int ots_l2cap_event_cb(struct ble_l2cap_event *event, void *arg)
 int bt_le_nimble_l2cap_chan_connect(uint16_t conn_handle)
 {
     struct os_mbuf *sdu_rx;
-    struct ots_chan_slot *slot;
+    struct ots_chan_slot *slot = NULL;
+    bool exists = false;
     int rc;
 
-    /* Reject if this connection already has an OTS channel. ots_chans is a
-     * cache under ble_hs_lock, so no host_lock here. */
+    portENTER_CRITICAL(&ots_chans_mux);
     for (int i = 0; i < L2CAP_OTS_MAX_CHAN; i++) {
         if ((ots_chans[i].used || ots_chans[i].pending) &&
                 ots_chans[i].conn_handle == conn_handle) {
-            LOG_WRN("[N]L2capOtsChanExist[%u]", conn_handle);
-            return -EALREADY;
+            exists = true;
+            break;
         }
     }
-    slot = ots_chan_alloc_pending(conn_handle);
+    if (!exists) {
+        slot = ots_chan_alloc_pending(conn_handle);
+    }
+    portEXIT_CRITICAL(&ots_chans_mux);
+
+    if (exists) {
+        LOG_WRN("[N]L2capOtsChanExist[%u]", conn_handle);
+        return -EALREADY;
+    }
+
     if (slot == NULL) {
         LOG_ERR("[N]L2capOtsNoSlot[%u]", conn_handle);
         return -ENOMEM;
@@ -335,17 +414,21 @@ int bt_le_nimble_l2cap_chan_connect(uint16_t conn_handle)
 
     sdu_rx = os_mbuf_get_pkthdr(&ots_mbuf_pool, 0);
     if (sdu_rx == NULL) {
-        ots_chan_free(slot);
         LOG_ERR("[N]L2capNoBufForConnect");
+        portENTER_CRITICAL(&ots_chans_mux);
+        ots_chan_free(ots_chan_find_pending_by_conn(conn_handle));
+        portEXIT_CRITICAL(&ots_chans_mux);
         return -ENOMEM;
     }
 
     rc = ble_l2cap_connect(conn_handle, L2CAP_LE_OTS_PSM, L2CAP_LE_OTS_MTU,
                            sdu_rx, ots_l2cap_event_cb, NULL);
     if (rc) {
-        /* NimBLE takes ownership of sdu_rx and frees it on every failure path */
-        ots_chan_free(slot);
         LOG_ERR("[N]L2capConnectFail[%d]", rc);
+        /* NimBLE takes ownership of sdu_rx and frees it on every failure path */
+        portENTER_CRITICAL(&ots_chans_mux);
+        ots_chan_free(ots_chan_find_pending_by_conn(conn_handle));
+        portEXIT_CRITICAL(&ots_chans_mux);
         return nimble_err_to_errno(rc);
     }
 
@@ -354,28 +437,57 @@ int bt_le_nimble_l2cap_chan_connect(uint16_t conn_handle)
 
 int bt_le_nimble_l2cap_chan_disconnect(struct bt_l2cap_chan *chan)
 {
-    struct ots_chan_slot *slot;
     struct ble_l2cap_chan *ble_chan = NULL;
-    uint16_t conn_handle_h;
-    struct ble_gap_conn_desc desc;
+    uint16_t handle = chan->conn->handle;
+    uint16_t conn_handle_h = 0;
+    struct ots_chan_slot *slot;
+    struct ble_hs_conn *conn;
     int rc;
 
-    slot = ots_chan_find_used_by_conn(chan->conn->handle);
-    if (slot == NULL) {
+    /* Pre-check before touching ble_hs_lock (host may already be stopped when
+     * no channel is open). Re-check inside ble_hs_lock below so the channel
+     * cannot be freed or reused between slot lookup and disconnect. */
+    portENTER_CRITICAL(&ots_chans_mux);
+    slot = ots_chan_find_used_by_conn(handle);
+    if (slot != NULL) {
+        ble_chan = slot->chan;
+    }
+    portEXIT_CRITICAL(&ots_chans_mux);
+
+    if (ble_chan == NULL) {
         LOG_WRN("[N]L2capNoOtsChan");
         return -ENOTCONN;
     }
-    ble_chan = slot->chan;
-    conn_handle_h = slot->conn_handle;
 
-    /* Best-effort liveness check: narrows the window where ble_chan could be
-     * freed between this lookup and ble_l2cap_disconnect acquiring ble_hs_lock. */
-    if (ble_gap_conn_find(conn_handle_h, &desc) != 0) {
+    ble_hs_lock();
+
+    ble_chan = NULL;
+
+    portENTER_CRITICAL(&ots_chans_mux);
+    slot = ots_chan_find_used_by_conn(handle);
+    if (slot != NULL) {
+        ble_chan = slot->chan;
+        conn_handle_h = slot->conn_handle;
+    }
+    portEXIT_CRITICAL(&ots_chans_mux);
+
+    if (ble_chan == NULL) {
+        ble_hs_unlock();
+        LOG_WRN("[N]L2capNoOtsChan");
+        return -ENOTCONN;
+    }
+
+    conn = ble_hs_conn_find(conn_handle_h);
+    if (conn == NULL || !ble_hs_conn_chan_exist(conn, ble_chan)) {
+        ble_hs_unlock();
         LOG_WRN("[N]L2capDiscConnGone[%u]", conn_handle_h);
         return -ENOTCONN;
     }
 
-    rc = ble_l2cap_disconnect(ble_chan);
+    rc = ble_l2cap_sig_disconnect_nolock(ble_chan);
+
+    ble_hs_unlock();
+
     if (rc) {
         LOG_ERR("[N]L2capDisconnectFail[%d]", rc);
         return nimble_err_to_errno(rc);
@@ -388,19 +500,24 @@ int bt_le_nimble_l2cap_chan_send(struct bt_l2cap_chan *chan, struct net_buf *buf
 {
     struct ots_chan_slot *slot;
     struct ble_l2cap_chan *ble_chan = NULL;
-    uint16_t conn_handle_h, psm_h;
+    uint16_t conn_handle_h = 0, psm_h = 0;
     struct os_mbuf *sdu_tx;
     struct ble_gap_conn_desc desc;
     int rc;
 
+    portENTER_CRITICAL(&ots_chans_mux);
     slot = ots_chan_find_used_by_conn(chan->conn->handle);
-    if (slot == NULL) {
+    if (slot != NULL) {
+        ble_chan = slot->chan;
+        conn_handle_h = slot->conn_handle;
+        psm_h = slot->psm;
+    }
+    portEXIT_CRITICAL(&ots_chans_mux);
+
+    if (ble_chan == NULL) {
         LOG_WRN("[N]L2capNoOtsChan");
         return -ENOTCONN;
     }
-    ble_chan = slot->chan;
-    conn_handle_h = slot->conn_handle;
-    psm_h = slot->psm;
 
     /* Best-effort: ble_gap_conn_find holds ble_hs_lock only for its own
      * lookup. ble_l2cap_send takes the lock again and checks channel
@@ -461,20 +578,57 @@ int bt_le_nimble_l2cap_chan_send(struct bt_l2cap_chan *chan, struct net_buf *buf
 
 int bt_le_nimble_l2cap_init(void)
 {
+    uint16_t orphan_handles[L2CAP_OTS_MAX_CHAN] = {0};
+    int orphan_indices[L2CAP_OTS_MAX_CHAN] = {0};
+    struct ble_gap_conn_desc desc;
+    size_t orphan_count = 0;
     int rc;
 
-    memset(ots_chans, 0, sizeof(ots_chans));
+    /* Preserve pending orphan slots across deinit->init so a late COC_CONNECTED
+     * is still disconnected instead of accepted as a new inbound channel. */
+    portENTER_CRITICAL(&ots_chans_mux);
+    for (int i = 0; i < L2CAP_OTS_MAX_CHAN; i++) {
+        if (ots_chans[i].pending && ots_chans[i].orphan) {
+            orphan_indices[orphan_count] = i;
+            orphan_handles[orphan_count] = ots_chans[i].conn_handle;
+            orphan_count++;
+        } else {
+            ots_chan_free(&ots_chans[i]);
+        }
+    }
+    portEXIT_CRITICAL(&ots_chans_mux);
 
-    rc = os_mempool_init(&ots_mbuf_mempool, OTS_L2CAP_BUF_COUNT, L2CAP_LE_OTS_MTU * 2, ots_mem, "ots_pool");
-    if (rc) {
-        LOG_ERR("[N]L2capInitOtsMempoolFail[%d]", rc);
-        return rc;
+    /* Drop stale orphans whose ACL no longer exists (e.g. NimBLE host was
+     * stopped/restarted without per-connection callbacks). */
+    for (size_t k = 0; k < orphan_count; k++) {
+        if (ble_gap_conn_find(orphan_handles[k], &desc) != 0) {
+            int idx = orphan_indices[k];
+            portENTER_CRITICAL(&ots_chans_mux);
+            if (ots_chans[idx].pending && ots_chans[idx].orphan &&
+                    ots_chans[idx].conn_handle == orphan_handles[k]) {
+                ots_chan_free(&ots_chans[idx]);
+            }
+            portEXIT_CRITICAL(&ots_chans_mux);
+        }
     }
 
-    rc = os_mbuf_pool_init(&ots_mbuf_pool, &ots_mbuf_mempool, L2CAP_LE_OTS_MTU, OTS_L2CAP_BUF_COUNT);
-    if (rc) {
-        LOG_ERR("[N]L2capInitOtsMbufPoolFail[%d]", rc);
-        return rc;
+    /* Static mempool/mbuf pool is initialized once per boot: re-initializing
+     * while an in-flight connect/disconnect still holds a block from ots_mem
+     * would corrupt the free list with duplicate blocks on return. */
+    if (!ots_mempool_inited) {
+        rc = os_mempool_init(&ots_mbuf_mempool, OTS_L2CAP_BUF_COUNT, L2CAP_LE_OTS_MTU * 2, ots_mem, "ots_pool");
+        if (rc) {
+            LOG_ERR("[N]L2capInitOtsMempoolFail[%d]", rc);
+            return rc;
+        }
+
+        rc = os_mbuf_pool_init(&ots_mbuf_pool, &ots_mbuf_mempool, L2CAP_LE_OTS_MTU, OTS_L2CAP_BUF_COUNT);
+        if (rc) {
+            LOG_ERR("[N]L2capInitOtsMbufPoolFail[%d]", rc);
+            return rc;
+        }
+
+        ots_mempool_inited = true;
     }
 
 #if CONFIG_BT_OTS
@@ -495,12 +649,56 @@ int bt_le_nimble_l2cap_init(void)
 
 void bt_le_nimble_l2cap_deinit(void)
 {
+    bool active = false;
+
     LOG_DBG("[N]L2capDeinit");
 
-    /* Nothing to release: ots_mem is static BSS and os_mempool_init re-registers
-     * an existing pool by name, so re-init needs no teardown here. The CoC server
-     * cannot be dropped either - NimBLE exposes no delete-server API - which is
-     * why init tolerates BLE_HS_EALREADY. */
+    portENTER_CRITICAL(&ots_chans_mux);
+    for (int i = 0; i < L2CAP_OTS_MAX_CHAN; i++) {
+        if (ots_chans[i].used && ots_chans[i].chan != NULL) {
+            active = true;
+        } else if (ots_chans[i].pending) {
+            /* Keep in-flight outbound connects marked orphan so their eventual
+             * COC_CONNECTED callback disconnects immediately instead of leaking. */
+            ots_chans[i].orphan = true;
+        } else {
+            ots_chan_free(&ots_chans[i]);
+        }
+    }
+    portEXIT_CRITICAL(&ots_chans_mux);
 
-    memset(ots_chans, 0, sizeof(ots_chans));
+    /* Without an active channel the NimBLE host may already be deinitialized,
+     * and its mutex with it. */
+    if (!active) {
+        return;
+    }
+
+    /* NimBLE frees a channel under ble_hs_lock or after unlinking its conn, so
+     * a slot's chan that is still on a listed conn stays valid until unlock. */
+    ble_hs_lock();
+
+    for (int i = 0; i < L2CAP_OTS_MAX_CHAN; i++) {
+        struct ble_l2cap_chan *chan = NULL;
+        struct ble_hs_conn *conn;
+        uint16_t conn_handle = 0;
+
+        portENTER_CRITICAL(&ots_chans_mux);
+        if (ots_chans[i].used && ots_chans[i].chan != NULL) {
+            chan = ots_chans[i].chan;
+            conn_handle = ots_chans[i].conn_handle;
+            ots_chan_free(&ots_chans[i]);
+        }
+        portEXIT_CRITICAL(&ots_chans_mux);
+
+        if (chan == NULL) {
+            continue;
+        }
+
+        conn = ble_hs_conn_find(conn_handle);
+        if (conn != NULL && ble_hs_conn_chan_exist(conn, chan)) {
+            (void)ble_l2cap_sig_disconnect_nolock(chan);
+        }
+    }
+
+    ble_hs_unlock();
 }

@@ -38,8 +38,18 @@ static size_t dir_list_object_record_size(const struct bt_gatt_ots_object *obj)
     len += sizeof(uint8_t);
 
     /* Name */
+    if (obj->metadata.name == NULL) {
+        return 0;
+    }
+
     obj_name_len = strlen(obj->metadata.name);
-    __ASSERT(obj_name_len > 0 && obj_name_len <= CONFIG_BT_OTS_OBJ_MAX_NAME_LEN,
+    if (obj_name_len == 0) {
+        /* OTS_v1.0 Table 4.1 forbids 0-byte names in directory listings;
+         * skip newly created empty-name objects until named. */
+        return 0;
+    }
+
+    __ASSERT(obj_name_len <= CONFIG_BT_OTS_OBJ_MAX_NAME_LEN,
              "Dir list object len is incorrect %zu", obj_name_len);
     len += obj_name_len;
 
@@ -75,6 +85,15 @@ static void dir_list_object_encode(const struct bt_gatt_ots_object *obj,
     uint16_t len;
     size_t obj_name_len;
 
+    if (obj->metadata.name == NULL) {
+        return;
+    }
+
+    obj_name_len = strlen(obj->metadata.name);
+    if (obj_name_len == 0) {
+        return;
+    }
+
     BT_OTS_DIR_LIST_SET_FLAG_PROPERTIES(flags);
     BT_OTS_DIR_LIST_SET_FLAG_CUR_SIZE(flags);
     if (obj->metadata.type.uuid.type == BT_UUID_TYPE_128) {
@@ -88,8 +107,7 @@ static void dir_list_object_encode(const struct bt_gatt_ots_object *obj,
     net_buf_simple_add_le48(net_buf, obj->id);
 
     /* Name length */
-    obj_name_len = strlen(obj->metadata.name);
-    __ASSERT(obj_name_len > 0 && obj_name_len <= CONFIG_BT_OTS_OBJ_MAX_NAME_LEN,
+    __ASSERT(obj_name_len <= CONFIG_BT_OTS_OBJ_MAX_NAME_LEN,
              "Dir list object len is incorrect %zu", obj_name_len);
     net_buf_simple_add_u8(net_buf, obj_name_len);
 
@@ -150,7 +168,7 @@ static int bt_ots_dir_list_search_forward(struct bt_ots_dir_list *dir_list, void
     LOG_DBG("OtsDirListSrchFwd[%ld][%ld][%s]",
             (long)offset, (long)dir_list->anchor_offset, id_str);
 
-    while (dir_list->anchor_offset + rec_len <= offset) {
+    while (rec_len == 0 || dir_list->anchor_offset + rec_len <= offset) {
 
         err = bt_gatt_ots_obj_manager_next_obj_get(obj_manager, obj, &obj);
         if (err) {
@@ -177,7 +195,8 @@ static int bt_ots_dir_list_search_backward(struct bt_ots_dir_list *dir_list, voi
     LOG_DBG("OtsDirListSrchBwd[%ld][%ld][%s]",
             (long)offset, (long)dir_list->anchor_offset, id_str);
 
-    while (dir_list->anchor_offset > offset) {
+    while (dir_list->anchor_offset > offset ||
+            dir_list_object_record_size(obj) == 0) {
 
         err = bt_gatt_ots_obj_manager_prev_obj_get(obj_manager, obj, &obj);
         if (err) {
@@ -216,6 +235,17 @@ static int bt_ots_dir_list_search(struct bt_ots_dir_list *dir_list, void *obj_ma
                 return err;
             }
             rec_len = dir_list_object_record_size(dir_list->anchor_object);
+
+            while (rec_len == 0) {
+                err = bt_gatt_ots_obj_manager_prev_obj_get(obj_manager,
+                                                           dir_list->anchor_object,
+                                                           &dir_list->anchor_object);
+                if (err) {
+                    return err;
+                }
+
+                rec_len = dir_list_object_record_size(dir_list->anchor_object);
+            }
             dir_list->anchor_offset = last - rec_len;
             err = bt_ots_dir_list_search_backward(dir_list, obj_manager, offset);
         }
@@ -299,8 +329,9 @@ void bt_ots_dir_list_init(struct bt_ots_dir_list **dir_list, void *obj_manager)
 
     __ASSERT(*dir_list, "Could not assign Directory Listing Object");
 
-    __ASSERT(strlen(dir_list_obj_name) <= CONFIG_BT_OTS_OBJ_MAX_NAME_LEN,
-             "BT_OTS_DIR_LIST_OBJ_NAME shall be less than or equal to %u octets",
+    __ASSERT(strlen(dir_list_obj_name) > 0 &&
+             strlen(dir_list_obj_name) <= CONFIG_BT_OTS_OBJ_MAX_NAME_LEN,
+             "BT_OTS_DIR_LIST_OBJ_NAME shall be between 1 and %u octets",
              CONFIG_BT_OTS_OBJ_MAX_NAME_LEN);
 
     err = bt_gatt_ots_obj_manager_obj_add(obj_manager, &dir_list_obj);
@@ -354,15 +385,17 @@ ssize_t bt_ots_dir_list_content_get(struct bt_ots_dir_list *dir_list, void *obj_
     last_rec_len = 0;
     rec_len = dir_list_object_record_size(obj);
     while (net_buf_simple_tailroom(&dir_list->net_buf) >= rec_len) {
+        if (rec_len > 0) {
+            dir_list_object_encode(obj, &dir_list->net_buf);
 
-        dir_list_object_encode(obj, &dir_list->net_buf);
+            dir_list->anchor_object = obj;
+            dir_list->anchor_offset += last_rec_len;
+            last_rec_len = rec_len;
 
-        dir_list->anchor_object = obj;
-        dir_list->anchor_offset += last_rec_len;
-
-        if (dir_list->net_buf.len - (offset - rec_offset) >= len) {
-            /* we have encoded as much data as the client has asked */
-            break;
+            if (dir_list->net_buf.len - (offset - rec_offset) >= len) {
+                /* we have encoded as much data as the client has asked */
+                break;
+            }
         }
 
         err = bt_gatt_ots_obj_manager_next_obj_get(obj_manager, obj, &obj);
@@ -371,7 +404,6 @@ ssize_t bt_ots_dir_list_content_get(struct bt_ots_dir_list *dir_list, void *obj_
             break;
         }
 
-        last_rec_len = rec_len;
         rec_len = dir_list_object_record_size(obj);
     }
 

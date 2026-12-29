@@ -81,6 +81,7 @@ extern int lib_cap_acceptor_init(void);
 extern int lib_cap_acceptor_deinit(void);
 extern int lib_cap_commander_init(void);
 extern int lib_cap_commander_deinit(void);
+extern int lib_cap_handover_deinit(void);
 
 extern int lib_ccid_init(void);
 extern int lib_ccid_deinit(void);

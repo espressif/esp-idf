@@ -76,12 +76,14 @@ int set_device_name(void);
 
 int ext_adv_start(const uint8_t *ext_data, uint8_t ext_len);
 
-#if CONFIG_EXAMPLE_SCAN_SELF
+#if CONFIG_EXAMPLE_BROADCAST
 int ext_scan_start(void);
 int ext_scan_stop(void);
-#endif /* CONFIG_EXAMPLE_SCAN_SELF */
+#endif /* CONFIG_EXAMPLE_BROADCAST */
 
 int pa_sync_create(uint8_t addr_type, const uint8_t addr[6], uint8_t sid);
+
+int pa_sync_cancel(void);
 
 int pa_sync_with_past(uint16_t conn_handle, uint8_t addr_type, const uint8_t addr[6]);
 
@@ -109,4 +111,6 @@ void broadcast_pa_synced(esp_ble_audio_gap_app_event_t *event);
 void broadcast_pa_sync_failed(esp_ble_audio_gap_app_event_t *event);
 
 void broadcast_pa_lost(uint16_t sync_handle);
+
+void broadcast_acl_disconnected(void);
 #endif /* CONFIG_EXAMPLE_BROADCAST */

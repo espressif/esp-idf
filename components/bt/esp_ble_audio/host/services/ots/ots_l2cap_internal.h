@@ -28,8 +28,11 @@ struct bt_gatt_ots_l2cap {
     sys_snode_t node;
     struct bt_l2cap_le_chan ot_chan;
     struct bt_gatt_ots_l2cap_tx tx;
+    bool is_server;
     void (*tx_done)(struct bt_gatt_ots_l2cap *l2cap_ctx,
                     struct bt_conn *conn);
+    void (*tx_progress)(struct bt_gatt_ots_l2cap *l2cap_ctx,
+                        struct bt_conn *conn);
     ssize_t (*rx_done)(struct bt_gatt_ots_l2cap *l2cap_ctx,
                        struct bt_conn *conn, struct net_buf *buf);
     void (*closed)(struct bt_gatt_ots_l2cap *l2cap_ctx,
@@ -46,6 +49,8 @@ int bt_gatt_ots_l2cap_send(struct bt_gatt_ots_l2cap *l2cap_ctx,
 int bt_gatt_ots_l2cap_register(struct bt_gatt_ots_l2cap *l2cap_ctx);
 
 int bt_gatt_ots_l2cap_unregister(struct bt_gatt_ots_l2cap *l2cap_ctx);
+
+void bt_gatt_ots_l2cap_force_unregister(struct bt_gatt_ots_l2cap *l2cap_ctx);
 
 /** @brief Connect OTS L2CAP channel
  *

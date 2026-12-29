@@ -17,6 +17,8 @@
 
 #include "host/ble_gatt.h"
 
+#include "nimble/init.h"
+
 #include "common/host.h"
 #include "common/audio_attr.h"
 
@@ -48,6 +50,13 @@ static struct ble_gatt_svc_def gatt_svc_cas[] = {
     },
 };
 
+static BT_AUDIO_EXT_RAM_BSS_ATTR bool cas_registered;
+
+bool bt_le_nimble_cas_is_registered(void)
+{
+    return cas_registered;
+}
+
 int bt_le_nimble_cas_attr_handle_set(void)
 {
     struct bt_gatt_service *cas_svc;
@@ -77,40 +86,44 @@ int bt_le_nimble_cas_attr_handle_set(void)
 
 int bt_le_nimble_cas_init(void *csis_svc_p)
 {
-    int rc;
+    int rc = 0;
 
     LOG_DBG("[N]CasInit[%p]", csis_svc_p);
 
+    if (!cas_registered) {
 #if CONFIG_BT_CAP_ACCEPTOR_SET_MEMBER
-    /* The instance of CSIS is included by CAS */
-    if (csis_svc_p) {
-        cas_inc_svcs[0] = cas_get_included_csis(csis_svc_p);
-        if (cas_inc_svcs[0] == NULL) {
-            LOG_ERR("[N]CasIncCsisNotFound");
-            return -1;
+        /* The instance of CSIS is included by CAS */
+        if (csis_svc_p) {
+            cas_inc_svcs[0] = cas_get_included_csis(csis_svc_p);
+            if (cas_inc_svcs[0] == NULL) {
+                LOG_ERR("[N]CasIncCsisNotFound");
+                return -1;
+            }
+
+            /* Terminate the included service array with NULL */
+            cas_inc_svcs[1] = NULL;
+
+            gatt_svc_cas[0].includes = (const struct ble_gatt_svc_def **)cas_inc_svcs;
+
+            inc_csis_svc = csis_svc_p;
         }
-
-        /* Terminate the included service array with NULL */
-        cas_inc_svcs[1] = NULL;
-
-        gatt_svc_cas[0].includes = (const struct ble_gatt_svc_def **)cas_inc_svcs;
-
-        inc_csis_svc = csis_svc_p;
-    }
 #else /* CONFIG_BT_CAP_ACCEPTOR_SET_MEMBER */
-    ARG_UNUSED(csis_svc_p);
+        ARG_UNUSED(csis_svc_p);
 #endif /* CONFIG_BT_CAP_ACCEPTOR_SET_MEMBER */
 
-    rc = ble_gatts_count_cfg(gatt_svc_cas);
-    if (rc) {
-        LOG_ERR("[N]CasCountCfgFail[%d]", rc);
-        return rc;
-    }
+        rc = bt_le_nimble_svc_add(gatt_svc_cas);
+        if (rc) {
+            LOG_ERR("[N]CasAddSvcsFail[%d]", rc);
+            return rc;
+        }
 
-    rc = ble_gatts_add_svcs(gatt_svc_cas);
-    if (rc) {
-        LOG_ERR("[N]CasAddSvcsFail[%d]", rc);
-        return rc;
+        cas_registered = true;
+    } else {
+#if CONFIG_BT_CAP_ACCEPTOR_SET_MEMBER
+        inc_csis_svc = csis_svc_p;
+#else
+        ARG_UNUSED(csis_svc_p);
+#endif
     }
 
 #if !CONFIG_BT_CAP_ACCEPTOR_SET_MEMBER
@@ -124,8 +137,10 @@ int bt_le_nimble_cas_init(void *csis_svc_p)
 
     /* Insert CAS to the GATT db list */
     rc = bt_gatt_service_register(cas_svc);
-    if (rc) {
+    if (rc && rc != -EALREADY) {
         LOG_ERR("[N]CasSvcRegFail[%d]", rc);
+    } else {
+        rc = 0;
     }
 #endif /* !CONFIG_BT_CAP_ACCEPTOR_SET_MEMBER */
 

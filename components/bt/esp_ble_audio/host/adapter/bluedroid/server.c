@@ -22,6 +22,7 @@
 #include "bluedroid/gatt.h"
 #include "bluedroid/server.h"
 
+#include "common/init.h"
 #include "common/host.h"
 #include "common/audio_attr.h"
 
@@ -44,16 +45,28 @@ static BT_AUDIO_EXT_RAM_BSS_ATTR uint8_t tbs_count;
  * BTA_GATTS_AppDeregister() clears BTA's srvc_cb[] but leaves gatt_cb.sr_reg[],
  * which is the table GATTS_StartService() checks on the next init. */
 static BT_AUDIO_EXT_RAM_BSS_ATTR struct bt_gatt_service *created_svcs[CONFIG_BT_GATT_MAX_SR_PROFILES];
+static BT_AUDIO_EXT_RAM_BSS_ATTR bool created_svcs_started[CONFIG_BT_GATT_MAX_SR_PROFILES];
 static BT_AUDIO_EXT_RAM_BSS_ATTR uint8_t created_svc_count;
 
-static void svc_created_record(struct bt_gatt_service *svc)
+static int svc_created_index(const struct bt_gatt_service *svc)
 {
     for (uint8_t i = 0; i < created_svc_count; i++) {
         if (created_svcs[i] == svc) {
-            /* Re-created in place: gtbs_init has no "already added" guard, and
-             * the tbs/mcs loops re-enter for each newly registered instance. */
-            return;
+            return i;
         }
+    }
+
+    return -1;
+}
+
+static void svc_created_record(struct bt_gatt_service *svc)
+{
+    int idx = svc_created_index(svc);
+
+    if (idx >= 0) {
+        /* Re-created in place: clear started state for the recreated handle. */
+        created_svcs_started[idx] = false;
+        return;
     }
 
     if (created_svc_count == ARRAY_SIZE(created_svcs)) {
@@ -63,6 +76,7 @@ static void svc_created_record(struct bt_gatt_service *svc)
         return;
     }
 
+    created_svcs_started[created_svc_count] = false;
     created_svcs[created_svc_count++] = svc;
 }
 
@@ -276,6 +290,7 @@ void bt_le_bluedroid_audio_gatts_init(void)
     chrc_handle = 0;
 
     created_svc_count = 0;
+    memset(created_svcs_started, 0, sizeof(created_svcs_started));
 
     aics_count = 0;
     csis_count = 0;
@@ -289,9 +304,16 @@ void bt_le_bluedroid_audio_gatts_init(void)
 
 int bt_le_bluedroid_svc_deinit(struct bt_gatt_service *svc)
 {
+    int idx;
+
     if (svc == NULL) {
         LOG_ERR("[B]SvcDeinitNoSvc");
         return -EINVAL;
+    }
+
+    idx = svc_created_index(svc);
+    if (idx >= 0) {
+        created_svcs_started[idx] = false;
     }
 
     /* The lib clears attrs on unregister (CSIP set member), after the host service went */
@@ -695,6 +717,10 @@ int bt_le_bluedroid_svc_init(struct bt_gatt_service *svc)
      * application never registered; svc_init walked nothing. */
     if (svc->attr_count > 0 && svc->attrs[0].handle != 0) {
         svc_created_record(svc);
+
+        if (bt_le_audio_is_started()) {
+            return bt_le_bluedroid_svc_start(svc);
+        }
     }
 
     return 0;
@@ -702,6 +728,8 @@ int bt_le_bluedroid_svc_init(struct bt_gatt_service *svc)
 
 int bt_le_bluedroid_svc_start(struct bt_gatt_service *svc)
 {
+    int idx;
+
     BT_LE_ASSERT(svc);
 
     /* App may not register this svc; skip rather than fail audio_start.
@@ -719,6 +747,11 @@ int bt_le_bluedroid_svc_start(struct bt_gatt_service *svc)
         return 0;
     }
 
+    idx = svc_created_index(svc);
+    if (idx >= 0 && created_svcs_started[idx]) {
+        return 0;
+    }
+
     bt_le_bluedroid_gatts_sem_reset();
     BTA_GATTS_StartService(svc_handle, BTA_GATT_TRANSPORT_LE);
 
@@ -727,6 +760,10 @@ int bt_le_bluedroid_svc_start(struct bt_gatt_service *svc)
          * "not created", neither of which names the caller. */
         LOG_ERR("[B]SvcStartFail[%u][0x%04x]", svc_in_progress, svc_handle);
         return -1;
+    }
+
+    if (idx >= 0) {
+        created_svcs_started[idx] = true;
     }
 
     return 0;

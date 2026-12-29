@@ -148,15 +148,19 @@ static void tx_done(struct bt_gatt_ots_l2cap *l2cap_ctx,
 static void write_obj_tx_done(struct bt_gatt_ots_l2cap *l2cap_ctx,
                               struct bt_conn *conn)
 {
-    int err;
+    struct bt_ots_client *otc_inst;
     size_t written;
+    int err;
 
     if (cur_inst == NULL) {
         LOG_ERR("OtsCliInstInv");
         return;
     }
 
+    otc_inst = cur_inst->otc_inst;
     written = cur_inst->sent_size;
+    cur_inst = NULL;
+
     LOG_DBG("OtsCliObjWritten[%zu]", written);
 
     err = bt_gatt_ots_l2cap_disconnect(l2cap_ctx);
@@ -164,36 +168,38 @@ static void write_obj_tx_done(struct bt_gatt_ots_l2cap *l2cap_ctx,
         LOG_WRN("OtsCliL2capDiscErr[%d]", err);
     }
 
-    if ((cur_inst->otc_inst != NULL) && (cur_inst->otc_inst->cb != NULL)) {
-        if (cur_inst->otc_inst->cb->obj_data_written) {
-            cur_inst->otc_inst->cb->obj_data_written(cur_inst->otc_inst, conn, written);
+    if (otc_inst != NULL && otc_inst->cb != NULL) {
+        if (otc_inst->cb->obj_data_written) {
+            otc_inst->cb->obj_data_written(otc_inst, conn, written);
         }
     }
-
-    cur_inst = NULL;
 }
 
 static ssize_t rx_done(struct bt_gatt_ots_l2cap *l2cap_ctx,
                        struct bt_conn *conn, struct net_buf *buf)
 {
-    if (cur_inst == NULL) {
+    struct bt_otc_internal_instance_t *inst = cur_inst;
+
+    if (inst == NULL || inst->otc_inst == NULL) {
         LOG_ERR("OtsCliInstInv");
         return -EINVAL;
     }
 
-    const uint32_t offset = cur_inst->rcvd_size;
+    const uint32_t offset = inst->rcvd_size;
     uint32_t len = buf->len;
     bool is_complete = false;
     const struct bt_ots_obj_metadata *cur_object =
-            &cur_inst->otc_inst->cur_object;
+            &inst->otc_inst->cur_object;
     int cb_ret;
 
     LOG_DBG("OtsCliL2capRecv[%u][%u]", buf->len, offset);
 
     if (offset >= cur_object->size.cur) {
         LOG_WRN("OtsCliRecvPastEnd[%u][%u]", offset, cur_object->size.cur);
-        (void)bt_gatt_ots_l2cap_disconnect(l2cap_ctx);
+        inst->reading = false;
+        inst->busy = false;
         cur_inst = NULL;
+        (void)bt_gatt_ots_l2cap_disconnect(l2cap_ctx);
         return -EMSGSIZE;
     }
 
@@ -202,43 +208,46 @@ static ssize_t rx_done(struct bt_gatt_ots_l2cap *l2cap_ctx,
         len = cur_object->size.cur - offset;
     }
 
-    cur_inst->rcvd_size = offset + len;
-    is_complete = (cur_inst->rcvd_size >= cur_object->size.cur);
+    inst->rcvd_size = offset + len;
+    is_complete = (inst->rcvd_size >= cur_object->size.cur);
 
-    if (cur_inst->otc_inst->cb != NULL && cur_inst->otc_inst->cb->obj_data_read != NULL) {
-        cb_ret = cur_inst->otc_inst->cb->obj_data_read(cur_inst->otc_inst, conn, offset,
-                                                       len, buf->data,
-                                                       is_complete);
+    if (inst->otc_inst->cb != NULL && inst->otc_inst->cb->obj_data_read != NULL) {
+        cb_ret = inst->otc_inst->cb->obj_data_read(inst->otc_inst, conn, offset,
+                                                   len, buf->data,
+                                                   is_complete);
     } else {
         LOG_ERR("OtsCliObjDataRdCbNull");
+        inst->reading = false;
+        inst->busy = false;
+        cur_inst = NULL;
+        (void)bt_gatt_ots_l2cap_disconnect(l2cap_ctx);
         return -EINVAL;
     }
 
     if (is_complete) {
-        const uint32_t rcv_size = cur_object->size.cur;
         int err;
 
-        LOG_DBG("OtsCliRecvWholeObj[%u]", rcv_size);
-        cur_inst->reading = false;
+        LOG_DBG("OtsCliRecvWholeObj[%u]", cur_object->size.cur);
+
+        inst->reading = false;
+        cur_inst = NULL;
+
         err = bt_gatt_ots_l2cap_disconnect(l2cap_ctx);
         if (err < 0) {
             LOG_WRN("OtsCliL2capDiscErr[%d]", err);
         }
-
-        cur_inst = NULL;
     } else if (cb_ret == BT_OTS_STOP) {
-        const uint32_t rcv_size = cur_object->size.cur;
         int err;
 
-        LOG_DBG("OtsCliRecvStopped[%u]", rcv_size);
-        cur_inst->reading = false;
-        err = bt_gatt_ots_l2cap_disconnect(l2cap_ctx);
+        LOG_DBG("OtsCliRecvStopped[%u]", cur_object->size.cur);
 
+        inst->reading = false;
+        cur_inst = NULL;
+
+        err = bt_gatt_ots_l2cap_disconnect(l2cap_ctx);
         if (err < 0) {
             LOG_WRN("OtsCliL2capDiscErr[%d]", err);
         }
-
-        cur_inst = NULL;
     }
 
     return 0;
@@ -427,7 +436,8 @@ static void oacp_read_failed(struct bt_otc_internal_instance_t *inst, struct bt_
 
     LOG_WRN("OtsCliObjDataRdFail[%d]", err);
 
-    if (inst->otc_inst->cb != NULL && inst->otc_inst->cb->obj_data_read_failed != NULL) {
+    if (inst->otc_inst != NULL && inst->otc_inst->cb != NULL &&
+            inst->otc_inst->cb->obj_data_read_failed != NULL) {
         inst->otc_inst->cb->obj_data_read_failed(inst->otc_inst, conn, err);
     }
 }
@@ -584,11 +594,14 @@ static uint8_t read_feature_cb(struct bt_conn *conn, uint8_t err,
  * releases busy never arrives — an in-flight procedure would strand -EBUSY. */
 static void ots_client_conn_disconnected(struct bt_conn *conn, uint8_t reason)
 {
-    ARG_UNUSED(conn);
     ARG_UNUSED(reason);
 
     for (int i = 0; i < ARRAY_SIZE(otc_insts); i++) {
         struct bt_otc_internal_instance_t *inst = &otc_insts[i];
+
+        if (inst->l2cap_ctx.ot_chan.chan.conn == conn) {
+            inst->l2cap_ctx.tx_done = NULL;
+        }
 
         if (inst->otc_inst == NULL || !inst->busy) {
             continue;
@@ -618,8 +631,8 @@ void bt_gatt_ots_client_conn_cb_unregister(void)
 int bt_ots_client_register(struct bt_ots_client *otc_inst)
 {
     /* A NULL inst would leave the slot marked free after registering its
-     * L2CAP node, so the next call re-appends the same node and self-links it. */
-    if (otc_inst == NULL) {
+     * L2CAP node; a NULL cb would crash on later callback dispatch. */
+    if (otc_inst == NULL || otc_inst->cb == NULL) {
         LOG_ERR("OtsCliInvInst");
         return -EINVAL;
     }
@@ -674,7 +687,11 @@ void bt_ots_client_unregister_all(void)
 {
     for (uint8_t i = 0; i < ARRAY_SIZE(otc_insts); i++) {
         if (otc_insts[i].otc_inst != NULL) {
-            (void)bt_ots_client_unregister(i);
+            bt_gatt_ots_l2cap_force_unregister(&otc_insts[i].l2cap_ctx);
+            if (cur_inst == &otc_insts[i]) {
+                cur_inst = NULL;
+            }
+            memset(&otc_insts[i], 0, sizeof(otc_insts[i]));
         }
     }
 }
@@ -1733,7 +1750,8 @@ static void read_next_metadata(struct bt_conn *conn,
                         read_obj_properties_cb);
     } else {
         inst->busy = false;
-        if (inst->otc_inst->cb->obj_metadata_read) {
+        if (inst->otc_inst != NULL && inst->otc_inst->cb != NULL &&
+                inst->otc_inst->cb->obj_metadata_read) {
             inst->otc_inst->cb->obj_metadata_read(
                 inst->otc_inst, conn, inst->metadata_err,
                 inst->metadata_read);

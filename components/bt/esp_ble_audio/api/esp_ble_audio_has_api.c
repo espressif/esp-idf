@@ -6,6 +6,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <zephyr/bluetooth/uuid.h>
+
 #include "esp_ble_audio_has_api.h"
 
 #if CONFIG_BT_HAS_CLIENT
@@ -17,7 +19,7 @@ esp_err_t esp_ble_audio_has_client_cb_register(const esp_ble_audio_has_client_cb
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_has_client_cb_register(cb);
 
@@ -36,7 +38,7 @@ esp_err_t esp_ble_audio_has_client_discover(uint16_t conn_handle)
     void *conn;
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     conn = bt_le_acl_conn_find(conn_handle);
     if (conn == NULL) {
@@ -66,7 +68,7 @@ esp_err_t esp_ble_audio_has_client_presets_read(esp_ble_audio_has_t *has,
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_has_client_presets_read(has, index, max_count);
 
@@ -88,7 +90,7 @@ esp_err_t esp_ble_audio_has_client_preset_set(esp_ble_audio_has_t *has,
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_has_client_preset_set(has, index, sync);
 
@@ -115,7 +117,7 @@ esp_err_t esp_ble_audio_has_client_preset_name_write(esp_ble_audio_has_t *has,
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_has_client_preset_name_write(has, index, name);
 
@@ -136,7 +138,7 @@ esp_err_t esp_ble_audio_has_client_preset_next(esp_ble_audio_has_t *has, bool sy
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_has_client_preset_next(has, sync);
 
@@ -157,7 +159,7 @@ esp_err_t esp_ble_audio_has_client_preset_prev(esp_ble_audio_has_t *has, bool sy
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_has_client_preset_prev(has, sync);
 
@@ -181,7 +183,14 @@ esp_err_t esp_ble_audio_has_register(const esp_ble_audio_has_features_param_t *f
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
+
+#if BLE_AUDIO_SVC_DEFERRED_ADD
+    if (!bt_le_audio_svc_add_allowed(BT_UUID_HAS_VAL)) {
+        ret = ESP_ERR_INVALID_STATE;
+        goto end;
+    }
+#endif /* BLE_AUDIO_SVC_DEFERRED_ADD */
 
     err = bt_has_register(features);
     if (err) {
@@ -193,9 +202,9 @@ esp_err_t esp_ble_audio_has_register(const esp_ble_audio_has_features_param_t *f
     err = bt_le_has_init();
     if (err) {
         /* TODO: rollback register once lib exposes an unregister API;
-         * retry will hit -EALREADY. Only reachable on GATT alloc failure.
+         * retry will hit -EALREADY on unexpected GATT init failure.
          */
-        ret = ESP_FAIL;
+        ret = (err == -EBUSY) ? ESP_ERR_INVALID_STATE : ESP_FAIL;
         goto end;
     }
 #endif /* BLE_AUDIO_SVC_DEFERRED_ADD */
@@ -227,7 +236,7 @@ esp_err_t esp_ble_audio_has_preset_register(const esp_ble_audio_has_preset_regis
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_has_preset_register(param);
 
@@ -248,7 +257,7 @@ esp_err_t esp_ble_audio_has_preset_unregister(uint8_t index)
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_has_preset_unregister(index);
 
@@ -269,7 +278,7 @@ esp_err_t esp_ble_audio_has_preset_available(uint8_t index)
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_has_preset_available(index);
 
@@ -290,7 +299,7 @@ esp_err_t esp_ble_audio_has_preset_unavailable(uint8_t index)
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_has_preset_unavailable(index);
 
@@ -307,7 +316,7 @@ esp_err_t esp_ble_audio_has_preset_active_set(uint8_t index)
 {
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_has_preset_active_set(index);
 
@@ -346,7 +355,7 @@ esp_err_t esp_ble_audio_has_preset_name_change(uint8_t index, const char *name)
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_has_preset_name_change(index, name);
 
@@ -367,7 +376,7 @@ esp_err_t esp_ble_audio_has_features_set(const esp_ble_audio_has_features_param_
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_has_features_set(features);
 

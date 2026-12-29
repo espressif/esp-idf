@@ -275,17 +275,18 @@ if BT_ISO
             config BT_ISO_LOG_LEVEL_VERBOSE
                 bool "VERBOSE"
         endchoice
-
-        config BT_ISO_LOG_LEVEL
-            int
-            default 0 if BT_ISO_LOG_LEVEL_NONE
-            default 1 if BT_ISO_LOG_LEVEL_ERROR
-            default 2 if BT_ISO_LOG_LEVEL_WARNING
-            default 3 if BT_ISO_LOG_LEVEL_INFO
-            default 4 if BT_ISO_LOG_LEVEL_DEBUG
-            default 5 if BT_ISO_LOG_LEVEL_VERBOSE
-            default 2
     endmenu
+
+    config BT_ISO_LOG_LEVEL
+        int
+        default 0 if BT_ISO_NO_LOG
+        default 0 if BT_ISO_LOG_LEVEL_NONE
+        default 1 if BT_ISO_LOG_LEVEL_ERROR
+        default 2 if BT_ISO_LOG_LEVEL_WARNING
+        default 3 if BT_ISO_LOG_LEVEL_INFO
+        default 4 if BT_ISO_LOG_LEVEL_DEBUG
+        default 5 if BT_ISO_LOG_LEVEL_VERBOSE
+        default 2
 
     config BT_DEBUG_ISO_DATA
         bool # hidden

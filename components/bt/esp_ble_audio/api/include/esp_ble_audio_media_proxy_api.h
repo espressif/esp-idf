@@ -727,7 +727,9 @@ esp_err_t esp_ble_audio_media_proxy_pl_register(esp_ble_audio_media_proxy_pl_cal
  *
  * Requires CONFIG_BT_MCTL_LOCAL_PLAYER_CONTROL and CONFIG_BT_MPL (the sample media player).
  *
- * @return  ESP_OK on success, or an error code on failure.
+ * @return  ESP_OK on success, ESP_ERR_INVALID_STATE if first-time registration
+ *          is attempted after esp_ble_audio_common_start() on NimBLE (or before
+ *          esp_ble_audio_common_init()), or an error code on failure.
  */
 esp_err_t esp_ble_audio_media_proxy_pl_init(void);
 

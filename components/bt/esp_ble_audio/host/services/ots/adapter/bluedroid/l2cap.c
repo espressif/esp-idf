@@ -183,18 +183,34 @@ static void ots_cfg_init(tL2CAP_LE_CFG_INFO *cfg)
 
 /* All callbacks below run on BTU. */
 
-#if CONFIG_BT_OTS
 static void l2cap_connect_ind_cb(BD_ADDR bd_addr, UINT16 lcid, UINT16 psm, UINT8 id)
 {
-    struct gatt_conn *gatt_conn;
     tL2CAP_LE_CFG_INFO cfg;
+#if CONFIG_BT_OTS
+    struct gatt_conn *gatt_conn;
     int err = -ENOTCONN;
 
     LOG_DBG("[B]L2capCocConnectInd[%04x][%04x][%u]", lcid, psm, id);
 
     gatt_conn = bt_le_bluedroid_find_gatt_conn_with_addr(0, bd_addr, true);
     if (gatt_conn != NULL) {
-        err = bt_le_l2cap_post_accept(gatt_conn->conn_handle, psm, lcid, id);
+        UINT8 sec_flags = 0;
+        bt_security_t btm_sec = BT_SECURITY_L1;
+
+        /* Snapshot BTM LE security flags on BTU: btm_sec_encrypt_change() sets
+         * BTM_SEC_LE_ENCRYPTED before btm_ble_link_encrypted() invokes sec_cback
+         * (-> ConnectInd) ahead of gatt_notify_enc_cmpl, so conn->encrypt/sec_level
+         * may still read L1 on iso_task. BTM flags have no SC bit, so this
+         * snapshot caps at BT_SECURITY_L3; L4 remains provided by conn via MAX. */
+        if (BTM_GetSecurityFlagsByTransport(bd_addr, &sec_flags, BT_TRANSPORT_LE)) {
+            if (sec_flags & BTM_SEC_FLAG_ENCRYPTED) {
+                btm_sec = (sec_flags & (BTM_SEC_FLAG_AUTHENTICATED | BTM_SEC_FLAG_LKEY_AUTHED)) ?
+                          BT_SECURITY_L3 : BT_SECURITY_L2;
+            }
+        }
+
+        err = bt_le_l2cap_post_accept(gatt_conn->conn_handle, psm, lcid, id,
+                                      (uint8_t)btm_sec);
     }
 
     if (err) {
@@ -205,14 +221,24 @@ static void l2cap_connect_ind_cb(BD_ADDR bd_addr, UINT16 lcid, UINT16 psm, UINT8
 
         L2CA_ConnectLECocRsp(bd_addr, id, lcid, L2CAP_LE_ERR_NO_RESOURCES, 0, &cfg);
     }
-}
+#else /* !CONFIG_BT_OTS */
+    LOG_WRN("[B]L2capIndNoSrv[%04x][%04x][%u]", lcid, psm, id);
+
+    ots_cfg_init(&cfg);
+    L2CA_ConnectLECocRsp(bd_addr, id, lcid, L2CAP_LE_ERR_PSM_NOT_SUPP, 0, &cfg);
 #endif /* CONFIG_BT_OTS */
+}
 
 /* Unwind the optimistic chan_add done by bt_l2cap_chan_connect()/l2cap_accept():
  * without a DISCONNECTED the upper layer waits for a result that never comes. */
-static void l2cap_cfm_fail(uint16_t conn_handle, const BD_ADDR addr)
+static void l2cap_cfm_fail(uint16_t conn_handle, uint16_t lcid, const BD_ADDR addr)
 {
-    ots_chan_free(ots_chan_find_pending_by_addr(addr));
+    struct ots_chan_slot *slot = ots_chan_find_pending_by_lcid(lcid);
+
+    if (slot == NULL && addr != NULL) {
+        slot = ots_chan_find_pending_by_addr(addr);
+    }
+    ots_chan_free(slot);
 
     bt_le_l2cap_post_disconnected(conn_handle, L2CAP_LE_OTS_PSM);
 }
@@ -240,16 +266,19 @@ static void l2cap_connect_cfm_cb(UINT16 lcid, UINT16 result)
         LOG_ERR("[B]L2capCfmNoConn[%04x]", lcid);
 
         /* No gatt_conn, so the pending slot is the only source of conn_handle. */
-        slot = ots_chan_find_pending_by_addr(p_ccb->p_lcb->remote_bd_addr);
+        slot = ots_chan_find_pending_by_lcid(lcid);
+        if (slot == NULL) {
+            slot = ots_chan_find_pending_by_addr(p_ccb->p_lcb->remote_bd_addr);
+        }
         if (slot != NULL) {
-            l2cap_cfm_fail(slot->conn_handle, p_ccb->p_lcb->remote_bd_addr);
+            l2cap_cfm_fail(slot->conn_handle, lcid, p_ccb->p_lcb->remote_bd_addr);
         }
         return;
     }
 
     if (result != L2CAP_CONN_OK) {
         LOG_ERR("[B]L2capCocConnectFail[%04x][%u]", lcid, result);
-        l2cap_cfm_fail(gatt_conn->conn_handle, p_ccb->p_lcb->remote_bd_addr);
+        l2cap_cfm_fail(gatt_conn->conn_handle, lcid, p_ccb->p_lcb->remote_bd_addr);
         return;
     }
 
@@ -261,13 +290,14 @@ static void l2cap_connect_cfm_cb(UINT16 lcid, UINT16 result)
 
     if (!L2CA_GetPeerLECocConfig(lcid, &peer_cfg)) {
         LOG_ERR("[B]L2capCfmNoPeerCfg[%04x]", lcid);
-        l2cap_cfm_fail(gatt_conn->conn_handle, p_ccb->p_lcb->remote_bd_addr);
+        l2cap_cfm_fail(gatt_conn->conn_handle, lcid, p_ccb->p_lcb->remote_bd_addr);
         return;
     }
 
-    /* Outgoing connect: reuse the pending slot reserved at chan_connect.
-     * Incoming accept: no pending slot, allocate a fresh one. */
-    slot = ots_chan_find_pending_by_addr(p_ccb->p_lcb->remote_bd_addr);
+    /* Outgoing connect: match pending slot strictly by lcid so a concurrent
+     * inbound channel on the same peer cannot steal the outbound slot.
+     * Incoming accept: no matching pending lcid, allocate a fresh used slot. */
+    slot = ots_chan_find_pending_by_lcid(lcid);
     if (slot != NULL) {
         slot->pending = false;
         slot->lcid = lcid;
@@ -277,7 +307,7 @@ static void l2cap_connect_cfm_cb(UINT16 lcid, UINT16 result)
         slot = ots_chan_alloc_used(gatt_conn->conn_handle, lcid, L2CAP_LE_OTS_PSM);
         if (slot == NULL) {
             LOG_ERR("[B]L2capCocNoSlot[%04x]", lcid);
-            l2cap_cfm_fail(gatt_conn->conn_handle, p_ccb->p_lcb->remote_bd_addr);
+            l2cap_cfm_fail(gatt_conn->conn_handle, lcid, p_ccb->p_lcb->remote_bd_addr);
             return;
         }
     }
@@ -407,9 +437,7 @@ static void l2cap_btu_exec(void *ctx)
     switch (cmd->type) {
     case BTU_L2CAP_CMD_INIT: {
         tL2CAP_APPL_INFO appl = {0};
-#if CONFIG_BT_OTS
         appl.pL2CA_ConnectInd_Cb = l2cap_connect_ind_cb;
-#endif /* CONFIG_BT_OTS */
         appl.pL2CA_ConnectCfm_Cb = l2cap_connect_cfm_cb;
         appl.pL2CA_DisconnectInd_Cb = l2cap_disconnect_ind_cb;
         appl.pL2CA_DataInd_Cb = l2cap_data_ind_cb;
@@ -421,10 +449,17 @@ static void l2cap_btu_exec(void *ctx)
             break;
         }
 
-        BTM_SetSecurityLevel(TRUE, "BLE_L2CAP_OTS", BTM_SEC_SERVICE_GEN_NET,
-                             BTM_SEC_NONE, ots_reg_psm, BTM_SEC_PROTO_L2CAP, 0);
+#if CONFIG_BT_OTS
+        BTM_SetSecurityLevel(FALSE, "BLE_L2CAP_OTS", BTM_SEC_SERVICE_GEN_NET,
+                             BTM_SEC_IN_ENCRYPT, ots_reg_psm, BTM_SEC_PROTO_L2CAP, 0);
+#else
+        /* Client-only build rejects inbound CoC with PSM_NOT_SUPP; avoid triggering
+         * pairing/encryption on unsolicited inbound connections. */
         BTM_SetSecurityLevel(FALSE, "BLE_L2CAP_OTS", BTM_SEC_SERVICE_GEN_NET,
                              BTM_SEC_NONE, ots_reg_psm, BTM_SEC_PROTO_L2CAP, 0);
+#endif
+        BTM_SetSecurityLevel(TRUE, "BLE_L2CAP_OTS", BTM_SEC_SERVICE_GEN_NET,
+                             BTM_SEC_OUT_ENCRYPT, ots_reg_psm, BTM_SEC_PROTO_L2CAP, 0);
         ret = 0;
         break;
     }
@@ -454,6 +489,7 @@ static void l2cap_btu_exec(void *ctx)
         if (gatt_conn == NULL) {
             LOG_ERR("[B]L2capNoConnInfo[%u]", cmd->connect.conn_handle);
             ret = -ENOTCONN;
+            bt_le_l2cap_post_disconnected(cmd->connect.conn_handle, L2CAP_LE_OTS_PSM);
             break;
         }
 
@@ -467,6 +503,8 @@ static void l2cap_btu_exec(void *ctx)
             }
         }
         if (ret == -EALREADY) {
+            /* Unwind optimistic chan_add (single-channel-per-(conn,psm) design boundary). */
+            bt_le_l2cap_post_disconnected(cmd->connect.conn_handle, L2CAP_LE_OTS_PSM);
             break;
         }
 
@@ -474,6 +512,7 @@ static void l2cap_btu_exec(void *ctx)
         if (slot == NULL) {
             LOG_ERR("[B]L2capOtsNoSlot[%u]", cmd->connect.conn_handle);
             ret = -ENOMEM;
+            bt_le_l2cap_post_disconnected(cmd->connect.conn_handle, L2CAP_LE_OTS_PSM);
             break;
         }
 

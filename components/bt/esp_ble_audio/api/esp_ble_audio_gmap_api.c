@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <zephyr/bluetooth/uuid.h>
+
 #include "esp_ble_audio_gmap_api.h"
 
 #if CONFIG_BT_GMAP
@@ -16,7 +18,7 @@ esp_err_t esp_ble_audio_gmap_cb_register(const esp_ble_audio_gmap_cb_t *cb)
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_gmap_cb_register(cb);
 
@@ -35,7 +37,7 @@ esp_err_t esp_ble_audio_gmap_discover(uint16_t conn_handle)
     void *conn;
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     conn = bt_le_acl_conn_find(conn_handle);
     if (conn == NULL) {
@@ -240,6 +242,9 @@ static bool valid_gmap_features(esp_ble_audio_gmap_role_t role,
     return true;
 }
 
+static esp_ble_audio_gmap_role_t gmap_role;
+static uint32_t gmap_init_gen;
+
 esp_err_t esp_ble_audio_gmap_register(esp_ble_audio_gmap_role_t role,
                                       esp_ble_audio_gmap_feat_t features)
 {
@@ -250,9 +255,18 @@ esp_err_t esp_ble_audio_gmap_register(esp_ble_audio_gmap_role_t role,
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
+
+    if (!bt_le_audio_svc_add_allowed(BT_UUID_GMAS_VAL)) {
+        bt_le_host_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
 
     err = bt_gmap_register(role, features);
+    if (err == 0) {
+        gmap_role = role;
+        gmap_init_gen = bt_le_audio_init_gen_get();
+    }
 
     bt_le_host_unlock();
 
@@ -266,6 +280,7 @@ esp_err_t esp_ble_audio_gmap_register(esp_ble_audio_gmap_role_t role,
 esp_err_t esp_ble_audio_gmap_set_role(esp_ble_audio_gmap_role_t role,
                                       esp_ble_audio_gmap_feat_t features)
 {
+    esp_err_t ret = ESP_OK;
     int err;
 
     if (valid_gmap_role(role) == false ||
@@ -273,16 +288,31 @@ esp_err_t esp_ble_audio_gmap_set_role(esp_ble_audio_gmap_role_t role,
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
-    err = bt_gmap_set_role(role, features);
-
-    bt_le_host_unlock();
-
-    if (err) {
-        return ESP_FAIL;
+    /* Reset cached role when audio has been re-initialized in a new cycle */
+    if (gmap_init_gen != bt_le_audio_init_gen_get()) {
+        gmap_role = 0;
+        gmap_init_gen = bt_le_audio_init_gen_get();
     }
 
-    return ESP_OK;
+    /* Changing GMAP role is disallowed once GMAS is locked (after start, or on
+     * NimBLE once GMAS has been registered in the GATT DB); only feature updates
+     * for the same role remain allowed. */
+    if (bt_le_audio_gmas_role_locked() && role != gmap_role) {
+        ret = ESP_ERR_INVALID_STATE;
+        goto unlock;
+    }
+
+    err = bt_gmap_set_role(role, features);
+    if (err) {
+        ret = ESP_FAIL;
+    } else {
+        gmap_role = role;
+    }
+
+unlock:
+    bt_le_host_unlock();
+    return ret;
 }
 #endif /* CONFIG_BT_GMAP */

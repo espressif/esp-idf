@@ -205,6 +205,11 @@ static void olcp_ind_cb(struct bt_conn *conn,
 
     LOG_DBG("OtsOlcpRecvIndAck[%04x]", err);
 
+    if (!ots->olcp_ind.ind_in_flight || ots->olcp_ind.conn != conn) {
+        LOG_WRN("OtsOlcpStaleIndAck[%02x]", err);
+        return;
+    }
+
     ots->olcp_ind.ind_in_flight = false;
     ots->olcp_ind.conn = NULL;
 }
@@ -260,7 +265,11 @@ ssize_t bt_gatt_ots_olcp_write(struct bt_conn *conn,
 
     LOG_DBG("OtsOlcpGattWr");
 
-    if (!ots->olcp_ind.is_enabled) {
+    if (!bt_ots_conn_acquire(ots, conn)) {
+        return BT_GATT_ERR(BT_GATT_OTS_CONCURRENCY_LIMIT_EXCEEDED);
+    }
+
+    if (!bt_gatt_is_subscribed(conn, attr, BT_GATT_CCC_INDICATE)) {
         LOG_WRN("OtsOlcpIndNotEnabled");
         return BT_GATT_ERR(BT_ATT_ERR_CCC_IMPROPER_CONF);
     }
@@ -332,13 +341,14 @@ void bt_gatt_ots_olcp_cfg_changed(const struct bt_gatt_attr *attr,
     struct bt_gatt_ots_indicate *olcp_ind =
         CONTAINER_OF((struct bt_gatt_ccc_managed_user_data *) attr->user_data,
                      struct bt_gatt_ots_indicate, ccc);
+    bool is_enabled;
 
     LOG_DBG("OtsOlcpCccd[%04x]", value);
 
-    olcp_ind->is_enabled = false;
-    if (value == BT_GATT_CCC_INDICATE) {
-        olcp_ind->is_enabled = true;
-    } else {
+    is_enabled = ((value & BT_GATT_CCC_INDICATE) != 0U);
+    if (!is_enabled ||
+            (olcp_ind->ind_in_flight && olcp_ind->conn != NULL &&
+             !bt_gatt_is_subscribed(olcp_ind->conn, attr, BT_GATT_CCC_INDICATE))) {
         LOG_DBG("OtsOlcpIndClrOnCcc");
         (void)k_work_cancel_delayable(&olcp_ind->work);
         olcp_ind->ind_in_flight = false;
