@@ -34,7 +34,7 @@ FreeRTOS
 
 睡眠及低功耗相关代码（``esp_sleep.h``、Light-sleep 和 Deep-sleep、睡眠保留等）已从 ``esp_hw_support`` 组件移至新的 ``esp_sleep`` 组件。API 保持不变，且 ``esp_hw_support`` 已将 ``esp_sleep`` 列为公共依赖项，因此现有项目无需修改。使用睡眠 API 的新组件应将 ``esp_sleep`` 添加到 ``REQUIRES`` 或 ``PRIV_REQUIRES`` 中。
 
-睡眠相关的 Kconfig 选项（``CONFIG_ESP_SLEEP_*``）名称保持不变，但其菜单已从 *Component config* > *Hardware Settings* > *Sleep Config* 移至 *Component config* > *Sleep Config*。
+睡眠相关的 Kconfig 选项 (``CONFIG_ESP_SLEEP_*``) 名称保持不变，但其菜单已从 *Component config* > *Hardware Settings* > *Sleep Config* 移至 *Component config* > *Sleep Config*。
 
 OTA 更新
 --------
@@ -80,9 +80,7 @@ SPIRAM DMA 预留池
 ``extram_bss`` 链接器片段方案
 ------------------------------
 
-``extram_bss`` 方案改由 ``esp_system`` 提供，不再依赖 Wi-Fi 组件的链接器片段。
-
-如果工程或组件曾自行定义 ``[scheme:extram_bss]`` 来弥补该方案缺失的问题，升级时请删除自定义的片段定义，保留现有映射。否则，``ldgen`` 会因重复定义而报错。
+``extram_bss`` 方案改由 ``esp_system`` 提供，不再依赖 Wi-Fi 组件的链接器片段。如果工程或组件曾自行定义 ``[scheme:extram_bss]`` 来弥补该方案缺失的问题，升级时请删除自定义的片段定义，保留现有映射。否则，``ldgen`` 会因重复定义而报错。
 
 如需保留自定义的放置规则，请为自定义方案改名，并更新相应的映射。
 
