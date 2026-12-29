@@ -49,10 +49,12 @@ COPY . /src
 WORKDIR /src
 
 # The scanner clones without submodules, and .gitmodules URLs are relative
-# to origin.
+# to origin. IDF CI passes its own clone URL so submodules come from its
+# mirror.
+ARG IDF_ORIGIN_URL=https://github.com/espressif/esp-idf.git
 RUN set -eu; \
     test -d .git || { echo "build context needs a full clone: .git is missing, or is a worktree's or submodule's .git file" >&2; exit 1; }; \
-    url=https://github.com/espressif/esp-idf.git; \
+    url="${IDF_ORIGIN_URL:?IDF_ORIGIN_URL is empty}"; \
     if git remote get-url origin >/dev/null 2>&1; then git remote set-url origin "$url"; \
     else git remote add origin "$url"; fi; \
     git submodule sync --recursive; \
@@ -63,11 +65,13 @@ RUN rm -rf "$IDF_PATH" && ln -s /src "$IDF_PATH"
 
 # Match tools and Python env to /src, esp-emu included (version and checksum
 # from /src's tools.json). The image sets IDF_PYTHON_CHECK_CONSTRAINTS=no,
-# which would skip the env sync.
+# which would skip the env sync. CMake is on_request on Linux, so "required"
+# leaves it out: install it as the official image does, or a CMake bump in
+# /src finds only the base image's older copy, which export.sh does not use.
 RUN export IDF_PYTHON_CHECK_CONSTRAINTS=yes \
     && python3 "$IDF_PATH/tools/idf_tools.py" --non-interactive install required \
       --targets="$(echo "$OSS_TARGETS" | tr ' ' ',')" \
-    && python3 "$IDF_PATH/tools/idf_tools.py" --non-interactive install esp-emu \
+    && python3 "$IDF_PATH/tools/idf_tools.py" --non-interactive install cmake esp-emu \
     && python3 "$IDF_PATH/tools/idf_tools.py" --non-interactive install-python-env
 
 # run_emu.sh and the smoke run below do not source export.sh.

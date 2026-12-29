@@ -385,6 +385,36 @@ build_docker:
     # Therefore, build a copy of the example located inside the container.
     - docker run --rm --workdir /opt/esp/idf/examples/get-started/blink ${DOCKER_TMP_IMAGE} idf.py build
 
+# Build the OSS Scanner image from this checkout as the scanner does, and run
+# its selftest offline. Submodules come from the CI mirror through the
+# clone URL, as in build_docker; the job fetches none itself.
+test_oss_scanner_image:
+  extends:
+    - .before_script:minimal
+    - .rules:labels:oss_scanner
+  stage: host_test
+  needs:
+    - job: manual_gate
+      optional: true
+  image: espressif/docker-builder:1
+  # amd64: docker-builder has no arm64 image, and some brew dind runners are arm64.
+  tags: [brew, dind, amd64]
+  timeout: 1 hour
+  # No submodule cache: it would be copied into the image with the checkout.
+  cache: []
+  artifacts:
+    when: always
+    paths:
+      - oss-scanner-check/
+    expire_in: 1 week
+  script:
+    - sh .oss-scanner/check_image.sh . oss-scanner-check --build-arg "IDF_ORIGIN_URL=${CI_REPOSITORY_URL}"
+  # check_image.sh's own cleanup does not run when the job is cancelled or
+  # times out; the image is many GB.
+  after_script:
+    - docker rm -f "oss-scanner-check-${CI_JOB_ID}" >/dev/null 2>&1 || true
+    - docker rmi -f "oss-scanner-check:${CI_JOB_ID}" >/dev/null 2>&1 || true
+
 ############################
 # Host test with test apps #
 ############################
