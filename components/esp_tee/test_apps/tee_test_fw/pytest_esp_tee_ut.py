@@ -3,6 +3,8 @@
 import logging
 import random
 import re
+import struct
+import zlib
 from enum import Enum
 from pathlib import Path
 
@@ -445,9 +447,57 @@ def test_esp_tee_ota_rollback(dut: IdfDut) -> None:
     if rst_rsn not in {'LP_WDT_SYS', 'RTC_WDT_SYS'}:
         raise RuntimeError('Incorrect reset reason observed after TEE image failure!')
 
-    # after rollback
+    # after rollback: reset once the fallback is selected, before esp_tee_init confirms it
     dut.expect('TEE otadata - Current image state: PENDING_VERIFY', timeout=10)
-    tee_ota_stage_checks(dut, TeeOtaStage.REBOOT, '0x10000')
+    dut.expect('reading image header @ 0x10000', timeout=10)
+    dut.serial.hard_reset()
+
+    # the fallback image still boots; a late reset finds it already confirmed
+    dut.expect('TEE otadata - Current image state: VALID/UNDEFINED', timeout=10)
+    dut.expect('Loaded TEE app from partition at offset 0x10000', timeout=10)
+    match = dut.expect(
+        r'Rollback succeeded, erasing the passive TEE partition|Current image already has been marked VALID', timeout=10
+    )
+    dut.expect_exact('Press ENTER to see the list of tests')
+
+    if b'already' in match.group(0):
+        logging.warning('Reset landed after the fallback image was confirmed, rollback window not exercised')
+    else:
+        # the passive TEE partition is erased after the rollback
+        assert dut.serial.custom_is_partition_erased('tee_1'), 'Passive TEE partition not erased'
+
+
+@idf_parametrize(
+    'config, target, skip_autoflash, markers',
+    CONFIG_OTA_NO_AUTOFLASH,
+    indirect=['config', 'target', 'skip_autoflash'],
+)
+def test_esp_tee_ota_torn_otadata(dut: IdfDut, tmp_path: Path) -> None:
+    sector_size = 0x1000
+    # Expected otadata entry: {magic, version, tee_0, VALID, reserved...} followed by its CRC32
+    entry = struct.pack('<IBBBB5I', 0x4337E1E1, 0, 0x30, 0xAA, 0, 0, 0, 0, 0, 0)
+    entry += struct.pack('<I', zlib.crc32(entry))
+
+    # Power loss during the first otadata write: sector 0 partially written, sector 1 still erased
+    otadata = tmp_path / 'tee_otadata.bin'
+    otadata.write_bytes(entry[:16].ljust(sector_size, b'\xff') + b'\xff' * sector_size)
+
+    dut.serial.flash()
+    dut.serial.custom_write_partition('tee_otadata', str(otadata))
+
+    # Recovery boot: tee_0 is selected and otadata is re-initialized
+    dut.expect('First tee_otadata sector is invalid and the second is blank', timeout=10)
+    tee_ota_stage_checks(dut, TeeOtaStage.PRE, '0x10000')
+    dut.expect_exact('Press ENTER to see the list of tests')
+
+    # Both otadata copies are restored
+    data = dut.serial.custom_read_partition('tee_otadata')
+    assert data[: len(entry)] == entry
+    assert data[sector_size : sector_size + len(entry)] == entry
+
+    # The next boot (after the read-back reset) uses the restored otadata
+    tee_ota_stage_checks(dut, TeeOtaStage.PRE, '0x10000')
+    dut.expect_exact('Press ENTER to see the list of tests')
 
 
 @idf_parametrize(

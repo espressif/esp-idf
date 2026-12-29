@@ -89,6 +89,12 @@ static esp_err_t write_tee_otadata(esp_tee_ota_select_entry_t *tee_otadata, cons
     return err;
 }
 
+static bool is_tee_otadata_valid(const esp_tee_ota_select_entry_t *otadata)
+{
+    uint32_t crc = esp_rom_crc32_le(0, (uint8_t const *)otadata, (sizeof(esp_tee_ota_select_entry_t) - sizeof(uint32_t)));
+    return (otadata->magic == TEE_OTADATA_MAGIC && otadata->crc == crc);
+}
+
 static esp_err_t get_valid_tee_otadata(const esp_partition_pos_t *tee_ota_info, esp_tee_ota_select_entry_t *tee_otadata)
 {
     esp_tee_ota_select_entry_t two_otadata[2] = {0};
@@ -102,29 +108,28 @@ static esp_err_t get_valid_tee_otadata(const esp_partition_pos_t *tee_ota_info, 
     // Check if the contents of both the otadata sectors match
     bool sectors_match = (memcmp(&two_otadata[0], &two_otadata[1], sizeof(esp_tee_ota_select_entry_t)) == 0);
     if (sectors_match) {
-        if (memcmp(&two_otadata[0], &blank_otadata, sizeof(esp_tee_ota_select_entry_t)) != 0) {
-            uint32_t crc = esp_rom_crc32_le(0, (uint8_t const *)two_otadata, (sizeof(esp_tee_ota_select_entry_t) - sizeof(uint32_t)));
-            if (two_otadata[0].magic != TEE_OTADATA_MAGIC || crc != two_otadata[0].crc) {
-                ESP_LOGE(TAG, "TEE otadata[0] magic or CRC verification failed");
-                return ESP_FAIL;
-            }
+        if (memcmp(&two_otadata[0], &blank_otadata, sizeof(esp_tee_ota_select_entry_t)) != 0 &&
+                !is_tee_otadata_valid(&two_otadata[0])) {
+            ESP_LOGE(TAG, "TEE otadata[0] magic or CRC verification failed");
+            return ESP_FAIL;
         }
         memcpy(tee_otadata, &two_otadata[0], sizeof(esp_tee_ota_select_entry_t));
         ESP_LOGV(TAG, "Both tee_otadata sectors are the same");
     } else {
-        uint32_t crc_otadata0 = esp_rom_crc32_le(0, (uint8_t const *)&two_otadata[0], (sizeof(esp_tee_ota_select_entry_t) - sizeof(uint32_t)));
-        uint32_t crc_otadata1 = esp_rom_crc32_le(0, (uint8_t const *)&two_otadata[1], (sizeof(esp_tee_ota_select_entry_t) - sizeof(uint32_t)));
-
-        if (crc_otadata0 == two_otadata[0].crc) {
+        if (is_tee_otadata_valid(&two_otadata[0])) {
             ESP_LOGV(TAG, "Second tee_otadata sector is invalid - copying contents from first sector");
             // Copy contents of first tee_otadata sector into second
             write_tee_otadata_sector(&two_otadata[0], tee_ota_info->offset + FLASH_SECTOR_SIZE);
             memcpy(tee_otadata, &two_otadata[0], sizeof(esp_tee_ota_select_entry_t));
-        } else if (crc_otadata1 == two_otadata[1].crc) {
+        } else if (is_tee_otadata_valid(&two_otadata[1])) {
             ESP_LOGV(TAG, "First tee_otadata sector is invalid - copying contents from second sector");
             // Copy contents of second tee_otadata sector into first
             write_tee_otadata_sector(&two_otadata[1], tee_ota_info->offset);
             memcpy(tee_otadata, &two_otadata[1], sizeof(esp_tee_ota_select_entry_t));
+        } else if (memcmp(&two_otadata[1], &blank_otadata, sizeof(esp_tee_ota_select_entry_t)) == 0) {
+            /* NOTE: Interrupted first write - report blank so that the caller re-initializes it */
+            ESP_LOGW(TAG, "First tee_otadata sector is invalid and the second is blank - treating as blank");
+            memcpy(tee_otadata, &blank_otadata, sizeof(esp_tee_ota_select_entry_t));
         } else {
             ESP_LOGE(TAG, "Both tee_otadata sectors are invalid!");
             abort();
@@ -247,7 +252,8 @@ int bootloader_utility_tee_get_selected_boot_partition(const bootloader_state_t 
             if (!check_tee_anti_rollback(&bs->tee[boot_partition & 0x01])) {
                 ESP_LOGD(TAG, "New TEE image has a lower secure version, not selected");
                 boot_partition = other_partition;
-                if (update_tee_otadata(tee_ota_info, boot_partition, ESP_TEE_OTA_IMG_INVALID) != ESP_OK) {
+                /* NOTE: Not INVALID - keeps the fallback bootable until esp_tee_init confirms it */
+                if (update_tee_otadata(tee_ota_info, boot_partition, ESP_TEE_OTA_IMG_UNDEFINED) != ESP_OK) {
                     return -1;
                 }
                 break;
@@ -259,7 +265,8 @@ int bootloader_utility_tee_get_selected_boot_partition(const bootloader_state_t 
         case ESP_TEE_OTA_IMG_PENDING_VERIFY:
             ESP_LOGD(TAG, "TEE otadata - Current image state: PENDING_VERIFY");
             boot_partition = other_partition;
-            if (update_tee_otadata(tee_ota_info, boot_partition, ESP_TEE_OTA_IMG_INVALID) != ESP_OK) {
+            /* NOTE: Not INVALID, see the anti-rollback case above */
+            if (update_tee_otadata(tee_ota_info, boot_partition, ESP_TEE_OTA_IMG_UNDEFINED) != ESP_OK) {
                 return -1;
             }
             break;
@@ -338,19 +345,24 @@ int bootloader_utility_tee_get_next_update_partition(const esp_partition_pos_t *
 
 esp_err_t bootloader_utility_tee_mark_app_valid_and_cancel_rollback(const esp_partition_pos_t *tee_ota_info)
 {
-    esp_tee_ota_select_entry_t two_otadata[2];
+    esp_tee_ota_select_entry_t otadata = {};
 
-    esp_err_t err = read_tee_otadata(tee_ota_info, two_otadata);
+    esp_err_t err = get_valid_tee_otadata(tee_ota_info, &otadata);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to fetch TEE otadata!");
         return err;
     }
 
-    if (two_otadata[0].ota_state == ESP_TEE_OTA_IMG_VALID) {
+    if (otadata.ota_state == ESP_TEE_OTA_IMG_VALID) {
         ESP_LOGD(TAG, "TEE otadata - Current image already has been marked VALID");
         return ESP_ERR_INVALID_STATE;
     }
 
     int tee_app_slot = bootloader_utility_tee_get_boot_partition(tee_ota_info);
+    if (tee_app_slot != PART_SUBTYPE_TEE_0 && tee_app_slot != PART_SUBTYPE_TEE_1) {
+        ESP_LOGE(TAG, "Invalid TEE boot partition in otadata");
+        return ESP_FAIL;
+    }
+
     return update_tee_otadata(tee_ota_info, (uint8_t)tee_app_slot, ESP_TEE_OTA_IMG_VALID);
 }
