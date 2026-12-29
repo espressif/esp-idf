@@ -43,6 +43,81 @@ TEST_CASE("DW_GDMA channel allocation", "[DW_GDMA]")
     }
 }
 
+static bool IRAM_ATTR test_dw_gdma_cache_safe_cb(dw_gdma_channel_handle_t chan,
+                                                 const dw_gdma_trans_done_event_data_t *event_data,
+                                                 void *user_data)
+{
+    (void)chan;
+    (void)event_data;
+    (void)user_data;
+    return false;
+}
+
+TEST_CASE("DW_GDMA channels sharing an interrupt have matching cache-safe flags", "[DW_GDMA]")
+{
+    const bool cache_safe_flags[][2] = {
+        {false, false},
+        {true, true},
+        {false, true},
+        {true, false},
+    };
+    dw_gdma_channel_static_config_t static_config = {
+        .block_transfer_type = DW_GDMA_BLOCK_TRANSFER_CONTIGUOUS,
+        .role = DW_GDMA_ROLE_MEM,
+        .num_outstanding_requests = 1,
+    };
+    dw_gdma_event_callbacks_t cbs = {
+        .on_full_trans_done = test_dw_gdma_cache_safe_cb,
+    };
+
+    for (size_t i = 0; i < sizeof(cache_safe_flags) / sizeof(cache_safe_flags[0]); i++) {
+        dw_gdma_channel_handle_t chans[2] = {};
+        for (size_t j = 0; j < sizeof(chans) / sizeof(chans[0]); j++) {
+            dw_gdma_channel_alloc_config_t alloc_config = {
+                .src = static_config,
+                .dst = static_config,
+                .flags.isr_cache_safe = cache_safe_flags[i][j],
+            };
+            TEST_ESP_OK(dw_gdma_new_channel(&alloc_config, &chans[j]));
+        }
+
+        TEST_ESP_OK(dw_gdma_channel_register_event_callbacks(chans[0], &cbs, NULL));
+        esp_err_t expected = cache_safe_flags[i][0] == cache_safe_flags[i][1] ? ESP_OK : ESP_ERR_INVALID_ARG;
+        TEST_ESP_ERR(expected, dw_gdma_channel_register_event_callbacks(chans[1], &cbs, NULL));
+
+        TEST_ESP_OK(dw_gdma_del_channel(chans[1]));
+        TEST_ESP_OK(dw_gdma_del_channel(chans[0]));
+    }
+}
+
+TEST_CASE("DW_GDMA only rejects PSRAM callback context for cache-safe channels", "[DW_GDMA]")
+{
+    dw_gdma_channel_static_config_t static_config = {
+        .block_transfer_type = DW_GDMA_BLOCK_TRANSFER_CONTIGUOUS,
+        .role = DW_GDMA_ROLE_MEM,
+        .num_outstanding_requests = 1,
+    };
+    dw_gdma_channel_alloc_config_t alloc_config = {
+        .src = static_config,
+        .dst = static_config,
+    };
+    dw_gdma_event_callbacks_t cbs = {
+        .on_full_trans_done = test_dw_gdma_cache_safe_cb,
+    };
+    void *user_data = heap_caps_malloc(1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    TEST_ASSERT_NOT_NULL(user_data);
+
+    for (int cache_safe = 0; cache_safe <= 1; cache_safe++) {
+        dw_gdma_channel_handle_t chan = NULL;
+        alloc_config.flags.isr_cache_safe = cache_safe;
+        TEST_ESP_OK(dw_gdma_new_channel(&alloc_config, &chan));
+        esp_err_t expected = cache_safe ? ESP_ERR_INVALID_ARG : ESP_OK;
+        TEST_ESP_ERR(expected, dw_gdma_channel_register_event_callbacks(chan, &cbs, user_data));
+        TEST_ESP_OK(dw_gdma_del_channel(chan));
+    }
+    free(user_data);
+}
+
 static bool test_dw_gdma_conti_mode_trans_done_cb(dw_gdma_channel_handle_t chan, const dw_gdma_trans_done_event_data_t *event_data, void *user_data)
 {
     BaseType_t task_woken = pdFALSE;

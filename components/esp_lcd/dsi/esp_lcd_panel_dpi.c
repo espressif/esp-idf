@@ -159,6 +159,9 @@ static esp_err_t dpi_panel_create_dma_link(esp_lcd_dpi_panel_t *dpi_panel)
         },
         .flow_controller = DW_GDMA_FLOW_CTRL_SELF, // DMA as the flow controller
         .chan_priority = 1,
+#if CONFIG_LCD_DSI_ISR_CACHE_SAFE
+        .flags.isr_cache_safe = true,
+#endif
     };
     ESP_RETURN_ON_ERROR(dw_gdma_new_channel(&dma_alloc_config, &dma_chan), TAG, "create DMA channel failed");
     dpi_panel->dma_chan = dma_chan;
