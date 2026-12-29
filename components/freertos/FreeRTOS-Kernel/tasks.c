@@ -6,7 +6,7 @@
  *
  * SPDX-License-Identifier: MIT
  *
- * SPDX-FileContributor: 2023-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileContributor: 2023-2026 Espressif Systems (Shanghai) CO LTD
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy of
  * this software and associated documentation files (the "Software"), to deal in
@@ -164,6 +164,11 @@
  *   - If a yield is required on the current core, this macro return pdTRUE
  *   - if a yield is required on the other core, this macro will internally
  *     trigger it.
+ *   - if no core with a running scheduler can take the task, the yield is
+ *     pended on each compatible core that has suspended its scheduler and
+ *     runs a lower priority task (or an equal priority task if
+ *     xYieldEqualPriority is pdTRUE). The xTaskResumeAll() of each such core
+ *     performs the yield.
  *
  * - In SMP, these macros must be called from a critical section (where the
  *   kernel locks are taken).
@@ -241,6 +246,24 @@
         ( void ) pxTCB;                                                             \
         ( ( uxSchedulerSuspended[ 0 ] == ( UBaseType_t ) 0U ) ) ? pdTRUE : pdFALSE; \
     } )
+#endif /* configNUMBER_OF_CORES > 1 */
+/*-----------------------------------------------------------*/
+
+/* Macro to get the core whose pending ready list must hold a task readied
+ * while it cannot be scheduled. Use it only when taskCAN_BE_SCHEDULED()
+ * returned pdFALSE for the task. The returned core has then suspended its
+ * scheduler, and only its xTaskResumeAll() drains its pending ready list. A
+ * task pinned to core X therefore goes to core X's list, even when an ISR on
+ * the other core readies it. An unpinned task cannot be scheduled only while
+ * both cores have suspended their schedulers, so the current core's list is
+ * used. Same rule as in xTaskRemoveFromEventList().
+ *
+ * - In SMP, this macro must be called from a critical section (where the
+ *   kernel lock is taken). */
+#if ( configNUMBER_OF_CORES > 1 )
+    #define taskPENDING_READY_CORE( pxTCB, xCurCoreID )    ( ( ( pxTCB )->xCoreID == tskNO_AFFINITY ) ? ( xCurCoreID ) : ( pxTCB )->xCoreID )
+#else
+    #define taskPENDING_READY_CORE( pxTCB, xCurCoreID )    ( ( void ) ( pxTCB ), ( xCurCoreID ) )
 #endif /* configNUMBER_OF_CORES > 1 */
 /*-----------------------------------------------------------*/
 
@@ -598,6 +621,10 @@ static BaseType_t prvCreateIdleTasks( void );
  *   other core.
  * - A core (current or other) will only yield if their schedulers are not
  *   suspended.
+ * - If no such core can be yielded, the yield is pended on every compatible
+ *   core that has suspended its scheduler and runs a lower priority task (or
+ *   an equal priority task if xYieldEqualPriority is pdTRUE). The
+ *   xTaskResumeAll() of each such core performs the yield.
  *
  * Todo: This can be optimized (IDF-5772)
  *
@@ -607,6 +634,8 @@ static BaseType_t prvCreateIdleTasks( void );
  * Exit:
  * - Returns pdTRUE if the current core requires yielding
  * - The other core will be triggered to yield if required
+ * - A yield is pended on each core that has suspended its scheduler, if
+ *   required
  *
  * @note This function must be called from a critical section where the kernel
  *       lock is taken).
@@ -859,6 +888,24 @@ static void prvAddNewTaskToReadyList( TCB_t * pxNewTCB ) PRIVILEGED_FUNCTION;
         }
         else
         {
+            /* No core with a running scheduler can take the task. A task
+             * readied from task context goes directly on the ready list, so
+             * xYieldPending is the only record of the yield. Pend the yield on
+             * each compatible core that has suspended its scheduler and runs a
+             * lower priority task (or an equal priority task if
+             * xYieldEqualPriority is pdTRUE). */
+            BaseType_t xCoreID;
+
+            for( xCoreID = 0; xCoreID < configNUMBER_OF_CORES; xCoreID++ )
+            {
+                if( ( taskIS_AFFINITY_COMPATIBLE( xCoreID, pxTCB ) == pdTRUE ) &&
+                    ( uxTaskPriority > pxCurrentTCBs[ xCoreID ]->uxPriority ) &&
+                    ( uxSchedulerSuspended[ xCoreID ] != ( UBaseType_t ) 0U ) )
+                {
+                    xYieldPending[ xCoreID ] = pdTRUE;
+                }
+            }
+
             xYieldRequiredCurrentCore = pdFALSE;
         }
 
@@ -2263,7 +2310,10 @@ static void prvAddNewTaskToReadyList( TCB_t * pxNewTCB )
                     /* The delayed or ready lists cannot be accessed so the task
                      * is held in the pending ready list until the scheduler is
                      * unsuspended. */
-                    vListInsertEnd( &( xPendingReadyList[ xCurCoreID ] ), &( pxTCB->xEventListItem ) );
+                    #if ( configNUMBER_OF_CORES > 1 )
+                        configASSERT( uxSchedulerSuspended[ taskPENDING_READY_CORE( pxTCB, xCurCoreID ) ] != ( UBaseType_t ) 0U );
+                    #endif /* configNUMBER_OF_CORES > 1 */
+                    vListInsertEnd( &( xPendingReadyList[ taskPENDING_READY_CORE( pxTCB, xCurCoreID ) ] ), &( pxTCB->xEventListItem ) );
                 }
             }
             else
@@ -6135,7 +6185,10 @@ TickType_t uxTaskResetEventItemValue( void )
                 {
                     /* The delayed and ready lists cannot be accessed, so hold
                      * this task pending until the scheduler is resumed. */
-                    listINSERT_END( &( xPendingReadyList[ xCurCoreID ] ), &( pxTCB->xEventListItem ) );
+                    #if ( configNUMBER_OF_CORES > 1 )
+                        configASSERT( uxSchedulerSuspended[ taskPENDING_READY_CORE( pxTCB, xCurCoreID ) ] != ( UBaseType_t ) 0U );
+                    #endif /* configNUMBER_OF_CORES > 1 */
+                    listINSERT_END( &( xPendingReadyList[ taskPENDING_READY_CORE( pxTCB, xCurCoreID ) ] ), &( pxTCB->xEventListItem ) );
                 }
 
                 if( taskIS_YIELD_REQUIRED( pxTCB, pdFALSE ) == pdTRUE )
@@ -6229,7 +6282,10 @@ TickType_t uxTaskResetEventItemValue( void )
                 {
                     /* The delayed and ready lists cannot be accessed, so hold
                      * this task pending until the scheduler is resumed. */
-                    listINSERT_END( &( xPendingReadyList[ xCurCoreID ] ), &( pxTCB->xEventListItem ) );
+                    #if ( configNUMBER_OF_CORES > 1 )
+                        configASSERT( uxSchedulerSuspended[ taskPENDING_READY_CORE( pxTCB, xCurCoreID ) ] != ( UBaseType_t ) 0U );
+                    #endif /* configNUMBER_OF_CORES > 1 */
+                    listINSERT_END( &( xPendingReadyList[ taskPENDING_READY_CORE( pxTCB, xCurCoreID ) ] ), &( pxTCB->xEventListItem ) );
                 }
 
                 if( taskIS_YIELD_REQUIRED( pxTCB, pdFALSE ) == pdTRUE )
