@@ -147,3 +147,15 @@
 "labels:buildv2":
   labels:
     - buildv2
+
+# Builds the OSS Scanner image and runs .oss-scanner/selftest.sh in it.
+# The "labels:" prefix keeps it off release branches and tags: the image is
+# built on espressif/idf:latest, which follows master. It runs on master
+# pushes, the label and MR changes to its patterns.
+"labels:oss_scanner":
+  labels:
+    - oss_scanner
+  specific_rules:
+    - if-master-push
+  patterns:
+    - oss_scanner

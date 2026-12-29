@@ -1,4 +1,5 @@
 .oss-scanner/build_apps.sh
+.oss-scanner/check_image.sh
 .oss-scanner/run_emu.sh
 .oss-scanner/selftest.sh
 components/app_update/otatool.py

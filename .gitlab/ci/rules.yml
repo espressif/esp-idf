@@ -156,6 +156,11 @@
 .patterns-docker: &patterns-docker
   - "tools/docker/**/*"
 
+.patterns-oss_scanner: &patterns-oss_scanner
+  - ".oss-scanner/**/*"
+  # esp-emu version the image installs
+  - "tools/tools.json"
+
 .patterns-submodule: &patterns-submodule
   - "components/bootloader/subproject/components/micro-ecc/micro-ecc"
   - "components/bt/controller/lib_esp32"
@@ -291,6 +296,9 @@
 .if-label-nvs_coverage: &if-label-nvs_coverage
   if: '$BOT_LABEL_NVS_COVERAGE || $CI_MERGE_REQUEST_LABELS =~ /^(?:[^,\n\r]+,)*nvs_coverage(?:,[^,\n\r]+)*$/i'
 
+.if-label-oss_scanner: &if-label-oss_scanner
+  if: '$BOT_LABEL_OSS_SCANNER || $CI_MERGE_REQUEST_LABELS =~ /^(?:[^,\n\r]+,)*oss_scanner(?:,[^,\n\r]+)*$/i'
+
 .if-label-submodule: &if-label-submodule
   if: '$BOT_LABEL_SUBMODULE || $CI_MERGE_REQUEST_LABELS =~ /^(?:[^,\n\r]+,)*submodule(?:,[^,\n\r]+)*$/i'
 
@@ -384,6 +392,15 @@
     - <<: *if-revert-branch
       when: never
     - <<: *if-label-nvs_coverage
+
+.rules:labels:oss_scanner:
+  rules:
+    - <<: *if-revert-branch
+      when: never
+    - <<: *if-master-push
+    - <<: *if-label-oss_scanner
+    - <<: *if-dev-push
+      changes: *patterns-oss_scanner
 
 .rules:labels:windows_pytest_build_system:
   rules:
