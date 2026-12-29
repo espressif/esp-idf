@@ -260,11 +260,15 @@ static void nan_app_clear_one_peer_tks(const uint8_t *peer_nmi)
 
     /* NM-TK is bound to peer NMI (see nan_pasn_install_nan_pairwise_tk). */
     esp_wifi_set_nan_key_internal(NAN_WIFI_WPA_ALG_CCMP,
-                                  (uint8_t *)peer_nmi, 1, 1,
+                                  (uint8_t *)peer_nmi, NAN_NM_TK_KEY_IDX, 1,
                                   key_rsc, sizeof(key_rsc),
                                   NULL, 0, NAN_KEY_NM_TK);
 
 #ifdef CONFIG_ESP_WIFI_NAN_SECURITY
+    if (MACADDR_EQUAL(s_nan_ctx.nm_tk_holder, peer_nmi)) {
+        memset(s_nan_ctx.nm_tk_holder, 0, MACADDR_LEN);
+    }
+
     /* Clean up every NDL of this peer: delete firmware keys (ND-TK/GTK/
      * IGTK/BIGTK), wipe local key material, and clear the SA if this NDL
      * owns it. nan_find_ndl() returns only the first matching slot, so with
@@ -392,6 +396,64 @@ void esp_nan_app_clear_peer_tks(const uint8_t *peer_nmi, uint8_t service_id)
 }
 
 #endif /* CONFIG_ESP_WIFI_NAN_PAIRING */
+
+#ifdef CONFIG_ESP_WIFI_NAN_SECURITY
+/* A peer that changes its NMI (iOS does after a service restart or a PASN)
+ * leaves the NM-TK under its old NMI, where it is never used again, and the
+ * firmware then refuses the NM-TK of the new PASN. The release, install and
+ * holder update run under one lock so PASN and NDP confirm cannot interleave. */
+int esp_nan_app_nm_tk_install(const uint8_t *peer_nmi, const uint8_t *tk, size_t tk_len)
+{
+    static const uint8_t zero_mac[MACADDR_LEN] = {0};
+    uint8_t old_nmi[MACADDR_LEN] = {0};
+    uint8_t key_rsc[8] = {0};
+    bool released = false;
+    int ret;
+
+    /* All zero means "no holder", so it cannot be a peer. */
+    if (!peer_nmi || !tk || !tk_len || MACADDR_EQUAL(peer_nmi, zero_mac)) {
+        return -1;
+    }
+
+    NAN_DATA_LOCK();
+    if (!MACADDR_EQUAL(s_nan_ctx.nm_tk_holder, zero_mac) &&
+            !MACADDR_EQUAL(s_nan_ctx.nm_tk_holder, peer_nmi)) {
+        MACADDR_COPY(old_nmi, s_nan_ctx.nm_tk_holder);
+        for (int j = 0; j < ESP_WIFI_NAN_DATAPATH_MAX_PEERS; j++) {
+            /* Match on NMI alone: an initiator pre-claims its slot at ndp_id 0. */
+            if (MACADDR_EQUAL(s_nan_ctx.ndl[j].peer_nmi, old_nmi)) {
+                NAN_DATA_UNLOCK();
+                ESP_LOGW(TAG, "NM-TK held by "MACSTR" with an active or pending NDP, not released for "MACSTR,
+                         MAC2STR(old_nmi), MAC2STR(peer_nmi));
+                return -1;
+            }
+        }
+        ret = esp_wifi_set_nan_key_internal(NAN_WIFI_WPA_ALG_CCMP, old_nmi, NAN_NM_TK_KEY_IDX, 1,
+                                            key_rsc, sizeof(key_rsc),
+                                            NULL, 0, NAN_KEY_NM_TK);
+        if (ret == 0) {
+            memset(s_nan_ctx.nm_tk_holder, 0, MACADDR_LEN);
+            released = true;
+        }
+    }
+    ret = esp_wifi_set_nan_key_internal(NAN_WIFI_WPA_ALG_CCMP, (uint8_t *)peer_nmi,
+                                        NAN_NM_TK_KEY_IDX, 1,
+                                        key_rsc, sizeof(key_rsc),
+                                        (uint8_t *)tk, tk_len, NAN_KEY_NM_TK);
+    if (ret == 0) {
+        MACADDR_COPY(s_nan_ctx.nm_tk_holder, peer_nmi);
+    }
+    NAN_DATA_UNLOCK();
+
+    if (released && ret == 0) {
+        ESP_LOGI(TAG, "NM-TK of "MACSTR" released for "MACSTR, MAC2STR(old_nmi), MAC2STR(peer_nmi));
+    } else if (released) {
+        ESP_LOGW(TAG, "NM-TK of "MACSTR" released but install for "MACSTR" failed (%d), previous peer must pair again",
+                 MAC2STR(old_nmi), MAC2STR(peer_nmi), ret);
+    }
+    return ret;
+}
+#endif /* CONFIG_ESP_WIFI_NAN_SECURITY */
 
 void esp_wifi_nan_get_ipv6_linklocal_from_mac(ip6_addr_t *ip6, uint8_t *mac_addr)
 {
@@ -1537,15 +1599,7 @@ static void nan_app_ndp_confirm_cb(uint8_t status, struct ndp_cb_peer_info *peer
             }
             /* Only pairing yields an NM-TKSA (v4.0 §7.6.4.2, §7.6.6); NCS-SK NDPs have none. */
             if (pairing_akmp) {
-                ret = esp_wifi_set_nan_key_internal(NAN_WIFI_WPA_ALG_CCMP,
-                                                    peer_nmi,
-                                                    0,
-                                                    1,
-                                                    key_rsc,
-                                                    sizeof(key_rsc),
-                                                    ndl->nd_tk,
-                                                    NAN_NCS_SK_128_TK_LEN,
-                                                    NAN_KEY_NM_TK);
+                ret = esp_nan_app_nm_tk_install(peer_nmi, ndl->nd_tk, NAN_NCS_SK_128_TK_LEN);
                 if (ret != 0) {
                     ESP_LOGE(TAG, "NDP confirm: failed to install NM-TK (ndp_id=%d, ret=%d)", ndp_id, ret);
                     os_free(evt);
@@ -1997,9 +2051,10 @@ void esp_nan_action_stop(void)
 
     NAN_DATA_LOCK();
     if (nan_is_datapath_active()) {
-        nan_reset_ndl(0, true);
         esp_wifi_internal_reg_rxcb(WIFI_IF_NAN, NULL);
     }
+    /* Unconditional: a slot pre-claimed at ndp_id 0 does not count as active. */
+    nan_reset_ndl(0, true);
 
     nan_reset_service(0, true);
     s_nan_ctx.state &= ~NAN_STARTED_BIT;
@@ -2011,6 +2066,8 @@ void esp_nan_action_stop(void)
      * that nan_sec_ndp_clear_sa(ndp_id) never matches again. Running it
      * here is safe — it does not call into the wifi library. */
     nan_sec_ndp_clear_sa(0);
+    /* The WiFi library drops the NM-TK itself when NAN stops. */
+    memset(s_nan_ctx.nm_tk_holder, 0, MACADDR_LEN);
 #endif
     NAN_DATA_UNLOCK();
 
