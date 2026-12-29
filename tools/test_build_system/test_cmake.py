@@ -112,6 +112,30 @@ def _run_cmake_from_dir(cmd: list[str], cwd: Path) -> None:
         raise
 
 
+def test_toolchain_flags_utf8_build_dir(tmp_path: Path) -> None:
+    """Re-reading a response file must not split a UTF-8 path or duplicate a flag."""
+    build_dir = tmp_path / 'ČVUT'
+    (tmp_path / 'CMakeLists.txt').write_text(
+        r"""
+cmake_minimum_required(VERSION 3.22)
+project(utf8_flags NONE)
+include("$ENV{IDF_PATH}/tools/cmake/toolchain_flags.cmake")
+set(IDF_TOOLCHAIN_BUILD_DIR "${CMAKE_BINARY_DIR}/toolchain")
+file(MAKE_DIRECTORY "${IDF_TOOLCHAIN_BUILD_DIR}")
+set(specs "\"-specs=${CMAKE_BINARY_DIR}/specs/picolibc.specs\"")
+idf_toolchain_add_flags(C_COMPILE_OPTIONS "${specs}" -DREMOVE_ME LINK_OPTIONS "${specs}")
+idf_toolchain_remove_flags(C_COMPILE_OPTIONS "^-DREMOVE_ME$")
+""",
+        encoding='utf-8',
+    )
+
+    for _ in range(2):
+        _run_cmake_from_dir(['cmake', '-G', 'Ninja', '-S', '.', '-B', str(build_dir)], tmp_path)
+        for name in ('cflags', 'ldflags'):
+            flags = (build_dir / 'toolchain' / name).read_text(encoding='utf-8').splitlines()
+            assert flags == [f'"-specs={build_dir.as_posix()}/specs/picolibc.specs"']
+
+
 @pytest.mark.skipif(
     sys.platform == 'win32',
     reason='Symlink build directories are not exercised on Windows CI runners',
