@@ -839,18 +839,18 @@ Here are some logging functions provided as fixtures,
 
     def test_hello_world(
         dut: IdfDut,
-        log_performance: Callable[[str, object], None],
+        log_performance: Callable[..., None],
     ) -> None:
-        log_performance('test', 1)
+        log_performance('test', 1, 'ms')
 
 
-The above example would log the performance item with pre-defined format: ``[performance][test]: 1`` and record it under the ``properties`` tag in the JUnit report if ``--junitxml <filepath>`` is specified. The JUnit test case node would look like:
+The above example would log the performance item with pre-defined format: ``[Performance][test]: 1 ms`` and record it under the ``properties`` tag in the JUnit report if ``--junitxml <filepath>`` is specified. The JUnit test case node would look like:
 
 .. code-block:: html
 
     <testcase classname="examples.get-started.hello_world.pytest_hello_world" file="examples/get-started/hello_world/pytest_hello_world.py" line="13" name="esp32.default.test_hello_world" time="8.389">
         <properties>
-            <property name="test" value="1"/>
+            <property name="test" value="1 ms"/>
         </properties>
     </testcase>
 

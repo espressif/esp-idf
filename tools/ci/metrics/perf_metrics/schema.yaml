@@ -1,0 +1,45 @@
+---
+# ESP-IDF Performance Metrics Schema Definitions
+# This file defines the schema and validation rules for ESP-IDF performance metrics
+# We use JSON Schema for annotating and validating JSON documents' structure.
+# Read more about the JSON Schema: https://json-schema.org/understanding-json-schema/about
+$schema: "https://json-schema.org/draft/2020-12/schema"
+# Note: Each key under 'properties' will correspond to an independent document in the DB.
+# For example, 'performance' will be stored as a separate document with its data.
+properties:
+  performance:
+    properties:
+      data:
+        type: array
+        title: "Performance Metrics"
+        description: "Performance values recorded by pytest test cases via the log_performance fixture"
+        items:
+          properties:
+            app:
+              type: string
+              title: "App Path"
+              description: "App path relative to IDF_PATH"
+            target:
+              type: string
+              title: "Build Target"
+              description: "Build target (e.g. 'esp32c6')"
+            config:
+              type: string
+              title: "Build Config"
+              description: "Build configuration (e.g. 'default', 'release')"
+            test_case:
+              type: string
+              title: "Test Case"
+              description: "Pytest test case ID that recorded the metric"
+            metric:
+              type: string
+              title: "Metric Name"
+              description: "Performance metric name (e.g. 'startup_time')"
+            value:
+              type: number
+              title: "Metric Value"
+              description: "Measured value"
+            unit:
+              type: string
+              title: "Unit"
+              description: "Unit of the value (e.g. 'ms', 'bytes'); may be empty"
