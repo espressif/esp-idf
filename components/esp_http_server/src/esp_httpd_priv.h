@@ -87,6 +87,10 @@ struct sock_db {
     int fd;                                 /*!< The file descriptor for this socket */
     uint32_t sess_id;                       /*!< Unique per connection, never 0 */
     bool close_deferred;                    /*!< Server task only: close once the async request ends */
+    bool close_requested;                   /*!< Server task only: close asked; not served until it runs */
+    bool close_queued;                      /*!< Server task only: own close message in flight */
+    bool close_peer_gone;                   /*!< Server task only: WS peer left; out of select() */
+    uint32_t close_sent_at;                 /*!< Server task only: ctrl_consumed when close was sent */
     void *ctx;                              /*!< A custom context for this socket */
     bool ignore_sess_ctx_changes;           /*!< Flag indicating if session context changes should be ignored */
     void *transport_ctx;                    /*!< A custom 'transport' context for this socket, to be used by send/recv/pending */
@@ -156,6 +160,7 @@ struct httpd_data {
     struct sock_db *hd_sd;                  /*!< The socket database */
     int hd_sd_active_count;                 /*!< The number of the active sockets */
     uint32_t next_sess_id;                  /*!< Last session id given out. Server task only */
+    uint32_t ctrl_consumed;                 /*!< Datagrams read from the control socket; wraps. Server task only */
     httpd_uri_t **hd_calls;                 /*!< Registered URI handlers */
     struct httpd_req hd_req;                /*!< The current HTTPD request */
     struct httpd_req_aux hd_req_aux;        /*!< Additional data about the HTTPD request kept unexposed */
@@ -236,7 +241,22 @@ struct sock_db *httpd_sess_get(struct httpd_data *hd, int sockfd);
 
 struct sock_db *httpd_sess_get_by_id(struct httpd_data *hd, int sockfd, uint32_t sess_id);
 
-/* Server task only. Close @p session if it still has @p sess_id and @p sockfd. */
+/**
+ * @brief The control message that closes @p session if it still has its
+ *        current sess_id and the fd @p sockfd.
+ */
+static inline struct httpd_ctrl_data httpd_sess_close_msg(struct sock_db *session, int sockfd)
+{
+    return (struct httpd_ctrl_data) {
+        .hc_msg = HTTPD_CTRL_CLOSE_SESSION,
+        .hc_work_arg = session,
+        .hc_sess_id = session->sess_id,
+        .hc_fd = sockfd,
+    };
+}
+
+/* Server task only. Close @p session if it still has @p sess_id and @p sockfd. Also clears
+ * close_requested and close_queued, so the server does not send its own close again. */
 void httpd_sess_close_by_id(struct httpd_data *hd, struct sock_db *session, uint32_t sess_id, int sockfd);
 
 /* Server task only. Delete @p session now or, if it is async, once the request
@@ -348,6 +368,8 @@ bool httpd_sess_pending(struct httpd_data *hd, struct sock_db *session);
  * This may be useful if new clients are requesting for connection but
  * max number of connections is reached, in which case the client which
  * is inactive for the longest will be removed from the session.
+ * Server task only; never waits. While another session's slot is about to be
+ * freed, nothing is purged and that session's queued close, if any, is sent again.
  *
  * @param[in] hd  Server instance data
  *
@@ -682,14 +704,23 @@ esp_err_t httpd_ws_handle_control_frame(httpd_req_t *req);
 esp_err_t httpd_sess_trigger_close_(httpd_handle_t handle, struct sock_db *session, int sockfd);
 
 /**
- * @brief   Directly closes the least recently used session
- *
- * @param[in] hd  Server instance data
- *
- * @return
- *  - ESP_OK    : if session closed successfully
+ * @brief   Server task only. Request the close of @p session, after the work already
+ *          queued; it is no longer served. Never waits: the close message is sent now
+ *          if a slot is free, else as soon as one frees up.
  */
-esp_err_t httpd_sess_close_lru_direct(struct httpd_data *hd);
+void httpd_sess_request_close(struct httpd_data *hd, struct sock_db *session);
+
+/**
+ * @brief   Server task only. Record the result @p err of sending the close
+ *          message of @p session; on failure the close stays requested.
+ */
+void httpd_ctrl_close_sent(struct httpd_data *hd, struct sock_db *session, esp_err_t err);
+
+/**
+ * @brief   Server task only. A session whose requested close has no message
+ *          queued yet, or NULL.
+ */
+struct sock_db *httpd_sess_get_close_requested(struct httpd_data *hd);
 
 /** End of WebSocket related functions
  * @}
