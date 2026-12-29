@@ -196,10 +196,10 @@ I2C 主机设备需要 :cpp:type:`i2c_device_config_t` 指定的配置：
         #include "driver/i2c_master.h"
 
         i2c_master_bus_config_t i2c_mst_config = {
-            .clk_source = LP_I2C_SCLK_DEFAULT,    // LP I2C 的时钟源，可能与 HP I2C 不同
+            .lp_source_clk = LP_I2C_SCLK_DEFAULT, // LP I2C 的时钟源，可能与 HP I2C 不同
             .i2c_port = LP_I2C_NUM_0,             // 分配给 LP I2C 端口
             .scl_io_num = 7,                      // SCL IO 编号。请参阅技术参考手册
-            .sda_io_num = 6,                      // SDA IO 编号号。请参阅技术参考手册
+            .sda_io_num = 6,                      // SDA IO 编号。请参阅技术参考手册
             .glitch_ignore_cnt = 7,
             .flags.enable_internal_pullup = true,
         };
@@ -242,7 +242,7 @@ I2C 从机设备需要 :cpp:type:`i2c_slave_config_t` 指定的配置：
     :SOC_I2C_SLAVE_SUPPORT_BROADCAST: - :cpp:member:`i2c_slave_config_t::broadcast_en` 如果要启用从机广播，请将该成员变量设为 true。当从机设备接收到来自主机设备的通用调用地址 0x00，且后面的读写位为 0 时，无论从机设备自身地址如何，都会响应主机设备。
     - :cpp:member:`i2c_slave_config_t::enable_internal_pullup` 置 true 使能内部上拉。尽管如此，强烈建议使用外部上拉电阻。
 
-一旦填充好 :cpp:type:`i2c_slave_config_t` 结构体的必要参数，就可调用 :cpp:func:`i2c_new_slave_device` 来分配和初始化 I2C 主机总线。如果函数运行正确，则将返回一个 I2C 总线句柄。若没有可用的 I2C 端口，此函数将返回 :c:macro:`ESP_ERR_NOT_FOUND` 错误。
+一旦填充好 :cpp:type:`i2c_slave_config_t` 结构体的必要参数，就可调用 :cpp:func:`i2c_new_slave_device` 来分配和初始化 I2C 从机设备。如果函数运行正确，则将返回一个 I2C 从机设备句柄。若没有可用的 I2C 端口，此函数将返回 :c:macro:`ESP_ERR_NOT_FOUND` 错误。
 
 .. code:: c
 
@@ -324,10 +324,14 @@ I2C 主机写入操作还支持在单次传输事务中传输多个 buffer。如
         control_phase_size = 1;
     }
 
+    uint8_t cmds[4] = {0};
     uint8_t *cmd_buffer = NULL;
     size_t cmd_buffer_size = 0;
     if (/*condition*/) {
-        uint8_t cmds[4] = {BYTESHIFT(lcd_cmd, 3), BYTESHIFT(lcd_cmd, 2), BYTESHIFT(lcd_cmd, 1), BYTESHIFT(lcd_cmd, 0)};
+        cmds[0] = BYTESHIFT(lcd_cmd, 3);
+        cmds[1] = BYTESHIFT(lcd_cmd, 2);
+        cmds[2] = BYTESHIFT(lcd_cmd, 1);
+        cmds[3] = BYTESHIFT(lcd_cmd, 0);
         cmd_buffer = cmds;
         cmd_buffer_size = 4;
     }
@@ -567,7 +571,7 @@ I2C 从机写入
 I2C 从机读取
 ~~~~~~~~~~~~
 
-与写入事件一样，你也可以通过注册 :cpp:member:`i2c_slave_event_callbacks_t::on_receive` 回调函数来获取 I2C 从机读取事件。在触发请求事件的任务中，你可以保存数据并执行后续操作。
+与写入事件一样，你也可以通过注册 :cpp:member:`i2c_slave_event_callbacks_t::on_receive` 回调函数来获取 I2C 从机读取事件。在触发接收事件的任务中，你可以保存数据并执行后续操作。
 
 以下是接收数据的简单示例：
 
