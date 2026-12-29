@@ -2062,3 +2062,595 @@ TEST_CASE("I2S_reconfig_slot_reset_dma_state_test", "[i2s]")
     TEST_ESP_OK(i2s_del_channel(tx_handle));
     TEST_ESP_OK(i2s_del_channel(rx_handle));
 }
+
+#if SOC_I2S_SUPPORTS_RX_RECOMB
+#define I2S_RECOMB_SLOT_NUM       8
+#define I2S_RECOMB_DESC_NUM       6
+#define I2S_RECOMB_FRAME_NUM      32
+#define I2S_RECOMB_VERIFY_FRAMES  128
+/* Cover the buffers already queued before the reader runs, then the frames under check. */
+#define I2S_RECOMB_READ_FRAMES    ((I2S_RECOMB_DESC_NUM + 2) * I2S_RECOMB_FRAME_NUM + I2S_RECOMB_VERIFY_FRAMES)
+
+typedef struct {
+    i2s_chan_handle_t rx_handle;
+    void *buf;
+    size_t len;
+    volatile size_t bytes_read;
+    volatile esp_err_t ret;
+    volatile bool done;
+} i2s_recomb_reader_ctx_t;
+
+typedef struct {
+    volatile uint32_t cb_count;
+    volatile size_t last_size;
+    volatile i2s_chan_handle_t last_handle;
+} i2s_recomb_cb_ctx_t;
+
+static IRAM_ATTR bool i2s_recomb_on_recv_callback(i2s_chan_handle_t handle, i2s_event_data_t *event, void *user_ctx)
+{
+    i2s_recomb_cb_ctx_t *ctx = (i2s_recomb_cb_ctx_t *)user_ctx;
+    ctx->cb_count++;
+    ctx->last_size = event->size;
+    ctx->last_handle = handle;
+    return false;
+}
+
+static void i2s_recomb_reader_task(void *args)
+{
+    i2s_recomb_reader_ctx_t *ctx = (i2s_recomb_reader_ctx_t *)args;
+    size_t bytes_read = 0;
+    ctx->ret = i2s_channel_read(ctx->rx_handle, ctx->buf, ctx->len, &bytes_read, 2000);
+    ctx->bytes_read = bytes_read;
+    if (ctx->ret == ESP_OK && bytes_read != ctx->len) {
+        ctx->ret = ESP_ERR_INVALID_SIZE;
+    }
+    ctx->done = true;
+    vTaskDelete(NULL);
+}
+
+/* TX writes 0,1,2,... across all 8 slots, so a sample value modulo total_slot is its slot index. */
+static bool i2s_recomb_frame_matches(const uint32_t *frame, const int *slots, int slot_num)
+{
+    uint32_t base = frame[0] - (uint32_t)slots[0];
+    if ((base % I2S_RECOMB_SLOT_NUM) != 0) {
+        return false;
+    }
+    for (int i = 0; i < slot_num; i++) {
+        if (frame[i] != base + (uint32_t)slots[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool i2s_recomb_frame_continues(const uint32_t *prev, const uint32_t *next, int slot_num)
+{
+    for (int i = 0; i < slot_num; i++) {
+        if (next[i] != prev[i] + I2S_RECOMB_SLOT_NUM) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void i2s_recomb_check_stream(const uint32_t *samples, size_t count, const int *slots, int slot_num)
+{
+    const size_t frame_width = (size_t)slot_num;
+    size_t synced_at = count;
+    for (size_t i = 0; i + frame_width * 2 <= count; i++) {
+        if (!i2s_recomb_frame_matches(&samples[i], slots, slot_num)) {
+            continue;
+        }
+        if (!i2s_recomb_frame_continues(&samples[i], &samples[i + frame_width], slot_num)) {
+            continue;
+        }
+        synced_at = i;
+        break;
+    }
+    TEST_ASSERT_LESS_THAN_MESSAGE(count, synced_at, "failed to find recomb sync frame");
+
+    size_t verified = 0;
+    for (size_t i = synced_at; verified < I2S_RECOMB_VERIFY_FRAMES; i += frame_width, verified++) {
+        TEST_ASSERT_TRUE_MESSAGE(i + frame_width <= count, "not enough recomb samples after sync");
+        TEST_ASSERT_TRUE_MESSAGE(i2s_recomb_frame_matches(&samples[i], slots, slot_num),
+                                 "recomb sample is not in the expected slot");
+        if (verified > 0) {
+            TEST_ASSERT_TRUE_MESSAGE(i2s_recomb_frame_continues(&samples[i - frame_width], &samples[i], slot_num),
+                                     "recomb frame sequence broke");
+        }
+    }
+}
+
+static void i2s_recomb_wait_reader(i2s_recomb_reader_ctx_t *ctx)
+{
+    while (!ctx->done) {
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+    vTaskDelay(1);
+    TEST_ESP_OK(ctx->ret);
+    TEST_ASSERT_EQUAL_UINT32(ctx->len, ctx->bytes_read);
+}
+
+static uint32_t *i2s_recomb_alloc_tx_pattern(size_t *out_bytes)
+{
+    const size_t total_samples = I2S_RECOMB_READ_FRAMES * I2S_RECOMB_SLOT_NUM;
+    const size_t send_bytes = total_samples * sizeof(uint32_t);
+    uint32_t *send_buf = calloc(1, send_bytes);
+    TEST_ASSERT_NOT_NULL(send_buf);
+    for (uint32_t i = 0; i < total_samples; i++) {
+        send_buf[i] = i;
+    }
+    *out_bytes = send_bytes;
+    return send_buf;
+}
+
+static void i2s_recomb_run_loopback_streams(i2s_chan_handle_t tx_handle, i2s_recomb_reader_ctx_t *readers, size_t reader_num)
+{
+    size_t send_bytes = 0;
+    uint32_t *send_buf = i2s_recomb_alloc_tx_pattern(&send_bytes);
+    SemaphoreHandle_t writer_start_sem = xSemaphoreCreateBinary();
+    SemaphoreHandle_t writer_done_sem = xSemaphoreCreateBinary();
+    TEST_ASSERT_NOT_NULL(writer_start_sem);
+    TEST_ASSERT_NOT_NULL(writer_done_sem);
+    i2s_tdm_integrity_writer_ctx_t writer_ctx = {
+        .tx_handle = tx_handle,
+        .buf = (const uint8_t *)send_buf,
+        .len = send_bytes,
+        .start_sem = writer_start_sem,
+        .done_sem = writer_done_sem,
+        .ret = ESP_FAIL,
+    };
+    TaskHandle_t writer_handle = NULL;
+    TEST_ASSERT_EQUAL(pdPASS, xTaskCreatePinnedToCore(i2s_tdm_integrity_writer_task, "i2s_recomb_wr", 4096,
+                                                      &writer_ctx, 5, &writer_handle, xPortGetCoreID()));
+    for (size_t i = 0; i < reader_num; i++) {
+        readers[i].ret = ESP_FAIL;
+        readers[i].done = false;
+        TEST_ASSERT_EQUAL(pdPASS, xTaskCreate(i2s_recomb_reader_task, "i2s_recomb_rd", 4096, &readers[i], 5, NULL));
+    }
+    TEST_ASSERT_EQUAL(pdTRUE, xSemaphoreGive(writer_start_sem));
+    TEST_ASSERT_EQUAL(pdTRUE, xSemaphoreTake(writer_done_sem, pdMS_TO_TICKS(I2S_TDM_INTEGRITY_TIMEOUT_MS + 1000)));
+    unity_utils_task_delete(writer_handle);
+    vSemaphoreDelete(writer_start_sem);
+    vSemaphoreDelete(writer_done_sem);
+    TEST_ESP_OK(writer_ctx.ret);
+    for (size_t i = 0; i < reader_num; i++) {
+        i2s_recomb_wait_reader(&readers[i]);
+    }
+    free(send_buf);
+}
+
+static void i2s_recomb_init_loopback_tdm(i2s_chan_handle_t *tx_handle, i2s_chan_handle_t *rx_handle, uint32_t rx_slot_mask)
+{
+    i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    chan_cfg.dma_desc_num = I2S_RECOMB_DESC_NUM;
+    chan_cfg.dma_frame_num = I2S_RECOMB_FRAME_NUM;
+
+    i2s_tdm_config_t tx_cfg = {
+        .clk_cfg = I2S_TDM_CLK_DEFAULT_CONFIG(SAMPLE_RATE),
+        .slot_cfg = I2S_TDM_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_STEREO, 0xFF),
+        .gpio_cfg = I2S_TEST_MASTER_DEFAULT_PIN,
+    };
+    i2s_tdm_config_t rx_cfg = tx_cfg;
+    rx_cfg.slot_cfg.slot_mask = rx_slot_mask;
+
+    tx_cfg.slot_cfg.total_slot = I2S_RECOMB_SLOT_NUM;
+    rx_cfg.slot_cfg.total_slot = I2S_RECOMB_SLOT_NUM;
+    tx_cfg.gpio_cfg.din = tx_cfg.gpio_cfg.dout;
+    rx_cfg.gpio_cfg.din = rx_cfg.gpio_cfg.dout;
+    /* Full-duplex RX is forced to slave; 8x32-bit TDM requires mclk_multiple >= 1024 to satisfy mclk/bclk >= 4. */
+    tx_cfg.clk_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_1024;
+    rx_cfg.clk_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_1024;
+#if CONFIG_IDF_TARGET_ESP32S31
+    tx_cfg.clk_cfg.clk_src = I2S_CLK_SRC_APLL;
+    rx_cfg.clk_cfg.clk_src = I2S_CLK_SRC_APLL;
+#endif
+
+    TEST_ESP_OK(i2s_new_channel(&chan_cfg, tx_handle, rx_handle));
+    TEST_ESP_OK(i2s_channel_init_tdm_mode(*tx_handle, &tx_cfg));
+    TEST_ESP_OK(i2s_channel_init_tdm_mode(*rx_handle, &rx_cfg));
+}
+
+TEST_CASE("I2S_tdm_rx_recomb_loopback_test", "[i2s]")
+{
+    i2s_chan_handle_t tx_handle = NULL;
+    i2s_chan_handle_t rx_slot71 = NULL;
+    i2s_chan_handle_t rx_slot5 = NULL;
+    i2s_chan_handle_t rx_slot1 = NULL;
+    i2s_recomb_init_loopback_tdm(&tx_handle, &rx_slot71, 0xAA);
+
+    const uint8_t order_slot71[] = {7, 1};
+    const uint8_t order_slot5[] = {5};
+    const uint8_t order_slot1[] = {1};
+    const i2s_tdm_slot_order_config_t cfg_slot71 = { .slot_order = order_slot71, .slot_num = sizeof(order_slot71) };
+    const i2s_tdm_slot_order_config_t cfg_slot5 = { .slot_order = order_slot5, .slot_num = sizeof(order_slot5) };
+    const i2s_tdm_slot_order_config_t cfg_slot1 = { .slot_order = order_slot1, .slot_num = sizeof(order_slot1) };
+    const int slot71_slots[] = {7, 1};
+    const int slot5_slots[] = {5};
+    const int slot1_slots[] = {1};
+
+    /* Lazy activation on first reconfig_tdm_slot_order, followed by forks and independent order configs. */
+    TEST_ESP_OK(i2s_channel_reconfig_tdm_slot_order(rx_slot71, &cfg_slot71));
+    TEST_ESP_OK(i2s_channel_fork(rx_slot71, &rx_slot5));
+    TEST_ESP_OK(i2s_channel_reconfig_tdm_slot_order(rx_slot5, &cfg_slot5));
+    TEST_ESP_OK(i2s_channel_fork(rx_slot71, &rx_slot1));
+    TEST_ESP_OK(i2s_channel_reconfig_tdm_slot_order(rx_slot1, &cfg_slot1));
+
+    const size_t slot71_bytes = I2S_RECOMB_READ_FRAMES * 2 * sizeof(uint32_t);
+    const size_t single_bytes = I2S_RECOMB_READ_FRAMES * sizeof(uint32_t);
+    uint32_t *slot71_buf = calloc(1, slot71_bytes);
+    uint32_t *slot5_buf = calloc(1, single_bytes);
+    uint32_t *slot1_buf = calloc(1, single_bytes);
+    TEST_ASSERT_NOT_NULL(slot71_buf);
+    TEST_ASSERT_NOT_NULL(slot5_buf);
+    TEST_ASSERT_NOT_NULL(slot1_buf);
+
+    TEST_ESP_OK(i2s_channel_enable(tx_handle));
+    TEST_ESP_OK(i2s_channel_enable(rx_slot71));
+
+    i2s_recomb_reader_ctx_t readers[] = {
+        { .rx_handle = rx_slot71, .buf = slot71_buf, .len = slot71_bytes },
+        { .rx_handle = rx_slot5,  .buf = slot5_buf,  .len = single_bytes },
+        { .rx_handle = rx_slot1,  .buf = slot1_buf,  .len = single_bytes },
+    };
+    i2s_recomb_run_loopback_streams(tx_handle, readers, sizeof(readers) / sizeof(readers[0]));
+
+    TEST_ESP_OK(i2s_channel_disable(rx_slot71));
+    TEST_ESP_OK(i2s_channel_disable(tx_handle));
+    TEST_ESP_OK(i2s_del_channel(rx_slot5));
+    TEST_ESP_OK(i2s_del_channel(rx_slot1));
+    TEST_ESP_OK(i2s_del_channel(rx_slot71));
+    TEST_ESP_OK(i2s_del_channel(tx_handle));
+
+    i2s_recomb_check_stream(slot71_buf, slot71_bytes / sizeof(uint32_t), slot71_slots, 2);
+    i2s_recomb_check_stream(slot5_buf, single_bytes / sizeof(uint32_t), slot5_slots, 1);
+    i2s_recomb_check_stream(slot1_buf, single_bytes / sizeof(uint32_t), slot1_slots, 1);
+
+    free(slot71_buf);
+    free(slot5_buf);
+    free(slot1_buf);
+}
+
+TEST_CASE("I2S_tdm_rx_recomb_lifecycle_test", "[i2s]")
+{
+    i2s_chan_handle_t tx_handle = NULL;
+    i2s_chan_handle_t rx0 = NULL;
+    i2s_chan_handle_t rx1 = NULL;
+    i2s_chan_handle_t rx2 = NULL;
+    i2s_recomb_init_loopback_tdm(&tx_handle, &rx0, 0xAA);
+
+    const uint8_t order_53[] = {5, 3};
+    const i2s_tdm_slot_order_config_t cfg_53 = { .slot_order = order_53, .slot_num = sizeof(order_53) };
+    const int slots_53[] = {5, 3};
+
+    TEST_ESP_OK(i2s_channel_reconfig_tdm_slot_order(rx0, &cfg_53));
+    TEST_ESP_OK(i2s_channel_fork(rx0, &rx1));
+    TEST_ESP_OK(i2s_channel_fork(rx0, &rx2));
+
+    i2s_chan_info_t info = {};
+    TEST_ESP_OK(i2s_channel_get_info(tx_handle, &info));
+    TEST_ASSERT_EQUAL_PTR(rx0, info.pair_chan);
+    TEST_ESP_OK(i2s_channel_get_info(rx1, &info));
+    TEST_ASSERT_EQUAL_PTR(tx_handle, info.pair_chan);
+
+    /* Group-level operations must be rejected on forked handles. */
+    i2s_chan_handle_t dummy_fork = NULL;
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, i2s_channel_fork(rx1, &dummy_fork));
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, i2s_channel_enable(rx2));
+    TEST_ESP_OK(i2s_channel_enable(rx0));
+    TEST_ESP_OK(i2s_channel_get_info(rx1, &info));
+    TEST_ASSERT_TRUE(info.is_enabled);
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, i2s_channel_disable(rx1));
+    TEST_ESP_OK(i2s_channel_disable(rx0));
+    TEST_ESP_OK(i2s_channel_get_info(rx1, &info));
+    TEST_ASSERT_FALSE(info.is_enabled);
+
+    /* Original handle cannot be deleted while forked handles still exist. */
+    TEST_ESP_ERR(ESP_ERR_INVALID_STATE, i2s_del_channel(rx0));
+
+    /* Deleting a forked handle keeps the original and remaining forked handles operational. */
+    TEST_ESP_OK(i2s_del_channel(rx1));
+    TEST_ESP_ERR(ESP_ERR_NOT_FOUND, i2s_channel_get_info(rx1, &info));
+    TEST_ESP_OK(i2s_channel_get_info(tx_handle, &info));
+    TEST_ASSERT_EQUAL_PTR(rx0, info.pair_chan);
+
+    const size_t read_bytes = I2S_RECOMB_READ_FRAMES * 2 * sizeof(uint32_t);
+    uint32_t *rx0_buf = calloc(1, read_bytes);
+    uint32_t *rx2_buf = calloc(1, read_bytes);
+    TEST_ASSERT_NOT_NULL(rx0_buf);
+    TEST_ASSERT_NOT_NULL(rx2_buf);
+
+    TEST_ESP_OK(i2s_channel_enable(tx_handle));
+    TEST_ESP_OK(i2s_channel_enable(rx0));
+
+    i2s_recomb_reader_ctx_t readers[] = {
+        { .rx_handle = rx0, .buf = rx0_buf, .len = read_bytes },
+        { .rx_handle = rx2, .buf = rx2_buf, .len = read_bytes },
+    };
+    i2s_recomb_run_loopback_streams(tx_handle, readers, sizeof(readers) / sizeof(readers[0]));
+
+    TEST_ESP_OK(i2s_channel_disable(rx0));
+    TEST_ESP_OK(i2s_channel_disable(tx_handle));
+
+    /* Delete remaining forked handle first, then delete the original handle to release I2S0 RX. */
+    TEST_ESP_OK(i2s_del_channel(rx2));
+    TEST_ESP_ERR(ESP_ERR_NOT_FOUND, i2s_channel_get_info(rx2, &info));
+    TEST_ESP_OK(i2s_del_channel(rx0));
+    TEST_ESP_ERR(ESP_ERR_NOT_FOUND, i2s_channel_get_info(rx0, &info));
+    TEST_ESP_OK(i2s_del_channel(tx_handle));
+
+    i2s_recomb_check_stream(rx0_buf, read_bytes / sizeof(uint32_t), slots_53, 2);
+    i2s_recomb_check_stream(rx2_buf, read_bytes / sizeof(uint32_t), slots_53, 2);
+
+    /* Verify port I2S0 can be freshly reallocated after deleting all endpoints. */
+    i2s_chan_handle_t rx_new = NULL;
+    i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    TEST_ESP_OK(i2s_new_channel(&chan_cfg, NULL, &rx_new));
+    TEST_ESP_OK(i2s_del_channel(rx_new));
+
+    free(rx0_buf);
+    free(rx2_buf);
+}
+
+TEST_CASE("I2S_tdm_rx_recomb_per_endpoint_ops_test", "[i2s]")
+{
+    i2s_chan_handle_t tx_handle = NULL;
+    i2s_chan_handle_t rx_2slot = NULL;
+    i2s_chan_handle_t rx_1slot = NULL;
+    i2s_chan_handle_t rx_no_cb = NULL;
+    i2s_recomb_init_loopback_tdm(&tx_handle, &rx_2slot, 0xAA);
+
+    const uint8_t order_2slot[] = {7, 3};
+    const uint8_t order_1slot[] = {1};
+    const i2s_tdm_slot_order_config_t cfg_2slot = { .slot_order = order_2slot, .slot_num = sizeof(order_2slot) };
+    const i2s_tdm_slot_order_config_t cfg_1slot = { .slot_order = order_1slot, .slot_num = sizeof(order_1slot) };
+
+    TEST_ESP_OK(i2s_channel_reconfig_tdm_slot_order(rx_2slot, &cfg_2slot));
+
+    i2s_recomb_cb_ctx_t *cb_2slot = heap_caps_calloc(1, sizeof(*cb_2slot), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    i2s_recomb_cb_ctx_t *cb_1slot = heap_caps_calloc(1, sizeof(*cb_1slot), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    TEST_ASSERT_NOT_NULL(cb_2slot);
+    TEST_ASSERT_NOT_NULL(cb_1slot);
+
+    /* Register callback on source before fork to verify fork does not inherit callbacks. */
+    i2s_event_callbacks_t cbs = { .on_recv = i2s_recomb_on_recv_callback };
+    TEST_ESP_OK(i2s_channel_register_event_callback(rx_2slot, &cbs, cb_2slot));
+    TEST_ESP_OK(i2s_channel_fork(rx_2slot, &rx_no_cb));
+    TEST_ESP_OK(i2s_channel_fork(rx_2slot, &rx_1slot));
+    TEST_ESP_OK(i2s_channel_reconfig_tdm_slot_order(rx_1slot, &cfg_1slot));
+    TEST_ESP_OK(i2s_channel_register_event_callback(rx_1slot, &cbs, cb_1slot));
+
+    /* Check total_dma_buf_size is proportional to slot count (same effective_frame_num). */
+    i2s_chan_info_t info_2slot = {};
+    i2s_chan_info_t info_1slot = {};
+    TEST_ESP_OK(i2s_channel_get_info(rx_2slot, &info_2slot));
+    TEST_ESP_OK(i2s_channel_get_info(rx_1slot, &info_1slot));
+    TEST_ASSERT_EQUAL_UINT32(info_1slot.total_dma_buf_size * 2, info_2slot.total_dma_buf_size);
+
+    /* Clear single endpoint in READY state. */
+    TEST_ESP_OK(i2s_channel_clear_data(rx_1slot));
+
+    size_t send_bytes = 0;
+    uint32_t *send_buf = i2s_recomb_alloc_tx_pattern(&send_bytes);
+
+    TEST_ESP_OK(i2s_channel_enable(tx_handle));
+    TEST_ESP_OK(i2s_channel_enable(rx_2slot));
+
+    size_t written = 0;
+    TEST_ESP_OK(i2s_channel_write(tx_handle, send_buf, send_bytes, &written, 2000));
+    TEST_ASSERT_EQUAL(send_bytes, written);
+
+    /* Drain rx_1slot only while leaving rx_2slot queued, then compare per-endpoint water_mark. */
+    uint8_t drain_buf[256];
+    size_t drained = 0;
+    TEST_ESP_OK(i2s_channel_read(rx_1slot, drain_buf, sizeof(drain_buf), &drained, 1000));
+
+    i2s_tuning_info_t tune_2slot = {};
+    i2s_tuning_info_t tune_1slot = {};
+    TEST_ESP_OK(i2s_channel_tune_rate(rx_2slot, NULL, &tune_2slot));
+    TEST_ESP_OK(i2s_channel_tune_rate(rx_1slot, NULL, &tune_1slot));
+    TEST_ASSERT_GREATER_THAN_UINT32(0, tune_2slot.water_mark);
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(100, tune_2slot.water_mark);
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(100, tune_1slot.water_mark);
+
+    TEST_ESP_OK(i2s_channel_disable(rx_2slot));
+    TEST_ESP_OK(i2s_channel_disable(tx_handle));
+
+    /* Callback count matches across endpoints (same effective_frame_num), bytes proportional to slots,
+     * and rx_no_cb did not trigger cb_2slot (cb_2slot.last_handle == rx_2slot). */
+    TEST_ASSERT_GREATER_THAN_UINT32(2, cb_2slot->cb_count);
+    TEST_ASSERT_GREATER_THAN_UINT32(2, cb_1slot->cb_count);
+    TEST_ASSERT_UINT32_WITHIN(1, cb_2slot->cb_count, cb_1slot->cb_count);
+    TEST_ASSERT_EQUAL_UINT32(cb_1slot->last_size * 2, cb_2slot->last_size);
+    TEST_ASSERT_EQUAL_PTR(rx_2slot, cb_2slot->last_handle);
+    TEST_ASSERT_EQUAL_PTR(rx_1slot, cb_1slot->last_handle);
+
+    TEST_ESP_OK(i2s_del_channel(rx_no_cb));
+    TEST_ESP_OK(i2s_del_channel(rx_1slot));
+    TEST_ESP_OK(i2s_del_channel(rx_2slot));
+    TEST_ESP_OK(i2s_del_channel(tx_handle));
+    free(send_buf);
+    free(cb_2slot);
+    free(cb_1slot);
+}
+
+TEST_CASE("I2S_tdm_rx_recomb_slot_mask_reconfig_test", "[i2s]")
+{
+    i2s_chan_handle_t tx_handle = NULL;
+    i2s_chan_handle_t rx0 = NULL;
+    i2s_chan_handle_t rx1 = NULL;
+    i2s_chan_handle_t rx2 = NULL;
+    i2s_recomb_init_loopback_tdm(&tx_handle, &rx0, 0xAA);
+
+    const uint8_t order_init[] = {7, 1};
+    const i2s_tdm_slot_order_config_t cfg_init = { .slot_order = order_init, .slot_num = sizeof(order_init) };
+    TEST_ESP_OK(i2s_channel_reconfig_tdm_slot_order(rx0, &cfg_init));
+    TEST_ESP_OK(i2s_channel_fork(rx0, &rx1));
+    TEST_ESP_OK(i2s_channel_fork(rx0, &rx2));
+
+    /* Reconfigure TDM slot_mask (0xAA -> 0x55: slots 0, 2, 4, 6); all orders become invalid. */
+    i2s_tdm_slot_config_t new_slot_cfg = I2S_TDM_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_STEREO, 0x55);
+    new_slot_cfg.total_slot = I2S_RECOMB_SLOT_NUM;
+    TEST_ESP_OK(i2s_channel_reconfig_tdm_slot(rx0, &new_slot_cfg));
+
+    i2s_chan_handle_t dummy_fork = NULL;
+    TEST_ESP_ERR(ESP_ERR_INVALID_STATE, i2s_channel_enable(rx0));
+    TEST_ESP_ERR(ESP_ERR_INVALID_STATE, i2s_channel_fork(rx0, &dummy_fork));
+
+    /* Delete one invalidated endpoint and reconfigure remaining endpoints one by one. */
+    TEST_ESP_OK(i2s_del_channel(rx2));
+    const uint8_t order_62[] = {6, 2};
+    const uint8_t order_4[] = {4};
+    const i2s_tdm_slot_order_config_t cfg_62 = { .slot_order = order_62, .slot_num = sizeof(order_62) };
+    const i2s_tdm_slot_order_config_t cfg_4 = { .slot_order = order_4, .slot_num = sizeof(order_4) };
+
+    TEST_ESP_OK(i2s_channel_reconfig_tdm_slot_order(rx0, &cfg_62));
+    /* rx1 is still invalid -> enable and fork must still fail. */
+    TEST_ESP_ERR(ESP_ERR_INVALID_STATE, i2s_channel_enable(rx0));
+    TEST_ESP_ERR(ESP_ERR_INVALID_STATE, i2s_channel_fork(rx0, &dummy_fork));
+
+    TEST_ESP_OK(i2s_channel_reconfig_tdm_slot_order(rx1, &cfg_4));
+    /* All remaining endpoints valid -> enable succeeds. */
+    TEST_ESP_OK(i2s_channel_enable(tx_handle));
+    TEST_ESP_OK(i2s_channel_enable(rx0));
+
+    const size_t rx0_bytes = I2S_RECOMB_READ_FRAMES * 2 * sizeof(uint32_t);
+    const size_t rx1_bytes = I2S_RECOMB_READ_FRAMES * sizeof(uint32_t);
+    uint32_t *rx0_buf = calloc(1, rx0_bytes);
+    uint32_t *rx1_buf = calloc(1, rx1_bytes);
+    TEST_ASSERT_NOT_NULL(rx0_buf);
+    TEST_ASSERT_NOT_NULL(rx1_buf);
+
+    i2s_recomb_reader_ctx_t readers[] = {
+        { .rx_handle = rx0, .buf = rx0_buf, .len = rx0_bytes },
+        { .rx_handle = rx1, .buf = rx1_buf, .len = rx1_bytes },
+    };
+    i2s_recomb_run_loopback_streams(tx_handle, readers, sizeof(readers) / sizeof(readers[0]));
+
+    TEST_ESP_OK(i2s_channel_disable(rx0));
+    TEST_ESP_OK(i2s_channel_disable(tx_handle));
+    TEST_ESP_OK(i2s_del_channel(rx1));
+    TEST_ESP_OK(i2s_del_channel(rx0));
+    TEST_ESP_OK(i2s_del_channel(tx_handle));
+
+    const int slots_62[] = {6, 2};
+    const int slots_4[] = {4};
+    i2s_recomb_check_stream(rx0_buf, rx0_bytes / sizeof(uint32_t), slots_62, 2);
+    i2s_recomb_check_stream(rx1_buf, rx1_bytes / sizeof(uint32_t), slots_4, 1);
+
+    free(rx0_buf);
+    free(rx1_buf);
+}
+
+TEST_CASE("I2S_tdm_rx_recomb_negative_and_boundary_test", "[i2s]")
+{
+    /* 1. Unsupported channel configurations: mono, >4 active slots, non-I2S0, non-DMA path. */
+    i2s_chan_handle_t rx_bad = NULL;
+    i2s_chan_handle_t fork_bad = NULL;
+    const uint8_t valid_one[] = {0};
+    const i2s_tdm_slot_order_config_t cfg_one = { .slot_order = valid_one, .slot_num = 1 };
+
+    /* Mono slot mode */
+    i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    i2s_tdm_config_t tdm_cfg = {
+        .clk_cfg = I2S_TDM_CLK_DEFAULT_CONFIG(SAMPLE_RATE),
+        .slot_cfg = I2S_TDM_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_MONO, 0x03),
+        .gpio_cfg = I2S_TEST_MASTER_DEFAULT_PIN,
+    };
+#if CONFIG_IDF_TARGET_ESP32S31
+    tdm_cfg.clk_cfg.clk_src = I2S_CLK_SRC_APLL;
+#endif
+    TEST_ESP_OK(i2s_new_channel(&chan_cfg, NULL, &rx_bad));
+    TEST_ESP_OK(i2s_channel_init_tdm_mode(rx_bad, &tdm_cfg));
+    TEST_ESP_ERR(ESP_ERR_NOT_SUPPORTED, i2s_channel_fork(rx_bad, &fork_bad));
+    TEST_ESP_ERR(ESP_ERR_NOT_SUPPORTED, i2s_channel_reconfig_tdm_slot_order(rx_bad, &cfg_one));
+    TEST_ESP_OK(i2s_del_channel(rx_bad));
+
+    /* More than SOC_I2S_RX_RECOMB_SLOTS_PER_CHAN active slots (5 slots: 0x1F) */
+    tdm_cfg.slot_cfg.slot_mode = I2S_SLOT_MODE_STEREO;
+    tdm_cfg.slot_cfg.slot_mask = 0x1F;
+    TEST_ESP_OK(i2s_new_channel(&chan_cfg, NULL, &rx_bad));
+    TEST_ESP_OK(i2s_channel_init_tdm_mode(rx_bad, &tdm_cfg));
+    TEST_ESP_ERR(ESP_ERR_NOT_SUPPORTED, i2s_channel_fork(rx_bad, &fork_bad));
+    TEST_ESP_ERR(ESP_ERR_NOT_SUPPORTED, i2s_channel_reconfig_tdm_slot_order(rx_bad, &cfg_one));
+    TEST_ESP_OK(i2s_del_channel(rx_bad));
+
+    /* Non-I2S0 port (I2S1) */
+#if I2S_LL_GET(INST_NUM) > 1
+    chan_cfg.id = I2S_NUM_1;
+    tdm_cfg.slot_cfg.slot_mask = 0x0F;
+    TEST_ESP_OK(i2s_new_channel(&chan_cfg, NULL, &rx_bad));
+    TEST_ESP_OK(i2s_channel_init_tdm_mode(rx_bad, &tdm_cfg));
+    TEST_ESP_ERR(ESP_ERR_NOT_SUPPORTED, i2s_channel_fork(rx_bad, &fork_bad));
+    TEST_ESP_ERR(ESP_ERR_NOT_SUPPORTED, i2s_channel_reconfig_tdm_slot_order(rx_bad, &cfg_one));
+    TEST_ESP_OK(i2s_del_channel(rx_bad));
+    chan_cfg.id = I2S_NUM_0;
+#endif
+
+    /* Non-DMA path (BT destination) */
+#if SOC_I2S_SUPPORTS_BT_DEST
+    chan_cfg.rx_destination = I2S_DESTINATION_BT;
+    tdm_cfg.slot_cfg.slot_mask = 0x0F;
+    TEST_ESP_OK(i2s_new_channel(&chan_cfg, NULL, &rx_bad));
+    TEST_ESP_OK(i2s_channel_init_tdm_mode(rx_bad, &tdm_cfg));
+    TEST_ESP_ERR(ESP_ERR_NOT_SUPPORTED, i2s_channel_fork(rx_bad, &fork_bad));
+    TEST_ESP_ERR(ESP_ERR_NOT_SUPPORTED, i2s_channel_reconfig_tdm_slot_order(rx_bad, &cfg_one));
+    TEST_ESP_OK(i2s_del_channel(rx_bad));
+    chan_cfg.rx_destination = I2S_DESTINATION_DMA;
+#endif
+
+    /* 2. Boundary checks on valid I2S0 TDM RX channel (4 endpoints max, invalid orders, RUNNING state, rollback). */
+    i2s_chan_handle_t rx[SOC_I2S_RX_RECOMB_CHANNEL_NUM] = { NULL };
+    tdm_cfg.slot_cfg.slot_mask = 0xAA;
+    tdm_cfg.slot_cfg.total_slot = I2S_RECOMB_SLOT_NUM;
+    TEST_ESP_OK(i2s_new_channel(&chan_cfg, NULL, &rx[0]));
+    TEST_ESP_OK(i2s_channel_init_tdm_mode(rx[0], &tdm_cfg));
+
+    /* Invalid slot_order configurations must fail with ESP_ERR_INVALID_ARG and leave channel intact. */
+    const uint8_t order_outside[] = {0, 1};
+    const uint8_t order_dup[] = {3, 3};
+    const uint8_t order_too_many[] = {1, 3, 5, 7, 1};
+    const i2s_tdm_slot_order_config_t cfg_null_arr = { .slot_order = NULL, .slot_num = 1 };
+    const i2s_tdm_slot_order_config_t cfg_zero = { .slot_order = order_outside, .slot_num = 0 };
+    const i2s_tdm_slot_order_config_t cfg_oob = { .slot_order = order_too_many, .slot_num = 5 };
+    const i2s_tdm_slot_order_config_t cfg_outside = { .slot_order = order_outside, .slot_num = 2 };
+    const i2s_tdm_slot_order_config_t cfg_dup = { .slot_order = order_dup, .slot_num = 2 };
+
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, i2s_channel_reconfig_tdm_slot_order(rx[0], &cfg_null_arr));
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, i2s_channel_reconfig_tdm_slot_order(rx[0], &cfg_zero));
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, i2s_channel_reconfig_tdm_slot_order(rx[0], &cfg_oob));
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, i2s_channel_reconfig_tdm_slot_order(rx[0], &cfg_outside));
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, i2s_channel_reconfig_tdm_slot_order(rx[0], &cfg_dup));
+
+    /* Fork up to SOC_I2S_RX_RECOMB_CHANNEL_NUM (4), then 5th must return ESP_ERR_INVALID_STATE. */
+    for (int i = 1; i < SOC_I2S_RX_RECOMB_CHANNEL_NUM; i++) {
+        TEST_ESP_OK(i2s_channel_fork(rx[0], &rx[i]));
+    }
+    TEST_ESP_ERR(ESP_ERR_INVALID_STATE, i2s_channel_fork(rx[0], &fork_bad));
+
+    /* Failed reconfig_tdm_slot (mono / >4 slots) must not corrupt existing valid configuration. */
+    i2s_tdm_slot_config_t bad_mono = tdm_cfg.slot_cfg;
+    bad_mono.slot_mode = I2S_SLOT_MODE_MONO;
+    TEST_ESP_ERR(ESP_ERR_NOT_SUPPORTED, i2s_channel_reconfig_tdm_slot(rx[0], &bad_mono));
+
+    i2s_tdm_slot_config_t bad_5slot = tdm_cfg.slot_cfg;
+    bad_5slot.slot_mask = 0x1F;
+    TEST_ESP_ERR(ESP_ERR_NOT_SUPPORTED, i2s_channel_reconfig_tdm_slot(rx[0], &bad_5slot));
+
+    /* Failed reconfig_tdm_slot_order must not corrupt existing valid configuration. */
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, i2s_channel_reconfig_tdm_slot_order(rx[1], &cfg_dup));
+
+    /* RUNNING state rejects fork, order reconfig, and delete. */
+    const uint8_t order_ok[] = {7, 5};
+    const i2s_tdm_slot_order_config_t cfg_ok = { .slot_order = order_ok, .slot_num = 2 };
+    TEST_ESP_OK(i2s_channel_enable(rx[0]));
+    TEST_ESP_ERR(ESP_ERR_INVALID_STATE, i2s_channel_fork(rx[0], &fork_bad));
+    TEST_ESP_ERR(ESP_ERR_INVALID_STATE, i2s_channel_reconfig_tdm_slot_order(rx[1], &cfg_ok));
+    TEST_ESP_ERR(ESP_ERR_INVALID_STATE, i2s_del_channel(rx[2]));
+    TEST_ESP_OK(i2s_channel_disable(rx[0]));
+
+    for (int i = SOC_I2S_RX_RECOMB_CHANNEL_NUM - 1; i >= 0; i--) {
+        TEST_ESP_OK(i2s_del_channel(rx[i]));
+    }
+}
+#endif // SOC_I2S_SUPPORTS_RX_RECOMB
