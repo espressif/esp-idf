@@ -17,10 +17,11 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
+#include "esp_attr.h"
 #include "esp_private/esp_clk.h"
 #include "esp_private/esp_sleep_internal.h"
-
-#define MHZ (1000 * 1000)
+#include "esp_private/pm_impl.h"
+#include "soc/rtc.h"
 
 #define TICKLESS_WAITI_TICK_TOLERANCE  2
 /* 2 tick + duration * 5% (same as test_pm.c). */
@@ -333,6 +334,87 @@ TEST_CASE("Tickless WAITI coexists with esp_pm auto light sleep", "[pm]")
     TEST_ESP_OK(esp_pm_lock_delete(no_ls_lock));
     esp_sleep_set_sleep_context(NULL);
     tickless_waiti_restore_pm();
+#endif /* CONFIG_ESP_SLEEP_DEBUG */
+}
+
+/* Bit per core: the next skip-light-sleep query on that core vetoes light sleep once. */
+static volatile uint32_t s_stale_plan_veto_mask;
+
+static bool IRAM_ATTR stale_plan_skip_light_sleep_cb(void)
+{
+    uint32_t bit = BIT(xPortGetCoreID());
+    if (!(__atomic_fetch_and(&s_stale_plan_veto_mask, ~bit, __ATOMIC_RELAXED) & bit)) {
+        return false;
+    }
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
+    if (bit == BIT(1)) {
+        __atomic_fetch_or(&s_stale_plan_veto_mask, BIT(0), __ATOMIC_RELAXED);
+    }
+#endif
+    return true;
+}
+
+/*
+ * Verify: a WAITI plan prepared while light sleep was blocked is not entered once light sleep
+ *         is allowed again; the chip light-sleeps for the rest of the delay instead.
+ *
+ *  A one-shot skip-light-sleep veto makes a core keep its RTOS PM lock for one idle pass. The
+ *  test relies on the veto being consumed by the idle hook that runs right before
+ *  vApplicationSleep(), which then skips light sleep and prepares a WAITI plan for the whole
+ *  delay; a veto consumed earlier in the idle loop lets the core light-sleep without a plan.
+ *  On the next idle pass nothing blocks light sleep, so lightsleep_cnt must advance during the
+ *  delay. Using the stale plan instead parks the core in WAITI until the plan's deadline, the
+ *  end of the delay.
+ *
+ *  On dual-core, light sleep is lost only when both cores park, and core 0 prepares a plan only
+ *  once core 1 has parked. Each core is vetoed once, so that core 0 does not light-sleep before
+ *  core 1 has prepared its plan, and core 1's veto arms another one for core 0, so that core 0
+ *  prepares its own plan after core 1 has parked.
+ */
+TEST_CASE("Tickless WAITI revalidates a plan when light sleep becomes allowed", "[pm]")
+{
+#if !CONFIG_ESP_SLEEP_DEBUG
+    TEST_IGNORE_MESSAGE("requires CONFIG_ESP_SLEEP_DEBUG");
+#else
+    const int delay_ms = 20 * CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP * portTICK_PERIOD_MS;
+
+    /* Register first: if it fails, the test stops before anything needs cleaning up. */
+    TEST_ESP_OK(esp_pm_register_skip_light_sleep_callback(stale_plan_skip_light_sleep_cb));
+    tickless_waiti_configure_pm_light_sleep();
+    esp_sleep_context_t sleep_ctx = {};
+    esp_sleep_set_sleep_context(&sleep_ctx);
+
+    /* A round counts only when the last core's veto was consumed during the delay; that does
+     * not by itself prove a plan was prepared (see above).
+     * Assert only after cleanup: the callback and the sleep context must not outlive the test. */
+    int exercised = 0;
+    int missed = 0;
+    for (int round = 0; round < 30; round++) {
+        vTaskDelay(1);
+        uint32_t ls_before = sleep_ctx.lightsleep_cnt;
+        s_stale_plan_veto_mask = BIT(CONFIG_FREERTOS_NUMBER_OF_CORES) - 1;
+        vTaskDelay(pdMS_TO_TICKS(delay_ms));
+        uint32_t ls_after = sleep_ctx.lightsleep_cnt;
+        bool counted = !(s_stale_plan_veto_mask & BIT(CONFIG_FREERTOS_NUMBER_OF_CORES - 1));
+        s_stale_plan_veto_mask = 0;
+
+        printf("round %d lightsleep_cnt=%lu (was %lu)%s\n", round, (unsigned long)ls_after,
+               (unsigned long)ls_before, counted ? "" : " not counted");
+        if (counted) {
+            exercised++;
+            if (ls_after <= ls_before) {
+                missed++;
+                break;
+            }
+        }
+    }
+
+    TEST_ESP_OK(esp_pm_unregister_skip_light_sleep_callback(stale_plan_skip_light_sleep_cb));
+    esp_sleep_set_sleep_context(NULL);
+    tickless_waiti_restore_pm();
+
+    TEST_ASSERT_EQUAL(0, missed);
+    TEST_ASSERT_GREATER_OR_EQUAL(10, exercised);
 #endif /* CONFIG_ESP_SLEEP_DEBUG */
 }
 
