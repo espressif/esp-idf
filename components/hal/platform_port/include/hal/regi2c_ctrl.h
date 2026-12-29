@@ -32,4 +32,7 @@
 
     #define REGI2C_ENTER_CRITICAL()
     #define REGI2C_EXIT_CRITICAL()
+
+    #define REGI2C_CLOCK_ENABLE()
+    #define REGI2C_CLOCK_DISABLE()
 #endif
