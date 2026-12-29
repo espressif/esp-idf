@@ -9,7 +9,7 @@ Wi-Fi
 阶段 2 认证
 ~~~~~~~~~~~
 
-``esp_eap_client_set_phase2_method()`` 同时用于设置 EAP-TTLS 和 EAP-PEAP 的阶段 2 方法，包括隧道内的 EAP-GTC（``ESP_EAP_PHASE2_GTC``）。
+``esp_eap_client_set_phase2_method()`` 同时用于设置 EAP-TTLS 和 EAP-PEAP 的阶段 2 方法，包括隧道内的 EAP-GTC (``ESP_EAP_PHASE2_GTC``)。
 
 当 ``type`` 不是 ``esp_eap_phase2_types`` 的取值时，``esp_eap_client_set_phase2_method()`` 返回 ``ESP_ERR_INVALID_ARG``。对于使用片上 Wi-Fi 的芯片，``esp_eap_client_set_ttls_phase2_method()`` 会转发到该函数，并返回同样的错误。此前，超出取值范围的参数会被保存为 ``auth=MSCHAPV2``，且调用返回 ``ESP_OK``。
 
@@ -33,7 +33,7 @@ Wi-Fi
 - ``esp_wifi_sta_wpa2_ent_set_fast_phase1_params()``：改用 ``esp_eap_client_set_fast_params()``
 - ``esp_wifi_sta_wpa2_use_default_cert_bundle()``：改用 ``esp_eap_client_use_default_cert_bundle()``
 
-细粒度时间测量（FTM）
----------------------
+细粒度时间测量 (FTM)
+--------------------
 
-FTM 发起方与响应方现支持由 IEEE 802.1AS-2020 定义的 PTP 兼容突发扩展（``wifi_ftm_initiator_cfg_t::ptp_compatible`` 与 ``log_sync_intvl``），用于通过 FTM 传递时间同步。响应方请求决策回调（``wifi_ftm_req_cb_t``）可返回 ``WIFI_FTM_RESP_RETRY_LATER`` 并附带 comeback 时间，对应 IEEE 802.11-2024 状态指示 "Request failed"（§9.4.2.166，Table 9-321）。
+FTM 发起方与响应方现支持由 IEEE 802.1AS-2020 定义的 PTP 兼容突发扩展（``wifi_ftm_initiator_cfg_t::ptp_compatible`` 与 ``log_sync_intvl``），用于通过 FTM 传递时间同步。响应方请求决策回调 (``wifi_ftm_req_cb_t``) 可返回 ``WIFI_FTM_RESP_RETRY_LATER`` 并附带稍后重试时间，对应 IEEE 802.11-2024 状态指示“请求失败”（第 9.4.2.166 节，表 9-321）。:example:`ftm <wifi/ftm>` 示例演示了 PTP 兼容突发。

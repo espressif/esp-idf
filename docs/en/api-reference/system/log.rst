@@ -753,6 +753,5 @@ API Reference
 .. include-build-file:: inc/esp_log_timestamp.inc
 .. include-build-file:: inc/esp_log_color.inc
 .. include-build-file:: inc/esp_log_write.inc
-
 .. include-build-file:: inc/esp_log_message.inc
 .. include-build-file:: inc/esp_log_handler.inc

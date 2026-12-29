@@ -177,4 +177,3 @@ Bluetooth LE defines two privacy modes:
 
    - :cpp:func:`ble_gap_set_priv_mode` for the NimBLE host
    - :cpp:func:`esp_ble_gap_set_privacy_mode` for the Bluedroid host
-

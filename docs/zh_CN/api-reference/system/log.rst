@@ -198,7 +198,7 @@ ESP-IDF 提供了一套灵活的日志系统，包括两个可配置版本 **Log
 
     IDF Monitor 需要依据上述日志消息格式，才能自动为日志添加颜色高亮效果。对格式的最低要求是：日志级别名称后接时间戳，且每条日志消息必须以换行符结尾。例如，``I (56): Log message\n``。如果未遵循此格式（例如禁用了时间戳），自动日志着色将失效。在这种情况下，建议在 menuconfig 中启用 :menuitem:`CONFIG_LOG_COLORS` 配置项。此外还有一个限制，即对于多行日志消息，只有第一行会被正确着色。
 
-- **Level Name**：表示日志详细级别的单个字母（I, W, E, D, V），显示在每条日志消息的开头，用于识别日志级别。这在禁用颜色时非常有用，例如在禁用颜色时 ESP-IDF 监视工具就会使用该信息。
+- **Level Name**：表示日志详细级别的单个字母 (I, W, E, D, V)，显示在每条日志消息的开头，用于识别日志级别。这在禁用颜色时非常有用，例如在禁用颜色时 ESP-IDF 监视工具就会使用该信息。
 
 - **Timestamp**：为日志消息全局添加时间戳。由 :menuitem:`CONFIG_LOG_TIMESTAMP_SOURCE` 控制。
 
@@ -233,8 +233,8 @@ ESP-IDF 提供了一套灵活的日志系统，包括两个可配置版本 **Log
 
 - **ESP_LOG_TIMESTAMP_DISABLED**：要求启用 :menuitem:`CONFIG_LOG_TIMESTAMP_SUPPORT`。
 
-  - 如果已禁用全局时间戳（:menuitem:`CONFIG_LOG_TIMESTAMP_SOURCE`），则定义为 ``0``，以启用指定范围的时间戳输出。
-  - 如果全局时间戳（:menuitem:`CONFIG_LOG_TIMESTAMP_SOURCE`）已启用，则定义为 ``1``，表示禁用指定范围的时间戳输出。
+  - 如果已禁用全局时间戳 (:menuitem:`CONFIG_LOG_TIMESTAMP_SOURCE`)，则定义为 ``0``，以启用指定范围的时间戳输出。
+  - 如果全局时间戳 (:menuitem:`CONFIG_LOG_TIMESTAMP_SOURCE`) 已启用，则定义为 ``1``，表示禁用指定范围的时间戳输出。
 
 - **ESP_LOG_MODE_BINARY_EN**：要求启用 ``CONFIG_LOG_MODE_BINARY`` 或 ``CONFIG_BOOTLOADER_LOG_MODE_BINARY`` 配置项。
 
@@ -392,7 +392,7 @@ ESP-IDF 提供了一套灵活的日志系统，包括两个可配置版本 **Log
     I (985) MyModule: fox jumps over
     I (990) MyModule: the lazy dog.
 
-- :c:macro:`EP_LOG_BUFFER_HEXDUMP`：以格式化的十六进制转储方式输出缓冲区内容，同时显示内存地址和相应的 ASCII 值。适用于调试原始内存内容。
+- :c:macro:`ESP_LOG_BUFFER_HEXDUMP`：以格式化的十六进制转储方式输出缓冲区内容，同时显示内存地址和相应的 ASCII 值。适用于调试原始内存内容。
 
   .. code-block:: c
 
@@ -687,6 +687,54 @@ buffer 日志需特殊处理
 
 日志首先写入内存 buffer，然后发送到 UART 打印，从而确保不同任务之间的线程安全。除非需要确保可靠的日志输出，否则应避免在受限环境中记录日志。
 
+自定义消息处理
+--------------
+
+使用 :cpp:func:`esp_log_set_handler` 可在 V1 和 V2 中检查、编码、重定向或抑制普通日志。该函数会安装一个应用程序范围内的回调，以及由调用方持有的上下文。日志级别过滤在回调之前执行。
+
+例如，应用程序可以保存警告和错误以便后续诊断，同时保留正常的控制台输出：
+
+.. code-block:: c
+
+    static bool handle_log(esp_log_msg_t *message, void *ctx)
+    {
+        esp_log_level_t level = message->config.opts.log_level;
+        if (level == ESP_LOG_WARN || level == ESP_LOG_ERROR) {
+            save_diagnostic(message, ctx);
+        }
+        return true;
+    }
+
+此处，``save_diagnostic()`` 是用于编码并保存消息的应用程序代码；``ctx`` 保存其输出状态。请在初始化期间、该状态就绪后安装回调：
+
+.. code-block:: c
+
+    ESP_ERROR_CHECK(esp_log_set_handler(handle_log, diagnostics_ctx, NULL));
+
+- 返回 ``true``，在完成处理后继续使用标准输出。
+- 返回 ``false``，无论应用程序已自行保存该消息，还是已将其丢弃，都结束处理且不使用标准输出。
+- 将 NULL 作为回调传入，可恢复标准输出。
+
+完整示例请参见 :example:`system/log/log_handler`：警告和错误会复制到单独的文件中，传感器消息会写入另一个文件，此外还有独立组件处理自身的审计消息。该示例中还包含了格式化、文件设置和清理过程。
+
+组合处理程序
+^^^^^^^^^^^^
+
+安装另一个回调会替换当前生效的回调。如需扩展现有行为，请将新上下文中某个 ``esp_log_handler_t`` 字段的指针作为 ``previous`` 传入。库会在新回调运行之前填充该字段。回调可通过返回 ``false`` 处理选定消息，也可显式调用已保存的函数并传入已保存的上下文，然后返回该函数的结果。如果没有已保存的处理函数，则返回 ``true`` 以使用标准输出。
+
+这样会形成一条由应用程序自行维护的调用链：最后安装的外层处理程序最先运行。仅返回 ``true`` 并不会调用先前的处理程序。请按相反顺序恢复已保存的函数与上下文对，以移除外层处理程序。
+
+消息数据与生命周期
+^^^^^^^^^^^^^^^^^^
+
+标签和级别可直接从 :cpp:type:`esp_log_msg_t` 获取，无需解析控制台行。在 V1 中，标准宏会在格式字符串和参数中包含前缀和换行符。在 V2 文本模式下，元数据是分开的；使用时间戳前请检查 ``timestamp_valid``。在二进制模式下，格式可能是仅存在于 ELF 中的地址，不得将其当作可读的 printf 字符串。
+
+消息及其数据仅在回调期间借用。当其他处理程序或标准输出也需要读取参数时，请使用 ``va_copy()``。对于异步输出，请在返回前编码或复制所需数据。
+
+请在普通任务上下文中安装回调。回调在执行日志记录的任务中同步运行，并且可能在不同任务中并发运行。**替换回调不会等待旧调用结束：** 相关调用结束前，请勿释放上下文和输出资源，通过已保存处理程序进行的调用也一样。请在组件之间协调调用链变更。
+
+早期日志、DRAM 日志、引导加载程序日志以及递归发出的日志会绕过处理程序，并使用标准输出。Log V2 还会检测受限环境并绕过处理程序。Log V1 不进行运行时上下文检查，因此仅在正常执行上下文中使用普通日志。这种绕过只作用于当前任务，输出函数中不得再次记录日志。标准文本输出仍使用 :cpp:func:`esp_log_set_vprintf`，二进制输出则保持现有路径。
+
 应用示例
 -------------------
 
@@ -705,3 +753,5 @@ API 参考
 .. include-build-file:: inc/esp_log_timestamp.inc
 .. include-build-file:: inc/esp_log_color.inc
 .. include-build-file:: inc/esp_log_write.inc
+.. include-build-file:: inc/esp_log_message.inc
+.. include-build-file:: inc/esp_log_handler.inc
