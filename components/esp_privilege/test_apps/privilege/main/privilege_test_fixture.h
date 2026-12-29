@@ -94,6 +94,7 @@ typedef struct {
     esp_privilege_umode_domain_result_t result; /*!< Result of the run, valid after the run ended */
     esp_err_t err;                              /*!< Return value of esp_privilege_umode_domain_run() */
     TaskHandle_t task;                          /*!< Task that runs the program */
+    uint32_t started;                           /*!< Set to 1 right before the run starts */
     SemaphoreHandle_t done;                     /*!< Given when the run ended */
 } test_runner_t;
 
@@ -111,6 +112,12 @@ void test_runner_start(test_runner_t *runner, BaseType_t core);
  * ESP_OK
  */
 void test_runner_wait(test_runner_t *runner);
+
+/**
+ * @brief Stop the run in progress and wait up to 5 s for the run to end, then check that the run reports the stop and
+ * that esp_privilege_umode_domain_run() returned ESP_OK
+ */
+void test_runner_stop(test_runner_t *runner);
 
 #ifdef __cplusplus
 }

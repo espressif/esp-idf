@@ -8,6 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
+#include "freertos/FreeRTOS.h"
 #include "sdkconfig.h"
 #if CONFIG_IDF_TARGET_ARCH_RISCV
 #include "riscv/sv32.h"
@@ -17,9 +18,9 @@
  * @file
  * @brief U-mode domains, which run code in RISC-V user mode (U-mode)
  *
- * Runs code in U-mode, in a domain of its own.
+ * A domain runs code that can access only the memory mapped into the domain.
  *
- * U-mode domain functions must be called from a task context.
+ * @note U-mode domain functions must be called from a task context.
  */
 
 #ifdef __cplusplus
@@ -68,6 +69,7 @@ typedef enum {
     ESP_PRIVILEGE_UMODE_DOMAIN_EXIT_RETURN, /**< The entry function returned, or the domain code executed the exit ECALL
                                                  (ESP_PRIVILEGE_ECALL_EXIT). */
     ESP_PRIVILEGE_UMODE_DOMAIN_EXIT_FAULT,  /**< The domain code raised an exception. */
+    ESP_PRIVILEGE_UMODE_DOMAIN_EXIT_STOP,   /**< esp_privilege_umode_domain_stop() ended the run. */
 } esp_privilege_umode_domain_exit_reason_t;
 
 /** Data of an exception that ended a run of the domain code */
@@ -175,8 +177,9 @@ esp_err_t esp_privilege_umode_domain_finalize(esp_privilege_umode_domain_handle_
 /**
  * @brief Run the domain code on the calling task
  *
- * Calls the entry function with two arguments. Returns when the entry function returns or when the domain code
- * executes the exit ECALL or raises an exception.
+ * Calls the entry function with two arguments. Returns when the entry function returns, when the domain code
+ * executes the exit ECALL or raises an exception, or when esp_privilege_umode_domain_stop() stops the run.
+ * A run of a stopped domain returns at once and reports ESP_PRIVILEGE_UMODE_DOMAIN_EXIT_STOP.
  *
  * @note Do not delete the calling task until this function returns.
  *
@@ -186,12 +189,37 @@ esp_err_t esp_privilege_umode_domain_finalize(esp_privilege_umode_domain_handle_
  * @param[out] result Result of the run. Must stay valid until this function returns.
  *
  * @return
- *      - ESP_OK. The run took place. The result holds the reason why the run ended
+ *      - ESP_OK. The result holds the reason why the run ended
  *      - ESP_ERR_INVALID_ARG. A pointer or the calling context is invalid
- *      - ESP_ERR_INVALID_STATE. The domain is not finalized
+ *      - ESP_ERR_INVALID_STATE. The domain is not finalized, or its code is already running and no stop was
+ *        requested
  */
 esp_err_t esp_privilege_umode_domain_run(esp_privilege_umode_domain_handle_t domain, uint32_t arg0, uint32_t arg1,
                                          esp_privilege_umode_domain_result_t *result);
+
+/**
+ * @brief Stop a domain
+ *
+ * Stops the run of the domain code that is in progress, and can wait for the run to end. The stopped run reports
+ * ESP_PRIVILEGE_UMODE_DOMAIN_EXIT_STOP. A stop is final. Every later run of the domain reports
+ * ESP_PRIVILEGE_UMODE_DOMAIN_EXIT_STOP without running the domain code.
+ *
+ * @note The run ends when the task that runs the domain code next takes an interrupt or enters the domain code. The
+ *       task needs CPU time for the run to end, so a suspended task must be resumed first.
+ * @note A run that ends before the stop takes effect reports its own exit reason.
+ * @note The stop stays requested after ESP_ERR_TIMEOUT. Call this function again to wait longer.
+ * @note Several tasks can stop the same domain and wait for the end of the run.
+ * @note The domain handle must stay valid until this function returns.
+ *
+ * @param[in] domain Domain handle
+ * @param[in] ticks_to_wait Maximum time to wait for the end of the run, in ticks. 0 requests the stop and returns at
+ *                          once. portMAX_DELAY waits until the run ends.
+ * @return
+ *      - ESP_OK. No run is in progress, or the stop was requested successfully with no wait
+ *      - ESP_ERR_INVALID_ARG. The pointer or the calling context is invalid
+ *      - ESP_ERR_TIMEOUT. The run did not end in time
+ */
+esp_err_t esp_privilege_umode_domain_stop(esp_privilege_umode_domain_handle_t domain, TickType_t ticks_to_wait);
 
 /**
  * @brief Destroy a domain
@@ -199,10 +227,14 @@ esp_err_t esp_privilege_umode_domain_run(esp_privilege_umode_domain_handle_t dom
  * Removes the address translations of the domain and frees its handle and page tables. The caller must free
  * the mapped memory only after this function returns ESP_OK.
  *
+ * @note Must be called when no other task uses the domain handle. The only exception is a run in progress, for which
+ *       this function returns ESP_ERR_INVALID_STATE and leaves the domain unchanged.
+ *
  * @param[in] domain Domain handle. Invalid after ESP_OK.
  * @return
  *      - ESP_OK. The domain was destroyed
  *      - ESP_ERR_INVALID_ARG. The pointer or the calling context is invalid
+ *      - ESP_ERR_INVALID_STATE. A run is in progress
  *      - Other. Flushing translations failed. The domain still exists and destruction can be retried.
  */
 esp_err_t esp_privilege_umode_domain_destroy(esp_privilege_umode_domain_handle_t domain);

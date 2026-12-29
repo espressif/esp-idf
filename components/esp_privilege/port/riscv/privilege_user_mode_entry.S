@@ -58,11 +58,12 @@ esp_privilege_umode_call_code:
     /* Disable interrupts until mret, because the switch to U-mode takes several steps. sp is the top of the M-mode
      * stack of the task. */
     csrci   mstatus, MSTATUS_MIE
+    /* Start at the entry function. rv_user_trap_resume replaces mepc if a stop is requested. */
+    csrw    mepc, a0
     /* Switch the CPU state to the U-mode code */
     csrw    mscratch, a3
     mv      t0, sp
     jal     rv_user_trap_resume
-    csrw    mepc, a0
     li      t0, MSTATUS_MPP
     csrc    mstatus, t0
     li      t0, MSTATUS_MPIE

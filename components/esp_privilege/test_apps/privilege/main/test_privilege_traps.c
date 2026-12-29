@@ -11,6 +11,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
+#include "esp_cpu.h"
 #include "esp_ipc_isr.h"
 #include "riscv/csr_clic.h"
 #include "riscv/encoding.h"
@@ -24,6 +25,12 @@
 /* Addresses of the code and the stack of the programs of a few instructions */
 #define CODE_VA  0x20000000u
 #define STACK_VA 0x20002000u
+/* Address of the page that the marking program writes */
+#define MARK_VA  0x30000000u
+
+/* Page that the marking program writes when its run is in progress */
+static uint32_t s_mark_page[ESP_PRIVILEGE_UMODE_DOMAIN_PAGE_SIZE / sizeof(uint32_t)]
+__attribute__((aligned(ESP_PRIVILEGE_UMODE_DOMAIN_PAGE_SIZE)));
 
 /* The U-mode program in user/app_traps.c, see umode_elf_add_program() in CMakeLists.txt */
 extern const uint8_t app_traps_elf_start[] asm("_binary_app_traps_elf_start");
@@ -34,6 +41,33 @@ static esp_privilege_umode_domain_handle_t load_app(void)
     esp_privilege_umode_domain_handle_t domain = NULL;
     TEST_ESP_OK(test_domain_load_app(app_traps_elf_start, app_traps_elf_end - app_traps_elf_start, &domain));
     return domain;
+}
+
+/* Loads the program with the mark page mapped at MARK_VA */
+static esp_privilege_umode_domain_handle_t load_marking_app(void)
+{
+    const test_region_t mark = { MARK_VA, s_mark_page, sizeof(s_mark_page),
+                                 ESP_PRIVILEGE_UMODE_DOMAIN_READ | ESP_PRIVILEGE_UMODE_DOMAIN_WRITE
+                               };
+    esp_privilege_umode_domain_handle_t domain = NULL;
+    TEST_ESP_OK(test_domain_load_app_with(app_traps_elf_start, app_traps_elf_end - app_traps_elf_start, 0, &mark, 1,
+                                          &domain));
+    return domain;
+}
+
+/* Loads the program, starts a run with the selector on the core, and waits until the program wrote the mark at MARK_VA,
+ * so that the run is in progress */
+static void start_marked_run(test_runner_t *runner, BaseType_t core, uint32_t selector)
+{
+    __atomic_store_n(&s_mark_page[0], 0, __ATOMIC_RELEASE);
+    *runner = (test_runner_t) {
+        .domain = load_marking_app(), .selector = selector, .arg = MARK_VA
+    };
+    test_runner_start(runner, core);
+    for (int i = 0; i < 100 && __atomic_load_n(&s_mark_page[0], __ATOMIC_ACQUIRE) == 0; i++) {
+        vTaskDelay(1);
+    }
+    TEST_ASSERT_NOT_EQUAL(0, __atomic_load_n(&s_mark_page[0], __ATOMIC_ACQUIRE));
 }
 
 /* Runs the program once. esp_privilege_umode_domain_run() returns ESP_OK also for a run that ends with a fault. */
@@ -229,4 +263,173 @@ TEST_CASE("a program cannot change the CSRs of M-mode code", "[privilege][privil
     TEST_ASSERT_EQUAL_HEX32(mie, RV_READ_CSR(mie));
     TEST_ASSERT_EQUAL_HEX32(mintthresh, RV_READ_CSR(CSR_MINTTHRESH));
     TEST_ESP_OK(test_domain_destroy(domain));
+}
+
+TEST_CASE("another task stops a running program", "[privilege][privilege_umode]")
+{
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, esp_privilege_umode_domain_stop(NULL, 0));
+    /* On the core of the test task, the program runs while the test task waits for the end of the run. On another
+     * core, the next interrupt of the core ends the run. The second pass runs the program at the highest priority. */
+    for (int i = 0; i < 2 * CONFIG_FREERTOS_NUMBER_OF_CORES; i++) {
+        static test_runner_t runner;
+        start_marked_run(&runner, i % CONFIG_FREERTOS_NUMBER_OF_CORES, APP_TRAPS_MARK_SPIN);
+        if (i >= CONFIG_FREERTOS_NUMBER_OF_CORES) {
+            /* On the core of the test task, the test task and the program share the core in time slices */
+            vTaskPrioritySet(NULL, configMAX_PRIORITIES - 1);
+            vTaskPrioritySet(runner.task, configMAX_PRIORITIES - 1);
+        }
+        const esp_err_t err = esp_privilege_umode_domain_stop(runner.domain, pdMS_TO_TICKS(5000));
+        /* Restore the priority before the checks, because a failed check ends the test case */
+        vTaskPrioritySet(NULL, TEST_MAIN_TASK_PRIO);
+        test_runner_wait(&runner);
+        TEST_ESP_OK(err);
+        TEST_ASSERT_EQUAL(ESP_PRIVILEGE_UMODE_DOMAIN_EXIT_STOP, runner.result.reason);
+        TEST_ESP_OK(test_domain_destroy(runner.domain));
+    }
+}
+
+TEST_CASE("a run of a stopped domain reports the stop", "[privilege][privilege_umode]")
+{
+    /* A stop before the first run, and a stop between two runs */
+    for (int i = 0; i < 2; i++) {
+        esp_privilege_umode_domain_handle_t domain = load_app();
+        if (i == 1) {
+            TEST_ASSERT_EQUAL(1, run_value(domain, APP_TRAPS_RETURN, 0));
+            TEST_ASSERT_EQUAL(2, run_value(domain, APP_TRAPS_RETURN, 1));
+        }
+        TEST_ESP_OK(esp_privilege_umode_domain_stop(domain, i == 1 ? portMAX_DELAY : 0));
+        for (int run = 0; run < 2; run++) {
+            const esp_privilege_umode_domain_result_t result = run_app(domain, APP_TRAPS_RETURN, 0);
+            TEST_ASSERT_EQUAL(ESP_PRIVILEGE_UMODE_DOMAIN_EXIT_STOP, result.reason);
+            TEST_ASSERT_EQUAL(0, result.value);
+        }
+        TEST_ESP_OK(test_domain_destroy(domain));
+    }
+}
+
+#if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
+TEST_CASE("a stop at the start of a run ends the run", "[privilege][privilege_umode]")
+{
+    for (uint32_t i = 0; i < 512; i++) {
+        static test_runner_t runner;
+        runner = (test_runner_t) {
+            .domain = load_marking_app(), .selector = APP_TRAPS_MARK_SPIN, .arg = MARK_VA
+        };
+        test_runner_start(&runner, !xPortGetCoreID());
+        /* Wait in a loop until the task on the other core is about to start the run */
+        const TickType_t begin = xTaskGetTickCount();
+        while (!__atomic_load_n(&runner.started, __ATOMIC_ACQUIRE) && xTaskGetTickCount() - begin < 100) {
+        }
+        /* A delay of 0 to 2044 CPU cycles moves the stop across the start of the run */
+        const uint32_t cycles = esp_cpu_get_cycle_count();
+        while (esp_cpu_get_cycle_count() - cycles < 4 * i) {
+        }
+        test_runner_stop(&runner);
+        TEST_ESP_OK(test_domain_destroy(runner.domain));
+    }
+}
+#endif /* CONFIG_FREERTOS_NUMBER_OF_CORES > 1 */
+
+/* Task that stops a domain and waits for the end of the run */
+typedef struct {
+    esp_privilege_umode_domain_handle_t domain; /*!< Domain to stop */
+    esp_err_t err;                              /*!< Return value of the stop */
+    SemaphoreHandle_t done;                     /*!< Given when the stop returned */
+} waiting_stop_t;
+
+static void waiting_stop_task(void *arg)
+{
+    waiting_stop_t *stop = arg;
+    stop->err = esp_privilege_umode_domain_stop(stop->domain, portMAX_DELAY);
+    xSemaphoreGive(stop->done);
+    vTaskSuspend(NULL);
+}
+
+/* Waits up to 100 ticks until the task has the state */
+static bool wait_task_state(TaskHandle_t task, eTaskState state)
+{
+    for (int i = 0; i < 100 && eTaskGetState(task) != state; i++) {
+        vTaskDelay(1);
+    }
+    return eTaskGetState(task) == state;
+}
+
+/* Starts a run on the last core and suspends its task, so that the run cannot end until the task resumes */
+static void start_suspended_run(test_runner_t *runner)
+{
+    start_marked_run(runner, CONFIG_FREERTOS_NUMBER_OF_CORES - 1, APP_TRAPS_MARK_SPIN);
+    vTaskSuspend(runner->task);
+    /* Wait until the other core switched away from the task, because vTaskResume() ignores a task that still runs */
+    TEST_ASSERT_TRUE(wait_task_state(runner->task, eSuspended));
+}
+
+TEST_CASE("a destroy and a second run are refused while a run is in progress", "[privilege][privilege_umode]")
+{
+    static test_runner_t runner;
+    start_marked_run(&runner, CONFIG_FREERTOS_NUMBER_OF_CORES - 1, APP_TRAPS_MARK_SPIN);
+    esp_privilege_umode_domain_result_t result;
+    const esp_err_t destroy = esp_privilege_umode_domain_destroy(runner.domain);
+    const esp_err_t run = esp_privilege_umode_domain_run(runner.domain, APP_TRAPS_RETURN, 0, &result);
+    test_runner_stop(&runner);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, destroy);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_STATE, run);
+    TEST_ESP_OK(test_domain_destroy(runner.domain));
+}
+
+TEST_CASE("a stop that times out stays requested", "[privilege][privilege_umode]")
+{
+    static test_runner_t runner;
+    start_suspended_run(&runner);
+    const esp_err_t timed_out = esp_privilege_umode_domain_stop(runner.domain, pdMS_TO_TICKS(20));
+    /* A second run reports the stop also while the stopped run is still in progress */
+    esp_privilege_umode_domain_result_t second;
+    const esp_err_t run = esp_privilege_umode_domain_run(runner.domain, APP_TRAPS_RETURN, 0, &second);
+    /* No other stop follows, so the stop that timed out ends the run */
+    vTaskResume(runner.task);
+    test_runner_wait(&runner);
+    TEST_ASSERT_EQUAL(ESP_ERR_TIMEOUT, timed_out);
+    TEST_ESP_OK(run);
+    TEST_ASSERT_EQUAL(ESP_PRIVILEGE_UMODE_DOMAIN_EXIT_STOP, second.reason);
+    TEST_ASSERT_EQUAL(ESP_PRIVILEGE_UMODE_DOMAIN_EXIT_STOP, runner.result.reason);
+    TEST_ESP_OK(test_domain_destroy(runner.domain));
+}
+
+TEST_CASE("several stops wait for the end of one run", "[privilege][privilege_umode]")
+{
+    static test_runner_t runner;
+    start_suspended_run(&runner);
+    static waiting_stop_t stops[2];
+    TaskHandle_t tasks[2];
+    bool waiting = true;
+    for (int i = 0; i < 2; i++) {
+        stops[i] = (waiting_stop_t) {
+            .domain = runner.domain, .done = xSemaphoreCreateBinary()
+        };
+        TEST_ASSERT_NOT_NULL(stops[i].done);
+        TEST_ASSERT_EQUAL(pdPASS, xTaskCreatePinnedToCore(waiting_stop_task, "stop", 4096, &stops[i],
+                                                          TEST_MAIN_TASK_PRIO + 1, &tasks[i],
+                                                          i % CONFIG_FREERTOS_NUMBER_OF_CORES));
+        waiting = wait_task_state(tasks[i], eBlocked) && uxSemaphoreGetCount(stops[i].done) == 0 && waiting;
+    }
+    vTaskResume(runner.task);
+    for (int i = 0; i < 2; i++) {
+        TEST_ASSERT_EQUAL(pdTRUE, xSemaphoreTake(stops[i].done, pdMS_TO_TICKS(1000)));
+        vTaskDelete(tasks[i]);
+        vSemaphoreDelete(stops[i].done);
+        TEST_ESP_OK(stops[i].err);
+    }
+    test_runner_wait(&runner);
+    TEST_ASSERT_TRUE(waiting);
+    TEST_ASSERT_EQUAL(ESP_PRIVILEGE_UMODE_DOMAIN_EXIT_STOP, runner.result.reason);
+    TEST_ESP_OK(test_domain_destroy(runner.domain));
+}
+
+TEST_CASE("a stop ends a program that masks interrupts", "[privilege][privilege_umode]")
+{
+    /* The program runs on the core of the test task. The test task wakes up from its waits only if interrupts preempt
+     * the program. */
+    static test_runner_t runner;
+    start_marked_run(&runner, xPortGetCoreID(), APP_TRAPS_MASK_INTERRUPTS);
+    test_runner_stop(&runner);
+    TEST_ESP_OK(test_domain_destroy(runner.domain));
 }
