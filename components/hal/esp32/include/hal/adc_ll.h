@@ -159,8 +159,10 @@ static inline void adc_ll_digi_set_convert_limit_num(uint32_t meas_num)
  */
 static inline void adc_ll_digi_convert_limit_enable(bool enable)
 {
-    //ESP32 has a hardware limitaton, meas_num_limit can only be cleared after ADC enters sample phase(10~15us after start)
-    esp_rom_delay_us(60);
+    if (!enable) {
+        // Allow time for the first I2S trigger and ADC startup at the minimum sample rate (20 kHz).
+        esp_rom_delay_us(100);
+    }
     SYSCON.saradc_ctrl2.meas_num_limit = enable;
 }
 
