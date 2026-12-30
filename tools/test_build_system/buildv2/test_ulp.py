@@ -223,6 +223,32 @@ def test_ulp_embed_binary_uses_parent_project_config(idf_py: IdfPyFunc, test_app
     )
 
 
+@pytest.mark.test_app_copy('examples/system/ulp/lp_core/lp_uart/lp_uart_echo')
+def test_ulp_embed_binary_builds_with_tee(idf_py: IdfPyFunc, test_app_copy: Path) -> None:
+    append_to_file(Path('sdkconfig.defaults'), '\nCONFIG_SECURE_ENABLE_TEE=y\n')
+    idf_py('-DIDF_TARGET=esp32c6', '-DSDKCONFIG=build/sdkconfig', 'lp_core_main')
+
+    assert 'CONFIG_SECURE_ENABLE_TEE=y' in Path('build/sdkconfig').read_text().splitlines()
+    assert Path('build/subprojects/lp_core_main/lp_core_main.bin').exists()
+
+
+@pytest.mark.test_app_copy('examples/system/ulp/lp_core/lp_uart/lp_uart_echo')
+def test_ulp_program_can_provide_its_own_log_function(idf_py: IdfPyFunc, test_app_copy: Path) -> None:
+    # ESP_LOGI() calls esp_log(), which this ULP program defines itself.
+    append_to_file(
+        Path('main/lp_core/main.c'),
+        """
+#include "esp_log.h"
+void esp_log(esp_log_config_t config, const char *tag, const char *format, ...) { }
+uint32_t esp_log_timestamp(void) { return 0; }
+__attribute__((used, retain)) void log_hello(void) { ESP_LOGI("ulp", "hello"); }
+""",
+    )
+    idf_py('-DIDF_TARGET=esp32c6', '-DSDKCONFIG=build/sdkconfig', 'lp_core_main')
+
+    assert Path('build/subprojects/lp_core_main/lp_core_main.bin').exists()
+
+
 @pytest.mark.test_app_copy('tools/test_apps/system/ulp/full_subproject/lp_core')
 def test_ulp_full_project_regenerates_config_from_parent_sdkconfig(idf_py: IdfPyFunc, test_app_copy: Path) -> None:
     # Full ULP subprojects use the parent sdkconfig as their source of truth.
@@ -498,6 +524,7 @@ def test_ulp_full_project_follows_tee_of_the_application(idf_py: IdfPyFunc, test
     assert 'CONFIG_SECURE_ENABLE_TEE=y' in ulp_sdkconfig.read_text().splitlines()
     assert f'{option}=y' not in ulp_sdkconfig.read_text().splitlines()
     _assert_derived_options_match()
+    idf_py('ulp_build_system_example')
 
 
 @pytest.mark.test_app_copy('tools/test_apps/system/ulp/full_subproject/fsm')
