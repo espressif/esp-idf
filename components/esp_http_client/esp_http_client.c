@@ -136,6 +136,7 @@ struct esp_http_client {
     bool                        first_line_prepared;
     int                         header_index;
     bool                        is_async;
+    bool                        is_custom_transport;
     esp_transport_keep_alive_t  keep_alive_cfg;
     struct ifreq                *if_name;
     unsigned                    cache_data_in_fetch_hdr: 1;
@@ -1046,6 +1047,7 @@ esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *co
 #if CONFIG_ESP_HTTP_CLIENT_ENABLE_CUSTOM_TRANSPORT
     if (config->transport) {
         client->transport = config->transport;
+        client->is_custom_transport = true;
     }
 #endif
 
@@ -1414,8 +1416,13 @@ esp_err_t esp_http_client_set_url(esp_http_client_handle_t client, const char *u
         old_host = NULL;
     }
 
+    bool scheme_changed = false;
     if (purl.field_data[UF_SCHEMA].len) {
-        HTTP_GOTO_ON_FALSE_DBG(http_utils_assign_string(&client->connection_info.scheme, url + purl.field_data[UF_SCHEMA].off, purl.field_data[UF_SCHEMA].len), ESP_ERR_NO_MEM, error, TAG, "failed to assign string");
+        const char *scheme = url + purl.field_data[UF_SCHEMA].off;
+        size_t scheme_len = purl.field_data[UF_SCHEMA].len;
+        scheme_changed = strlen(client->connection_info.scheme) != scheme_len ||
+                         strncasecmp(client->connection_info.scheme, scheme, scheme_len) != 0;
+        HTTP_GOTO_ON_FALSE_DBG(http_utils_assign_string(&client->connection_info.scheme, scheme, scheme_len), ESP_ERR_NO_MEM, error, TAG, "failed to assign string");
 
         if (strcasecmp(client->connection_info.scheme, "http") == 0) {
             client->connection_info.port = DEFAULT_HTTP_PORT;
@@ -1428,7 +1435,7 @@ esp_err_t esp_http_client_set_url(esp_http_client_handle_t client, const char *u
         client->connection_info.port = strtol((const char*)(url + purl.field_data[UF_PORT].off), NULL, 10);
     }
 
-    if (old_port != client->connection_info.port) {
+    if (scheme_changed || old_port != client->connection_info.port) {
         /* Free cached data if any, as we are closing this connection */
         esp_http_client_cached_buf_cleanup(client->response->buffer);
         esp_http_client_close(client);
@@ -1869,8 +1876,8 @@ static esp_err_t esp_http_client_connect(esp_http_client_handle_t client)
         return err;
     }
     if (client->state < HTTP_STATE_CONNECTED) {
-        /* Select transport only if not already set (e.g., async retry or custom transport) */
-        if (!client->transport) {
+        /* A new connection may use a different scheme. Keep the handle on async retries. */
+        if (client->state == HTTP_STATE_INIT && !client->is_custom_transport) {
             ESP_LOGD(TAG, "Begin connect to: %s://%s:%d", client->connection_info.scheme, client->connection_info.host, client->connection_info.port);
             client->transport = esp_transport_list_get_transport(client->transport_list, client->connection_info.scheme);
         }
