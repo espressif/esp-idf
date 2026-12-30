@@ -103,6 +103,11 @@ Create a folder which contains your ULP project files and a ``CMakeLists.txt`` f
     # Set custom compile flags
     target_compile_options(${ULP_APP_NAME} PRIVATE -msave-restore)
 
+ULP Project Configuration in Build System v2
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. include:: inc/ulp-own-configuration.rst
+
 Building Your Project
 ^^^^^^^^^^^^^^^^^^^^^
 

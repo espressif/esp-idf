@@ -13,6 +13,8 @@ On each timer iteration, the ULP program increments `iteration_count`. Once this
 
 In this example, the `CONFIG_BOOTLOADER_SKIP_VALIDATE_IN_DEEP_SLEEP` Kconfig option is used, which allows you to reduce the boot time of the bootloader during waking up from deep sleep. The bootloader stores in rtc memory the address of a running partition and uses it when it wakes up. This example allows you to skip all image checks and speed up the boot.
 
+The test app option `CONFIG_TEST_ULP_OWN_CONFIG`, set in `sdkconfig.ci.own_config`, adds the ULP project with `ulp_subproject_add()` instead of `ulp_add_project()`, so that it is built with a configuration of its own.
+
 ## Example output
 
 ```

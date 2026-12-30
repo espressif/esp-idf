@@ -7,6 +7,7 @@ from pytest_embedded_idf.utils import idf_parametrize
 
 
 @pytest.mark.generic
+@idf_parametrize('config', ['default', 'own_config'], indirect=['config'])
 @idf_parametrize('target', ['esp32c5', 'esp32c6', 'esp32p4', 'esp32s31'], indirect=['target'])
 def test_ulp_full_subproject_multi_binary(dut: Dut) -> None:
     dut.expect_exact('Running ULP add binary')

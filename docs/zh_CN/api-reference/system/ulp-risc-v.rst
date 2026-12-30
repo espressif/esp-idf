@@ -103,6 +103,11 @@ ULP RISC-V 协处理器代码以 C 语言（或汇编语言）编写，使用基
     # 设置自定义编译标志
     target_compile_options(${ULP_APP_NAME} PRIVATE -msave-restore)
 
+构建系统 v2 中的 ULP 项目配置
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. include:: inc/ulp-own-configuration.rst
+
 构建项目
 ^^^^^^^^
 
