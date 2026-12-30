@@ -514,7 +514,7 @@ esp_err_t esp_partition_mmap(const esp_partition_t* partition, size_t offset, si
  *       reference this region. In case of partially overlapping regions
  *       it is possible that memory will be unmapped partially.
  *
- * @param handle  Handle obtained from spi_flash_mmap
+ * @param handle  Handle obtained from spi_flash_mmap. If 0, the call does nothing.
  */
 void esp_partition_munmap(esp_partition_mmap_handle_t handle);
 
