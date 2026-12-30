@@ -1571,6 +1571,362 @@ TEST_CASE("I2S_PDM2PCM_existence_test", "[i2s]")
 }
 #endif
 
+#if SOC_I2S_SUPPORTS_PDM_TX && SOC_I2S_SUPPORTS_PDM_RX
+#define TEST_PDM_DIFF_DMA_DESC_NUM      (6)
+#define TEST_PDM_DIFF_RX_BUF_BYTES      (2048)
+
+#if SOC_I2S_HW_VERSION_1 || (SOC_I2S_PDM_MAX_TX_LINES > 1 && SOC_I2S_SUPPORTS_PDM2PCM)
+/* Zero-DC asymmetric PCM pulse train (4 frames of +24000, 12 frames of -8000): the non-inverted
+ * pin reconstructs max > |min| (max + min > 0), while the bit-inverted pin reconstructs the
+ * negated waveform with |min| > max (max + min < 0). Used on HW version 1 (where PDM TX/RX
+ * require the converters enabled) and for two-line DAC differential loopback (where dout2 is
+ * driven by the PCM2PDM converter). */
+#define TEST_PDM_PCM_SAMPLE_RATE_HZ     (16000)
+#define TEST_PDM_PCM_DMA_FRAME_NUM      (256)
+#define TEST_PDM_PCM_TX_BUF_BYTES       (TEST_PDM_DIFF_DMA_DESC_NUM * TEST_PDM_PCM_DMA_FRAME_NUM * sizeof(int16_t) * 2)
+#define TEST_PDM_PCM_SKIP_SAMPLES       (256)
+#define TEST_PDM_PCM_PERIOD_FRAMES      (16)
+#define TEST_PDM_PCM_HIGH_FRAMES        (4)
+#define TEST_PDM_PCM_HIGH_VAL           (24000)
+#define TEST_PDM_PCM_LOW_VAL            (-8000)
+#define TEST_PDM_PCM_ASYM_THRESHOLD     (4000)
+#endif
+
+#if SOC_I2S_HW_VERSION_1
+#define TEST_PDM_DIFF_SAMPLE_RATE_HZ    TEST_PDM_PCM_SAMPLE_RATE_HZ
+#define TEST_PDM_DIFF_DMA_FRAME_NUM     TEST_PDM_PCM_DMA_FRAME_NUM
+#else
+#define TEST_PDM_DIFF_SAMPLE_RATE_HZ    (1000000)
+#define TEST_PDM_DIFF_DMA_FRAME_NUM     (512)
+#define TEST_PDM_RAW_PATTERN            (0xE130)
+#define TEST_PDM_RAW_MIN_VERIFIED_WORDS (512)
+#endif
+#define TEST_PDM_DIFF_TX_BUF_BYTES      (TEST_PDM_DIFF_DMA_DESC_NUM * TEST_PDM_DIFF_DMA_FRAME_NUM * sizeof(uint16_t) * 2)
+
+static void pdm_loopback_capture(i2s_chan_handle_t tx_handle, i2s_chan_handle_t rx_handle,
+                                 gpio_num_t probe_pin, const void *tx_buf, size_t tx_bytes,
+                                 void *rx_buf, size_t rx_bytes)
+{
+    /* Clock is shared internally via sig_loopback, so keep RX clk pin unused to avoid conflicts. */
+    i2s_pdm_rx_gpio_config_t rx_gpio_cfg = {
+        .clk = I2S_GPIO_UNUSED,
+        .din = probe_pin,
+        .invert_flags = {
+            .clk_inv = false,
+        },
+    };
+    TEST_ESP_OK(i2s_channel_reconfig_pdm_rx_gpio(rx_handle, &rx_gpio_cfg));
+
+    size_t loaded_bytes = 0;
+    TEST_ESP_OK(i2s_channel_preload_data(tx_handle, tx_buf, tx_bytes, &loaded_bytes));
+    TEST_ASSERT_EQUAL(tx_bytes, loaded_bytes);
+
+    memset(rx_buf, 0, rx_bytes);
+    TEST_ESP_OK(i2s_channel_enable(rx_handle));
+    TEST_ESP_OK(i2s_channel_enable(tx_handle));
+
+    size_t read_bytes = 0;
+    esp_err_t read_ret = i2s_channel_read(rx_handle, rx_buf, rx_bytes, &read_bytes, 1000);
+    TEST_ESP_OK(i2s_channel_disable(tx_handle));
+    TEST_ESP_OK(i2s_channel_disable(rx_handle));
+    TEST_ESP_OK(read_ret);
+    TEST_ASSERT_EQUAL(rx_bytes, read_bytes);
+}
+
+#if SOC_I2S_HW_VERSION_1 || (SOC_I2S_PDM_MAX_TX_LINES > 1 && SOC_I2S_SUPPORTS_PDM2PCM)
+static void pdm_fill_asymmetric_pcm_buffer(int16_t *tx_buf, size_t frame_cnt, bool invert_right)
+{
+    for (size_t f = 0; f < frame_cnt; f++) {
+        int16_t val = ((f % TEST_PDM_PCM_PERIOD_FRAMES) < TEST_PDM_PCM_HIGH_FRAMES) ?
+                      TEST_PDM_PCM_HIGH_VAL : TEST_PDM_PCM_LOW_VAL;
+        tx_buf[2 * f] = val;
+        tx_buf[2 * f + 1] = invert_right ? (int16_t)(-val) : val;
+    }
+}
+
+static void pdm_verify_pcm_polarity(const int16_t *rx_buf, size_t sample_cnt,
+                                    gpio_num_t probe_pin, bool expect_positive)
+{
+    int16_t min_val = INT16_MAX;
+    int16_t max_val = INT16_MIN;
+    for (size_t i = TEST_PDM_PCM_SKIP_SAMPLES; i < sample_cnt; i++) {
+        if (rx_buf[i] < min_val) {
+            min_val = rx_buf[i];
+        }
+        if (rx_buf[i] > max_val) {
+            max_val = rx_buf[i];
+        }
+    }
+    int32_t peak_sum = (int32_t)max_val + (int32_t)min_val;
+    if (expect_positive) {
+        if (peak_sum <= TEST_PDM_PCM_ASYM_THRESHOLD) {
+            printf("PDM PCM loopback mismatch on pin %d (expect_pos=1): min=%d max=%d sum=%"PRId32"\n",
+                   probe_pin, min_val, max_val, peak_sum);
+        }
+        TEST_ASSERT_GREATER_THAN_INT32(TEST_PDM_PCM_ASYM_THRESHOLD, peak_sum);
+    } else {
+        if (peak_sum >= -TEST_PDM_PCM_ASYM_THRESHOLD) {
+            printf("PDM PCM loopback mismatch on pin %d (expect_pos=0): min=%d max=%d sum=%"PRId32"\n",
+                   probe_pin, min_val, max_val, peak_sum);
+        }
+        TEST_ASSERT_LESS_THAN_INT32(-TEST_PDM_PCM_ASYM_THRESHOLD, peak_sum);
+    }
+}
+#endif
+
+#if !SOC_I2S_HW_VERSION_1
+static uint16_t pdm_rotl16(uint16_t val, int shift)
+{
+    shift &= 0x0F;
+    if (shift == 0) {
+        return val;
+    }
+    return (uint16_t)((val << shift) | (val >> (16 - shift)));
+}
+
+static int pdm_find_rotl16_shift(uint16_t actual, uint16_t expected)
+{
+    for (int shift = 0; shift < 16; shift++) {
+        if (actual == pdm_rotl16(expected, shift)) {
+            return shift;
+        }
+    }
+    return -1;
+}
+
+static void pdm_verify_raw_stream(const uint16_t *rx_buf, size_t word_cnt, gpio_num_t probe_pin,
+                                  uint16_t expected_pattern, size_t min_verified_words)
+{
+    /* Dynamically locate the first steady stereo pair matching a fixed 16-bit rotation of expected_pattern. */
+    size_t sync_pos = word_cnt;
+    uint16_t expected_even = 0;
+    uint16_t expected_odd = 0;
+    for (size_t i = 0; i + 4 <= word_cnt; i += 2) {
+        int even_shift = pdm_find_rotl16_shift(rx_buf[i], expected_pattern);
+        int odd_shift = pdm_find_rotl16_shift(rx_buf[i + 1], expected_pattern);
+        if (even_shift >= 0 && odd_shift >= 0 &&
+                rx_buf[i + 2] == rx_buf[i] && rx_buf[i + 3] == rx_buf[i + 1]) {
+            sync_pos = i;
+            expected_even = rx_buf[i];
+            expected_odd = rx_buf[i + 1];
+            break;
+        }
+    }
+
+    if (sync_pos >= word_cnt) {
+        size_t sample_idx = word_cnt / 2;
+        printf("PDM RX sync failed on pin %d (expected 0x%04x): mid words=[0x%04x, 0x%04x, 0x%04x, 0x%04x]\n",
+               probe_pin, expected_pattern,
+               rx_buf[sample_idx], rx_buf[sample_idx + 1],
+               rx_buf[sample_idx + 2], rx_buf[sample_idx + 3]);
+    }
+    TEST_ASSERT_MESSAGE(sync_pos < word_cnt, "failed to sync raw PDM stream to expected bit pattern");
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32(min_verified_words, word_cnt - sync_pos);
+
+    for (size_t i = sync_pos; i < word_cnt; i++) {
+        uint16_t expected_word = (i & 1) ? expected_odd : expected_even;
+        TEST_ASSERT_EQUAL_HEX16(expected_word, rx_buf[i]);
+    }
+}
+#endif
+
+static void pdm_capture_and_verify_diff_pin(i2s_chan_handle_t tx_handle, i2s_chan_handle_t rx_handle,
+                                            gpio_num_t probe_pin, const void *tx_buf, void *rx_buf,
+                                            bool expect_positive)
+{
+    pdm_loopback_capture(tx_handle, rx_handle, probe_pin,
+                         tx_buf, TEST_PDM_DIFF_TX_BUF_BYTES,
+                         rx_buf, TEST_PDM_DIFF_RX_BUF_BYTES);
+#if SOC_I2S_HW_VERSION_1
+    pdm_verify_pcm_polarity((const int16_t *)rx_buf, TEST_PDM_DIFF_RX_BUF_BYTES / sizeof(int16_t),
+                            probe_pin, expect_positive);
+#else
+    uint16_t expected_pattern = expect_positive ? TEST_PDM_RAW_PATTERN : (uint16_t)(~TEST_PDM_RAW_PATTERN);
+    pdm_verify_raw_stream((const uint16_t *)rx_buf, TEST_PDM_DIFF_RX_BUF_BYTES / sizeof(uint16_t),
+                          probe_pin, expected_pattern, TEST_PDM_RAW_MIN_VERIFIED_WORDS);
+#endif
+}
+
+TEST_CASE("I2S_PDM_TX_differential_output_loopback", "[i2s]")
+{
+    i2s_chan_handle_t tx_handle = NULL;
+    i2s_chan_handle_t rx_handle = NULL;
+
+    i2s_chan_config_t tx_chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    tx_chan_cfg.dma_desc_num = TEST_PDM_DIFF_DMA_DESC_NUM;
+    tx_chan_cfg.dma_frame_num = TEST_PDM_DIFF_DMA_FRAME_NUM;
+    TEST_ESP_OK(i2s_new_channel(&tx_chan_cfg, &tx_handle, NULL));
+
+    i2s_chan_config_t rx_chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_SLAVE);
+    rx_chan_cfg.dma_desc_num = TEST_PDM_DIFF_DMA_DESC_NUM;
+    rx_chan_cfg.dma_frame_num = TEST_PDM_DIFF_DMA_FRAME_NUM;
+    TEST_ESP_OK(i2s_new_channel(&rx_chan_cfg, NULL, &rx_handle));
+
+    i2s_pdm_tx_config_t pdm_tx_cfg = {
+        .clk_cfg = I2S_PDM_TX_CLK_DEFAULT_CONFIG(TEST_PDM_DIFF_SAMPLE_RATE_HZ),
+#if SOC_I2S_HW_VERSION_1
+        .slot_cfg = I2S_PDM_TX_SLOT_PCM_FMT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+#else
+        .slot_cfg = I2S_PDM_TX_SLOT_RAW_FMT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+#endif
+        .gpio_cfg = {
+            .clk = MASTER_WS_IO,
+            .dout = DATA_OUT_IO,
+            .dout_neg = DATA_IN_IO,
+            .dout_differential = true,
+            .invert_flags = {
+                .clk_inv = false,
+            },
+        },
+    };
+    TEST_ESP_OK(i2s_channel_init_pdm_tx_mode(tx_handle, &pdm_tx_cfg));
+
+    i2s_pdm_rx_config_t pdm_rx_cfg = {
+        .clk_cfg = I2S_PDM_RX_CLK_DEFAULT_CONFIG(TEST_PDM_DIFF_SAMPLE_RATE_HZ),
+#if SOC_I2S_HW_VERSION_1
+        .slot_cfg = I2S_PDM_RX_SLOT_PCM_FMT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+#else
+        .slot_cfg = I2S_PDM_RX_SLOT_RAW_FMT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+#endif
+        .gpio_cfg = {
+            .clk = I2S_GPIO_UNUSED,
+            .din = DATA_OUT_IO,
+            .invert_flags = {
+                .clk_inv = false,
+            },
+        },
+    };
+#if SOC_I2S_HW_VERSION_1
+    pdm_rx_cfg.clk_cfg.dn_sample_mode = I2S_PDM_DSR_16S;
+#endif
+    TEST_ESP_OK(i2s_channel_init_pdm_rx_mode(rx_handle, &pdm_rx_cfg));
+
+    /* Share TX master BCK/WS internally with RX slave so RX samples synchronously with TX. */
+    i2s_ll_share_bck_ws(I2S_LL_GET_HW(0), true);
+
+    void *tx_buf = calloc(1, TEST_PDM_DIFF_TX_BUF_BYTES);
+    void *rx_buf = calloc(1, TEST_PDM_DIFF_RX_BUF_BYTES);
+    TEST_ASSERT_NOT_NULL(tx_buf);
+    TEST_ASSERT_NOT_NULL(rx_buf);
+
+#if SOC_I2S_HW_VERSION_1
+    pdm_fill_asymmetric_pcm_buffer((int16_t *)tx_buf, TEST_PDM_DIFF_TX_BUF_BYTES / (sizeof(int16_t) * 2), false);
+#else
+    uint16_t *raw_tx = (uint16_t *)tx_buf;
+    for (size_t i = 0; i < TEST_PDM_DIFF_TX_BUF_BYTES / sizeof(uint16_t); i++) {
+        raw_tx[i] = TEST_PDM_RAW_PATTERN;
+    }
+#endif
+
+    pdm_capture_and_verify_diff_pin(tx_handle, rx_handle, DATA_OUT_IO, tx_buf, rx_buf, true);
+    pdm_capture_and_verify_diff_pin(tx_handle, rx_handle, DATA_IN_IO, tx_buf, rx_buf, false);
+
+    /* Swap positive and negative pins and verify polarities flip accordingly. */
+    pdm_tx_cfg.gpio_cfg.dout = DATA_IN_IO;
+    pdm_tx_cfg.gpio_cfg.dout_neg = DATA_OUT_IO;
+    TEST_ESP_OK(i2s_channel_reconfig_pdm_tx_gpio(tx_handle, &pdm_tx_cfg.gpio_cfg));
+
+    pdm_capture_and_verify_diff_pin(tx_handle, rx_handle, DATA_IN_IO, tx_buf, rx_buf, true);
+    pdm_capture_and_verify_diff_pin(tx_handle, rx_handle, DATA_OUT_IO, tx_buf, rx_buf, false);
+
+    free(tx_buf);
+    free(rx_buf);
+    i2s_ll_share_bck_ws(I2S_LL_GET_HW(0), false);
+    TEST_ESP_OK(i2s_del_channel(rx_handle));
+    TEST_ESP_OK(i2s_del_channel(tx_handle));
+}
+
+#if SOC_I2S_PDM_MAX_TX_LINES > 1 && SOC_I2S_SUPPORTS_PDM2PCM
+static void pdm_capture_and_verify_pcm_pin(i2s_chan_handle_t tx_handle, i2s_chan_handle_t rx_handle,
+                                           gpio_num_t probe_pin, const int16_t *tx_buf, int16_t *rx_buf,
+                                           bool expect_positive)
+{
+    pdm_loopback_capture(tx_handle, rx_handle, probe_pin,
+                         tx_buf, TEST_PDM_PCM_TX_BUF_BYTES,
+                         rx_buf, TEST_PDM_DIFF_RX_BUF_BYTES);
+    pdm_verify_pcm_polarity(rx_buf, TEST_PDM_DIFF_RX_BUF_BYTES / sizeof(int16_t),
+                            probe_pin, expect_positive);
+}
+
+TEST_CASE("I2S_PDM_TX_two_line_dac_differential_output_loopback", "[i2s]")
+{
+    i2s_chan_handle_t tx_handle = NULL;
+    i2s_chan_handle_t rx_handle = NULL;
+
+    i2s_chan_config_t tx_chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    tx_chan_cfg.dma_desc_num = TEST_PDM_DIFF_DMA_DESC_NUM;
+    tx_chan_cfg.dma_frame_num = TEST_PDM_PCM_DMA_FRAME_NUM;
+    TEST_ESP_OK(i2s_new_channel(&tx_chan_cfg, &tx_handle, NULL));
+
+    i2s_chan_config_t rx_chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_SLAVE);
+    rx_chan_cfg.dma_desc_num = TEST_PDM_DIFF_DMA_DESC_NUM;
+    rx_chan_cfg.dma_frame_num = TEST_PDM_PCM_DMA_FRAME_NUM;
+    TEST_ESP_OK(i2s_new_channel(&rx_chan_cfg, NULL, &rx_handle));
+
+    i2s_pdm_tx_config_t pdm_tx_cfg = {
+        /* Use Fpdm = 128 * sample_rate_hz (2.048 MHz) so MCLK fits 40 MHz default clocks and matches RX DSR_16S. */
+        .clk_cfg = I2S_PDM_TX_CLK_DEFAULT_CONFIG(TEST_PDM_PCM_SAMPLE_RATE_HZ),
+        .slot_cfg = I2S_PDM_TX_SLOT_DAC_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = {
+            .clk = I2S_GPIO_UNUSED,
+            .dout = DATA_OUT_IO,
+            .dout_neg = DATA_IN_IO,
+            .dout_differential = true,
+            .dout2 = SLAVE_BCK_IO,
+            .dout2_neg = SLAVE_WS_IO,
+            .dout2_differential = true,
+        },
+    };
+    TEST_ESP_OK(i2s_channel_init_pdm_tx_mode(tx_handle, &pdm_tx_cfg));
+
+    i2s_pdm_rx_config_t pdm_rx_cfg = {
+        .clk_cfg = I2S_PDM_RX_CLK_DEFAULT_CONFIG(TEST_PDM_PCM_SAMPLE_RATE_HZ),
+        .slot_cfg = I2S_PDM_RX_SLOT_PCM_FMT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = {
+            .clk = I2S_GPIO_UNUSED,
+            .din = DATA_OUT_IO,
+        },
+    };
+    pdm_rx_cfg.clk_cfg.dn_sample_mode = I2S_PDM_DSR_16S;
+    TEST_ESP_OK(i2s_channel_init_pdm_rx_mode(rx_handle, &pdm_rx_cfg));
+
+    /* Share TX master BCK/WS internally with RX slave so RX samples synchronously with TX. */
+    i2s_ll_share_bck_ws(I2S_LL_GET_HW(0), true);
+
+    int16_t *tx_buf = calloc(1, TEST_PDM_PCM_TX_BUF_BYTES);
+    int16_t *rx_buf = calloc(1, TEST_PDM_DIFF_RX_BUF_BYTES);
+    TEST_ASSERT_NOT_NULL(tx_buf);
+    TEST_ASSERT_NOT_NULL(rx_buf);
+
+    /* Drive opposite polarities on left (dout) and right (dout2) to verify channel separation too. */
+    pdm_fill_asymmetric_pcm_buffer(tx_buf, TEST_PDM_PCM_TX_BUF_BYTES / (sizeof(int16_t) * 2), true);
+
+    pdm_capture_and_verify_pcm_pin(tx_handle, rx_handle, DATA_OUT_IO, tx_buf, rx_buf, true);
+    pdm_capture_and_verify_pcm_pin(tx_handle, rx_handle, DATA_IN_IO, tx_buf, rx_buf, false);
+    pdm_capture_and_verify_pcm_pin(tx_handle, rx_handle, SLAVE_BCK_IO, tx_buf, rx_buf, false);
+    pdm_capture_and_verify_pcm_pin(tx_handle, rx_handle, SLAVE_WS_IO, tx_buf, rx_buf, true);
+
+    /* Swap both differential pairs and verify polarities flip on all four pins. */
+    pdm_tx_cfg.gpio_cfg.dout = DATA_IN_IO;
+    pdm_tx_cfg.gpio_cfg.dout_neg = DATA_OUT_IO;
+    pdm_tx_cfg.gpio_cfg.dout2 = SLAVE_WS_IO;
+    pdm_tx_cfg.gpio_cfg.dout2_neg = SLAVE_BCK_IO;
+    TEST_ESP_OK(i2s_channel_reconfig_pdm_tx_gpio(tx_handle, &pdm_tx_cfg.gpio_cfg));
+
+    pdm_capture_and_verify_pcm_pin(tx_handle, rx_handle, DATA_IN_IO, tx_buf, rx_buf, true);
+    pdm_capture_and_verify_pcm_pin(tx_handle, rx_handle, DATA_OUT_IO, tx_buf, rx_buf, false);
+    pdm_capture_and_verify_pcm_pin(tx_handle, rx_handle, SLAVE_WS_IO, tx_buf, rx_buf, false);
+    pdm_capture_and_verify_pcm_pin(tx_handle, rx_handle, SLAVE_BCK_IO, tx_buf, rx_buf, true);
+
+    free(tx_buf);
+    free(rx_buf);
+    i2s_ll_share_bck_ws(I2S_LL_GET_HW(0), false);
+    TEST_ESP_OK(i2s_del_channel(rx_handle));
+    TEST_ESP_OK(i2s_del_channel(tx_handle));
+}
+#endif
+#endif
+
 TEST_CASE("I2S_rate_tunning", "[i2s]")
 {
     i2s_chan_handle_t tx_handle;
