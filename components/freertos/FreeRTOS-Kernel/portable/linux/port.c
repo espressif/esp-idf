@@ -156,7 +156,7 @@ static thread_t *linux_port_get_calling_thread(void)
 
 pthread_t linux_port_get_scheduled_task_pthread(void)
 {
-    thread_t *thread = linux_port_get_thread_from_handle(xTaskGetCurrentTaskHandle());
+    thread_t *thread = linux_port_get_thread_from_handle(xTaskGetCurrentTaskHandleForCore(0));
     return thread ? thread->pthread : pthread_self();
 }
 
@@ -206,7 +206,7 @@ static void linux_port_switch_context(TaskHandle_t current_task_hdl)
     vTaskSwitchContext();
 
     /* get the new task to schedule and the associated thread item */
-    TaskHandle_t next_task_hdl = xTaskGetCurrentTaskHandle();
+    TaskHandle_t next_task_hdl = xTaskGetCurrentTaskHandleForCore(0);
     thread_t *next_thread = linux_port_get_thread_from_handle(next_task_hdl);
 
     /* unblock the newly scheduled task if it is different from
@@ -289,8 +289,7 @@ static void *linux_port_scheduler_runner(void *arg)
          * critical section, ensuring ticks don't preempt critical code. */
         pthread_mutex_lock(&s_port_mutex);
 
-        /* get the task that is currently scheduled */
-        TaskHandle_t current_task_hdl = xTaskGetCurrentTaskHandle();
+        TaskHandle_t current_task_hdl = xTaskGetCurrentTaskHandleForCore(0);
 
         /* increment the freertos tick */
         linux_port_increment_tick();
@@ -382,18 +381,19 @@ void vPortEnterCritical(void)
      * If not, release the mutex, block until the scheduler switches to us,
      * then re-acquire. */
     thread_t *calling_thread = linux_port_get_calling_thread();
-    thread_t *scheduled_thread = linux_port_get_thread_from_handle(xTaskGetCurrentTaskHandle());
+    /* The per-core getter does not re-enter this critical section. */
+    thread_t *scheduled_thread = linux_port_get_thread_from_handle(xTaskGetCurrentTaskHandleForCore(0));
 
     while (calling_thread && !calling_thread->is_dying && calling_thread != scheduled_thread) {
         pthread_mutex_unlock(&s_port_mutex);
         linux_port_block_thread(calling_thread);
         pthread_mutex_lock(&s_port_mutex);
         calling_thread = linux_port_get_calling_thread();
-        scheduled_thread = linux_port_get_thread_from_handle(xTaskGetCurrentTaskHandle());
+        scheduled_thread = linux_port_get_thread_from_handle(xTaskGetCurrentTaskHandleForCore(0));
     }
 
     if (!calling_thread || calling_thread->is_dying) {
-        linux_port_switch_context(xTaskGetCurrentTaskHandle());
+        linux_port_switch_context(xTaskGetCurrentTaskHandleForCore(0));
         pthread_mutex_unlock(&s_port_mutex);
         return;
     }
@@ -454,7 +454,7 @@ void vPortYield(void)
     pthread_mutex_lock(&s_port_mutex);
 
     thread_t *calling_thread = linux_port_get_calling_thread();
-    TaskHandle_t scheduled_task_hdl = xTaskGetCurrentTaskHandle();
+    TaskHandle_t scheduled_task_hdl = xTaskGetCurrentTaskHandleForCore(0);
 
     if (calling_thread == NULL &&
         linux_port_get_thread_from_handle(scheduled_task_hdl) != NULL) {
@@ -481,13 +481,18 @@ void vPortYield(void)
     /* Hand the CPU to the next ready task right now (mimics PendSV on real
      * hardware). */
     linux_port_switch_context(scheduled_task_hdl);
+
+    /* Check the next task while holding the port mutex, so its handle and
+     * thread mapping cannot be deleted between the lookup and comparison. */
+    TaskHandle_t next_task_hdl = xTaskGetCurrentTaskHandleForCore(0);
+    thread_t *next_thread = linux_port_get_thread_from_handle(next_task_hdl);
+    bool should_block = calling_thread != next_thread;
+
     pthread_mutex_unlock(&s_port_mutex);
 
     /* If the newly scheduled task is different from the calling thread,
      * block until the scheduler resumes this task. */
-    TaskHandle_t next_task_hdl = xTaskGetCurrentTaskHandle();
-    thread_t *next_thread = linux_port_get_thread_from_handle(next_task_hdl);
-    if (calling_thread != next_thread) {
+    if (should_block) {
         linux_port_block_thread(calling_thread);
     }
 }
@@ -506,7 +511,7 @@ void vPortSuspendScheduler(void)
     thread_t *calling_thread = linux_port_get_calling_thread();
 
     /* get the thread metadata from the scheduled task */
-    TaskHandle_t scheduled_task_hdl = xTaskGetCurrentTaskHandle();
+    TaskHandle_t scheduled_task_hdl = xTaskGetCurrentTaskHandleForCore(0);
 
     if (linux_port_handle_deleted_task(scheduled_task_hdl, calling_thread)) {
         return;

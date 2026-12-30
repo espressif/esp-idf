@@ -282,12 +282,15 @@
  * - Task A gets preempted by Task B, Task A switches to core 1
  * - Task B on core 0 calls vTaskSuspendAll()
  * - Task A checks uxSchedulerSuspended[ 0 ] leading to a false positive
+ *
+ * The Linux simulator also uses xTaskGetSchedulerState() because a soft-
+ * preempted pthread can otherwise observe the state of a different task.
  */
-#if ( configNUMBER_OF_CORES > 1 )
+#if ( configNUMBER_OF_CORES > 1 ) || CONFIG_IDF_TARGET_LINUX
     #define taskIS_SCHEDULER_SUSPENDED()    ( ( xTaskGetSchedulerState() == taskSCHEDULER_SUSPENDED ) ? pdTRUE : pdFALSE )
 #else
     #define taskIS_SCHEDULER_SUSPENDED()    ( ( ( uxSchedulerSuspended[ 0 ] != ( UBaseType_t ) 0U ) ) ? pdTRUE : pdFALSE )
-#endif /* configNUMBER_OF_CORES > 1 */
+#endif /* ( configNUMBER_OF_CORES > 1 ) || CONFIG_IDF_TARGET_LINUX */
 /*-----------------------------------------------------------*/
 
 #if ( configUSE_PORT_OPTIMISED_TASK_SELECTION == 0 )

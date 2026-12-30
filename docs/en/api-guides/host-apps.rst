@@ -50,6 +50,7 @@ The Linux simulator uses *cooperative preemption*: a dedicated scheduler thread 
 
 .. list::
     - A task that busy-loops without calling any FreeRTOS API will never be preempted. Preemption can only occur when a task interacts with the FreeRTOS kernel, such as entering or exiting a critical section, yielding, or calling any API that may block (e.g., ``vTaskDelay()``, ``xQueueReceive()``).
+    - A switched-out task's pthread can continue executing until it reaches a port synchronization point. Queries through ``xTaskGetSchedulerState()`` and ``xTaskGetCurrentTaskHandle()`` synchronize with the scheduler, waiting until the calling task is scheduled again before reading the state.
     - Timing granularity is limited to the tick period (e.g., 10 ms at 100 Hz).
     - Critical sections are protected by mutexes rather than by disabling interrupts.
 
