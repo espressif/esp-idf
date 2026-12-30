@@ -226,6 +226,17 @@ static esp_err_t mcp_gdma_del(async_memcpy_context_t *ctx)
     return mcp_gdma_destroy(mcp_gdma);
 }
 
+/// @brief Check if the ready queue is empty
+/// @note this function is allowed to be called in ISR
+static bool is_ready_queue_empty(async_memcpy_gdma_context_t *mcp_gdma)
+{
+    bool empty;
+    esp_os_enter_critical_safe(&mcp_gdma->spin_lock);
+    empty = STAILQ_EMPTY(&mcp_gdma->ready_queue_head);
+    esp_os_exit_critical_safe(&mcp_gdma->spin_lock);
+    return empty;
+}
+
 /// @brief help function to get one transaction from the ready queue
 /// @note this function is allowed to be called in ISR
 static async_memcpy_transaction_t *try_pop_trans_from_ready_queue(async_memcpy_gdma_context_t *mcp_gdma)
@@ -246,7 +257,11 @@ static void try_start_pending_transaction(async_memcpy_gdma_context_t *mcp_gdma)
 {
     async_memcpy_fsm_t expected_fsm = MCP_FSM_IDLE;
     async_memcpy_transaction_t *trans = NULL;
-    if (atomic_compare_exchange_strong(&mcp_gdma->fsm, &expected_fsm, MCP_FSM_WAIT)) {
+
+    // Retry loop to handle race condition.
+    // If we acquire FSM but find queue empty, another task might have just inserted a transaction.
+    // We re-check the queue before giving up.
+    while (atomic_compare_exchange_strong(&mcp_gdma->fsm, &expected_fsm, MCP_FSM_WAIT)) {
         trans = try_pop_trans_from_ready_queue(mcp_gdma);
         if (trans) {
             atomic_store(&mcp_gdma->fsm, MCP_FSM_RUN);
@@ -257,9 +272,21 @@ static void try_start_pending_transaction(async_memcpy_gdma_context_t *mcp_gdma)
             async_memcpy_do_cache_ops_and_cpu_copy(&trans->split);
             gdma_start(mcp_gdma->rx_channel, gdma_link_get_head_addr(trans->rx_link_list));
             gdma_start(mcp_gdma->tx_channel, gdma_link_get_head_addr(trans->tx_link_list));
-        } else {
-            atomic_store(&mcp_gdma->fsm, MCP_FSM_IDLE);
+            return;
         }
+
+        // Queue was empty - go back to IDLE.
+        atomic_store(&mcp_gdma->fsm, MCP_FSM_IDLE);
+
+        // Re-check if queue is still empty before giving up.
+        // If not empty, a concurrent insert happened - retry to pick it up.
+        if (is_ready_queue_empty(mcp_gdma)) {
+            // Queue is truly empty, safe to exit.
+            return;
+        }
+
+        // Queue has items now, retry the loop.
+        expected_fsm = MCP_FSM_IDLE;
     }
 }
 
