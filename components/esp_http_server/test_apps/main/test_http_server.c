@@ -3076,6 +3076,7 @@ static esp_err_t async_full_handler(httpd_req_t *req)
 
 DEFINE_PIPELINED_WITH_ALIVE(s_async_full_requests, "/async_full");
 DEFINE_PIPELINED_WITH_ALIVE(s_async_free_requests, "/async_free");
+DEFINE_PIPELINED_WITH_ALIVE(s_plain_requests, "/plain");
 
 /* /alive must wait in httpd's buffer, not the socket: select() would see it there and hide the bug */
 #define PIPELINED_PENDING_LEN   ((int)sizeof(GET_REQUEST("/alive")) - 1)
@@ -3158,8 +3159,6 @@ static esp_err_t async_free_handler(httpd_req_t *req)
     return httpd_resp_sendstr(req, "OK");
 }
 
-/* complete()'s message wakes the server for the request buffered in httpd, which select() does not see. Fails if
- * complete() skips that message on the server task even with a free slot. */
 TEST_CASE("Async complete in a URI handler with a free ctrl slot gets buffered input served", "[HTTP SERVER]")
 {
     test_case_uses_tcpip();
@@ -3177,6 +3176,32 @@ TEST_CASE("Async complete in a URI handler with a free ctrl slot gets buffered i
     TEST_ASSERT_GREATER_THAN(0, s_async_free_avail_slots);
     TEST_ASSERT_EQUAL(ESP_OK, s_async_free_complete_ret);
     TEST_ASSERT_EQUAL_MESSAGE(PIPELINED_PENDING_LEN, s_async_free_pending_len,
+                              "the second request was not buffered in httpd");
+}
+
+static volatile int s_plain_pending_len;
+
+/* Only replies: nothing here wakes the server again */
+static esp_err_t plain_handler(httpd_req_t *req)
+{
+    s_plain_pending_len = session_pending_len(req);
+    return httpd_resp_sendstr(req, "OK");
+}
+
+/* Both replies must arrive before the client gives up and closes the connection, which would wake the server too */
+TEST_CASE("Pipelined request is served without another event", "[HTTP SERVER]")
+{
+    test_case_uses_tcpip();
+    s_plain_pending_len = -1;
+
+    httpd_handle_t hd = start_server_with_handler(8107, ESP_HTTPD_DEF_CTRL_PORT + 26,
+                                                  "/plain", plain_handler);
+
+    int responses = count_200_responses(8107, s_plain_requests);
+    TEST_ASSERT_EQUAL(ESP_OK, httpd_stop(hd));
+
+    TEST_ASSERT_EQUAL_MESSAGE(2, responses, "the buffered request was not served in time");
+    TEST_ASSERT_EQUAL_MESSAGE(PIPELINED_PENDING_LEN, s_plain_pending_len,
                               "the second request was not buffered in httpd");
 }
 
