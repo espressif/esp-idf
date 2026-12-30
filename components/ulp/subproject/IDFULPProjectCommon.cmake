@@ -29,6 +29,12 @@ macro(ulp_apply_build_type_options)
     if(BUILD_FSM AND ULP_PREPROCESS_FSM_ASM_IN_TOOLCHAIN)
         set(CMAKE_ASM_DEFINE_FLAG "-D")
     endif()
+
+    # With TEE enabled, ESP-IDF headers include the TEE secure service header
+    # unless NON_OS_BUILD is defined. The ULP build does not generate this header.
+    if(CONFIG_SECURE_ENABLE_TEE)
+        add_compile_definitions(NON_OS_BUILD=1)
+    endif()
 endmacro()
 
 function(ulp_add_build_binary_targets ulp_app_name)
