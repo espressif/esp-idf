@@ -17,3 +17,6 @@ CONFIG_FATFS_CODEPAGE_936=y
 # an SD card and in Flash, so need to use a custom partition table.
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# utime tests assert 64-bit time_t values
+CONFIG_UNITY_ENABLE_64BIT=y

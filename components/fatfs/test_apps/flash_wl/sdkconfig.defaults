@@ -16,3 +16,6 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 # some tests verify file name encoding
 CONFIG_FATFS_API_ENCODING_UTF_8=y
 CONFIG_FATFS_CODEPAGE_936=y
+
+# utime tests assert 64-bit time_t values
+CONFIG_UNITY_ENABLE_64BIT=y
