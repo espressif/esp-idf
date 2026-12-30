@@ -1540,11 +1540,12 @@ static void esp_netif_internal_dhcpc_cb(struct netif *netif)
             }
 #ifdef CONFIG_LWIP_DHCP_RESTORE_LAST_IP
             /*
-             * Store the IP address only for non-Point-to-Point interfaces.
-             * P2P interfaces (like PPP) have dynamic addressing that shouldn't be stored
-             * for later restoration, as they're negotiated on each connection.
+             * Store the address only while the DHCP client holds a lease. It is the client's
+             * offered address that is stored, so an address from anywhere else, such as a
+             * link-local one claimed while discovering, would overwrite the last lease.
+             * Interfaces without a DHCP client, such as PPP, have nothing to store.
              */
-            if (!_IS_NETIF_ANY_POINT2POINT_TYPE(esp_netif)) {
+            if (dhcp_supplied_address(netif)) {
                 dhcp_ip_addr_store(netif);
             }
 #endif /* CONFIG_LWIP_DHCP_RESTORE_LAST_IP */
