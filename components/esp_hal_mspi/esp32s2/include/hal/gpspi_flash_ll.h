@@ -129,6 +129,8 @@ static inline void gpspi_flash_ll_set_buffer_data(spi_dev_t *dev, const void *bu
  */
 static inline void gpspi_flash_ll_user_start(spi_dev_t *dev,  bool pe_ops)
 {
+    // spi driver on same host possible left `usr_conf` mode, but flash driver not use it.
+    dev->slv_rd_byte.usr_conf = 0;
     dev->cmd.usr = 1;
 }
 
