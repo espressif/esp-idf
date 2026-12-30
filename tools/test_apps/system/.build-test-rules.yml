@@ -57,8 +57,8 @@ tools/test_apps/system/clang_build_test:
       temporary: true
       reason: the other targets are not supported yet
   disable:
-    - if: IDF_TOOLCHAIN != "clang" and CONFIG_NAME == "esp32p4.lld"
-      reason: this LLD configuration is only built with Clang
+    - if: IDF_TOOLCHAIN != "clang" and CONFIG_NAME in ["esp32p4.lld", "esp32p4_rev1.lld"]
+      reason: these LLD configurations are only built with Clang
 
 tools/test_apps/system/cxx_no_except:
   enable:
