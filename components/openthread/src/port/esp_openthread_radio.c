@@ -171,6 +171,7 @@ esp_err_t esp_openthread_radio_init(const esp_openthread_platform_config_t *conf
 
     s_ack_frame.mPsdu = NULL;
     memset(&s_recv_queue, 0, sizeof(esp_openthread_circular_queue_info_t));
+    s_txrx_events = 0;
 
 #if OPENTHREAD_CONFIG_MAC_HEADER_IE_SUPPORT
     s_transmit_frame.mInfo.mTxInfo.mIeInfo = &s_transmit_ie_info;
