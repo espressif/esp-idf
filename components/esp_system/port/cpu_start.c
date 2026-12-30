@@ -220,6 +220,31 @@ FORCE_INLINE_ATTR IRAM_ATTR void init_pre_rtos_tls_area(int cpu_num)
 }
 #endif
 
+/*
+ * Route ROM output (esp_rom_printf, ESP_EARLY_LOGx) to the console selected in this app's config.
+ * The ROM output channels are left configured by the bootloader, which may have been built with a
+ * different console. For example, a bootloader built with the UART console leaves ROM output channel 2
+ * printing to USB-Serial-JTAG; with a USB-Serial-JTAG app console, channel 1 then prints there too
+ * and every character shows up twice.
+ */
+FORCE_INLINE_ATTR IRAM_ATTR void init_rom_console(void)
+{
+#if CONFIG_ESP_CONSOLE_NONE
+    esp_rom_install_channel_putc(1, NULL);
+    esp_rom_install_channel_putc(2, NULL);
+#elif !CONFIG_ESP_CONSOLE_USB_CDC
+    esp_rom_install_uart_printf();
+    esp_rom_output_set_as_console(CONFIG_ESP_CONSOLE_ROM_SERIAL_PORT_NUM);
+#if CONFIG_ESP_CONSOLE_UART_CUSTOM
+    esp_rom_output_switch_buffer(CONFIG_ESP_CONSOLE_UART_NUM);
+#endif
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+    // Channel 2 prints to USB-Serial-JTAG, which channel 1 already does for this console.
+    esp_rom_install_channel_putc(2, NULL);
+#endif
+#endif
+}
+
 #if !CONFIG_ESP_SYSTEM_SINGLE_CORE_MODE
 void startup_resume_other_cores(void)
 {
@@ -262,16 +287,9 @@ void ESP_SYSTEM_IRAM_ATTR call_start_cpu1(void)
 
     bootloader_init_mem();
 
-#if CONFIG_ESP_CONSOLE_NONE
-    esp_rom_install_channel_putc(1, NULL);
-    esp_rom_install_channel_putc(2, NULL);
-#elif !CONFIG_ESP_CONSOLE_USB_CDC
-    esp_rom_install_uart_printf();
-    esp_rom_output_set_as_console(CONFIG_ESP_CONSOLE_ROM_SERIAL_PORT_NUM);
-#if CONFIG_ESP_CONSOLE_UART_CUSTOM
-    esp_rom_output_switch_buffer(CONFIG_ESP_CONSOLE_UART_NUM);
-#endif
-#endif
+    // The ESP32 ROM keeps a separate console UART selection for each CPU, and the APP CPU's starts at UART0.
+    // Without this, the APP CPU's early ROM output goes to UART0 when the console is on another UART.
+    init_rom_console();
 
     cpu_utility_ll_enable_debug(1);
     cpu_utility_ll_enable_record(1);
@@ -1002,6 +1020,9 @@ void IRAM_ATTR call_start_cpu0(void)
 #if CONFIG_LIBC_PICOLIBC
     init_pre_rtos_tls_area(0);
 #endif
+
+    // Before the first early log line
+    init_rom_console();
 
     // When the APP is loaded into ram for execution, some hardware initialization steps used to be executed in the
     // bootloader are done here.
