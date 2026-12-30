@@ -90,12 +90,13 @@ KCONFSERVER_PROTOCOL_VERSION = 3
 # their lines even when captured.
 _ANSI_ESCAPE_RE = re.compile(r'\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])')
 # Anchored kconfiglib stderr diagnostics for ignored symbol assignments.
+# esp-idf-kconfig < 3.13 prefixes these with "warning: ", while >= 3.13 uses "NOTE: ".
 _KCONFIG_INVALID_VALUE_RE = re.compile(
-    r'^(?:NOTE:\s+)?the value .+ is invalid for (?P<name>[A-Za-z0-9_]+)'
+    r'^(?:(?:NOTE|warning):\s+)?the value .+ is invalid for (?P<name>[A-Za-z0-9_]+)'
     r'(?: \(defined at .+\))?, which has type \w+ -- assignment ignored$'
 )
 _KCONFIG_OUT_OF_RANGE_RE = re.compile(
-    r'^(?:NOTE:\s+)?user value \S+ on the \w+ symbol (?P<name>[A-Za-z0-9_]+)'
+    r'^(?:(?:NOTE|warning):\s+)?user value \S+ on the \w+ symbol (?P<name>[A-Za-z0-9_]+)'
     r'(?: \(defined at .+\))? ignored due to being outside the active range\b'
 )
 
@@ -560,7 +561,8 @@ def _kconfserver_stderr_diagnostics(stderr: str, response_errors: list[str]) -> 
     ready_marker = 'Server running, waiting for requests on stdin...'
     if ready_marker in lines:
         lines = lines[lines.index(ready_marker) + 1 :]
-    reported = {f'ERROR: {err}' for err in response_errors}
+    # esp-idf-kconfig < 3.13 logs errors as "Error: ...", while >= 3.13 uses "ERROR: ...".
+    reported = {f'{prefix}: {err}' for err in response_errors for prefix in ('ERROR', 'Error')}
     diagnostics: list[str] = []
     for line in lines:
         if line in reported:
