@@ -242,32 +242,32 @@ typedef enum {
     DMA2D_CSC_RX_YUV422_TO_YUV444,              /*!< 2D-DMA RX perform YUV422-JPEG to YUV444 conversion */
     DMA2D_CSC_RX_YUV422_TO_YUV420,              /*!< 2D-DMA RX perform YUV422-JPEG to YUV420 conversion */
     DMA2D_CSC_RX_YUV420_TO_YUV444,              /*!< 2D-DMA RX perform YUV420-JPEG to YUV444 conversion */
-    DMA2D_CSC_RX_YUV420_TO_RGB888_601,          /*!< Limited-range YUV420 to RGB888 (BT.601) */
-    DMA2D_CSC_RX_YUV420_TO_RGB565_601,          /*!< Limited-range YUV420 to RGB565 (BT.601) */
-    DMA2D_CSC_RX_YUV420_TO_RGB888_709,          /*!< Limited-range YUV420 to RGB888 (BT.709) */
-    DMA2D_CSC_RX_YUV420_TO_RGB565_709,          /*!< Limited-range YUV420 to RGB565 (BT.709) */
-    DMA2D_CSC_RX_YUV422_TO_RGB888_601,          /*!< Limited-range YUV422 to RGB888 (BT.601) */
-    DMA2D_CSC_RX_YUV422_TO_RGB565_601,          /*!< Limited-range YUV422 to RGB565 (BT.601) */
-    DMA2D_CSC_RX_YUV422_TO_RGB888_709,          /*!< Limited-range YUV422 to RGB888 (BT.709) */
-    DMA2D_CSC_RX_YUV422_TO_RGB565_709,          /*!< Limited-range YUV422 to RGB565 (BT.709) */
+    DMA2D_CSC_RX_YUV420_TO_RGB888_601,          /*!< 2D-DMA RX perform YUV420-JPEG to RGB888 conversion (BT.601 + limited-range) */
+    DMA2D_CSC_RX_YUV420_TO_RGB565_601,          /*!< 2D-DMA RX perform YUV420-JPEG to RGB565 conversion (BT.601 + limited-range) */
+    DMA2D_CSC_RX_YUV420_TO_RGB888_709,          /*!< 2D-DMA RX perform YUV420-JPEG to RGB888 conversion (BT.709 + limited-range) */
+    DMA2D_CSC_RX_YUV420_TO_RGB565_709,          /*!< 2D-DMA RX perform YUV420-JPEG to RGB565 conversion (BT.709 + limited-range) */
+    DMA2D_CSC_RX_YUV422_TO_RGB888_601,          /*!< 2D-DMA RX perform YUV422-JPEG to RGB888 conversion (BT.601 + limited-range) */
+    DMA2D_CSC_RX_YUV422_TO_RGB565_601,          /*!< 2D-DMA RX perform YUV422-JPEG to RGB565 conversion (BT.601 + limited-range) */
+    DMA2D_CSC_RX_YUV422_TO_RGB888_709,          /*!< 2D-DMA RX perform YUV422-JPEG to RGB888 conversion (BT.709 + limited-range) */
+    DMA2D_CSC_RX_YUV422_TO_RGB565_709,          /*!< 2D-DMA RX perform YUV422-JPEG to RGB565 conversion (BT.709 + limited-range) */
     DMA2D_CSC_RX_YUV444_TO_YUV422,              /*!< 2D-DMA RX perform YUV444-JPEG to YUV422-MIPI conversion */
     DMA2D_CSC_RX_YUV444_TO_YUV420,              /*!< 2D-DMA RX perform YUV444-JPEG to YUV420 conversion */
-    DMA2D_CSC_RX_YUV444_TO_RGB888_601,          /*!< Limited-range YUV444 to RGB888 (BT.601) */
-    DMA2D_CSC_RX_YUV444_TO_RGB565_601,          /*!< Limited-range YUV444 to RGB565 (BT.601) */
-    DMA2D_CSC_RX_YUV444_TO_RGB888_709,          /*!< Limited-range YUV444 to RGB888 (BT.709) */
-    DMA2D_CSC_RX_YUV444_TO_RGB565_709,          /*!< Limited-range YUV444 to RGB565 (BT.709) */
-    DMA2D_CSC_RX_YUV420_TO_RGB888_601_FULL,     /*!< Full-range YUV420 to RGB888 (BT.601) */
-    DMA2D_CSC_RX_YUV420_TO_RGB565_601_FULL,     /*!< Full-range YUV420 to RGB565 (BT.601) */
-    DMA2D_CSC_RX_YUV420_TO_RGB888_709_FULL,     /*!< Full-range YUV420 to RGB888 (BT.709) */
-    DMA2D_CSC_RX_YUV420_TO_RGB565_709_FULL,     /*!< Full-range YUV420 to RGB565 (BT.709) */
-    DMA2D_CSC_RX_YUV422_TO_RGB888_601_FULL,     /*!< Full-range YUV422 to RGB888 (BT.601) */
-    DMA2D_CSC_RX_YUV422_TO_RGB565_601_FULL,     /*!< Full-range YUV422 to RGB565 (BT.601) */
-    DMA2D_CSC_RX_YUV422_TO_RGB888_709_FULL,     /*!< Full-range YUV422 to RGB888 (BT.709) */
-    DMA2D_CSC_RX_YUV422_TO_RGB565_709_FULL,     /*!< Full-range YUV422 to RGB565 (BT.709) */
-    DMA2D_CSC_RX_YUV444_TO_RGB888_601_FULL,     /*!< Full-range YUV444 to RGB888 (BT.601) */
-    DMA2D_CSC_RX_YUV444_TO_RGB565_601_FULL,     /*!< Full-range YUV444 to RGB565 (BT.601) */
-    DMA2D_CSC_RX_YUV444_TO_RGB888_709_FULL,     /*!< Full-range YUV444 to RGB888 (BT.709) */
-    DMA2D_CSC_RX_YUV444_TO_RGB565_709_FULL,     /*!< Full-range YUV444 to RGB565 (BT.709) */
+    DMA2D_CSC_RX_YUV444_TO_RGB888_601,          /*!< 2D-DMA RX perform YUV444-JPEG to RGB888 conversion (BT.601 + limited-range) */
+    DMA2D_CSC_RX_YUV444_TO_RGB565_601,          /*!< 2D-DMA RX perform YUV444-JPEG to RGB565 conversion (BT.601 + limited-range) */
+    DMA2D_CSC_RX_YUV444_TO_RGB888_709,          /*!< 2D-DMA RX perform YUV444-JPEG to RGB888 conversion (BT.709 + limited-range) */
+    DMA2D_CSC_RX_YUV444_TO_RGB565_709,          /*!< 2D-DMA RX perform YUV444-JPEG to RGB565 conversion (BT.709 + limited-range) */
+    DMA2D_CSC_RX_YUV420_TO_RGB888_601_FULL,     /*!< 2D-DMA RX perform YUV420-JPEG to RGB888 (BT.601 + full-range) */
+    DMA2D_CSC_RX_YUV420_TO_RGB565_601_FULL,     /*!< 2D-DMA RX perform YUV420-JPEG to RGB565 (BT.601 + full-range) */
+    DMA2D_CSC_RX_YUV420_TO_RGB888_709_FULL,     /*!< 2D-DMA RX perform YUV420-JPEG to RGB888 (BT.709 + full-range) */
+    DMA2D_CSC_RX_YUV420_TO_RGB565_709_FULL,     /*!< 2D-DMA RX perform YUV420-JPEG to RGB565 (BT.709 + full-range) */
+    DMA2D_CSC_RX_YUV422_TO_RGB888_601_FULL,     /*!< 2D-DMA RX perform YUV422-JPEG to RGB888 (BT.601 + full-range) */
+    DMA2D_CSC_RX_YUV422_TO_RGB565_601_FULL,     /*!< 2D-DMA RX perform YUV422-JPEG to RGB565 (BT.601 + full-range) */
+    DMA2D_CSC_RX_YUV422_TO_RGB888_709_FULL,     /*!< 2D-DMA RX perform YUV422-JPEG to RGB888 (BT.709 + full-range) */
+    DMA2D_CSC_RX_YUV422_TO_RGB565_709_FULL,     /*!< 2D-DMA RX perform YUV422-JPEG to RGB565 (BT.709 + full-range) */
+    DMA2D_CSC_RX_YUV444_TO_RGB888_601_FULL,     /*!< 2D-DMA RX perform YUV444-JPEG to RGB888 (BT.601 + full-range) */
+    DMA2D_CSC_RX_YUV444_TO_RGB565_601_FULL,     /*!< 2D-DMA RX perform YUV444-JPEG to RGB565 (BT.601 + full-range) */
+    DMA2D_CSC_RX_YUV444_TO_RGB888_709_FULL,     /*!< 2D-DMA RX perform YUV444-JPEG to RGB888 (BT.709 + full-range) */
+    DMA2D_CSC_RX_YUV444_TO_RGB565_709_FULL,     /*!< 2D-DMA RX perform YUV444-JPEG to RGB565 (BT.709 + full-range) */
     DMA2D_CSC_RX_INVALID,                       /*!< Invalid 2D-DMA RX color space conversion */
 } dma2d_csc_rx_option_t;
 

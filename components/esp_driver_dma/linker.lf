@@ -124,3 +124,12 @@ entries:
     if DMA2D_ISR_IRAM_SAFE = y || DMA2D_OPERATION_FUNC_IN_IRAM = y:
         dma2d_hal: dma2d_hal_tx_reset_channel (noflash)
         dma2d_hal: dma2d_hal_rx_reset_channel (noflash)
+
+    # The IRAM CSC operation reads these coefficients with the flash cache disabled.
+    if DMA2D_OPERATION_FUNC_IN_IRAM = y:
+        dma2d_periph: dma2d_csc_param_yuv2rgb_bt601_table (noflash)
+        dma2d_periph: dma2d_csc_param_yuv2rgb_bt709_table (noflash)
+        dma2d_periph: dma2d_csc_param_rgb2yuv_bt601_table (noflash)
+        dma2d_periph: dma2d_csc_param_rgb2yuv_bt709_table (noflash)
+        dma2d_periph: dma2d_csc_param_yuv2rgb_bt601_full_table (noflash)
+        dma2d_periph: dma2d_csc_param_yuv2rgb_bt709_full_table (noflash)
