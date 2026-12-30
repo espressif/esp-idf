@@ -264,6 +264,14 @@ static u8 *wpa3_build_sae_msg(u8 *bssid, u32 sae_msg_type, size_t *sae_msg_len)
         if (ESP_OK != wpa3_build_sae_commit(bssid, sae_msg_len)) {
             return NULL;
         }
+        /* The commit status field is not derived by the lib, it must match the PWE used for this commit */
+        if (g_sae_data.pk) {
+            esp_wifi_sta_set_sae_commit_status_internal(WLAN_STATUS_SAE_PK);
+        } else if (g_sae_data.h2e) {
+            esp_wifi_sta_set_sae_commit_status_internal(WLAN_STATUS_SAE_HASH_TO_ELEMENT);
+        } else {
+            esp_wifi_sta_set_sae_commit_status_internal(WLAN_STATUS_SUCCESS);
+        }
         *sae_msg_len = wpabuf_len(g_sae_commit);
         buf = wpabuf_mhead_u8(g_sae_commit);
         break;
