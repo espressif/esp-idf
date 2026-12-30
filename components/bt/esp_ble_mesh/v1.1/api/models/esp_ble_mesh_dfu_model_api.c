@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2025-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -35,6 +35,14 @@ esp_err_t esp_ble_mesh_dfu_client_get_state(esp_ble_mesh_client_common_param_t *
             params->ctx.net_idx == ESP_BLE_MESH_KEY_UNUSED ||
             !ESP_BLE_MESH_ADDR_IS_UNICAST(params->ctx.addr) ||
             (is_get_param_needed(params->opcode) && get == NULL)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (params->opcode == ESP_BLE_MESH_DFU_OP_UPDATE_METADATA_CHECK &&
+            get->dfu_metadata_check.metadata &&
+            (get->dfu_metadata_check.metadata->len > CONFIG_BLE_MESH_DFU_METADATA_MAXLEN ||
+             (get->dfu_metadata_check.metadata->len > 0 &&
+              get->dfu_metadata_check.metadata->data == NULL))) {
         return ESP_ERR_INVALID_ARG;
     }
 

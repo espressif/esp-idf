@@ -80,6 +80,7 @@ static void timeout_handler(struct k_work *work)
     struct bt_mesh_model *model = NULL;
     struct bt_mesh_msg_ctx ctx = {0};
     uint32_t opcode = 0U;
+    bool post = false;
 
     BT_WARN("Receive configuration status message timeout");
 
@@ -94,12 +95,16 @@ static void timeout_handler(struct k_work *work)
             opcode = node->opcode;
             model = node->model;
             bt_mesh_client_free_node(node);
-            bt_mesh_config_client_cb_evt_to_btc(
-                opcode, BTC_BLE_MESH_EVT_CONFIG_CLIENT_TIMEOUT, model, &ctx, NULL, 0);
+            post = true;
         }
     }
 
     bt_mesh_mutex_unlock(&cfg_client_lock);
+
+    if (post) {
+        bt_mesh_config_client_cb_evt_to_btc(
+            opcode, BTC_BLE_MESH_EVT_CONFIG_CLIENT_TIMEOUT, model, &ctx, NULL, 0);
+    }
 }
 
 static void cfg_client_recv_status(struct bt_mesh_model *model,
@@ -109,6 +114,9 @@ static void cfg_client_recv_status(struct bt_mesh_model *model,
     bt_mesh_client_node_t *node = NULL;
     struct net_buf_simple buf = {0};
     uint8_t evt_type = 0xFF;
+    uint32_t opcode = 0U;
+    bt_mesh_client_publish_status_t publish = NULL;
+    bool post = false;
 
     BT_DBG("CfgClientRecvStatus");
 
@@ -123,7 +131,7 @@ static void cfg_client_recv_status(struct bt_mesh_model *model,
 
     bt_mesh_mutex_lock(&cfg_client_lock);
 
-    node = bt_mesh_is_client_recv_publish_msg(model, ctx, &buf, true);
+    node = bt_mesh_is_client_recv_publish_msg_deferred(model, ctx, &buf, &publish);
     if (!node) {
         BT_DBG("Unexpected Config Status 0x%04x", ctx->recv_op);
     } else {
@@ -186,14 +194,20 @@ static void cfg_client_recv_status(struct bt_mesh_model *model,
         }
 
         if (!k_delayed_work_free(&node->timer)) {
-            uint32_t opcode = node->opcode;
+            opcode = node->opcode;
             bt_mesh_client_free_node(node);
-            bt_mesh_config_client_cb_evt_to_btc(
-                opcode, evt_type, model, ctx, (const uint8_t *)status, len);
+            post = true;
         }
     }
 
     bt_mesh_mutex_unlock(&cfg_client_lock);
+
+    if (publish) {
+        publish(ctx->recv_op, model, ctx, &buf);
+    } else if (post) {
+        bt_mesh_config_client_cb_evt_to_btc(
+            opcode, evt_type, model, ctx, (const uint8_t *)status, len);
+    }
 
     switch (ctx->recv_op) {
     case OP_COMP_DATA_STATUS: {
@@ -1478,6 +1492,7 @@ static int cfg_cli_deinit(struct bt_mesh_model *model)
         return -EINVAL;
     }
 
+    bt_mesh_mutex_lock(&cfg_client_lock);
     if (client->internal_data) {
         /* Remove items from the list */
         bt_mesh_client_clear_list(client->internal_data);
@@ -1486,8 +1501,7 @@ static int cfg_cli_deinit(struct bt_mesh_model *model)
         bt_mesh_free(client->internal_data);
         client->internal_data = NULL;
     }
-
-    bt_mesh_mutex_free(&cfg_client_lock);
+    bt_mesh_mutex_unlock(&cfg_client_lock);
 
     return 0;
 }

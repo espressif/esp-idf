@@ -56,16 +56,38 @@ static bt_mesh_client_node_t *client_pick_node(sys_slist_t *list, uint16_t tx_ds
     return node;
 }
 
-bt_mesh_client_node_t *bt_mesh_is_client_recv_publish_msg(struct bt_mesh_model *model,
-                                                          struct bt_mesh_msg_ctx *ctx,
-                                                          struct net_buf_simple *buf,
-                                                          bool need_pub)
+static void client_publish_msg(bt_mesh_client_user_data_t *cli, bool need_pub,
+                               bt_mesh_client_publish_status_t *publish,
+                               uint32_t opcode, struct bt_mesh_model *model,
+                               struct bt_mesh_msg_ctx *ctx,
+                               struct net_buf_simple *buf)
+{
+    if (!cli->publish_status) {
+        return;
+    }
+    if (publish) {
+        *publish = cli->publish_status;
+    }
+    if (need_pub) {
+        cli->publish_status(opcode, model, ctx, buf);
+    }
+}
+
+static bt_mesh_client_node_t *client_recv_publish_msg(struct bt_mesh_model *model,
+                                                      struct bt_mesh_msg_ctx *ctx,
+                                                      struct net_buf_simple *buf,
+                                                      bool need_pub,
+                                                      bt_mesh_client_publish_status_t *publish)
 {
     bt_mesh_client_internal_data_t *data = NULL;
     bt_mesh_client_user_data_t *cli = NULL;
     bt_mesh_client_node_t *node = NULL;
 
     BT_DBG("ClientRecvPublishMsg");
+
+    if (publish) {
+        *publish = NULL;
+    }
 
     if (!model || !ctx || !buf) {
         BT_ERR("%s, Invalid parameter", __func__);
@@ -87,9 +109,7 @@ bt_mesh_client_node_t *bt_mesh_is_client_recv_publish_msg(struct bt_mesh_model *
      */
     if (!BLE_MESH_ADDR_IS_UNICAST(ctx->recv_dst)) {
         BT_DBG("MsgToNonUnicastDst");
-        if (cli->publish_status && need_pub) {
-            cli->publish_status(ctx->recv_op, model, ctx, buf);
-        }
+        client_publish_msg(cli, need_pub, publish, ctx->recv_op, model, ctx, buf);
         return NULL;
     }
 
@@ -110,33 +130,42 @@ bt_mesh_client_node_t *bt_mesh_is_client_recv_publish_msg(struct bt_mesh_model *
     if (node == NULL) {
         bt_mesh_list_unlock();
         BT_DBG("MsgFromUnknownSrc");
-        if (cli->publish_status && need_pub) {
-            cli->publish_status(ctx->recv_op, model, ctx, buf);
-        }
+        client_publish_msg(cli, need_pub, publish, ctx->recv_op, model, ctx, buf);
         return NULL;
     }
 
     if (node->op_pending != ctx->recv_op) {
         bt_mesh_list_unlock();
         BT_DBG("MsgWithUnknownOp");
-        if (cli->publish_status && need_pub) {
-            cli->publish_status(ctx->recv_op, model, ctx, buf);
-        }
+        client_publish_msg(cli, need_pub, publish, ctx->recv_op, model, ctx, buf);
         return NULL;
     }
 
     if (k_delayed_work_remaining_get(&node->timer) == 0) {
         bt_mesh_list_unlock();
         BT_DBG("MsgWithTimerExpired");
-        if (cli->publish_status && need_pub) {
-            cli->publish_status(ctx->recv_op, model, ctx, buf);
-        }
+        client_publish_msg(cli, need_pub, publish, ctx->recv_op, model, ctx, buf);
         return NULL;
     }
 
     bt_mesh_list_unlock();
 
     return node;
+}
+
+bt_mesh_client_node_t *bt_mesh_is_client_recv_publish_msg(struct bt_mesh_model *model,
+                                                          struct bt_mesh_msg_ctx *ctx,
+                                                          struct net_buf_simple *buf,
+                                                          bool need_pub)
+{
+    return client_recv_publish_msg(model, ctx, buf, need_pub, NULL);
+}
+
+bt_mesh_client_node_t *bt_mesh_is_client_recv_publish_msg_deferred(
+    struct bt_mesh_model *model, struct bt_mesh_msg_ctx *ctx,
+    struct net_buf_simple *buf, bt_mesh_client_publish_status_t *publish)
+{
+    return client_recv_publish_msg(model, ctx, buf, false, publish);
 }
 
 static uint32_t client_get_status_op(const bt_mesh_client_op_pair_t *op_pair,

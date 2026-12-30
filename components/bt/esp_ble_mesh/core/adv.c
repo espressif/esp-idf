@@ -2,7 +2,7 @@
 
 /*
  * SPDX-FileCopyrightText: 2017 Intel Corporation
- * SPDX-FileContributor: 2018-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileContributor: 2018-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -174,7 +174,15 @@ static int adv_send(struct net_buf *buf)
     }
 #endif /* CONFIG_BLE_MESH_SUPPORT_BLE_ADV */
 
+#if CONFIG_BLE_MESH_SUPPORT_BLE_ADV
+    bool is_ble_adv = (BLE_MESH_ADV(buf)->type == BLE_MESH_ADV_BLE);
+
+    if (!is_ble_adv) {
+        net_buf_unref(buf);
+    }
+#else /* CONFIG_BLE_MESH_SUPPORT_BLE_ADV */
     net_buf_unref(buf);
+#endif /* CONFIG_BLE_MESH_SUPPORT_BLE_ADV */
 
     if (!start_cb_called && cb && cb->start) {
         cb->start(duration, err, cb_data);
@@ -182,6 +190,11 @@ static int adv_send(struct net_buf *buf)
 
     if (err) {
         BT_ERR("Start advertising failed: err %d", err);
+#if CONFIG_BLE_MESH_SUPPORT_BLE_ADV
+        if (is_ble_adv) {
+            net_buf_unref(buf);
+        }
+#endif /* CONFIG_BLE_MESH_SUPPORT_BLE_ADV */
         return err;
     }
 
@@ -199,6 +212,11 @@ static int adv_send(struct net_buf *buf)
 #endif /* CONFIG_BLE_MESH_USE_BLE_50 */
 
     BLE_MESH_SEND_END_CB(err, cb, cb_data);
+#if CONFIG_BLE_MESH_SUPPORT_BLE_ADV
+    if (is_ble_adv) {
+        net_buf_unref(buf);
+    }
+#endif /* CONFIG_BLE_MESH_SUPPORT_BLE_ADV */
     if (err) {
         BT_ERR("Stop advertising failed: err %d", err);
         return 0;

@@ -20,13 +20,11 @@ const char *bt_hex(const void *buf, size_t len)
      * expression or across threads. Increase if more simultaneous calls needed.
      */
     static char hexbufs[4][129];
-    static uint8_t curbuf;
+    static unsigned int curbuf;
     const uint8_t *b = buf;
-    char *str = NULL;
-    int i;
-
-    str = hexbufs[curbuf++];
-    curbuf %= ARRAY_SIZE(hexbufs);
+    unsigned int idx = bt_mesh_fetch_add(&curbuf, 1U) % ARRAY_SIZE(hexbufs);
+    char *str = hexbufs[idx];
+    size_t i;
 
     if (buf == NULL) {
         str[0] = '\0';

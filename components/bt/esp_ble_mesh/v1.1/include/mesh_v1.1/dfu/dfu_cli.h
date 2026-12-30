@@ -209,6 +209,7 @@ typedef struct {
     struct bt_mesh_msg_ctx ctx;
     int32_t  timeout;
     struct k_delayed_work timer;    /* Time used to get response. Only for internal use. */
+    uint8_t flags;                  /* Request ownership/pending state, protected by op_lock. */
 } bt_mesh_dfu_cli_req_t;
 
 /** Firmware Update Client model instance.
