@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2020-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -143,6 +143,17 @@ static esp_err_t mcp_cpdma_del(async_memcpy_context_t *ctx)
     return mcp_cpdma_destroy(mcp_dma);
 }
 
+/// @brief Check if the ready queue is empty
+/// @note this function is allowed to be called in ISR
+static bool is_ready_queue_empty(async_memcpy_cpdma_context_t *mcp_dma)
+{
+    bool empty;
+    esp_os_enter_critical_safe(&mcp_dma->spin_lock);
+    empty = STAILQ_EMPTY(&mcp_dma->ready_queue_head);
+    esp_os_exit_critical_safe(&mcp_dma->spin_lock);
+    return empty;
+}
+
 /// @brief help function to get one transaction from the ready queue
 /// @note this function is allowed to be called in ISR
 static async_memcpy_transaction_t *try_pop_trans_from_ready_queue(async_memcpy_cpdma_context_t *mcp_dma)
@@ -163,7 +174,11 @@ static void try_start_pending_transaction(async_memcpy_cpdma_context_t *mcp_dma)
 {
     async_memcpy_fsm_t expected_fsm = MCP_FSM_IDLE;
     async_memcpy_transaction_t *trans = NULL;
-    if (atomic_compare_exchange_strong(&mcp_dma->fsm, &expected_fsm, MCP_FSM_WAIT)) {
+
+    // Retry loop to handle race condition.
+    // If we acquire FSM but find queue empty, another task might have just inserted a transaction.
+    // We re-check the queue before giving up.
+    while (atomic_compare_exchange_strong(&mcp_dma->fsm, &expected_fsm, MCP_FSM_WAIT)) {
         trans = try_pop_trans_from_ready_queue(mcp_dma);
         if (trans) {
             atomic_store(&mcp_dma->fsm, MCP_FSM_RUN);
@@ -172,9 +187,21 @@ static void try_start_pending_transaction(async_memcpy_cpdma_context_t *mcp_dma)
                                           gdma_link_get_head_addr(trans->tx_link_list),
                                           gdma_link_get_head_addr(trans->rx_link_list));
             cp_dma_hal_start(&mcp_dma->hal); // enable DMA and interrupt
-        } else {
-            atomic_store(&mcp_dma->fsm, MCP_FSM_IDLE);
+            return;
         }
+
+        // Queue was empty - go back to IDLE.
+        atomic_store(&mcp_dma->fsm, MCP_FSM_IDLE);
+
+        // Re-check if queue is still empty before giving up.
+        // If not empty, a concurrent insert happened - retry to pick it up.
+        if (is_ready_queue_empty(mcp_dma)) {
+            // Queue is truly empty, safe to exit.
+            return;
+        }
+
+        // Queue has items now, retry the loop.
+        expected_fsm = MCP_FSM_IDLE;
     }
 }
 
