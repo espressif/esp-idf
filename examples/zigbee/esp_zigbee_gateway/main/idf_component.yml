@@ -1,6 +1,6 @@
 ## IDF Component Manager Manifest File
 dependencies:
-  espressif/esp_rcp_update: "~1.6.0"
+  espressif/esp_rcp_update: "~1.8.0"
   espressif/esp-zigbee-lib:
     version: ">=2.0.0"
   idf:
