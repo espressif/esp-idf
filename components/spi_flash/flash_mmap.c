@@ -497,6 +497,9 @@ void spi_flash_munmap(spi_flash_mmap_handle_t handle)
     esp_err_t ret = ESP_FAIL;
     mmap_block_t *block = (void *)handle;
 
+    if (block == NULL) {
+        return;
+    }
     if (block->permanent) {
         mmap_lock_acquire();
     }
@@ -576,6 +579,9 @@ esp_err_t spi_flash_mmap_pages(const int *pages, size_t page_count, spi_flash_mm
 
 void spi_flash_munmap(spi_flash_mmap_handle_t handle)
 {
+    if (handle == 0) {
+        return;
+    }
     bool permanent = handle & ROM_MMAP_HANDLE_PERMANENT_BIT;
     spi_flash_mmap_handle_t rom_handle = handle & ~ROM_MMAP_HANDLE_PERMANENT_BIT;
 

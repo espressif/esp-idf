@@ -138,7 +138,7 @@ esp_err_t spi_flash_mmap_pages(const int *pages, size_t page_count, spi_flash_mm
  *       reference this region. In case of partially overlapping regions
  *       it is possible that memory will be unmapped partially.
  *
- * @param handle  Handle obtained from spi_flash_mmap
+ * @param handle  Handle obtained from spi_flash_mmap. If 0, the call does nothing.
  */
 void spi_flash_munmap(spi_flash_mmap_handle_t handle);
 
