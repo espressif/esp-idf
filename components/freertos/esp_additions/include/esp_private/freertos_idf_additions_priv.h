@@ -143,8 +143,12 @@
     #define prvEXIT_CRITICAL_SC_ONLY( pxLock )               taskEXIT_CRITICAL( pxLock )
 
 /* Macros that enable/disable interrupts only when building for SMP */
+#if !defined prvDISABLE_INTERRUPTS_ISR_SMP_ONLY
     #define prvDISABLE_INTERRUPTS_ISR_SMP_ONLY()             ( ( UBaseType_t ) 0 )
+#endif
+#if !defined prvENABLE_INTERRUPTS_ISR_SMP_ONLY
     #define prvENABLE_INTERRUPTS_ISR_SMP_ONLY( uxStatus )    ( ( void ) uxStatus )
+#endif
 
 #endif /* ( !CONFIG_FREERTOS_SMP && ( configNUM_CORES == 1 ) ) */
 

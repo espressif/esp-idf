@@ -16,11 +16,12 @@
 
 typedef int (*esp_privilege_umode_fn_t)(uint32_t arg0, uint32_t arg1);
 
-/* Run context of a run of U-mode code, filled in by the exception handler. The run context must stay valid, in M-mode
+/* Run context of a run of U-mode code, read and filled in by the trap code. The run context must stay valid, in M-mode
  * memory, until esp_privilege_umode_call_code() returns. */
 typedef struct privilege_domain_run_context privilege_domain_run_context_t;
 
 struct privilege_domain_run_context {
+    uint32_t *stop;                           /*!< Points to the stop flag, which a stop sets */
     esp_privilege_umode_domain_fault_t fault; /*!< Data of a fault */
 };
 
@@ -38,6 +39,7 @@ struct privilege_domain_run_context {
  *      - RV_UEXIT_RETURNED. The entry function returned or the U-mode code executed the exit ECALL. The low word is the
  *        returned value
  *      - RV_UEXIT_FAULT. An exception ended the run. The run context holds the data of the exception
+ *      - RV_UEXIT_STOPPED. A stop ended the run
  */
 uint64_t esp_privilege_umode_call_code(esp_privilege_umode_fn_t entry, uint32_t arg0, uint32_t arg1, void *sp,
                                        uint32_t satp, privilege_domain_run_context_t *runtime);
@@ -46,6 +48,7 @@ uint64_t esp_privilege_umode_call_code(esp_privilege_umode_fn_t entry, uint32_t 
  * privilege_user_mode_entry.S. */
 void esp_privilege_umode_return_to_caller(void);
 
+ESP_STATIC_ASSERT(offsetof(privilege_domain_run_context_t, stop) == RV_URUN_STOP, "assembly stop offset");
 /* One unmapped page lies between the highest mapped page and the reserved return page */
 ESP_STATIC_ASSERT(RV_USER_RETURN_ADDRESS ==
                   ESP_PRIVILEGE_UMODE_DOMAIN_ADDRESS_LIMIT + ESP_PRIVILEGE_UMODE_DOMAIN_PAGE_SIZE,

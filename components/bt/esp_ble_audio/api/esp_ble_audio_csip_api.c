@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <zephyr/bluetooth/uuid.h>
+
 #include "esp_ble_audio_csip_api.h"
 
 #if CONFIG_BT_CSIP_SET_MEMBER
@@ -55,7 +57,12 @@ esp_err_t esp_ble_audio_csip_set_member_register(const esp_ble_audio_csip_set_me
     }
 #endif /* CONFIG_BT_CSIP_SET_MEMBER_MAX_INSTANCE_COUNT > 1 */
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
+
+    if (!bt_le_audio_svc_add_allowed(BT_UUID_CSIS_VAL)) {
+        bt_le_host_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
 
     err = bt_csip_set_member_register(param, svc_inst);
 
@@ -76,7 +83,7 @@ esp_err_t esp_ble_audio_csip_set_member_unregister(esp_ble_audio_csip_set_member
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     /* Before the lib, unlike the other services: unregister clears the attrs the host
      * service is found by
@@ -104,7 +111,7 @@ esp_err_t esp_ble_audio_csip_set_member_sirk(esp_ble_audio_csip_set_member_svc_i
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_csip_set_member_sirk(svc_inst, sirk);
 
@@ -126,7 +133,7 @@ esp_err_t esp_ble_audio_csip_set_member_set_size_and_rank(esp_ble_audio_csip_set
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_csip_set_member_set_size_and_rank(svc_inst, size, rank);
 
@@ -149,7 +156,7 @@ esp_err_t esp_ble_audio_csip_set_member_set_name(esp_ble_audio_csip_set_member_s
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_csip_set_member_set_name(svc_inst, name, len);
 
@@ -171,7 +178,7 @@ esp_err_t esp_ble_audio_csip_set_member_get_info(const esp_ble_audio_csip_set_me
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_csip_set_member_get_info(svc_inst, info);
 
@@ -193,7 +200,7 @@ esp_err_t esp_ble_audio_csip_set_member_generate_rsi(const esp_ble_audio_csip_se
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_csip_set_member_generate_rsi(svc_inst, rsi);
 
@@ -215,7 +222,7 @@ esp_err_t esp_ble_audio_csip_set_member_lock(esp_ble_audio_csip_set_member_svc_i
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_csip_set_member_lock(svc_inst, lock, force);
 
@@ -236,7 +243,7 @@ esp_err_t esp_ble_audio_csip_set_coordinator_discover(uint16_t conn_handle)
     void *conn;
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     conn = bt_le_acl_conn_find(conn_handle);
     if (conn == NULL) {
@@ -306,7 +313,7 @@ esp_err_t esp_ble_audio_csip_set_coordinator_register_cb(esp_ble_audio_csip_set_
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_csip_set_coordinator_register_cb(cb);
 
@@ -332,7 +339,7 @@ esp_err_t esp_ble_audio_csip_set_coordinator_ordered_access(const esp_ble_audio_
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_csip_set_coordinator_ordered_access(members, count, set_info, cb);
 
@@ -355,7 +362,7 @@ esp_err_t esp_ble_audio_csip_set_coordinator_lock(const esp_ble_audio_csip_set_c
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_csip_set_coordinator_lock(members, count, set_info);
 
@@ -378,7 +385,7 @@ esp_err_t esp_ble_audio_csip_set_coordinator_release(const esp_ble_audio_csip_se
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_csip_set_coordinator_release(members, count, set_info);
 

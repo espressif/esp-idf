@@ -11,8 +11,10 @@
 config BT_MCS
     bool "Media Control Service Support"
     depends on BT_MCTL_LOCAL_PLAYER_REMOTE_CONTROL
+    depends on BT_MPL
     help
         This option enables support for the Media Control Service.
+        Requires the built-in Media Player (BT_MPL).
 
 config BT_MCS_INSTANCE_COUNT
     int "How many discrete MCS (0x1848) instances the device instantiates"
@@ -83,7 +85,7 @@ if BT_MCC
         config BT_MCC_OTC_OBJ_BUF_SIZE
             int "The size of the buffer used for OTC object in MCC"
             default 512
-            range 1 65536
+            range 1 65535
             help
                 Sets the size (in octets) of the buffer used for receiving the content
                 of objects.
@@ -92,7 +94,7 @@ if BT_MCC
         config BT_MCC_TOTAL_OBJ_CONTENT_MEM
             int "Total memory size to use for storing the content of objects"
             default 1
-            range 0 65536
+            range 0 65535
             help
                 Sets the total memory size (in octets) to use for storing the content
                 of objects.

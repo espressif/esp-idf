@@ -1379,6 +1379,12 @@ int omac1_aes_128(const u8 *key, const u8 *data, size_t data_len, u8 *mac)
 {
     return omac1_aes_128_vector(key, 1, &data, &data_len, mac);
 }
+
+int omac1_aes_256(const u8 *key, const u8 *data, size_t data_len, u8 *mac)
+{
+    /* MKA's AES-256-CMAC uses the same 128-bit tag with a 256-bit key. */
+    return omac1_aes_vector(key, 32, 1, &data, &data_len, mac);
+}
 #endif
 
 int crypto_dh_init(u8 generator, const u8 *prime, size_t prime_len, u8 *privkey,

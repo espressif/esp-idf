@@ -33,7 +33,7 @@ Under **Example: CAP Acceptor**:
 
 The two options can be enabled together for a dual-role acceptor (BAP spec C.2). When **Broadcast** is selected and **Unicast** is disabled (dual-role + self-scan coexistence is not yet supported), an additional option appears:
 
-* **Scan for Broadcast Sources without Broadcast Assistant** (`EXAMPLE_SCAN_SELF`) — start scanning at boot for a source advertising the name `CAP Broadcast Source`; on match, create the PA sync directly. The hardcoded broadcast code `1234` is used if the BIG is encrypted. Without this option, a separate Broadcast Assistant must drive PA / BIS sync over BASS.
+* **Scan for Broadcast Sources without Broadcast Assistant** (`EXAMPLE_SCAN_SELF`) — start scanning at boot for a source advertising the name `CAP Broadcast Source`; on match, create the PA sync directly. If the BIG is encrypted, a Broadcast Code supplied by a Broadcast Assistant is used when present; otherwise the hardcoded fallback code `1234` is used. Without this option, a separate Broadcast Assistant must drive PA / BIS sync over BASS.
 
 ### Security & Pairing
 
@@ -75,7 +75,7 @@ For `esp32s31`, replace `esp32h4` with `esp32s31` in the commands above.
 
 ## Broadcast Mode Internals
 
-The broadcast acceptor coordinates three roles — Scan Delegator (BASS server), Broadcast Sink (BAP), and PA / BIG sync at the LE controller — under a small atomic-flag state machine. `check_sync_broadcast()` is the single fan-in that calls `bap_broadcast_sink_sync` once all gates are open; each callback that sets a gate invokes it.
+The broadcast acceptor coordinates three roles — Scan Delegator (BASS server), Broadcast Sink (BAP), and PA / BIG sync at the LE controller — under a small flag state machine (with a single `atomic_int` for PAST wait/timeout synchronization). `check_sync_broadcast()` is the single fan-in that calls `bap_broadcast_sink_sync` once all gates are open; each callback that sets a gate invokes it.
 
 ### End-to-end sequence (Assistant-driven)
 
@@ -103,7 +103,7 @@ Source (SRC)        Assistant (ASS)            Acceptor (ACC)
    |                                                |
    |    ------------ BIG encrypted -------------    |
    |                     |---- BASS Set BCode ----->|  broadcast_code_cb
-   |                     |                          |  -> FLAG_..._CODE_RECEIVED
+   |                     |                          |  -> source_code_store(recv_state)
    |                                                |
    |                     |---- BASS Modify Source ->|  bis_sync_req_cb
    |                     |     (bis_sync bitmap)    |  -> FLAG_..._SYNC_REQUESTED
@@ -117,7 +117,7 @@ Source (SRC)        Assistant (ASS)            Acceptor (ACC)
 
 ### Sync-gate flags
 
-`check_sync_broadcast()` short-circuits on the first unset gate and logs which one it waited on. All gates use atomic bit ops so callbacks may run on any thread without ordering tricks.
+`check_sync_broadcast()` short-circuits on the first unset gate and logs which one it waited on.
 
 | Flag                              | Set by                                                              | Cleared by                                                                                        |
 | --------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
@@ -125,10 +125,14 @@ Source (SRC)        Assistant (ASS)            Acceptor (ACC)
 | `FLAG_BROADCAST_SYNCABLE`         | `syncable_cb` (BIGInfo)                                             | `broadcast_pa_lost` (BIS idle); `broadcast_sink_reset`                                            |
 | `FLAG_BASE_RECEIVED`              | `base_recv_cb` (first BASE)                                         | `broadcast_pa_lost` (BIS idle); `broadcast_sink_reset`                                            |
 | `FLAG_BROADCAST_CODE_REQUIRED`    | `syncable_cb` (`biginfo->encryption=1`)                             | `syncable_cb` (encryption=0); `broadcast_pa_lost` (BIS idle); `broadcast_sink_reset`              |
-| `FLAG_BROADCAST_CODE_RECEIVED`    | `broadcast_code_cb` (BASS Set Broadcast Code); self-scan local code | `broadcast_sink_reset`                                                                            |
+| `source_codes[]` (per `src_id`)   | `broadcast_code_cb` (BASS Set Broadcast Code, keyed by `recv_state` & `src_id`) | Overwritten when the same slot receives a new code; old `src_id` never matches a new source |
 | `FLAG_BROADCAST_SYNC_REQUESTED`   | `bis_sync_req_cb` (bitmap ≠ 0); self-scan PA match                  | `bis_sync_req_cb` (bitmap = 0); `broadcast_sink_reset`                                            |
-| `FLAG_BROADCAST_RESYNC_PENDING`             | `bis_sync_req_cb` before `_stop` (bitmap change while streaming)    | `stream_stopped_cb` after driving the re-sync; `_stop` failure; `broadcast_sink_reset`            |
-| `FLAG_BROADCAST_STOP_PENDING`    | `broadcast_stream_stopped_cb` (last BIS stops)                      | `stopped_cb`; `broadcast_sink_reset`                                                              |
+| `FLAG_BROADCAST_RESYNC_PENDING`   | `bis_sync_req_cb` before `_stop` (or while `STOP_PENDING`)          | `stopped_cb` after driving resync/rebuild; `_stop` failure; `broadcast_sink_reset`                |
+| `FLAG_BROADCAST_STOP_PENDING`     | `broadcast_stream_stopped_cb` (last BIS stops)                      | `stopped_cb`; `broadcast_sink_reset`                                                              |
+| `FLAG_BROADCAST_SINK_STALE`       | `broadcast_pa_lost` when sink is retained for an active/stopping BIG| `stopped_cb` (after stale sink rebuild); `broadcast_pa_lost` (BIS idle); `broadcast_sink_reset`   |
+| `FLAG_PA_SYNCING` / `FLAG_PA_SYNC_CANCELLING` | `pa_sync_req_cb` (non-PAST) / `pa_sync_term_req_cb`       | PA sync/fail/lost events                                                                          |
+| `FLAG_PA_PAST_CANCEL_NEEDED`      | `pa_sync_req_cb` after `pa_sync_with_past()` succeeds               | Any `PA_SYNC_PAST` event; `pa_sync_term_req_cb`; next `pa_sync_req_cb`; `INFO_REQ` rollback; ACL disconnect |
+| `past_wait_src_id` (`atomic_int`) | `pa_sync_req_cb` before `INFO_REQ` (holds waiting `src_id`)         | Whichever comes first: `PA_SYNC_PAST` event, `pa_sync_term_req_cb`, ACL disconnect, or 10 s `past_timeout_cb` |
 | `FLAG_BROADCAST_SYNCING`          | `check_sync_broadcast` after `_sync` returns OK                     | `stream_started_cb`; `stream_stopped_cb`                                                          |
 | `FLAG_BROADCAST_SYNCED`           | `stream_started_cb`                                                 | `stream_stopped_cb`                                                                               |
 
@@ -136,9 +140,9 @@ Source (SRC)        Assistant (ASS)            Acceptor (ACC)
 
 ```
 BASE_RECEIVED && BROADCAST_SYNCABLE
-&& (!CODE_REQUIRED || CODE_RECEIVED)
+&& (!CODE_REQUIRED || source_code_find(recv_state) != NULL || SCAN_SELF fallback)
 && BROADCAST_SYNC_REQUESTED
-&& PA_SYNCED
+&& PA_SYNCED && !BROADCAST_SINK_STALE && sink != NULL
 && !(SYNCED || SYNCING)
 ```
 
@@ -172,10 +176,11 @@ BASE_RECEIVED && BROADCAST_SYNCABLE
 Key invariants:
 
 - **PA loss does NOT tear down a running BIS.** Per BASS § 3.2.1.6 / § 3.2.1.9, `PA_Sync_State` and `BIS_Sync_State` are independent. While BIS is streaming/syncing, `broadcast_pa_lost` only notifies the assistant (`PA_Sync_State = 0x00`) and clears PA-only local state (`sync_handle`, `FLAG_PA_SYNCED`); the BIG keeps running and audio continues to flow.
-- **PA loss with BIS idle tears down the sink.** The sink is bound to the now-dead sync handle and its cached BASE / BIGInfo are stale. `broadcast_pa_lost` calls `_delete` (unless `FLAG_BROADCAST_STOP_PENDING` is set, in which case `stopped_cb` deletes after `bis_sync` clear) and clears `FLAG_BASE_RECEIVED` / `FLAG_BROADCAST_SYNCABLE` / `FLAG_BROADCAST_CODE_REQUIRED`. The assistant's subscription (`requested_bis_sync`, `FLAG_BROADCAST_SYNC_REQUESTED`, `FLAG_BROADCAST_CODE_RECEIVED`) is preserved so the next PA sync re-creates a fresh sink and resumes streaming.
-- **Sink deletion happens in `stopped_cb` (the `stopped` sink callback) once BASS has cleared `bis_sync`, when PA is gone.** `broadcast_stream_stopped_cb` of the last BIS only sets `FLAG_BROADCAST_STOP_PENDING` (and re-`_sync`s on a pending bitmap change) — it does not delete, because deleting there races `rem_src` while `bis_sync` is still non-zero. Triggers: assistant unsubscribes via `Modify Source bis_sync = 0`, or the broadcaster stops the BIG while PA is already gone.
-- `bis_sync_req_cb` going `X → 0` (Assistant pause) only issues `_stop`, never `_delete`. Going `X → Y` (BIS bitmap switch) likewise only `_stop`s; the next `check_sync_broadcast` (called from `stream_stopped_cb` when PA still synced) re-`_sync`s the same object.
-- `pa_sync_term_req_cb` issues the HCI Periodic Advertising Terminate Sync but does **not** clear `broadcast_sink.sync_handle`. Cleanup runs from `BLE_GAP_EVENT_PERIODIC_SYNC_LOST` → `broadcast_pa_lost`. Resetting the handle early would make that gate miss.
+- **PA loss with BIS idle tears down the sink.** The sink is bound to the now-dead sync handle and its cached BASE / BIGInfo are stale. `broadcast_pa_lost` calls `_delete` (unless `FLAG_BROADCAST_STOP_PENDING` is set, in which case `stopped_cb` deletes after `bis_sync` clear) and clears `FLAG_BASE_RECEIVED` / `FLAG_BROADCAST_SYNCABLE` / `FLAG_BROADCAST_CODE_REQUIRED`. The assistant's subscription (`requested_bis_sync`, `FLAG_BROADCAST_SYNC_REQUESTED`, and the source's stored Broadcast Code in `source_codes[]`) is preserved so the next PA sync re-creates a fresh sink and resumes streaming.
+- **Sink deletion and BIS resync both happen in `stopped_cb` (the `stopped` sink callback) once the BIG and BASS `bis_sync` are cleared.** `broadcast_stream_stopped_cb` of the last BIS only sets `FLAG_BROADCAST_STOP_PENDING` — it neither deletes nor re-`_sync`s, because `big_disconnect()` has not yet cleared `sink->big` / ISO channels. When PA is gone, `stopped_cb` deletes the sink and runs `broadcast_sink_reset()` (which does not disturb an in-progress PA sync request, cancellation, PAST wait, or active scan, and preserves a pending BIS resync selection if PA re-sync is in progress). When PA recovered while the old BIG was still active (`FLAG_BROADCAST_SINK_STALE`), `stopped_cb` deletes the stale sink and creates a fresh one bound to the new PA handle.
+- `bis_sync_req_cb` going `X → 0` (Assistant pause) only issues `_stop`, never `_delete`. Going `X → Y` (BIS bitmap switch) likewise only `_stop`s and sets `FLAG_BROADCAST_RESYNC_PENDING`; `stopped_cb` then re-`_sync`s once the BIG is cleared. Re-writing the same non-zero bitmap after a spontaneous BIG drop (neither `SYNCING` nor `SYNCED`) re-triggers `check_sync_broadcast()`.
+- **Non-PAST scanning and 10 s PAST `esp_timer` timeout.** Non-PAST `pa_sync_req_cb` enables extended scanning if not already scanning (required by Core §7.8.67) and stops it once PA sync finishes/fails/cancels (unless `CONFIG_EXAMPLE_SCAN_SELF=y`); non-PAST sync has no local timer and continues until the sync completes, fails, or the Assistant writes `PA_Sync = 0`. PAST requests arm a 10 s `esp_timer`: if SyncInfo does not arrive in time, `past_timeout_cb` writes `PA_Sync_State = NO_PAST (0x04)` (BASS §3.1.1.4/§3.1.1.5) and `pa_past_cancel()` is deferred to the next `pa_sync_req_cb` or `pa_sync_term_req_cb`.
+- `pa_sync_term_req_cb` handles three cases: (1) if PA sync is established, it issues HCI Periodic Advertising Terminate Sync without clearing `broadcast_sink.sync_handle` (cleanup runs from `BLE_GAP_EVENT_PERIODIC_SYNC_LOST` → `broadcast_pa_lost`; resetting early would make that gate miss); (2) if a non-PAST `pa_sync_create()` is pending, it issues `pa_sync_cancel()` and sets `FLAG_PA_SYNC_CANCELLING` so new sync requests return `-EBUSY` until the cancel completes (raced sync establishments are immediately terminated without creating a sink); (3) if waiting for PAST (`past_wait_stop()` returns true), it disarms PAST receive via `pa_past_cancel()`, clears local waiting state, and sets `PA_Sync_State = NOT_SYNCED` (late-arriving PAST events are terminated/ignored without affecting subsequent syncs).
 
 ### Event handling
 
@@ -184,8 +189,9 @@ Key invariants:
 | **PA lost while BIS active** (broadcaster moved mid-stream)  | Set `PA_Sync_State = 0x00`; clear PA-only state (`sync_handle`, `FLAG_PA_SYNCED`). Sink + BIS untouched; BIG keeps running. |
 | **PA lost while BIS idle** (Assistant `PA_Sync = 0`, or PA dropped after Assistant paused BIS) | Set `PA_Sync_State = 0x00` (skipped if BASS already updated it in-place); clear PA-only state; unless `FLAG_BROADCAST_STOP_PENDING` is set (BIG teardown in flight — `stopped_cb` deletes after `bis_sync` clear), `_delete` the sink and clear `FLAG_BASE_RECEIVED` / `FLAG_BROADCAST_SYNCABLE` / `FLAG_BROADCAST_CODE_REQUIRED`. The next PA sync starts from a clean sink and lets the lib redeliver BASE / BIGInfo. |
 | **Modify Source `bis_sync = 0`** (PA still synced)           | `bis_sync_req_cb` clears `FLAG_BROADCAST_SYNC_REQUESTED` then `_stop`s the BIG. Sink retained.               |
-| **Modify Source bitmap change** (PA still synced, streaming) | Update `requested_bis_sync` + `FLAG_BROADCAST_SYNC_REQUESTED` + set `FLAG_BROADCAST_RESYNC_PENDING`, then `_stop`. `stream_stopped_cb` clears the flag and re-`_sync`s with the new bitmap. |
-| **BIG drops while PA still synced** (e.g. broadcaster pause) | `stream_stopped_cb` clears SYNCED/SYNCING and exposes the loss via `BIS_Sync_State`. `FLAG_BROADCAST_RESYNC_PENDING` is not set, so no auto-retry — per BASS § 3.2.1.9 the assistant drives recovery via Modify Source. |
+| **Modify Source bitmap change** (PA still synced, streaming) | Update `requested_bis_sync` + `FLAG_BROADCAST_SYNC_REQUESTED` + set `FLAG_BROADCAST_RESYNC_PENDING`, then `_stop`. `stopped_cb` clears the flag and re-`_sync`s with the new bitmap once the BIG is cleared. |
+| **BIG drops while PA still synced** (e.g. broadcaster pause) | `stream_stopped_cb` clears SYNCED/SYNCING and exposes the loss via `BIS_Sync_State`. `FLAG_BROADCAST_RESYNC_PENDING` is not set, so no auto-retry — per BASS § 3.2.1.9 the assistant drives recovery via Modify Source (even with the same non-zero BIS bitmap). |
+| **PA recovers while old BIG still running** (`FLAG_BROADCAST_SINK_STALE`) | `broadcast_pa_synced` publishes `PA_Sync_State = SYNCED` without calling `_sync`; once the old BIG stops, `stopped_cb` deletes the stale sink and creates a fresh sink bound to the new PA handle (preserving BIS selection if `RESYNC_PENDING`). |
 | **BIG drops after PA lost** (broadcaster turned off)         | `broadcast_stream_stopped_cb` of the last active stream sees `!PA_SYNCED` and sets `FLAG_BROADCAST_STOP_PENDING`; `stopped_cb` then runs `_delete` + `broadcast_sink_reset` once BASS has cleared `bis_sync`. Multi-BIS: earlier callbacks just decrement `active_streams` so the flag is not set while the sink is still in use. |
 | **Assistant Remove Source**                                  | Spec allows only when BIS not synced; lib handles, app sees no special event.                                |
 

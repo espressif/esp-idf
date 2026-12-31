@@ -1,0 +1,11 @@
+menu "Sample buffer"
+
+    config SENSOR_SAMPLE_RATE_HZ
+        int "How often the sensor is sampled, in Hz"
+        default 50
+        range 1 1000
+        help
+            Number of samples per second. The sample buffer holds one second of
+            samples.
+
+endmenu

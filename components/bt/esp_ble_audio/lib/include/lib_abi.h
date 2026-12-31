@@ -396,8 +396,8 @@ struct lib_ext_funcs {
     size_t (*_buf_frags_len)(void *buf);
 
     /* Timer */
-    int (*_dwork_init)(void *dwork, void *handler);
-    int (*_dwork_deinit)(void *dwork);
+    void (*_dwork_init)(void *dwork, void *handler);
+    void (*_dwork_deinit)(void *dwork);
     int (*_dwork_schedule)(void *dwork, uint32_t delay);
     int (*_dwork_cancel)(void *dwork);
     bool (*_dwork_cancel_sync)(void *dwork, void *sync);

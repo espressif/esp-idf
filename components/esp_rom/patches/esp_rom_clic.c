@@ -20,4 +20,8 @@ void esprv_int_set_type(int rv_int_num, enum intr_type type)
 {
     REG_SET_FIELD(CLIC_INT_CTRL_REG(rv_int_num + CLIC_EXT_INTR_NUM_OFFSET), CLIC_INT_ATTR_TRIG, type);
 }
+
+/* riscv/ld/rom.api.ld refers to the ROM name, which the ROM linker script of these revisions leaves out.
+ * Define it here as well: LLD reports an error if the target of the alias does not exist. */
+void esprv_intc_int_set_type(int rv_int_num, enum intr_type type) __attribute__((alias("esprv_int_set_type")));
 #endif

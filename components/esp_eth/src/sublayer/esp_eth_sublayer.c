@@ -5,7 +5,6 @@
  */
 #include <stdint.h>
 #include <stdlib.h>
-#include <string.h>
 #include <inttypes.h>
 #include <sys/queue.h>
 #include "esp_err.h"
@@ -63,7 +62,9 @@ struct esp_eth_sublayer_s {
     esp_eth_sublayer_tx_hook_t tx_hook;
     esp_eth_sublayer_post_tx_hook_t post_tx_hook;
     esp_eth_sublayer_rx_hook_t rx_hook;
+    esp_eth_sublayer_detach_hook_t detach_hook;
     void *hook_ctx;
+    uint16_t netif_mtu_overhead;
 
 #if CONFIG_ETH_SUBLAYER_TRANSMIT_MUTEX
     SemaphoreHandle_t transmit_mutex;
@@ -146,7 +147,10 @@ out_no_post_tx:
     return ret;
 }
 
-static esp_err_t eth_sublayer_input(esp_eth_handle_t eth_handle, uint8_t *buffer, uint32_t length, void *priv, void *info)
+#if !CONFIG_ETH_MACSEC_TEST_ENABLE
+static
+#endif
+esp_err_t eth_sublayer_input(esp_eth_handle_t eth_handle, uint8_t *buffer, uint32_t length, void *priv, void *info)
 {
     esp_eth_sublayer_t *sub = (esp_eth_sublayer_t *)priv;
     esp_err_t ret = ESP_OK;
@@ -301,6 +305,10 @@ static void eth_action_start(void *handler_args, esp_event_base_t base, int32_t 
     SLIST_FOREACH(netif_iodriver, &sub->vlan_child, next) {
         if (netif_iodriver->base.netif) {
             esp_netif_action_start(netif_iodriver->base.netif, base, event_id, event_data);
+            esp_err_t mtu_ret = eth_vlan_apply_mtu_overhead(netif_iodriver, netif_iodriver->base.netif);
+            if (mtu_ret != ESP_OK) {
+                ESP_LOGE(TAG, "failed to reapply child MTU cap after start: %s", esp_err_to_name(mtu_ret));
+            }
         }
     }
 }
@@ -399,6 +407,10 @@ static void eth_action_got_ip(void *handler_args, esp_event_base_t base, int32_t
     SLIST_FOREACH(netif_iodriver, &sub->vlan_child, next) {
         if (netif_iodriver->base.netif == ip_event->esp_netif) {
             esp_netif_action_got_ip(ip_event->esp_netif, base, event_id, event_data);
+            esp_err_t mtu_ret = eth_vlan_apply_mtu_overhead(netif_iodriver, ip_event->esp_netif);
+            if (mtu_ret != ESP_OK) {
+                ESP_LOGE(TAG, "failed to reapply child MTU cap after DHCP: %s", esp_err_to_name(mtu_ret));
+            }
             return;
         }
     }
@@ -420,23 +432,23 @@ static esp_err_t sub_clear_handlers(esp_eth_sublayer_handle_t sub)
         esp_event_handler_instance_unregister(ETH_EVENT, ETHERNET_EVENT_CONNECTED, sub->connect_ctx_handler);
         sub->connect_ctx_handler = NULL;
     }
+    if (sub->disconnect_ctx_handler) {
+        esp_event_handler_instance_unregister(ETH_EVENT, ETHERNET_EVENT_DISCONNECTED, sub->disconnect_ctx_handler);
+        sub->disconnect_ctx_handler = NULL;
+    }
+    if (sub->get_ip_ctx_handler) {
+        esp_event_handler_instance_unregister(IP_EVENT, IP_EVENT_ETH_GOT_IP, sub->get_ip_ctx_handler);
+        sub->get_ip_ctx_handler = NULL;
+    }
     if (sub->connect_confirm_ctx_handler) {
         esp_event_handler_instance_unregister(sub->connect_confirm.base, sub->connect_confirm.event_id,
                                               sub->connect_confirm_ctx_handler);
         sub->connect_confirm_ctx_handler = NULL;
     }
-    if (sub->disconnect_ctx_handler) {
-        esp_event_handler_instance_unregister(ETH_EVENT, ETHERNET_EVENT_DISCONNECTED, sub->disconnect_ctx_handler);
-        sub->disconnect_ctx_handler = NULL;
-    }
     if (sub->disconnect_trigger_ctx_handler) {
         esp_event_handler_instance_unregister(sub->disconnect_trigger.base, sub->disconnect_trigger.event_id,
                                               sub->disconnect_trigger_ctx_handler);
         sub->disconnect_trigger_ctx_handler = NULL;
-    }
-    if (sub->get_ip_ctx_handler) {
-        esp_event_handler_instance_unregister(IP_EVENT, IP_EVENT_ETH_GOT_IP, sub->get_ip_ctx_handler);
-        sub->get_ip_ctx_handler = NULL;
     }
     return ESP_OK;
 }
@@ -564,10 +576,9 @@ static esp_err_t eth_sublayer_get_io_fns(esp_eth_iodriver_provider_handle sublay
 }
 #endif
 
-esp_err_t esp_eth_sublayer_del(esp_eth_sublayer_handle_t sublayer)
+// The caller clears the driver RX path if this sublayer owns it.
+static void eth_sublayer_destroy(esp_eth_sublayer_handle_t sublayer)
 {
-    ESP_RETURN_ON_FALSE(sublayer, ESP_ERR_INVALID_ARG, TAG, "sublayer can't be null");
-
     while (!SLIST_EMPTY(&sublayer->vlan_child)) {
         esp_eth_sublayer_vlan_del(sublayer, SLIST_FIRST(&sublayer->vlan_child));
     }
@@ -590,17 +601,34 @@ esp_err_t esp_eth_sublayer_del(esp_eth_sublayer_handle_t sublayer)
     }
 #endif // CONFIG_ETH_SUBLAYER_TRANSMIT_MUTEX
     free(sublayer);
+}
+
+esp_err_t esp_eth_sublayer_del(esp_eth_sublayer_handle_t sublayer)
+{
+    ESP_RETURN_ON_FALSE(sublayer, ESP_ERR_INVALID_ARG, TAG, "sublayer can't be null");
+    if (sublayer->detach_hook) {
+        ESP_RETURN_ON_ERROR(sublayer->detach_hook(sublayer, sublayer->hook_ctx), TAG, "detach hook failed");
+        sublayer->detach_hook = NULL; // A retry after failed RX cleanup must not detach twice.
+    }
+    ESP_RETURN_ON_ERROR(esp_eth_update_input_path_info(sublayer->eth_driver, NULL, NULL),
+                        TAG, "failed to clear input path");
+    eth_sublayer_destroy(sublayer);
     return ESP_OK;
 }
 
 esp_err_t esp_eth_sublayer_new(const esp_eth_sublayer_config_t *config, esp_eth_sublayer_handle_t *sublayer)
 {
     ESP_RETURN_ON_FALSE(config && sublayer, ESP_ERR_INVALID_ARG, TAG, "invalid arg");
+    ESP_RETURN_ON_FALSE(config->netif_mtu_overhead <= ESP_ETH_SUBLAYER_MAX_NETIF_MTU_OVERHEAD,
+                        ESP_ERR_INVALID_SIZE, TAG, "netif MTU overhead is too large");
     ESP_RETURN_ON_ERROR(esp_eth_increase_reference(config->eth_handle), TAG, "failed to increase reference");
 
     esp_err_t ret = ESP_OK;
     esp_eth_sublayer_t *sub = calloc(1, sizeof(esp_eth_sublayer_t));
-    ESP_RETURN_ON_FALSE(sub, ESP_ERR_NO_MEM, TAG, "create netif sublayer failed");
+    if (!sub) {
+        esp_eth_decrease_reference(config->eth_handle);
+        return ESP_ERR_NO_MEM;
+    }
     sub->eth_driver = config->eth_handle;
     sub->link_speed = ETH_SPEED_MAX; // invalid speed indicates that the speed is not yet known (link is not up)
 
@@ -611,6 +639,8 @@ esp_err_t esp_eth_sublayer_new(const esp_eth_sublayer_config_t *config, esp_eth_
     sub->post_tx_hook = config->post_tx_hook;
     sub->rx_hook = config->rx_hook;
     sub->hook_ctx = config->hook_ctx;
+    sub->detach_hook = config->detach_hook;
+    sub->netif_mtu_overhead = config->netif_mtu_overhead;
 
 #if CONFIG_ETH_SUBLAYER_TRANSMIT_MUTEX
     sub->transmit_mutex = xSemaphoreCreateMutex();
@@ -628,13 +658,19 @@ esp_err_t esp_eth_sublayer_new(const esp_eth_sublayer_config_t *config, esp_eth_
     ESP_GOTO_ON_ERROR(esp_vfs_l2tap_iodriver_provider_register(sub), err, TAG, "failed to register sublayer with L2 TAP");
 #endif // CONFIG_ESP_NETIF_L2_TAP
 #endif // CONFIG_ETH_SUBLAYER_IODRIVER_PROVIDER
-    ESP_GOTO_ON_ERROR(esp_eth_update_input_path_info(config->eth_handle, eth_sublayer_input, sub), err, TAG, "failed to update input path info");
     ESP_GOTO_ON_ERROR(sub_set_handlers(sub), err, TAG, "failed to set handlers");
 
+    if (config->attach_hook) {
+        ESP_GOTO_ON_ERROR(config->attach_hook(sub, sub->hook_ctx), err, TAG, "attach hook failed");
+    }
+    // Take over the RX path last. If creation fails, the driver keeps the path it had,
+    // which may belong to another sublayer. This only fails for a NULL driver handle.
+    ESP_GOTO_ON_ERROR(esp_eth_update_input_path_info(sub->eth_driver, eth_sublayer_input, sub),
+                      err, TAG, "failed to set input path");
     *sublayer = sub;
     return ESP_OK;
 err:
-    esp_eth_sublayer_del(sub);
+    eth_sublayer_destroy(sub);
     return ret;
 }
 
@@ -648,4 +684,9 @@ esp_eth_handle_t esp_eth_sublayer_get_eth_handle(esp_eth_sublayer_handle_t subla
 {
     ESP_RETURN_ON_FALSE(sublayer, NULL, TAG, "sublayer can't be null");
     return sublayer->eth_driver;
+}
+
+uint16_t eth_sublayer_get_netif_mtu_overhead(esp_eth_sublayer_handle_t sublayer)
+{
+    return sublayer ? sublayer->netif_mtu_overhead : 0;
 }

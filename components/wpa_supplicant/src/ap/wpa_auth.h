@@ -20,6 +20,9 @@
 
 #define WPA_IS_MULTICAST(_a) (*(_a) & 0x01)
 
+/* ESP SoftAP admission and WPA state tracking must use the same hard cap. */
+#define WPA_AUTH_MAX_STA 32
+
 /* IEEE Std 802.11r-2008, 11A.10.3 - Remote request/response frame definition
  */
 struct ft_rrb_frame {
@@ -314,6 +317,11 @@ int wpa_wnmsleep_igtk_subelem(struct wpa_state_machine *sm, u8 *pos);
 int wpa_auth_uses_sae(struct wpa_state_machine *sm);
 int wpa_auth_pmksa_add_sae(struct wpa_authenticator *wpa_auth, const u8 *addr,
 			    const u8 *pmk, size_t pmk_len, const u8 *pmkid,bool cache_pmksa, int akmp);
+#ifdef CONFIG_OWE_SOFTAP
+int wpa_auth_pmksa_add2(struct wpa_authenticator *wpa_auth, const u8 *addr,
+			const u8 *pmk, size_t pmk_len, const u8 *pmkid,
+			int session_timeout, int akmp, const u8 *dpp_pkhash);
+#endif
 void wpa_auth_add_sae_pmkid(struct wpa_state_machine *sm, const u8 *pmkid);
 void wpa_auth_pmksa_remove(struct wpa_authenticator *wpa_auth,
 			    const u8 *sta_addr);

@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdbool.h>
 #include <assert.h>
 #include <errno.h>
 
@@ -15,6 +16,11 @@
 #include "nvs_flash.h"
 
 #include "sdkconfig.h"
+
+#if CONFIG_EXAMPLE_PAST
+#include <stdatomic.h>
+#include "esp_timer.h"
+#endif /* CONFIG_EXAMPLE_PAST */
 
 #if CONFIG_BT_BLUEDROID_ENABLED
 #include "esp_bt_defs.h"
@@ -43,6 +49,54 @@
 #define SINK_CONTEXT            (ESP_BLE_AUDIO_CONTEXT_TYPE_CONVERSATIONAL | \
                                  ESP_BLE_AUDIO_CONTEXT_TYPE_MEDIA)
 
+#if CONFIG_EXAMPLE_PAST
+#define PA_SYNC_TIMEOUT_US      (10LL * 1000 * 1000)
+#define PAST_SRC_ID_NONE        (-1)
+
+static esp_timer_handle_t past_timer;
+/* Waiting src_id, or PAST_SRC_ID_NONE when idle. Cleared by whichever comes
+ * first: the PAST event, a cancel, or the timeout. */
+static atomic_int past_wait_src_id = PAST_SRC_ID_NONE;
+static bool past_cancel_needed;
+
+/* BASS 3.1.1.4 / 3.1.1.5: no SyncInfo in time, report No PAST (0x04). */
+static void past_timeout_cb(void *arg)
+{
+    int src_id = atomic_exchange(&past_wait_src_id, PAST_SRC_ID_NONE);
+    esp_err_t err;
+
+    (void)arg;
+
+    if (src_id == PAST_SRC_ID_NONE) {
+        return;
+    }
+
+    err = esp_ble_audio_bap_scan_delegator_set_pa_state(
+              (uint8_t)src_id, ESP_BLE_AUDIO_BAP_PA_STATE_NO_PAST);
+    if (err) {
+        ESP_LOGE(TAG, "Failed to report NO_PAST, err %d", err);
+    }
+}
+
+/* Returns true if we were still waiting, i.e. the timeout has not fired. */
+static bool past_wait_stop(void)
+{
+    (void)esp_timer_stop(past_timer);
+
+    return atomic_exchange(&past_wait_src_id, PAST_SRC_ID_NONE) != PAST_SRC_ID_NONE;
+}
+
+static bool past_is_waiting(void)
+{
+    return atomic_load(&past_wait_src_id) != PAST_SRC_ID_NONE;
+}
+#else /* CONFIG_EXAMPLE_PAST */
+static inline bool past_is_waiting(void)
+{
+    return false;
+}
+#endif /* CONFIG_EXAMPLE_PAST */
+
 static struct broadcast_sink_stream {
     esp_ble_audio_bap_stream_t stream;
     example_audio_rx_metrics_t rx_metrics;
@@ -53,7 +107,6 @@ static esp_ble_audio_bap_stream_t *streams_p[ARRAY_SIZE(streams)];
 static const esp_ble_audio_bap_scan_delegator_recv_state_t *req_recv_state;
 static esp_ble_audio_bap_broadcast_sink_t *broadcast_sink;
 static uint16_t sync_handle = PA_SYNC_HANDLE_INIT;
-static bool pa_syncing;
 
 static uint16_t conn_handle = CONN_HANDLE_INIT;
 #if CONFIG_EXAMPLE_PAST
@@ -61,12 +114,53 @@ static uint8_t peer_addr[6];
 #endif /* CONFIG_EXAMPLE_PAST */
 static volatile bool stream_started;
 static volatile bool base_received;
+static bool pa_syncing;
+static bool pa_cancelling;
+static bool sink_syncable;
 static uint32_t bis_index_bitfield;
 
 static const uint32_t bis_index_mask = BIT_MASK(ARRAY_SIZE(streams) + 1);
-static uint8_t sink_broadcast_code[ESP_BLE_ISO_BROADCAST_CODE_SIZE];
 static uint32_t broadcaster_broadcast_id;
 static uint32_t requested_bis_sync;
+
+/* BASS 3.1.1.6: a Broadcast_Code belongs to one Source_ID, so keep one per
+ * receive state. A new source gets a new Source_ID, so an old code never
+ * matches it. */
+static struct {
+    const esp_ble_audio_bap_scan_delegator_recv_state_t *recv_state;
+    uint8_t src_id;
+    uint8_t code[ESP_BLE_ISO_BROADCAST_CODE_SIZE];
+} source_codes[CONFIG_BT_BAP_SCAN_DELEGATOR_RECV_STATE_COUNT];
+
+static void source_code_store(const esp_ble_audio_bap_scan_delegator_recv_state_t *recv_state,
+                              const uint8_t code[ESP_BLE_ISO_BROADCAST_CODE_SIZE])
+{
+    /* Entries are never freed, so a match always comes before a free one. */
+    for (size_t i = 0; i < ARRAY_SIZE(source_codes); i++) {
+        if (source_codes[i].recv_state == recv_state || source_codes[i].recv_state == NULL) {
+            source_codes[i].recv_state = recv_state;
+            source_codes[i].src_id = recv_state->src_id;
+            memcpy(source_codes[i].code, code, sizeof(source_codes[i].code));
+            return;
+        }
+    }
+}
+
+static const uint8_t *source_code_find(const esp_ble_audio_bap_scan_delegator_recv_state_t *recv_state)
+{
+    if (recv_state == NULL) {
+        return NULL;
+    }
+
+    for (size_t i = 0; i < ARRAY_SIZE(source_codes); i++) {
+        if (source_codes[i].recv_state == recv_state &&
+                source_codes[i].src_id == recv_state->src_id) {
+            return source_codes[i].code;
+        }
+    }
+
+    return NULL;
+}
 
 static volatile uint8_t stream_count;
 static volatile uint8_t stream_count_started;
@@ -155,7 +249,12 @@ static int pa_sync_req_cb(esp_ble_conn_t *conn,
      * request SyncInfo, or establish the sync itself. Rejecting is not an
      * option, so EXAMPLE_PAST only picks which of the two we take. */
 
-    if (pa_syncing || sync_handle != PA_SYNC_HANDLE_INIT) {
+    if (pa_cancelling) {
+        ESP_LOGW(TAG, "PA sync cancellation in progress, rejecting");
+        return -EBUSY;
+    }
+
+    if (pa_syncing || past_is_waiting() || sync_handle != PA_SYNC_HANDLE_INIT) {
         if (recv_state->broadcast_id == broadcaster_broadcast_id) {
             /* Already on the requested train — nothing left to do. */
             req_recv_state = recv_state;
@@ -166,6 +265,17 @@ static int pa_sync_req_cb(esp_ble_conn_t *conn,
                  (unsigned long)broadcaster_broadcast_id);
         return -EBUSY;
     }
+
+#if CONFIG_EXAMPLE_PAST
+    if (past_cancel_needed) {
+        past_cancel_needed = false;
+
+        err = pa_past_cancel(conn_handle, peer_addr);
+        if (err) {
+            ESP_LOGW(TAG, "Failed to clear prior PAST receive, err %d", err);
+        }
+    }
+#endif /* CONFIG_EXAMPLE_PAST */
 
     /* Drive the sync straight off the receive state instead of waiting to
      * stumble across the source in our own scan: ext_scan_recv() stops
@@ -181,17 +291,34 @@ static int pa_sync_req_cb(esp_ble_conn_t *conn,
             return -EIO;
         }
 
+        /* Arm PAST wait before notifying the Assistant via INFO_REQ so any
+         * early-arriving PA_SYNC_PAST event is matched. */
+        req_recv_state = recv_state;
+        broadcaster_broadcast_id = recv_state->broadcast_id;
+        past_cancel_needed = true;
+        atomic_store(&past_wait_src_id, recv_state->src_id);
+
         /* Ask for the transfer; the sync arrives on PA_SYNC_PAST. */
         err = esp_ble_audio_bap_scan_delegator_set_pa_state(
                   recv_state->src_id, ESP_BLE_AUDIO_BAP_PA_STATE_INFO_REQ);
         if (err) {
             ESP_LOGE(TAG, "Failed to set PA state to INFO_REQ, err %d", err);
+
+            atomic_store(&past_wait_src_id, PAST_SRC_ID_NONE);
+            past_cancel_needed = false;
+            req_recv_state = NULL;
+
+            (void)pa_past_cancel(conn_handle, peer_addr);
             return -EIO;
+        }
+
+        if (esp_timer_start_once(past_timer, PA_SYNC_TIMEOUT_US) != ESP_OK) {
+            ESP_LOGW(TAG, "Failed to start PAST timeout timer");
         }
 
         /* Needed by internal regression tests: do not change this log. */
         ESP_LOGI(TAG, "Waiting for SyncInfo transfer...");
-        goto pending;
+        return 0;
     }
 #endif /* CONFIG_EXAMPLE_PAST */
 
@@ -215,9 +342,6 @@ static int pa_sync_req_cb(esp_ble_conn_t *conn,
         return -EIO;
     }
 
-#if CONFIG_EXAMPLE_PAST
-pending:
-#endif /* CONFIG_EXAMPLE_PAST */
     req_recv_state = recv_state;
     broadcaster_broadcast_id = recv_state->broadcast_id;
     pa_syncing = true;
@@ -236,13 +360,67 @@ static int pa_sync_term_req_cb(esp_ble_conn_t *conn,
         ESP_LOGI(TAG, "subgroup %d bis_sync 0x%08lx", i, recv_state->subgroups[i].bis_sync);
     }
 
+    if (pa_cancelling) {
+        ESP_LOGI(TAG, "PA sync cancellation already in progress");
+        return 0;
+    }
+
     req_recv_state = recv_state;
 
-    /* Nothing to terminate if PAST/PA-sync never landed (e.g., PAST setup failed
-     * earlier). Issuing the HCI terminate with the sentinel handle gets 0x12
-     * (Invalid HCI Command Parameters) back from the controller. Mirrors
-     * cap_acceptor_broadcast.c. */
     if (sync_handle == PA_SYNC_HANDLE_INIT) {
+#if CONFIG_EXAMPLE_PAST
+        if (past_wait_stop()) {
+            past_cancel_needed = false;
+
+            /* Disarm PAST receive; even if the host reports an error (e.g.,
+             * BLE_HS_EALREADY because PAST just arrived and is queued), clear
+             * local waiting state so a late PA_SYNC_PAST is terminated/ignored. */
+            err = pa_past_cancel(conn_handle, peer_addr);
+            if (err) {
+                ESP_LOGW(TAG, "Failed to cancel PAST receive, err %d", err);
+            }
+
+            if (recv_state != NULL &&
+                    recv_state->pa_sync_state != ESP_BLE_AUDIO_BAP_PA_STATE_NOT_SYNCED) {
+                esp_ble_audio_bap_scan_delegator_set_pa_state(
+                    recv_state->src_id, ESP_BLE_AUDIO_BAP_PA_STATE_NOT_SYNCED);
+            }
+
+            req_recv_state = NULL;
+            return 0;
+        }
+#endif /* CONFIG_EXAMPLE_PAST */
+
+        if (pa_syncing) {
+            err = pa_sync_cancel();
+            if (err) {
+                ESP_LOGE(TAG, "Failed to cancel pending PA sync, err %d", err);
+                return -EIO;
+            }
+            pa_cancelling = true;
+            ESP_LOGI(TAG, "Cancelling pending PA sync");
+            return 0;
+        }
+
+#if CONFIG_EXAMPLE_PAST
+        if (past_cancel_needed) {
+            past_cancel_needed = false;
+            err = pa_past_cancel(conn_handle, peer_addr);
+            if (err) {
+                ESP_LOGW(TAG, "Failed to cancel PAST receive, err %d", err);
+            }
+        }
+#endif /* CONFIG_EXAMPLE_PAST */
+
+        /* Nothing to terminate if PAST/PA-sync never started or already timed
+         * out (e.g. NO_PAST write failed while state stayed INFO_REQ). Still
+         * clear non-NOT_SYNCED BASS state so the Assistant can recover. */
+        if (recv_state != NULL &&
+                recv_state->pa_sync_state != ESP_BLE_AUDIO_BAP_PA_STATE_NOT_SYNCED) {
+            esp_ble_audio_bap_scan_delegator_set_pa_state(
+                recv_state->src_id, ESP_BLE_AUDIO_BAP_PA_STATE_NOT_SYNCED);
+        }
+        req_recv_state = NULL;
         ESP_LOGI(TAG, "PA sync never established, skip terminate");
         return 0;
     }
@@ -262,15 +440,15 @@ static int pa_sync_term_req_cb(esp_ble_conn_t *conn,
     return 0;
 }
 
+static void try_sync_broadcast(void);
+
 static void broadcast_code_cb(esp_ble_conn_t *conn,
                               const esp_ble_audio_bap_scan_delegator_recv_state_t *recv_state,
                               const uint8_t broadcast_code[ESP_BLE_ISO_BROADCAST_CODE_SIZE])
 {
-    ESP_LOGI(TAG, "Broadcast code received");
+    ESP_LOGI(TAG, "Broadcast code received (src_id %u)", recv_state->src_id);
 
-    req_recv_state = recv_state;
-
-    memcpy(sink_broadcast_code, broadcast_code, ESP_BLE_ISO_BROADCAST_CODE_SIZE);
+    source_code_store(recv_state, broadcast_code);
 }
 
 static int bis_sync_req_cb(esp_ble_conn_t *conn,
@@ -312,14 +490,16 @@ static int bis_sync_req_cb(esp_ble_conn_t *conn,
              stream_started ? "streaming" : "not streaming");
 
     if (stream_started && requested_bis_sync == 0) {
-        /* stop() tears down the BIG; broadcast_sink_stopped_cb deletes the
-         * sink after BASS bis_sync has been cleared.
+        /* stop() tears down the BIG; in offload mode broadcast_sink_stopped_cb
+         * keeps the sink while PA stays synced so the Assistant can resume.
          */
         err = esp_ble_audio_bap_broadcast_sink_stop(broadcast_sink);
         if (err) {
             ESP_LOGE(TAG, "Failed to stop broadcast sink, err %d", err);
             return -EIO;
         }
+    } else if (!stream_started && requested_bis_sync != 0) {
+        try_sync_broadcast();
     }
 
     return 0;
@@ -372,14 +552,18 @@ static void base_recv_cb(esp_ble_audio_bap_broadcast_sink_t *sink,
     base_received = true;
 }
 
-static void syncable_cb(esp_ble_audio_bap_broadcast_sink_t *sink,
-                        const esp_ble_iso_biginfo_t *biginfo)
+static void try_sync_broadcast(void)
 {
+    uint8_t default_code[ESP_BLE_ISO_BROADCAST_CODE_SIZE] = { 0 };
+    const uint8_t *code;
     uint32_t sync_bitfield;
+    uint8_t count = 0;
     esp_err_t err;
 
-    ESP_LOGI(TAG, "Broadcast sink syncable, BIG %s",
-             biginfo->encryption ? "encrypted" : "not encrypted");
+    if (!sink_syncable || !base_received || broadcast_sink == NULL ||
+            stream_started || sync_handle == PA_SYNC_HANDLE_INIT) {
+        return;
+    }
 
     sync_bitfield = (bis_index_bitfield & requested_bis_sync);
     if (sync_bitfield == 0) {
@@ -387,32 +571,44 @@ static void syncable_cb(esp_ble_audio_bap_broadcast_sink_t *sink,
         return;
     }
 
-    stream_count = 0;
-    stream_count_started = 0;
-    stream_count_stopped = 0;
-
     for (size_t i = 0; i < ESP_BLE_ISO_MAX_GROUP_ISO_COUNT; i++) {
         if (sync_bitfield & BIT(i)) {
-            stream_count++;
+            count++;
         }
     }
 
     /* Needed by internal regression tests: do not change this log. */
     ESP_LOGI(TAG, "Syncing to broadcast: BIS mask 0x%08x (%u stream(s))",
-             sync_bitfield, stream_count);
+             sync_bitfield, count);
 
-    if (biginfo->encryption) {
-        memset(sink_broadcast_code, 0, ESP_BLE_ISO_BROADCAST_CODE_SIZE);
-        memcpy(sink_broadcast_code, TARGET_BROADCAST_CODE,
-               MIN(ESP_BLE_ISO_BROADCAST_CODE_SIZE, strlen(TARGET_BROADCAST_CODE)));
+    code = source_code_find(req_recv_state);
+    if (code == NULL) {
+        memcpy(default_code, TARGET_BROADCAST_CODE,
+               MIN(sizeof(default_code), strlen(TARGET_BROADCAST_CODE)));
+        code = default_code;
     }
 
     err = esp_ble_audio_bap_broadcast_sink_sync(broadcast_sink, sync_bitfield,
-                                                streams_p, sink_broadcast_code);
+                                                streams_p, code);
     if (err) {
         ESP_LOGE(TAG, "Failed to sync to broadcast source, err %d", err);
         return;
     }
+
+    stream_count = count;
+    stream_count_started = 0;
+    stream_count_stopped = 0;
+}
+
+static void syncable_cb(esp_ble_audio_bap_broadcast_sink_t *sink,
+                        const esp_ble_iso_biginfo_t *biginfo)
+{
+    ESP_LOGI(TAG, "Broadcast sink syncable, BIG %s",
+             biginfo->encryption ? "encrypted" : "not encrypted");
+
+    sink_syncable = true;
+
+    try_sync_broadcast();
 }
 
 static void broadcast_sink_stopped_cb(esp_ble_audio_bap_broadcast_sink_t *sink,
@@ -432,6 +628,15 @@ static void broadcast_sink_stopped_cb(esp_ble_audio_bap_broadcast_sink_t *sink,
         return;
     }
 
+#if CONFIG_EXAMPLE_SCAN_OFFLOAD
+    /* Keep the sink while PA is still synced so the Assistant can resume
+     * after a pause or spontaneous BIG drop without re-syncing PA. */
+    if (sync_handle != PA_SYNC_HANDLE_INIT) {
+        requested_bis_sync = 0;
+        return;
+    }
+#endif /* CONFIG_EXAMPLE_SCAN_OFFLOAD */
+
     err = esp_ble_audio_bap_broadcast_sink_delete(broadcast_sink);
     if (err) {
         ESP_LOGE(TAG, "Failed to delete broadcast sink, err %d", err);
@@ -439,12 +644,21 @@ static void broadcast_sink_stopped_cb(esp_ble_audio_bap_broadcast_sink_t *sink,
     }
 
     broadcast_sink = NULL;
+    sink_syncable = false;
 
 #if !CONFIG_EXAMPLE_SCAN_OFFLOAD
     /* No Assistant owns this source, so the receive state was ours and the
      * delete took it with it. Drop the pointer before pa_sync_lost() reads
      * a src_id that no longer exists. */
     req_recv_state = NULL;
+    if (sync_handle == PA_SYNC_HANDLE_INIT) {
+        ext_scan_start();
+    }
+#else /* !CONFIG_EXAMPLE_SCAN_OFFLOAD */
+    if (sync_handle == PA_SYNC_HANDLE_INIT &&
+            !pa_syncing && !pa_cancelling && !past_is_waiting()) {
+        req_recv_state = NULL;
+    }
 #endif /* !CONFIG_EXAMPLE_SCAN_OFFLOAD */
 }
 
@@ -576,8 +790,8 @@ static void ext_scan_recv(esp_ble_audio_gap_app_event_t *event)
      * req_recv_state and we would immediately re-sync the very train it just
      * told us to drop. Anything already streaming keeps running — the gate
      * only stops us from starting something new. */
-    if (pa_syncing == false && req_recv_state == NULL &&
-            conn_handle == CONN_HANDLE_INIT) {
+    if (!pa_syncing && !pa_cancelling && !past_is_waiting() &&
+            req_recv_state == NULL && conn_handle == CONN_HANDLE_INIT) {
         broadcaster_broadcast_id = sr.broadcast_id;
 
         err = pa_sync_create(event->ext_scan_recv.addr.type,
@@ -594,14 +808,38 @@ static void ext_scan_recv(esp_ble_audio_gap_app_event_t *event)
 
 static void pa_sync(esp_ble_audio_gap_app_event_t *event)
 {
+    bool was_cancelling = false;
     esp_err_t err;
     int rc;
 
-    pa_syncing = false;
+#if CONFIG_EXAMPLE_PAST
+    if (event->type == ESP_BLE_AUDIO_GAP_EVENT_PA_SYNC_PAST) {
+        past_cancel_needed = false;
+
+        if (!past_wait_stop()) {
+            if (event->pa_sync.status == 0) {
+                ESP_LOGW(TAG, "Unexpected late PAST sync %u, terminating",
+                         event->pa_sync.sync_handle);
+
+                rc = pa_sync_terminate(event->pa_sync.sync_handle);
+                if (rc) {
+                    ESP_LOGE(TAG, "Failed to terminate late PAST sync, err %d", rc);
+                }
+            } else {
+                ESP_LOGW(TAG, "Ignoring late PAST sync failure, status %d",
+                         event->pa_sync.status);
+            }
+            return;
+        }
+    } else
+#endif /* CONFIG_EXAMPLE_PAST */
+    {
+        pa_syncing = false;
+        was_cancelling = pa_cancelling;
+        pa_cancelling = false;
+    }
 
     if (event->pa_sync.status) {
-        ESP_LOGE(TAG, "PA sync failed, status %d", event->pa_sync.status);
-
 #if CONFIG_EXAMPLE_SCAN_OFFLOAD
         /* Nothing left for the scanner armed by pa_sync_req_cb() to do. */
         if (event->type == ESP_BLE_AUDIO_GAP_EVENT_PA_SYNC) {
@@ -612,13 +850,49 @@ static void pa_sync(esp_ble_audio_gap_app_event_t *event)
         }
 #endif /* CONFIG_EXAMPLE_SCAN_OFFLOAD */
 
-        /* Report it so the assistant can retry or pick another source. Clearing
-         * req_recv_state also lets our own scan take another run at it —
-         * ext_scan_recv() is gated on it being NULL. */
+        if (was_cancelling) {
+            ESP_LOGI(TAG, "Pending PA sync cancelled (status %d)", event->pa_sync.status);
+
+            if (req_recv_state != NULL) {
+                if (req_recv_state->pa_sync_state != ESP_BLE_AUDIO_BAP_PA_STATE_NOT_SYNCED) {
+                    esp_ble_audio_bap_scan_delegator_set_pa_state(
+                        req_recv_state->src_id, ESP_BLE_AUDIO_BAP_PA_STATE_NOT_SYNCED);
+                }
+                req_recv_state = NULL;
+            }
+            return;
+        }
+
+        ESP_LOGE(TAG, "PA sync failed, status %d", event->pa_sync.status);
+
+        /* SyncInfo was received (or non-PAST failed): Failed (0x03), not No PAST
+         * (BASS 3.1.1.4 / 3.1.1.5). Clearing req_recv_state also lets our own
+         * scan take another run at it. */
         if (req_recv_state != NULL) {
             esp_ble_audio_bap_scan_delegator_set_pa_state(req_recv_state->src_id,
                                                           ESP_BLE_AUDIO_BAP_PA_STATE_FAILED);
             req_recv_state = NULL;
+        }
+        return;
+    }
+
+    if (was_cancelling) {
+        /* Assistant cancel raced with sync establishment: terminate immediately
+         * without creating a Broadcast Sink; pa_sync_lost() completes cleanup. */
+        sync_handle = event->pa_sync.sync_handle;
+
+        ESP_LOGI(TAG, "PA sync %u established while cancelling, terminating", sync_handle);
+
+        if (event->type == ESP_BLE_AUDIO_GAP_EVENT_PA_SYNC) {
+            rc = ext_scan_stop();
+            if (rc) {
+                ESP_LOGW(TAG, "Failed to stop scanning, err %d", rc);
+            }
+        }
+
+        rc = pa_sync_terminate(sync_handle);
+        if (rc) {
+            ESP_LOGE(TAG, "Failed to terminate raced PA sync, err %d", rc);
         }
         return;
     }
@@ -668,6 +942,20 @@ static void pa_sync_lost(esp_ble_audio_gap_app_event_t *event)
         sync_handle = PA_SYNC_HANDLE_INIT;
         pa_syncing = false;
         base_received = false;
+
+        if (broadcast_sink != NULL) {
+            esp_err_t err = esp_ble_audio_bap_broadcast_sink_delete(broadcast_sink);
+            if (err) {
+                /* PA loss does not terminate an established BIG; keep the sink
+                 * handle and stream state until broadcast_sink_stopped_cb(). */
+                ESP_LOGW(TAG, "Broadcast sink delete deferred until BIG stops, err %d", err);
+                return;
+            }
+
+            broadcast_sink = NULL;
+            sink_syncable = false;
+        }
+
         stream_started = false;
         stream_count = 0;
         stream_count_started = 0;
@@ -678,11 +966,6 @@ static void pa_sync_lost(esp_ble_audio_gap_app_event_t *event)
          * its gate is `pa_syncing == false && req_recv_state == NULL`.
          */
         req_recv_state = NULL;
-
-        if (broadcast_sink != NULL) {
-            esp_ble_audio_bap_broadcast_sink_delete(broadcast_sink);
-            broadcast_sink = NULL;
-        }
 
 #if !CONFIG_EXAMPLE_SCAN_OFFLOAD
         ext_scan_start();
@@ -719,6 +1002,22 @@ static void acl_disconnect(esp_ble_audio_gap_app_event_t *event)
              event->acl_disconnect.conn_handle, event->acl_disconnect.reason);
 
     conn_handle = CONN_HANDLE_INIT;
+
+#if CONFIG_EXAMPLE_PAST
+    past_cancel_needed = false;
+
+    /* ACL is already gone so do not call pa_past_cancel(); clear local PAST
+     * wait state so a subsequent Assistant can request PA sync. */
+    if (past_wait_stop()) {
+        if (req_recv_state != NULL) {
+            if (req_recv_state->pa_sync_state == ESP_BLE_AUDIO_BAP_PA_STATE_INFO_REQ) {
+                esp_ble_audio_bap_scan_delegator_set_pa_state(
+                    req_recv_state->src_id, ESP_BLE_AUDIO_BAP_PA_STATE_NOT_SYNCED);
+            }
+            req_recv_state = NULL;
+        }
+    }
+#endif /* CONFIG_EXAMPLE_PAST */
 
     /* Extended advertising stops on connect; re-arm so the assistant (or
      * another one) can come back. */
@@ -820,6 +1119,21 @@ void app_main(void)
         return;
     }
 
+#if CONFIG_EXAMPLE_PAST
+    const esp_timer_create_args_t timer_args = {
+        .callback = past_timeout_cb,
+        .arg = NULL,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "bsnk_past_wait",
+    };
+
+    err = esp_timer_create(&timer_args, &past_timer);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to create PAST timer, err %d", err);
+        return;
+    }
+#endif /* CONFIG_EXAMPLE_PAST */
+
     err = esp_ble_audio_common_start(NULL);
     if (err) {
         ESP_LOGE(TAG, "Failed to start audio, err %d", err);
@@ -838,7 +1152,7 @@ void app_main(void)
         ESP_LOGE(TAG, "Failed to start advertising, err %d", err);
         return;
     }
-#else
+#else /* CONFIG_EXAMPLE_SCAN_OFFLOAD */
     /* Scanning is the thing being offloaded, so it only runs when nobody else
      * is doing it for us. Self-syncing would register a local receive state
      * for the source and the Assistant's Add Source for the same one would

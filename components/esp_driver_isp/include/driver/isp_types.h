@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2024-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2024-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -103,6 +103,36 @@ typedef struct {
 } esp_isp_sharpen_evt_data_t;
 
 /**
+ * @brief ISP recoverable error type
+ */
+typedef enum {
+    ESP_ISP_ERROR_TYPE_ASYNC_FIFO_OVF = 0,    ///< ISP input asynchronous FIFO overflow
+} esp_isp_error_type_t;
+
+/**
+ * @brief ISP error event data
+ */
+typedef struct {
+    esp_isp_error_type_t error_type;    ///< Type of the recoverable ISP error
+} esp_isp_error_evt_data_t;
+
+/**
+ * @brief Prototype of ISP recoverable error callback
+ *
+ * @note The driver disables the recoverable error interrupt before invoking this callback.
+ *       This callback runs in ISR context and should only notify a task. The task should
+ *       repair the data path, then call :cpp:func:`esp_isp_recover_from_error` to re-enable
+ *       the interrupt.
+ *
+ * @param[in] proc       ISP processor handle
+ * @param[in] edata      ISP error event data
+ * @param[in] user_data  User registered context, registered when in ``esp_isp_register_event_callbacks``
+ *
+ * @return Whether a high priority task is woken up by this function
+ */
+typedef bool (*esp_isp_error_callback_t)(isp_proc_handle_t proc, const esp_isp_error_evt_data_t *edata, void *user_data);
+
+/**
  * @brief Prototype of ISP sharpen event callback
  *
  * @param[in] proc      Processor handle
@@ -122,6 +152,7 @@ typedef bool (*esp_isp_sharpen_callback_t)(isp_proc_handle_t proc, const esp_isp
  */
 typedef struct {
     esp_isp_sharpen_callback_t on_sharpen_frame_done;       ///< Event callback, invoked when sharpen frame done
+    esp_isp_error_callback_t on_error;                     ///< Event callback, invoked when a recoverable ISP error occurs
 } esp_isp_evt_cbs_t;
 
 #ifdef __cplusplus

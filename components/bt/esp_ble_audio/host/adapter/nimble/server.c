@@ -142,7 +142,10 @@ static int gatts_access_cb(uint16_t conn_handle, uint16_t attr_handle,
             }
 
             data = bt_le_ext_calloc(1, alloc_len);
-            BT_LE_ASSERT(data);
+            if (data == NULL) {
+                LOG_ERR("[N]WrBassCtrlPtNoMem[%u]", alloc_len);
+                return BLE_ATT_ERR_INSUFFICIENT_RES;
+            }
 
             rc = os_mbuf_copydata(ctx->om, 0, OS_MBUF_PKTLEN(ctx->om), data);
             BT_LE_ASSERT(rc == 0);
@@ -158,7 +161,10 @@ static int gatts_access_cb(uint16_t conn_handle, uint16_t attr_handle,
              * on IDF and would trip the assert; pass it on unallocated. */
             if (OS_MBUF_PKTLEN(ctx->om) > 0) {
                 data = bt_le_ext_calloc(1, OS_MBUF_PKTLEN(ctx->om));
-                BT_LE_ASSERT(data);
+                if (data == NULL) {
+                    LOG_ERR("[N]WrNoMem[%u]", OS_MBUF_PKTLEN(ctx->om));
+                    return BLE_ATT_ERR_INSUFFICIENT_RES;
+                }
 
                 rc = os_mbuf_copydata(ctx->om, 0, OS_MBUF_PKTLEN(ctx->om), data);
                 BT_LE_ASSERT(rc == 0);
@@ -193,8 +199,14 @@ int bt_le_nimble_gatts_access_cb_safe(uint16_t conn_handle, uint16_t attr_handle
                                       struct ble_gatt_access_ctxt *ctx, void *arg)
 {
     int err;
-    bt_le_host_lock();
+
+    if (bt_le_host_lock_if_active() != 0) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+
     err = gatts_access_cb(conn_handle, attr_handle, ctx, arg);
+
     bt_le_host_unlock();
+
     return err;
 }

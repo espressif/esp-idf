@@ -31,6 +31,11 @@
 #define APP_TRAPS_STACK_OVERFLOW   8
 /* Returns app_traps_sum(arg) */
 #define APP_TRAPS_SUM              9
+/* Writes 1 to the word at the virtual address arg, then loops until the run is stopped */
+#define APP_TRAPS_MARK_SPIN        12
+/* Sets uintthresh to 255 and clears ustatus, as code that masks interrupts does. Then writes 1 to the word at the
+ * virtual address arg and loops until the run is stopped */
+#define APP_TRAPS_MASK_INTERRUPTS  13
 /* Writes arg to jvt, then returns 0 */
 #define APP_TRAPS_WRITE_JVT        14
 /* Clears mie, which only M-mode code can access */

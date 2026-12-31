@@ -47,9 +47,10 @@ enum {
  */
 const soc_memory_type_desc_t soc_memory_types[SOC_MEMORY_TYPE_NUM] = {
     /*                           Mem Type Name   High Priority Matching                      Medium Priority Matching    Low Priority Matching */
-    [SOC_MEMORY_TYPE_RAM]    = { "RAM",          { ESP32S31_MEM_COMMON_CAPS | MALLOC_CAP_DMA | MALLOC_CAP_SIMD, 0,         0 }},
+    [SOC_MEMORY_TYPE_RAM]    = { "RAM",          { ESP32S31_MEM_COMMON_CAPS | MALLOC_CAP_DMA | MALLOC_CAP_SIMD | MALLOC_CAP_FAST, 0,         0 }},
+    /* No MALLOC_CAP_FAST: LP RAM is accessed by the HP CPU through the LP bus, more than 10x slower than RAM */
     [SOC_MEMORY_TYPE_RTCRAM] = { "RTCRAM",       { MALLOC_CAP_RTCRAM,                        ESP32S31_MEM_COMMON_CAPS,   0 }},
-    [SOC_MEMORY_TYPE_SPIRAM] = { "SPIRAM",       { MALLOC_CAP_SPIRAM | MALLOC_CAP_DEFAULT, 0, MALLOC_CAP_8BIT | MALLOC_CAP_32BIT | MALLOC_CAP_SIMD}},
+    [SOC_MEMORY_TYPE_SPIRAM] = { "SPIRAM",       { MALLOC_CAP_SPIRAM | MALLOC_CAP_DEFAULT, 0, MALLOC_CAP_8BIT | MALLOC_CAP_32BIT | MALLOC_CAP_SIMD | MALLOC_CAP_FAST}},
 };
 
 const size_t soc_memory_type_count = sizeof(soc_memory_types) / sizeof(soc_memory_type_desc_t);

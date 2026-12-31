@@ -117,6 +117,7 @@ static int hci_cmd_read_iso_tx_sync(struct net_buf *buf, struct net_buf **rsp)
     }
 #else /* USE_DIRECT_HCI */
     bt_le_host_lock();
+
     status = BTM_BleIsoReadTxSync(conn_handle);
     if (status != BTM_SUCCESS) {
         LOG_ERR("[B]RdIsoTxSyncFail[0x%03x][%02x]", conn_handle, status);
@@ -127,6 +128,7 @@ static int hci_cmd_read_iso_tx_sync(struct net_buf *buf, struct net_buf **rsp)
         BT_LE_ASSERT(tx_sync.conn_handle == conn_handle);
         status = tx_sync.status;
     }
+
     bt_le_host_unlock();
 #endif /* USE_DIRECT_HCI */
 
@@ -222,6 +224,7 @@ static int hci_cmd_set_cig_params(struct net_buf *buf, struct net_buf **rsp)
     }
 
     bt_le_host_lock();
+
     status = BTM_BleSetCigParams(cig_id,
                                  sdu_interval_c_to_p,
                                  sdu_interval_p_to_c,
@@ -245,7 +248,9 @@ static int hci_cmd_set_cig_params(struct net_buf *buf, struct net_buf **rsp)
             LOG_ERR("[B]SetCigParamsCtrlFail[%u][%02x]", cig_id, status);
         }
     }
+
     bt_le_host_unlock();
+
     free(cis_params);
 #endif /* USE_DIRECT_HCI */
 
@@ -344,6 +349,7 @@ static int hci_cmd_set_cig_params_test(struct net_buf *buf, struct net_buf **rsp
     }
 
     bt_le_host_lock();
+
     status = BTM_BleSetCigParamsTest(cig_id,
                                      sdu_interval_c_to_p,
                                      sdu_interval_p_to_c,
@@ -368,7 +374,9 @@ static int hci_cmd_set_cig_params_test(struct net_buf *buf, struct net_buf **rsp
             LOG_ERR("[B]SetCigParamsTestCtrlFail[%u][%02x]", cig_id, status);
         }
     }
+
     bt_le_host_unlock();
+
     free(cis_params);
 #endif /* USE_DIRECT_HCI */
 

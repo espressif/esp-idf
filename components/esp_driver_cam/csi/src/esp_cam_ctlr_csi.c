@@ -251,6 +251,9 @@ esp_err_t esp_cam_new_csi_ctlr(const esp_cam_ctlr_csi_config_t *config, esp_cam_
         },
         .flow_controller = DW_GDMA_FLOW_CTRL_SRC,
         .chan_priority = 1,
+#if CONFIG_CAM_CTLR_MIPI_CSI_ISR_CACHE_SAFE
+        .flags.isr_cache_safe = true,
+#endif
     };
     ESP_GOTO_ON_ERROR(dw_gdma_new_channel(&csi_dma_alloc_config, &csi_dma_chan), err, TAG, "failed to new dwgdma channel");
     ctlr->dma_chan = csi_dma_chan;

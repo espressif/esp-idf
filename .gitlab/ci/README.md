@@ -85,6 +85,7 @@ For full details, see the [Dynamic GitLab Pipeline](https://docs.espressif.com/p
 - `host_test`: run host test jobs
 - `macos` / `macos_test`: run macOS build/test jobs (`macos_test` is kept for backward compatibility)
 - `nvs_coverage`: run NVS coverage host test
+- `oss_scanner`: build the OSS Scanner image and run its selftest (also runs on master pushes)
 - `submodule`: run submodule test jobs
 - `windows`: run Windows build system pytest jobs
 - `upload_cache`: enable manual submodule cache upload job

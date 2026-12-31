@@ -62,7 +62,9 @@ typedef struct bt_ccp_call_control_client_cb \
  * @param   param   The parameters to initialize the bearer.
  * @param   bearer  Pointer to the initialized bearer.
  *
- * @return  ESP_OK on success, or an error code on failure.
+ * @return  ESP_OK on success, ESP_ERR_INVALID_STATE if first-time registration
+ *          is attempted after esp_ble_audio_common_start() on NimBLE (or before
+ *          esp_ble_audio_common_init()), or an error code on failure.
  */
 esp_err_t esp_ble_audio_ccp_call_control_server_register_bearer(
     const esp_ble_audio_tbs_register_param_t *param,
@@ -125,13 +127,14 @@ esp_err_t esp_ble_audio_ccp_call_control_server_get_bearer_uci(
  * This will discover the Telephone Bearer Service (TBS) and Generic Telephone Bearer
  * Service (GTBS) on the remote device.
  *
- * @param   conn        Connection to a remote server.
+ * @param   conn_handle Connection handle to a remote server.
  * @param   out_client  Pointer to client instance on success.
  *
- * @return  ESP_OK on success, or an error code on failure.
+ * @return  ESP_OK on success, ESP_ERR_NOT_FOUND if @p conn_handle does not
+ *          match an active ACL connection, or an error code on failure.
  */
 esp_err_t esp_ble_audio_ccp_call_control_client_discover(
-    esp_ble_conn_t *conn, esp_ble_audio_ccp_call_control_client_t **out_client);
+    uint16_t conn_handle, esp_ble_audio_ccp_call_control_client_t **out_client);
 
 /**
  * @brief   Register callbacks for the Call Control Client.

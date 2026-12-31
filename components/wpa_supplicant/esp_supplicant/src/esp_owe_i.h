@@ -7,14 +7,16 @@
 #ifndef ESP_OWE_H
 #define ESP_OWE_H
 
+/* Group 19 parameters are shared by the station and SoftAP OWE roles. */
+#define OWE_DH_GRP19   19
+#define OWE_PRIME_LEN  32
+
 #ifdef CONFIG_OWE_STA
 
 #include "esp_wifi_driver.h"
 
 #define OWE_PMK_LEN    32
 #define OWE_PMKID_LEN  16
-#define OWE_DH_GRP19   19
-#define OWE_PRIME_LEN  32
 
 void owe_deinit(void);
 void esp_wifi_register_owe_cb(struct wpa_funcs *wpa_cb);
@@ -24,6 +26,32 @@ void esp_wifi_register_owe_cb(struct wpa_funcs *wpa_cb);
 #ifdef CONFIG_OWE_SOFTAP
 
 #include "ap/hostapd.h"
+#include "esp_wpa3_i.h"
+
+struct owe_ap_key;
+struct owe_ap_key_state;
+struct sta_info;
+struct owe_crypto_job {
+    struct crypto_job_hdr hdr;
+    struct owe_ap_key *key;
+    u8 peer_addr[ETH_ALEN];
+    u8 peer_pubkey[OWE_PRIME_LEN];
+    u8 pmk[OWE_PRIME_LEN];
+    int result;
+};
+
+/* Wi-Fi-task lifecycle and worker-owned cryptographic operations. */
+struct owe_ap_key_state *esp_owe_key_start(void);
+void esp_owe_key_detach(struct owe_ap_key_state *state);
+void esp_owe_key_stop(struct owe_ap_key_state *state);
+bool esp_owe_worker_poll(struct owe_ap_key_state *state);
+void esp_owe_key_publish(void);
+int esp_owe_post_job(struct owe_crypto_job *job);
+void esp_owe_job_run(struct owe_crypto_job *job);
+void esp_owe_job_free(struct owe_crypto_job *job);
+void esp_owe_job_complete(struct hostapd_data *hapd, struct owe_crypto_job *job,
+                          bool run_handshake);
+void esp_owe_sta_clear_exchange(struct sta_info *sta);
 
 /*
  * OWE_DHIE_LEN: DH Parameter element length for group 19 (secp256r1).

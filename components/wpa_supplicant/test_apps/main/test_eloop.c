@@ -16,12 +16,16 @@
 #include "unity.h"
 #include "utils/common.h"
 #include "utils/eloop.h"
+#include "esp_private/esp_supplicant_eloop.h"
 #include "common/ieee802_11_defs.h"
 #include "esp_wifi_driver.h"
 #include "memory_checks.h"
 #include "test_wpa_supplicant_common.h"
 
 bool current_task_is_wifi_task(void);
+#if CONFIG_ESP_SUPPLICANT_SHARED_ELOOP && defined(CONFIG_TESTING_OPTIONS)
+void esp_supplicant_test_eloop_fail_next_fallback_task_create(void);
+#endif
 static void eloop_test_reset_hooks(void)
 {
 }
@@ -153,6 +157,23 @@ static void generic_timeout_callback(void *eloop_data, void *user_data)
     }
 }
 
+#if CONFIG_ESP_SUPPLICANT_SHARED_ELOOP
+static void fallback_timeout_callback(void *eloop_data, void *user_data)
+{
+    struct timeout_test_ctx *ctx = eloop_data;
+    int *id = user_data;
+
+    ctx->count++;
+    ctx->last_id = id ? *id : -1;
+    /* Wi-Fi may not be initialized yet, so identify the fallback task by name. */
+    ctx->ran_in_wifi_task = strcmp(pcTaskGetName(NULL), "eloop_eth") != 0;
+    os_get_reltime(&ctx->fired_at);
+    if (ctx->sem) {
+        os_semphr_give(ctx->sem);
+    }
+}
+#endif
+
 static void chain_timeout_callback(void *eloop_data, void *user_data)
 {
     struct chain_test_ctx *ctx = eloop_data;
@@ -190,6 +211,24 @@ static int immediate_blocking_callback(void *a, void *b)
     blocking_in_wifi_task[idx] = current_task_is_wifi_task();
     return *id;
 }
+
+#if CONFIG_ESP_SUPPLICANT_SHARED_ELOOP
+struct nested_blocking_ctx {
+    void *done_sem;
+    int ret;
+};
+
+static void nested_blocking_callback(void *eloop_data, void *user_data)
+{
+    struct nested_blocking_ctx *ctx = eloop_data;
+    (void) user_data;
+
+    ctx->ret = eloop_register_timeout_blocking(immediate_blocking_callback,
+                                               &blocking_task_index[0],
+                                               &blocking_ids[0]);
+    os_semphr_give(ctx->done_sem);
+}
+#endif
 
 static void blocking_waiter_task(void *arg)
 {
@@ -310,6 +349,111 @@ TEST_CASE("Test eloop can reinitialize repeatedly", "[eloop]")
         os_semphr_delete(sem);
     }
 }
+
+#if CONFIG_ESP_SUPPLICANT_SHARED_ELOOP
+TEST_CASE("Test shared eloop Wi-Fi Ethernet ownership handoff", "[eloop]")
+{
+    struct timeout_test_ctx ctx;
+    void *sem = os_semphr_create(1, 0);
+    int id = 301;
+
+    TEST_ASSERT_NOT_NULL(sem);
+    eloop_test_reset_hooks();
+
+    TEST_ASSERT_EQUAL(0, eloop_init_ethernet());
+    reset_timeout_ctx(&ctx, sem);
+    TEST_ASSERT_EQUAL(0, eloop_register_timeout(0, 10000, fallback_timeout_callback,
+                                                &ctx, &id));
+    wait_sem_or_fail(sem, 1000);
+    TEST_ASSERT_EQUAL(1, ctx.count);
+    TEST_ASSERT_FALSE(ctx.ran_in_wifi_task);
+
+    eloop_test_wifi_start();
+    reset_timeout_ctx(&ctx, sem);
+    TEST_ASSERT_EQUAL(0, eloop_register_timeout(0, 10000, generic_timeout_callback,
+                                                &ctx, &id));
+    wait_sem_or_fail(sem, 1000);
+    TEST_ASSERT_TRUE(ctx.ran_in_wifi_task);
+
+    eloop_test_wifi_stop();
+    reset_timeout_ctx(&ctx, sem);
+    TEST_ASSERT_EQUAL(0, eloop_register_timeout(0, 10000, fallback_timeout_callback,
+                                                &ctx, &id));
+    wait_sem_or_fail(sem, 1000);
+    TEST_ASSERT_EQUAL(1, ctx.count);
+    TEST_ASSERT_FALSE(ctx.ran_in_wifi_task);
+
+    eloop_test_wifi_start();
+    eloop_destroy_ethernet();
+    reset_timeout_ctx(&ctx, sem);
+    TEST_ASSERT_EQUAL(0, eloop_register_timeout(0, 10000, generic_timeout_callback,
+                                                &ctx, &id));
+    wait_sem_or_fail(sem, 1000);
+    TEST_ASSERT_TRUE(ctx.ran_in_wifi_task);
+    eloop_test_wifi_stop();
+
+    assert_eloop_inactive_api_behavior();
+    os_semphr_delete(sem);
+}
+
+TEST_CASE("Test shared eloop ownership rollback and refcount", "[eloop]")
+{
+    struct timeout_test_ctx ctx;
+    void *sem = os_semphr_create(1, 0);
+    int id = 302;
+
+    TEST_ASSERT_NOT_NULL(sem);
+    eloop_test_wifi_start();
+#ifdef CONFIG_TESTING_OPTIONS
+    esp_supplicant_test_eloop_fail_next_fallback_task_create();
+    TEST_ASSERT_EQUAL(-1, eloop_init_ethernet());
+#endif
+    TEST_ASSERT_EQUAL(0, eloop_init_ethernet());
+    TEST_ASSERT_EQUAL(0, eloop_init_ethernet());
+    eloop_destroy_ethernet();
+
+    reset_timeout_ctx(&ctx, sem);
+    TEST_ASSERT_EQUAL(0, eloop_register_timeout(0, 10000, generic_timeout_callback,
+                                                &ctx, &id));
+    wait_sem_or_fail(sem, 1000);
+    TEST_ASSERT_TRUE(ctx.ran_in_wifi_task);
+
+    eloop_destroy_ethernet();
+
+    /* Last-Ethernet release must tear down the fallback task. A later
+     * Ethernet acquire has to construct a fresh dispatcher. */
+#ifdef CONFIG_TESTING_OPTIONS
+    esp_supplicant_test_eloop_fail_next_fallback_task_create();
+    TEST_ASSERT_EQUAL(-1, eloop_init_ethernet());
+#endif
+    TEST_ASSERT_EQUAL(0, eloop_init_ethernet());
+    eloop_destroy_ethernet();
+
+    /* eloop_init() remains idempotent for the singleton Wi-Fi owner. */
+    TEST_ASSERT_EQUAL(0, eloop_init());
+    eloop_test_wifi_stop();
+    assert_eloop_inactive_api_behavior();
+    os_semphr_delete(sem);
+}
+
+TEST_CASE("Test blocking timeout rejects eloop dispatcher context", "[eloop]")
+{
+    struct nested_blocking_ctx ctx = { 0 };
+
+    ctx.done_sem = os_semphr_create(1, 0);
+    TEST_ASSERT_NOT_NULL(ctx.done_sem);
+    TEST_ASSERT_EQUAL(0, eloop_init_ethernet());
+    TEST_ASSERT_EQUAL(0, eloop_register_timeout(0, 0, nested_blocking_callback,
+                                                &ctx, NULL));
+    wait_sem_or_fail(ctx.done_sem, 1000);
+    TEST_ASSERT_EQUAL(-1, ctx.ret);
+    eloop_destroy_ethernet();
+    /* Let the idle task reclaim the fallback task's stack and TCB before the leak check. */
+    vTaskDelay(300 / portTICK_PERIOD_MS);
+    assert_eloop_inactive_api_behavior();
+    os_semphr_delete(ctx.done_sem);
+}
+#endif
 
 TEST_CASE("Test eloop cancel and query APIs", "[eloop]")
 {

@@ -1183,7 +1183,7 @@ def _run_nimble_periodic_adv_sync_func(dut: tuple[IdfDut, IdfDut]) -> None:
     )
 
     sync_dut.expect_exact('Periodic adv report event:', timeout=60)
-    sync_dut.expect_exact('data_length : 16', timeout=30)
+    sync_dut.expect_exact('data_length : 18', timeout=30)
 
     adv_output = adv_dut.expect(pexpect.TIMEOUT, timeout=10)
     sync_output = sync_dut.expect(pexpect.TIMEOUT, timeout=10)

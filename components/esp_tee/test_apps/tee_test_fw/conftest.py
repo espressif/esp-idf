@@ -241,6 +241,28 @@ class TEESerial(IdfSerial):
         esptool.main(args, esp=self.esp)
 
     @EspSerial.use_esptool()
+    def custom_read_partition(self, partition: str) -> bytes:
+        offs = self.app.partition_table[partition]['offset']
+        size = self.app.partition_table[partition]['size']
+        with tempfile.NamedTemporaryFile() as temp_file:
+            esptool.main(f'read-flash {offs} {size} {temp_file.name}'.split(), esp=self.esp)
+            return Path(temp_file.name).read_bytes()
+
+    @EspSerial.use_esptool()
+    def custom_is_partition_erased(self, partition: str) -> bool:
+        offs = self.app.partition_table[partition]['offset']
+        size = self.app.partition_table[partition]['size']
+        with tempfile.NamedTemporaryFile() as temp_file:
+            temp_file.write(b'\xff' * size)
+            temp_file.flush()
+            # Compares MD5 digests computed on the chip, without reading the flash back
+            try:
+                esptool.main(f'verify-flash {offs} {temp_file.name}'.split(), esp=self.esp)
+            except esptool.FatalError:
+                return False
+        return True
+
+    @EspSerial.use_esptool()
     def flash(self, app: Any = None) -> None:
         super().flash(app)
         # Emulated eFuses persist across flashes: start every test from a blank state

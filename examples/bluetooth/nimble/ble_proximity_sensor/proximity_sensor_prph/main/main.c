@@ -35,13 +35,12 @@ static char *get_example_name(void)
 #if CONFIG_EXAMPLE_EXTENDED_ADV
 static uint8_t ext_adv_pattern_1[] = {
     0x02, BLE_HS_ADV_TYPE_FLAGS, 0x06,
-    0x03, BLE_HS_ADV_TYPE_COMP_UUIDS16, 0xab, 0xcd,
     0x03, BLE_HS_ADV_TYPE_COMP_UUIDS16, 0x03, 0x18,  /* UUID 0x1803 in little-endian */
     0x13, BLE_HS_ADV_TYPE_COMP_NAME, 'n', 'i', 'm', 'b', 'l', 'e', '-', 'p', 'r', 'o', 'x', '-', 'p', 'r', 'p', 'h', '-', 'e',
 };
-/* AD layout: [0..2] flags, [3..6] UUID, [7..10] Link Loss 0x1803, [11..] Complete Local Name */
-#define EXT_ADV_NAME_LEN_OFFSET  11 /* len field of name AD = 1 (type) + strlen(name) */
-#define EXT_ADV_NAME_OFFSET      13 /* name bytes follow [len][0x09] */
+/* AD layout: [0..2] flags, [3..6] Link Loss 0x1803, [7..] Complete Local Name */
+#define EXT_ADV_NAME_LEN_OFFSET  7 /* len field of name AD = 1 (type) + strlen(name) */
+#define EXT_ADV_NAME_OFFSET      9 /* name bytes follow [len][0x09] */
 #endif
 
 static const char *tag = "NimBLE_PROX_PRPH";

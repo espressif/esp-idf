@@ -66,36 +66,37 @@ int bt_le_bluedroid_gtbs_start(void)
     return bt_le_bluedroid_svc_start(gtbs_svc);
 }
 
-int bt_le_bluedroid_tbs_init(void)
+int bt_le_bluedroid_tbs_init(uint8_t bearer_index)
 {
+#if CONFIG_BT_TBS_BEARER_COUNT > 0
     struct bt_gatt_service *tbs_list;
-    int err;
 
-    /* NULL when BEARER_COUNT==0 (GTBS-only build): nothing discrete to init. */
+    if (bearer_index >= CONFIG_BT_TBS_BEARER_COUNT) {
+        LOG_ERR("[B]TbsInvBearerIdx[%u]", bearer_index);
+        return -EINVAL;
+    }
+
     tbs_list = lib_tbs_server_list_get();
     if (!tbs_list) {
         return 0;
     }
 
-    bt_le_bluedroid_set_svc_in_progress(TBS_IN_PROGRESS);
-
-    /* Signed index: BEARER_COUNT can be 0 (GTBS-only), where an unsigned loop var
-     * would trip -Werror=type-limits. */
-    for (int i = 0; i < CONFIG_BT_TBS_BEARER_COUNT; i++) {
-        /* Called once per bearer registration; svc_init assigns attrs[0].handle.
-           Skip empty (unregistered) and already-added slots so a later
-           registration doesn't re-create earlier bearers' services. */
-        if (tbs_list[i].attr_count == 0 || tbs_list[i].attrs[0].handle != 0) {
-            continue;
-        }
-
-        err = bt_le_bluedroid_svc_init(&tbs_list[i]);
-        if (err) {
-            return err;
-        }
+    if (tbs_list[bearer_index].attrs == NULL || tbs_list[bearer_index].attr_count == 0) {
+        LOG_ERR("[B]TbsNotReg[%u]", bearer_index);
+        return -ENODEV;
     }
 
-    return 0;
+    if (tbs_list[bearer_index].attrs[0].handle != 0) {
+        return 0;
+    }
+
+    bt_le_bluedroid_set_svc_in_progress(TBS_IN_PROGRESS);
+
+    return bt_le_bluedroid_svc_init(&tbs_list[bearer_index]);
+#else /* CONFIG_BT_TBS_BEARER_COUNT > 0 */
+    ARG_UNUSED(bearer_index);
+    return -EINVAL;
+#endif /* CONFIG_BT_TBS_BEARER_COUNT > 0 */
 }
 
 int bt_le_bluedroid_tbs_deinit(uint8_t bearer_index)

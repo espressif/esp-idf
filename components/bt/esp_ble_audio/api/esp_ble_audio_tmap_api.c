@@ -6,6 +6,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <errno.h>
+
+#include <zephyr/bluetooth/uuid.h>
+
 #include "esp_ble_audio_tmap_api.h"
 
 #if CONFIG_BT_TMAP
@@ -14,7 +18,14 @@ esp_err_t esp_ble_audio_tmap_register(esp_ble_audio_tmap_role_t role)
     esp_err_t ret = ESP_OK;
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
+
+#if BLE_AUDIO_SVC_DEFERRED_ADD
+    if (!bt_le_audio_svc_add_allowed(BT_UUID_TMAS_VAL)) {
+        ret = ESP_ERR_INVALID_STATE;
+        goto end;
+    }
+#endif /* BLE_AUDIO_SVC_DEFERRED_ADD */
 
     err = bt_tmap_register(role);
     if (err) {
@@ -26,9 +37,9 @@ esp_err_t esp_ble_audio_tmap_register(esp_ble_audio_tmap_role_t role)
     err = bt_le_tmas_init();
     if (err) {
         /* TODO: rollback register once lib exposes an unregister API;
-         * retry will hit -EALREADY. Only reachable on GATT alloc failure.
+         * retry will hit -EALREADY on unexpected GATT init failure.
          */
-        ret = ESP_FAIL;
+        ret = (err == -EBUSY) ? ESP_ERR_INVALID_STATE : ESP_FAIL;
         goto end;
     }
 #endif /* BLE_AUDIO_SVC_DEFERRED_ADD */
@@ -49,7 +60,7 @@ esp_err_t esp_ble_audio_tmap_discover(uint16_t conn_handle,
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     conn = bt_le_acl_conn_find(conn_handle);
     if (conn == NULL) {
@@ -59,7 +70,7 @@ esp_err_t esp_ble_audio_tmap_discover(uint16_t conn_handle,
 
     err = bt_tmap_discover(conn, tmap_cb);
     if (err) {
-        ret = ESP_FAIL;
+        ret = (err == -EBUSY) ? ESP_ERR_INVALID_STATE : ESP_FAIL;
     }
 
 unlock:
@@ -69,7 +80,7 @@ unlock:
 
 esp_err_t esp_ble_audio_tmap_set_role(esp_ble_audio_tmap_role_t role)
 {
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     bt_tmap_set_role(role);
 

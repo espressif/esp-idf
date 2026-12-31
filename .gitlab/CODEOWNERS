@@ -94,6 +94,7 @@
 /components/esp_driver_*/             @esp-idf-codeowners/peripherals
 /components/esp_driver_sdmmc/         @esp-idf-codeowners/peripherals @esp-idf-codeowners/storage
 /components/esp_eth/                  @esp-idf-codeowners/network
+/components/esp_eth_security/         @esp-idf-codeowners/network
 /components/esp_event/                @esp-idf-codeowners/system
 /components/esp_gdbstub/              @esp-idf-codeowners/debugging
 /components/esp_hal_*/                @esp-idf-codeowners/peripherals

@@ -257,6 +257,10 @@ static void acl_disconnect(esp_ble_audio_gap_app_event_t *event)
     peer.conn_handle = CONN_HANDLE_INIT;
     memset(peer.dst, 0, sizeof(peer.dst));
 
+#if CONFIG_EXAMPLE_BROADCAST
+    broadcast_acl_disconnected();
+#endif /* CONFIG_EXAMPLE_BROADCAST */
+
     ext_adv_start(ext_adv_data, sizeof(ext_adv_data));
 }
 

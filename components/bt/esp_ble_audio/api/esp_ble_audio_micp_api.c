@@ -5,6 +5,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <string.h>
+
+#include <zephyr/bluetooth/uuid.h>
+
 #include "esp_ble_audio_micp_api.h"
 
 #if CONFIG_BT_MICP_MIC_DEV
@@ -18,7 +22,14 @@ esp_err_t esp_ble_audio_micp_mic_dev_register(esp_ble_audio_micp_mic_dev_registe
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
+
+#if BLE_AUDIO_SVC_DEFERRED_ADD
+    if (!bt_le_audio_svc_add_allowed(BT_UUID_MICS_VAL)) {
+        ret = ESP_ERR_INVALID_STATE;
+        goto end;
+    }
+#endif /* BLE_AUDIO_SVC_DEFERRED_ADD */
 
     err = bt_micp_mic_dev_register(param);
     if (err) {
@@ -30,9 +41,9 @@ esp_err_t esp_ble_audio_micp_mic_dev_register(esp_ble_audio_micp_mic_dev_registe
     err = bt_le_micp_mic_dev_init();
     if (err) {
         /* TODO: rollback register once lib exposes an unregister API;
-         * retry will hit -EALREADY. Only reachable on GATT alloc failure.
+         * retry will hit -EALREADY on unexpected GATT init failure.
          */
-        ret = ESP_FAIL;
+        ret = (err == -EBUSY) ? ESP_ERR_INVALID_STATE : ESP_FAIL;
         goto end;
     }
 #endif /* BLE_AUDIO_SVC_DEFERRED_ADD */
@@ -50,7 +61,9 @@ esp_err_t esp_ble_audio_micp_mic_dev_included_get(esp_ble_audio_micp_included_t 
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    memset(included, 0, sizeof(*included));
+
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_micp_mic_dev_included_get(included);
 
@@ -67,7 +80,7 @@ esp_err_t esp_ble_audio_micp_mic_dev_unmute(void)
 {
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_micp_mic_dev_unmute();
 
@@ -84,7 +97,7 @@ esp_err_t esp_ble_audio_micp_mic_dev_mute(void)
 {
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_micp_mic_dev_mute();
 
@@ -101,7 +114,7 @@ esp_err_t esp_ble_audio_micp_mic_dev_mute_disable(void)
 {
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_micp_mic_dev_mute_disable();
 
@@ -118,7 +131,7 @@ esp_err_t esp_ble_audio_micp_mic_dev_mute_get(void)
 {
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_micp_mic_dev_mute_get();
 
@@ -143,7 +156,7 @@ esp_err_t esp_ble_audio_micp_mic_ctlr_included_get(esp_ble_audio_micp_mic_ctlr_t
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_micp_mic_ctlr_included_get(mic_ctlr, included);
 
@@ -187,7 +200,7 @@ esp_err_t esp_ble_audio_micp_mic_ctlr_discover(uint16_t conn_handle,
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     conn = bt_le_acl_conn_find(conn_handle);
     if (conn == NULL) {
@@ -213,7 +226,7 @@ esp_err_t esp_ble_audio_micp_mic_ctlr_unmute(esp_ble_audio_micp_mic_ctlr_t *mic_
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_micp_mic_ctlr_unmute(mic_ctlr);
 
@@ -234,7 +247,7 @@ esp_err_t esp_ble_audio_micp_mic_ctlr_mute(esp_ble_audio_micp_mic_ctlr_t *mic_ct
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_micp_mic_ctlr_mute(mic_ctlr);
 
@@ -255,7 +268,7 @@ esp_err_t esp_ble_audio_micp_mic_ctlr_mute_get(esp_ble_audio_micp_mic_ctlr_t *mi
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_micp_mic_ctlr_mute_get(mic_ctlr);
 
@@ -276,7 +289,7 @@ esp_err_t esp_ble_audio_micp_mic_ctlr_cb_register(esp_ble_audio_micp_mic_ctlr_cb
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_micp_mic_ctlr_cb_register(cb);
 

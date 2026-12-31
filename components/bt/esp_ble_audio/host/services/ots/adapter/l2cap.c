@@ -20,6 +20,12 @@
 #include "common/audio_attr.h"
 #include "common/app/gap.h"
 
+#if CONFIG_BT_BLUEDROID_ENABLED
+#include "bluedroid/gatt.h"
+#else
+#include "nimble/gap.h"
+#endif
+
 #include "ots/adapter/l2cap.h"
 
 LOG_MODULE_REGISTER(ISO_L2CAP, CONFIG_BT_ISO_LOG_LEVEL);
@@ -105,11 +111,42 @@ static bool l2cap_chan_add(struct bt_conn *conn, struct bt_l2cap_chan *chan, uin
 
     sys_slist_append(&conn->channels, &chan->node);
     chan->conn = conn;
+    chan->disc_pending = false;
+    chan->disc_gen++;
 
     /* Set channel PSM */
     BT_L2CAP_LE_CHAN(chan)->psm = psm;
 
     return true;
+}
+
+_IDF_ONLY
+void bt_le_l2cap_chan_force_detach(struct bt_l2cap_chan *chan)
+{
+    if (chan == NULL) {
+        return;
+    }
+
+    chan->disc_pending = false;
+    chan->disc_gen++;
+
+    if (chan->conn != NULL) {
+        sys_slist_find_and_remove(&chan->conn->channels, &chan->node);
+        chan->conn = NULL;
+    }
+}
+
+static bt_security_t l2cap_conn_sec_level(const struct bt_conn *conn)
+{
+    if (conn->encrypt && conn->sec_level >= BT_SECURITY_L2) {
+        return conn->sec_level;
+    }
+
+#if CONFIG_BT_BLUEDROID_ENABLED
+    return bt_le_bluedroid_gatt_get_sec_level(conn);
+#else
+    return bt_le_nimble_gap_get_sec_level(conn->handle);
+#endif
 }
 
 static struct bt_l2cap_server *l2cap_server_lookup_psm(uint16_t psm)
@@ -148,6 +185,7 @@ static inline uint16_t err_to_result(int err)
 static int l2cap_accept(uint16_t conn_handle, uint16_t psm,
                         uint16_t scid, uint16_t mtu,
                         uint16_t mps, uint16_t credits,
+                        bt_security_t hint_sec_level,
                         uint16_t *result)
 {
     struct bt_l2cap_server *server;
@@ -174,6 +212,21 @@ static int l2cap_accept(uint16_t conn_handle, uint16_t psm,
 
         *result = L2CAP_LE_ERR_PSM_NOT_SUPP;
         return -ENOTSUP;
+    }
+
+    if (server->sec_level > BT_SECURITY_L1) {
+        bt_security_t cur_sec = l2cap_conn_sec_level(conn);
+
+        if (hint_sec_level > cur_sec) {
+            cur_sec = hint_sec_level;
+        }
+
+        if (cur_sec < server->sec_level) {
+            LOG_WRN("L2capSecInsuff[%u][%u<%u]", conn_handle, cur_sec, server->sec_level);
+            *result = (cur_sec < BT_SECURITY_L2) ?
+                      L2CAP_LE_ERR_ENCRYPTION : L2CAP_LE_ERR_AUTHENTICATION;
+            return -EACCES;
+        }
     }
 
     if (!L2CAP_LE_CID_IS_DYN(scid)) {
@@ -239,7 +292,7 @@ static void l2cap_handle_accept(const struct bt_le_l2cap_event *qev)
      * up, so it stands in for scid (dynamic-CID check and duplicate detection).
      * mtu/mps are logging-only in l2cap_accept(). */
     (void)l2cap_accept(qev->conn_handle, qev->psm, qev->accept.chan_handle,
-                       0, 0, 0, &result);
+                       0, 0, 0, (bt_security_t)qev->accept.sec_level, &result);
 
     /* Forward result, not a bool: l2cap_accept() distinguishes authentication,
      * key size and SCID-in-use, and the peer is entitled to the exact reason. */
@@ -302,12 +355,31 @@ static void l2cap_disconnected(uint16_t conn_handle, uint16_t psm)
     /* Unlink first so no later event rediscovers it by PSM. The callback must not
      * free chan: it reads chan->conn, and clearing conn after returns the pool ctx. */
     sys_slist_find_and_remove(&conn->channels, &chan->node);
+    chan->disc_pending = false;
+    chan->disc_gen++;
 
-    if (chan->ops->disconnected) {
+    if (chan->ops && chan->ops->disconnected) {
         chan->ops->disconnected(chan);
     }
 
     chan->conn = NULL;
+}
+
+static void l2cap_disconnected_chan(uint16_t conn_handle, struct bt_l2cap_chan *chan,
+                                    uint32_t gen)
+{
+    if (chan == NULL || !chan->disc_pending || chan->disc_gen != gen) {
+        return;
+    }
+
+    chan->disc_pending = false;
+
+    if (chan->ops && chan->ops->disconnected) {
+        /* Temporarily restore conn for callback (may be NULL if ACL already dropped). */
+        chan->conn = bt_le_acl_conn_find(conn_handle);
+        chan->ops->disconnected(chan);
+        chan->conn = NULL;
+    }
 }
 
 static void l2cap_received(uint16_t conn_handle, uint16_t psm,
@@ -447,6 +519,23 @@ int bt_le_l2cap_post_disconnected(uint16_t conn_handle, uint16_t psm)
     return l2cap_post_event(qev);
 }
 
+static int l2cap_post_disconnected_chan(uint16_t conn_handle, uint16_t psm,
+                                        struct bt_l2cap_chan *chan, uint32_t gen)
+{
+    struct bt_le_l2cap_event *qev;
+
+    qev = l2cap_event_alloc(BT_LE_L2CAP_EVENT_DISCONNECTED_CHAN, conn_handle, psm);
+    if (qev == NULL) {
+        LOG_ERR("L2capDiscChanNoMem[%u][%04x]", conn_handle, psm);
+        return -ENOMEM;
+    }
+
+    qev->disc_chan.chan = chan;
+    qev->disc_chan.gen = gen;
+
+    return l2cap_post_event(qev);
+}
+
 _IDF_ONLY
 int bt_le_l2cap_post_received(uint16_t conn_handle, uint16_t psm,
                               const uint8_t *data, uint16_t len)
@@ -491,7 +580,8 @@ int bt_le_l2cap_post_sent(uint16_t conn_handle, uint16_t psm)
 #if CONFIG_BT_BLUEDROID_ENABLED
 _IDF_ONLY
 int bt_le_l2cap_post_accept(uint16_t conn_handle, uint16_t psm,
-                            uint16_t chan_handle, uint8_t l2cap_id)
+                            uint16_t chan_handle, uint8_t l2cap_id,
+                            uint8_t sec_level)
 {
     struct bt_le_l2cap_event *qev;
 
@@ -503,6 +593,7 @@ int bt_le_l2cap_post_accept(uint16_t conn_handle, uint16_t psm,
 
     qev->accept.chan_handle = chan_handle;
     qev->accept.l2cap_id = l2cap_id;
+    qev->accept.sec_level = sec_level;
 
     return l2cap_post_event(qev);
 }
@@ -514,9 +605,19 @@ int bt_le_l2cap_accept_safe(uint16_t conn_handle, uint16_t psm,
                             uint16_t *result)
 {
     int err;
-    bt_le_host_lock();
-    err = l2cap_accept(conn_handle, psm, scid, mtu, mps, credits, result);
+
+    if (bt_le_host_lock_if_active() != 0) {
+        if (result != NULL) {
+            *result = L2CAP_LE_ERR_NO_RESOURCES;
+        }
+        return -ESHUTDOWN;
+    }
+
+    err = l2cap_accept(conn_handle, psm, scid, mtu, mps, credits,
+                       BT_SECURITY_L1, result);
+
     bt_le_host_unlock();
+
     return err;
 }
 #endif /* !CONFIG_BT_BLUEDROID_ENABLED */
@@ -547,6 +648,10 @@ void bt_le_l2cap_handle_event(void *data, size_t data_len)
         break;
     case BT_LE_L2CAP_EVENT_DISCONNECTED:
         l2cap_disconnected(qev->conn_handle, qev->psm);
+        break;
+    case BT_LE_L2CAP_EVENT_DISCONNECTED_CHAN:
+        l2cap_disconnected_chan(qev->conn_handle, qev->disc_chan.chan,
+                                qev->disc_chan.gen);
         break;
     case BT_LE_L2CAP_EVENT_RECEIVED:
         l2cap_received(qev->conn_handle, qev->psm,
@@ -647,11 +752,22 @@ int bt_l2cap_chan_disconnect(struct bt_l2cap_chan *chan)
     err = bt_le_nimble_l2cap_chan_disconnect(chan);
 #endif
     if (err) {
-        /* If the disconnect failed, remove the channel from the connection.
-         * Otherwise the removal will be handled by the disconnect callback. */
+        /* Detach synchronously so is_open() immediately sees false, then post
+         * an async disconnect callback gated by disc_pending/disc_gen to avoid
+         * re-entrant UAF on callers still touching state after disconnect(). */
         if (chan->conn != NULL) {
+            uint16_t conn_handle = chan->conn->handle;
+            uint16_t psm = BT_L2CAP_LE_CHAN(chan)->psm;
+            uint32_t gen;
+
             sys_slist_find_and_remove(&chan->conn->channels, &chan->node);
             chan->conn = NULL;
+            chan->disc_pending = true;
+            gen = ++chan->disc_gen;
+
+            if (l2cap_post_disconnected_chan(conn_handle, psm, chan, gen) != 0) {
+                LOG_ERR("L2capDiscChanPostFail[%u][%04x]", conn_handle, psm);
+            }
         }
     }
 

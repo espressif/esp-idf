@@ -58,6 +58,12 @@ typedef enum bt_audio_codec_cfg_target_phy              esp_ble_audio_codec_cfg_
  * @param   _vid    Vendor ID.
  * @param   _data   Codec Specific Data in LVT format.
  * @param   _meta   Codec Specific Metadata in LVT format.
+ *
+ * @note    If LTV setter APIs (esp_ble_audio_codec_cfg_set_* / _meta_set_*) will be
+ *          called on the resulting struct, @p _data and @p _meta must have at least
+ *          CONFIG_BT_AUDIO_CODEC_CFG_MAX_DATA_SIZE and
+ *          CONFIG_BT_AUDIO_CODEC_CFG_MAX_METADATA_SIZE bytes of backing storage
+ *          (as provided by ESP_BLE_AUDIO_BAP_LC3_PRESET_DEFINE).
  */
 #define ESP_BLE_AUDIO_CODEC_CFG(_id, _cid, _vid, _data, _meta) \
     ((esp_ble_audio_codec_cfg_t){ \
@@ -114,6 +120,11 @@ typedef enum bt_audio_codec_cfg_target_phy              esp_ble_audio_codec_cfg_
  * @param   _vid    Vendor-specific codec ID.
  * @param   _data   Codec-specific capability data.
  * @param   _meta   Metadata capabilities.
+ *
+ * @note    If LTV setter APIs (esp_ble_audio_codec_cap_set_* / _meta_set_*) will be
+ *          called on the resulting struct, @p _data and @p _meta must have at least
+ *          CONFIG_BT_AUDIO_CODEC_CAP_MAX_DATA_SIZE and
+ *          CONFIG_BT_AUDIO_CODEC_CAP_MAX_METADATA_SIZE bytes of backing storage.
  */
 #define ESP_BLE_AUDIO_CODEC_CAP(_id, _cid, _vid, _data, _meta) \
     ((esp_ble_audio_codec_cap_t){ \

@@ -63,6 +63,12 @@ extern "C" {
  */
 #define I2S_CHANNEL_USES_DMA(handle)   ((handle)->destination == I2S_DESTINATION_DMA)
 
+#if SOC_I2S_SUPPORTS_RX_RECOMB
+#define I2S_CHANNEL_RX_RECOMB_ENABLED(handle)   ((handle)->recomb_group != NULL)
+#else
+#define I2S_CHANNEL_RX_RECOMB_ENABLED(handle)   (false)
+#endif
+
 /**
  * @brief i2s channel state for checking if the operation in under right driver state
  */
@@ -219,6 +225,19 @@ typedef struct {
 extern const i2s_reg_retention_info_t i2s_reg_retention_info[I2S_LL_GET(INST_NUM)];
 #endif
 
+#if SOC_I2S_SUPPORTS_RX_RECOMB
+/**
+ * @brief Shared RX data recombination group state owned by the original RX channel handle (controller->rx_chan)
+ */
+typedef struct {
+    i2s_chan_handle_t endpoints[SOC_I2S_RX_RECOMB_CHANNEL_NUM]; /*!< Active endpoints indexed by DMA interface id; endpoints[0] is the original handle */
+    uint32_t endpoint_count;                                   /*!< Number of active endpoints in this group */
+    uint32_t slot_mask_generation;                             /*!< Incremented when shared TDM slot_mask changes */
+} i2s_recomb_group_t;
+
+typedef struct i2s_recomb_buf_txn_t i2s_recomb_buf_txn_t;
+#endif
+
 struct i2s_channel_obj_t {
     /* Channel basic information */
     i2s_controller_t        *controller;    /*!< Parent pointer to controller object */
@@ -265,6 +284,15 @@ struct i2s_channel_obj_t {
     intr_handle_t           i2s_intr;       /*!< I2S peripheral interrupt handle */
     bool                    tx_fifo_sync_configured; /*!< Whether TX FIFO sync has been configured */
     bool                    tx_fifo_sync_enabled; /*!< Whether TX FIFO sync is enabled */
+#endif
+#if SOC_I2S_SUPPORTS_RX_RECOMB
+    i2s_recomb_group_t      *recomb_group;                     /*!< Shared RX recomb group (NULL before lazy activation) */
+    int                     recomb_id;                         /*!< Assigned recomb DMA interface id [0..3], -1 when unassigned */
+    uint8_t                 recomb_slot_order[SOC_I2S_RX_RECOMB_SLOTS_PER_CHAN]; /*!< Output slot indices for this endpoint */
+    uint32_t                recomb_slot_num;                   /*!< Number of output slots selected by this endpoint */
+    uint32_t                recomb_style;                      /*!< Hardware recomb style bitmask */
+    uint32_t                recomb_order;                      /*!< Hardware recomb order register value */
+    uint32_t                recomb_order_generation;           /*!< slot_mask_generation for which this order is valid */
 #endif
     void (*start)(i2s_chan_handle_t);       /*!< start tx/rx channel */
     void (*stop)(i2s_chan_handle_t);        /*!< stop tx/rx channel */
@@ -387,6 +415,68 @@ esp_err_t i2s_free_dma_resources(i2s_chan_handle_t handle);
  *      - ESP_ERR_NO_MEM        No memory for DMA buffers or DMA link list
  */
 esp_err_t i2s_alloc_dma_resources(i2s_chan_handle_t handle, uint32_t bufsize);
+
+/**
+ * @brief Allocate DMA buffers and mount them to a new link list for an i2s_dma_t instance
+ */
+esp_err_t i2s_dma_setup_buffers(i2s_dma_t *dma, uint32_t bufsize);
+
+/**
+ * @brief Release DMA buffers and link list owned by an i2s_dma_t instance
+ */
+void i2s_dma_release_buffers(i2s_dma_t *dma);
+
+/**
+ * @brief Flush and invalidate all DMA buffers owned by an i2s_dma_t instance before starting DMA
+ */
+void i2s_dma_sync_buffers_for_start(const i2s_dma_t *dma);
+
+/**
+ * @brief Allocate the message queue and binary semaphore used by a DMA-backed channel handle
+ */
+esp_err_t i2s_channel_alloc_data_sync(i2s_chan_handle_t handle, uint32_t desc_num);
+
+/**
+ * @brief Release DMA buffers, GDMA/interrupt handle, queue, semaphore, and callbacks owned by a channel handle
+ */
+void i2s_channel_free_data_resources(i2s_chan_handle_t handle);
+
+#if SOC_I2S_SUPPORTS_RX_RECOMB
+static inline bool i2s_recomb_is_forked(i2s_chan_handle_t handle)
+{
+    return handle && handle->recomb_group && handle->recomb_id > 0;
+}
+
+static inline i2s_chan_handle_t i2s_recomb_get_owner(i2s_chan_handle_t handle)
+{
+    return (handle && handle->recomb_group) ? handle->recomb_group->endpoints[0] : handle;
+}
+
+bool i2s_recomb_find_registered_controller(const i2s_controller_t *controller, i2s_chan_handle_t handle);
+bool i2s_recomb_all_orders_valid(i2s_chan_handle_t owner);
+void i2s_recomb_reset_dma(i2s_chan_handle_t owner);
+void i2s_recomb_start_dma(i2s_chan_handle_t owner);
+void i2s_recomb_stop_dma(i2s_chan_handle_t owner);
+void i2s_recomb_delete_forked(i2s_chan_handle_t handle);
+void i2s_recomb_deinit_group(i2s_chan_handle_t owner);
+esp_err_t i2s_recomb_slot_reconfig_begin(i2s_chan_handle_t owner, i2s_slot_mode_t slot_mode,
+                                         uint32_t slot_mask, uint32_t data_bit_width,
+                                         i2s_recomb_buf_txn_t **out_txn);
+void i2s_recomb_slot_reconfig_commit(i2s_chan_handle_t owner, i2s_recomb_buf_txn_t *txn,
+                                     uint32_t active_slots, bool slot_mask_changed);
+void i2s_recomb_slot_reconfig_abort(i2s_recomb_buf_txn_t *txn);
+#else
+static inline bool i2s_recomb_is_forked(i2s_chan_handle_t handle)
+{
+    (void)handle;
+    return false;
+}
+
+static inline i2s_chan_handle_t i2s_recomb_get_owner(i2s_chan_handle_t handle)
+{
+    return handle;
+}
+#endif
 
 /**
  * @brief Get DMA buffer size

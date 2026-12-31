@@ -564,7 +564,7 @@ static esp_err_t ota_calc_partition_bin_sha(const esp_partition_t *partition, ui
     return err;
 }
 
-static esp_err_t ota_verify_data_partition_signature(const esp_partition_t *partition, uint32_t total_written_size)
+static esp_err_t ota_verify_data_partition_signature(const esp_partition_t *partition, uint32_t total_written_size, uint32_t *out_verified_length)
 {
     esp_err_t err = ESP_FAIL;
     uint8_t digest[ESP_SECURE_BOOT_DIGEST_LEN] = {0};
@@ -578,15 +578,18 @@ static esp_err_t ota_verify_data_partition_signature(const esp_partition_t *part
         return ESP_ERR_INVALID_SIZE;
     }
 
-    /* Calculate data length by excluding the signature sector from total written size */
-    uint32_t data_length = ((total_written_size) & ~((SPI_FLASH_SEC_SIZE) - 1)) - SPI_FLASH_SEC_SIZE;
+    /* Reject non-sector-aligned sizes: the trailing bytes are unsigned and must not be committed. */
+    if (total_written_size & (SPI_FLASH_SEC_SIZE - 1)) {
+        ESP_LOGE(TAG, "Signed data image size %lu is not sector-aligned", (unsigned long)total_written_size);
+        return ESP_ERR_INVALID_SIZE;
+    }
 
-    /* Rounding off data length to the upper 4k boundary for hash calculation */
-    uint32_t padded_length = ESP_ALIGN_UP(data_length, SPI_FLASH_SEC_SIZE);
+    /* The signed data is everything except the trailing signature sector */
+    const uint32_t data_length = total_written_size - SPI_FLASH_SEC_SIZE;
 #if CONFIG_SECURE_BOOT_ECDSA_KEY_LEN_384_BITS
-    err = ota_calc_partition_bin_sha(partition, padded_length, digest, PSA_ALG_SHA_384);
+    err = ota_calc_partition_bin_sha(partition, data_length, digest, PSA_ALG_SHA_384);
 #else
-    err = ota_calc_partition_bin_sha(partition, padded_length, digest, PSA_ALG_SHA_256);
+    err = ota_calc_partition_bin_sha(partition, data_length, digest, PSA_ALG_SHA_256);
 #endif
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Digest calculation failed partition: %s", partition->label);
@@ -610,13 +613,19 @@ static esp_err_t ota_verify_data_partition_signature(const esp_partition_t *part
         }
     }
     free(sig_block);
+    if (err == ESP_OK && out_verified_length != NULL) {
+        *out_verified_length = total_written_size;
+    }
     return err;
 }
 #endif // CONFIG_APP_UPDATE_SECURE_SIGNED_DATA_PARTITION
 
-static esp_err_t ota_verify_partition(ota_ops_entry_t *ota_ops)
+static esp_err_t ota_verify_partition(ota_ops_entry_t *ota_ops, uint32_t *commit_length)
 {
     esp_err_t ret = ESP_OK;
+    if (commit_length != NULL) {
+        *commit_length = ota_ops->partition.final->size;
+    }
     if (ota_ops->partition.final->type == ESP_PARTITION_TYPE_APP || ota_ops->partition.final->type == ESP_PARTITION_TYPE_BOOTLOADER) {
         esp_image_metadata_t data;
         const esp_partition_pos_t part_pos = {
@@ -642,10 +651,16 @@ static esp_err_t ota_verify_partition(ota_ops_entry_t *ota_ops)
 #if CONFIG_APP_UPDATE_SECURE_SIGNED_DATA_PARTITION
     else if (ota_ops->partition.final->type == ESP_PARTITION_TYPE_DATA &&
             ota_ops->partition.final->subtype == ESP_PARTITION_SUBTYPE_DATA_UNDEFINED) {
-        esp_err_t err = ota_verify_data_partition_signature(ota_ops->partition.staging, ota_ops->wrote_size);
+        uint32_t verified_length = 0;
+        esp_err_t err = ota_verify_data_partition_signature(ota_ops->partition.staging, ota_ops->wrote_size, &verified_length);
         if (err != ESP_OK) {
             ESP_LOGE(TAG,"esp_secure_boot_verify_signature failed for partition %s, return %d", ota_ops->partition.final->label, err);
             return ESP_ERR_OTA_VALIDATE_FAILED;
+        }
+        if (commit_length != NULL) {
+            /* The signature sector is kept in the final partition only if there is room for it */
+            const bool sig_fits = verified_length <= ota_ops->partition.final->size;
+            *commit_length = sig_fits ? verified_length : verified_length - SPI_FLASH_SEC_SIZE;
         }
         return ESP_OK;
     }
@@ -681,13 +696,20 @@ esp_err_t esp_ota_end(esp_ota_handle_t handle)
         it->partial_bytes = 0;
     }
 
-    ret = ota_verify_partition(it);
+    uint32_t commit_length = it->partition.final->size;
+    ret = ota_verify_partition(it, &commit_length);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "New image failed verification");
     } else {
         if (it->partition.finalize_with_copy) {
             ESP_LOGI(TAG, "Copy from <%s> staging partition to <%s>...", it->partition.staging->label, it->partition.final->label);
-            ret = esp_partition_copy(it->partition.final, 0, it->partition.staging, 0, it->partition.final->size);
+            /* Copy only the verified image, not the whole partition. */
+            ret = esp_partition_copy(it->partition.final, 0, it->partition.staging, 0, commit_length);
+            /* Erase the rest (whole sectors only), so the final partition holds only the verified image */
+            const uint32_t erase_end = it->partition.final->size & ~(SPI_FLASH_SEC_SIZE - 1);
+            if (ret == ESP_OK && commit_length < erase_end) {
+                ret = esp_partition_erase_range(it->partition.final, commit_length, erase_end - commit_length);
+            }
         }
     }
 

@@ -20,6 +20,8 @@ binary-scoped default symbol prefix, so the parent app can read
 `ulp_add_result` and `ulp_multiply_result` without the generated linker exports
 colliding.
 
+The test app option `CONFIG_TEST_ULP_OWN_CONFIG`, set in `sdkconfig.ci.own_config`, adds the ULP project with `ulp_subproject_add()` instead of `ulp_add_project()`, so that it is built with a configuration of its own.
+
 ## Example Output
 
 ```

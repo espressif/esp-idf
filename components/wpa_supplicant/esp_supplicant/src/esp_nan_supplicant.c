@@ -48,8 +48,6 @@ static const char *NAN_PASN_TAG = "nan_pasn";
 #define NAN_DEFAULT_PAIRING_PIN "000000"
 #define NAN_PASN_AUTH_TIMEOUT_SECS 10
 
-/* Match nan_app pairwise key install for NAN data path (esp_wifi_set_nan_key_internal). */
-#define NAN_PASN_WIFI_ALG_CCMP    3
 #define NAN_PASN_KEY_FLAG_RX      BIT(2)
 #define NAN_PASN_KEY_FLAG_TX      BIT(3)
 #define NAN_PASN_KEY_FLAG_PAIRWISE BIT(5)
@@ -306,7 +304,6 @@ static int nan_pasn_flatten_ptk_blob(struct wpa_ptk *ptk, u8 *dst, size_t dst_sz
 static int nan_pasn_install_nan_pairwise_tk(struct nan_pasn_data *nan, struct pasn_data *pasn)
 {
     struct wpa_ptk *ptk;
-    uint8_t key_rsc[8] = {0};
     int kret;
 
     if (!pasn) {
@@ -332,13 +329,9 @@ static int nan_pasn_install_nan_pairwise_tk(struct nan_pasn_data *nan, struct pa
 #else
     wpa_hexdump_key(MSG_DEBUG, "NAN PASN: NM-TK", ptk->tk, ptk->tk_len);
 #endif
-    kret = esp_wifi_set_nan_key_internal(
-               NAN_PASN_WIFI_ALG_CCMP, pasn->peer_addr, 1, 1, key_rsc, sizeof(key_rsc),
-               ptk->tk, ptk->tk_len,
-               NAN_KEY_NM_TK);
+    kret = esp_nan_app_nm_tk_install(pasn->peer_addr, ptk->tk, ptk->tk_len);
     if (kret != 0) {
-        wpa_printf(MSG_WARNING, "NAN PASN: esp_wifi_set_nan_key_internal failed (%d)",
-                   kret);
+        wpa_printf(MSG_WARNING, "NAN PASN: NM-TK install failed (%d)", kret);
         return -1;
     }
     return 0;

@@ -50,6 +50,7 @@ LOG_MODULE_REGISTER(LEA_BINIT, CONFIG_BT_ISO_LOG_LEVEL);
                                  (IS_ENABLED(CONFIG_BT_TMAP) ? 1 : 0) + \
                                  (IS_ENABLED(CONFIG_BT_GMAP) ? 1 : 0) + \
                                  (IS_ENABLED(CONFIG_BT_MCS) ? 1 : 0) + \
+                                 (IS_ENABLED(CONFIG_BT_MCS) && IS_ENABLED(CONFIG_BT_OTS) ? 1 : 0) + \
                                  MCS_INSTANCE_SVC_COUNT + \
                                  (IS_ENABLED(CONFIG_BT_CSIP_SET_MEMBER) ? CSIS_SVC_COUNT : 0) + \
                                  (IS_ENABLED(CONFIG_BT_CAP_ACCEPTOR) ? 1 : 0) + \
@@ -119,9 +120,11 @@ int bt_le_bluedroid_audio_init(void)
         return err;
     }
 
-    err = bt_le_bluedroid_tbs_init();
-    if (err) {
-        return err;
+    for (int i = 0; i < CONFIG_BT_TBS_BEARER_COUNT; i++) {
+        err = bt_le_bluedroid_tbs_init((uint8_t)i);
+        if (err) {
+            return err;
+        }
     }
 #endif /* CONFIG_BT_TBS */
 

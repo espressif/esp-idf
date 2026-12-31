@@ -72,6 +72,7 @@ if BT_TBS_CLIENT
     config BT_TBS_CLIENT_MAX_CALLS
         int "Maximum Number Of Calls Supported"
         default 1
+        range 1 255
         help
             Sets the maximum number of calls the client supports per TBS instance.
 

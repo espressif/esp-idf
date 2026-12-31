@@ -23,6 +23,7 @@
 #include "host/ble_gatt.h"
 #include "host/ble_hs_mbuf.h"
 
+#include "nimble/init.h"
 #include "nimble/server.h"
 
 #include "common/host.h"
@@ -366,6 +367,15 @@ static int inc_aics_attr_handle_set(void)
     return 0;
 }
 
+static BT_AUDIO_EXT_RAM_BSS_ATTR bool vcs_registered;
+static BT_AUDIO_EXT_RAM_BSS_ATTR uint8_t vcs_reg_vocs_cnt;
+static BT_AUDIO_EXT_RAM_BSS_ATTR uint8_t vcs_reg_aics_cnt;
+
+bool bt_le_nimble_vcs_is_registered(void)
+{
+    return vcs_registered;
+}
+
 int bt_le_nimble_vcs_attr_handle_set(void)
 {
     struct bt_gatt_service *vcs_svc;
@@ -560,6 +570,47 @@ int bt_le_nimble_vcs_init(void *vcp_inc)
 
     vcp_included = vcp_inc;
 
+    if (vcs_registered) {
+        uint8_t vocs_cnt = vcp_included ? vcp_included->vocs_cnt : 0;
+        uint8_t aics_cnt = vcp_included ? vcp_included->aics_cnt : 0;
+
+        if (vocs_cnt != vcs_reg_vocs_cnt || aics_cnt != vcs_reg_aics_cnt) {
+            LOG_ERR("[N]VcsIncCountChanged[%u][%u][%u][%u]",
+                    vcs_reg_vocs_cnt, vocs_cnt, vcs_reg_aics_cnt, aics_cnt);
+            return -1;
+        }
+
+        inc_vocs_svc_count = vocs_cnt;
+        inc_aics_svc_count = aics_cnt;
+
+        for (size_t i = 0; i < inc_vocs_svc_count; i++) {
+            inc_vocs_insts[i].svc_p = lib_vocs_svc_get(vcp_included->vocs[i]);
+            if (!inc_vocs_insts[i].svc_p) {
+                LOG_ERR("[N]VocsReRegSvcGetFail[%zu]", i);
+                inc_vocs_svc_count = 0;
+                inc_aics_svc_count = 0;
+                return -ENODEV;
+            }
+        }
+
+        for (size_t i = 0; i < inc_aics_svc_count; i++) {
+            inc_aics_insts[i].svc_p = lib_aics_svc_get(vcp_included->aics[i]);
+            if (!inc_aics_insts[i].svc_p) {
+                LOG_ERR("[N]AicsReRegSvcGetFail[%zu]", i);
+                inc_vocs_svc_count = 0;
+                inc_aics_svc_count = 0;
+                return -ENODEV;
+            }
+        }
+
+        return 0;
+    }
+
+    if (bt_le_nimble_is_gatts_started()) {
+        LOG_ERR("[N]VcsInitAfterStart");
+        return -EBUSY;
+    }
+
     if (vcp_included) {
         LOG_DBG("[N]VcpIncCount[%u][%u]",
                 vcp_included->vocs_cnt, vcp_included->aics_cnt);
@@ -600,13 +651,7 @@ int bt_le_nimble_vcs_init(void *vcp_inc)
                 vcs_inc_svcs[i] = &gatt_svc_inc_vocs[i];
             }
 
-            rc = ble_gatts_count_cfg(gatt_svc_inc_vocs);
-            if (rc) {
-                LOG_ERR("[N]IncVocsCountCfgFail[%d]", rc);
-                goto free;
-            }
-
-            rc = ble_gatts_add_svcs(gatt_svc_inc_vocs);
+            rc = bt_le_nimble_svc_add(gatt_svc_inc_vocs);
             if (rc) {
                 LOG_ERR("[N]IncVocsAddSvcsFail[%d]", rc);
                 goto free;
@@ -638,13 +683,7 @@ int bt_le_nimble_vcs_init(void *vcp_inc)
                 vcs_inc_svcs[inc_vocs_svc_count + i] = &gatt_svc_inc_aics[i];
             }
 
-            rc = ble_gatts_count_cfg(gatt_svc_inc_aics);
-            if (rc) {
-                LOG_ERR("[N]IncAicsCountCfgFail[%d]", rc);
-                goto free;
-            }
-
-            rc = ble_gatts_add_svcs(gatt_svc_inc_aics);
+            rc = bt_le_nimble_svc_add(gatt_svc_inc_aics);
             if (rc) {
                 LOG_ERR("[N]IncAicsAddSvcsFail[%d]", rc);
                 goto free;
@@ -663,17 +702,15 @@ int bt_le_nimble_vcs_init(void *vcp_inc)
 
     gatt_svc_vcs[0].includes = (const struct ble_gatt_svc_def **)vcs_inc_svcs;
 
-    rc = ble_gatts_count_cfg(gatt_svc_vcs);
-    if (rc) {
-        LOG_ERR("[N]VcsCountCfgFail[%d]", rc);
-        goto free;
-    }
-
-    rc = ble_gatts_add_svcs(gatt_svc_vcs);
+    rc = bt_le_nimble_svc_add(gatt_svc_vcs);
     if (rc) {
         LOG_ERR("[N]VcsAddSvcsFail[%d]", rc);
         goto free;
     }
+
+    vcs_reg_vocs_cnt = inc_vocs_svc_count;
+    vcs_reg_aics_cnt = inc_aics_svc_count;
+    vcs_registered = true;
 
     rc = vcs_svc_check();
     if (rc) {
@@ -683,19 +720,23 @@ int bt_le_nimble_vcs_init(void *vcp_inc)
     return 0;
 
 free:
-    /* Once ble_gatts_add_svcs() succeeds NimBLE keeps the svc_def pointer and
+    /* Once bt_le_nimble_svc_add() succeeds NimBLE keeps the svc_def pointer and
      * offers no per-service unregister, so an added service must be leaked
      * rather than freed into a dangling entry of its global list. */
-    if (vcp_included) {
+    if (vcp_included && !vcs_registered) {
         if (inc_vocs_svc_count) {
             if (!inc_vocs_added) {
                 for (size_t i = 0; i < inc_vocs_svc_count; i++) {
-                    free((void *)gatt_svc_inc_vocs[i].characteristics);
-                    gatt_svc_inc_vocs[i].characteristics = NULL;
+                    if (gatt_svc_inc_vocs[i].characteristics != NULL) {
+                        free((void *)gatt_svc_inc_vocs[i].characteristics);
+                        gatt_svc_inc_vocs[i].characteristics = NULL;
+                    }
                 }
 
-                free(gatt_svc_inc_vocs);
-                gatt_svc_inc_vocs = NULL;
+                if (gatt_svc_inc_vocs != NULL) {
+                    free(gatt_svc_inc_vocs);
+                    gatt_svc_inc_vocs = NULL;
+                }
             }
 
             inc_vocs_svc_count = 0;
@@ -706,8 +747,10 @@ free:
              * but gatt_svc_inc_aics not yet allocated (still NULL). */
             if (!inc_aics_added && gatt_svc_inc_aics) {
                 for (size_t i = 0; i < inc_aics_svc_count; i++) {
-                    free((void *)gatt_svc_inc_aics[i].characteristics);
-                    gatt_svc_inc_aics[i].characteristics = NULL;
+                    if (gatt_svc_inc_aics[i].characteristics != NULL) {
+                        free((void *)gatt_svc_inc_aics[i].characteristics);
+                        gatt_svc_inc_aics[i].characteristics = NULL;
+                    }
                 }
 
                 free(gatt_svc_inc_aics);
@@ -717,9 +760,11 @@ free:
             inc_aics_svc_count = 0;
         }
 
-        free(vcs_inc_svcs);
-        vcs_inc_svcs = NULL;
+        if (vcs_inc_svcs != NULL) {
+            free(vcs_inc_svcs);
+            vcs_inc_svcs = NULL;
+        }
+        gatt_svc_vcs[0].includes = NULL;
     }
-    gatt_svc_vcs[0].includes = NULL;
     return rc;
 }

@@ -27,6 +27,7 @@
 #include "esp_private/esp_sleep_internal.h"
 #include "esp_private/esp_pmu.h"
 #include "esp_macros.h"
+#include "ppa_test_utils.h"
 
 // Allocate a zeroed, DMA capable buffer (the heap aligns it to the cache line where needed)
 static void *ppa_test_dma_buf_calloc(size_t size)
@@ -1287,15 +1288,35 @@ TEST_CASE("ppa_srm_stress_test", "[PPA]")
         {1.0f, 1.5f},
         {1.2f, 1.0f},
     };
-    const uint32_t out_w = 2 * w; // leave a large output buffer, since we test with >1.0 scale
-    const uint32_t out_h = 2 * h;
+    uint32_t out_w = 2 * w; // leave a large output buffer, since we test with >1.0 scale
+    uint32_t out_h = 2 * h;
 
     uint32_t in_buf_size = w * h * color_hal_pixel_format_fourcc_get_bit_depth((esp_color_fourcc_t)in_cm) / 8;
-    uint32_t out_buf_size = ESP_ALIGN_UP(out_w * out_h * color_hal_pixel_format_fourcc_get_bit_depth((esp_color_fourcc_t)out_cm) / 8, 64);
-    uint8_t *out_buf = static_cast<uint8_t *>(heap_caps_aligned_calloc(4, out_buf_size, sizeof(uint8_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA));
-    TEST_ASSERT_NOT_NULL(out_buf);
     uint8_t *in_buf = static_cast<uint8_t *>(heap_caps_aligned_calloc(4, in_buf_size, sizeof(uint8_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT | MALLOC_CAP_DMA));
     TEST_ASSERT_NOT_NULL(in_buf);
+    uint32_t out_buf_size = ESP_ALIGN_UP(out_w * out_h * color_hal_pixel_format_fourcc_get_bit_depth((esp_color_fourcc_t)out_cm) / 8, 64);
+    uint8_t *out_buf = NULL;
+
+    // This stress test needs DPI traffic to make the leftover hang visible (DIG-734).
+#if SOC_MIPI_DSI_SUPPORTED
+    ppa_test_dpi_scanout_t dpi = {};
+    bool dpi_started = ppa_test_dpi_scanout_start(&dpi);
+    if (!dpi_started) {
+        printf("failed to start DPI scanout\n");
+    }
+    if (dpi_started) {
+        // Use the DPI draw FB as the output buffer
+        TEST_ASSERT_GREATER_OR_EQUAL(out_buf_size, dpi.fb_size);
+        out_buf = static_cast<uint8_t *>(dpi.draw_fb);
+        out_buf_size = dpi.fb_size;
+        out_w = PPA_TEST_DPI_H_RES;
+        out_h = PPA_TEST_DPI_V_RES;
+    } else
+#endif // SOC_MIPI_DSI_SUPPORTED
+    {
+        out_buf = static_cast<uint8_t *>(heap_caps_aligned_calloc(4, out_buf_size, sizeof(uint8_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA));
+        TEST_ASSERT_NOT_NULL(out_buf);
+    }
 
     ppa_client_handle_t ppa_client_handle;
     ppa_client_config_t ppa_client_config = {};
@@ -1351,5 +1372,12 @@ TEST_CASE("ppa_srm_stress_test", "[PPA]")
     TEST_ESP_OK(ppa_unregister_client(ppa_client_handle));
 
     free(in_buf);
-    free(out_buf);
+#if SOC_MIPI_DSI_SUPPORTED
+    if (dpi_started) {
+        ppa_test_dpi_scanout_stop(&dpi);
+    } else
+#endif // SOC_MIPI_DSI_SUPPORTED
+    {
+        free(out_buf);
+    }
 }

@@ -12,6 +12,8 @@
 #include "esp_privilege_abi.h"
 
 /* Numbers of the CSRs that the test programs access */
+#define USTATUS_CSR       0x000
+#define UINTTHRESH_CSR    0x047
 #define MSTATUS_CSR       0x300
 #define MIE_CSR           0x304
 #define MINTTHRESH_CSR    0x347

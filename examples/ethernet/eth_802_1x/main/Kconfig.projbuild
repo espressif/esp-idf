@@ -1,0 +1,171 @@
+menu "Ethernet Security Example Configuration"
+    depends on ETH_802_1X_ENABLE || ETH_MACSEC_MKA_ENABLE
+
+    choice ETH_SECURITY_EXAMPLE_MODE
+        prompt "Security mode"
+        default ETH_SECURITY_EXAMPLE_MODE_EAP_MKA if ETH_802_1X_ENABLE && ETH_MACSEC_MKA_ENABLE
+        default ETH_SECURITY_EXAMPLE_MODE_EAP_ONLY if ETH_802_1X_ENABLE
+        default ETH_SECURITY_EXAMPLE_MODE_MKA_PSK if ETH_MACSEC_MKA_ENABLE
+
+        config ETH_SECURITY_EXAMPLE_MODE_EAP_ONLY
+            bool "802.1X EAP only"
+            depends on ETH_802_1X_ENABLE
+
+        config ETH_SECURITY_EXAMPLE_MODE_MKA_PSK
+            bool "MKA-PSK + MACsec"
+            depends on ETH_MACSEC_MKA_ENABLE
+
+        config ETH_SECURITY_EXAMPLE_MODE_EAP_MKA
+            bool "802.1X EAP-derived MKA + MACsec"
+            depends on ETH_802_1X_ENABLE && ETH_MACSEC_MKA_ENABLE
+    endchoice
+
+    menu "802.1X EAP settings"
+        depends on ETH_SECURITY_EXAMPLE_MODE_EAP_ONLY || ETH_SECURITY_EXAMPLE_MODE_EAP_MKA
+
+        config ETH_EAP_IDENTITY
+            string "EAP identity"
+            default ""
+            help
+                Outer EAP identity. For PEAP/TTLS this is commonly an anonymous
+                identity. Configure the identity required by your deployment.
+
+        config ETH_EAP_USERNAME
+            string "Inner username"
+            depends on ETH_EAP_METHOD_PEAP || ETH_EAP_METHOD_TTLS
+            default ""
+            help
+                Inner username used by PEAP/TTLS. Not used by EAP-TLS.
+
+        config ETH_EAP_PASSWORD
+            string "Inner password"
+            depends on ETH_EAP_METHOD_PEAP || ETH_EAP_METHOD_TTLS
+            default ""
+            help
+                Inner password used by PEAP/TTLS. This example option is for
+                demonstration only; production credentials should be provisioned
+                from appropriately protected storage instead of committed in sdkconfig.
+
+        config ETH_EAP_SERVER_DOMAIN
+            string "Expected EAP server FQDN"
+            default ""
+            help
+                Exact DNS identity expected in the authentication server certificate.
+                EAP modes fail closed unless both this value and a trusted CA are set.
+
+        choice ETH_EAP_METHOD
+            prompt "Outer EAP method"
+            default ETH_EAP_METHOD_PEAP
+
+            config ETH_EAP_METHOD_PEAP
+                bool "PEAP"
+            config ETH_EAP_METHOD_TLS
+                bool "EAP-TLS"
+            config ETH_EAP_METHOD_TTLS
+                bool "EAP-TTLS"
+        endchoice
+
+        choice ETH_EAP_TTLS_PHASE2
+            prompt "EAP-TTLS phase 2 method"
+            depends on ETH_EAP_METHOD_TTLS
+            default ETH_EAP_TTLS_PHASE2_MSCHAPV2
+            help
+                Used only when EAP-TTLS is selected.
+
+            config ETH_EAP_TTLS_PHASE2_MSCHAPV2
+                bool "MSCHAPv2"
+            config ETH_EAP_TTLS_PHASE2_MSCHAP
+                bool "MSCHAP"
+            config ETH_EAP_TTLS_PHASE2_PAP
+                bool "PAP"
+            config ETH_EAP_TTLS_PHASE2_CHAP
+                bool "CHAP"
+        endchoice
+
+        config ETH_EAP_AUTO_START
+            bool "Start EAP automatically when the physical link comes up"
+            default y
+            help
+                Disable this to demonstrate explicit
+                esp_eth_security_session_auth_start() from the link-up event.
+
+        config ETH_EAP_AUTH_TIMEOUT_MS
+            int "Per-attempt authentication timeout (ms)"
+            range 1000 300000
+            default 30000
+
+        config ETH_EAP_MAX_RETRIES
+            int "Retries after the initial authentication attempt"
+            range 0 20
+            default 3
+
+        config ETH_EAP_REAUTH_PERIOD_SEC
+            int "Periodic reauthentication interval (seconds, 0 disables)"
+            range 0 86400
+            default 0
+
+        config ETH_EAP_USE_CLIENT_CERT
+            bool "Use a client certificate/private key for PEAP/TTLS"
+            depends on ETH_EAP_METHOD_PEAP || ETH_EAP_METHOD_TTLS
+            default n
+            help
+                Enable TLS client authentication for a PEAP or EAP-TTLS outer
+                tunnel. EAP-TLS always requires a client certificate/private key.
+
+        config ETH_EAP_PRIVATE_KEY_PASSWORD
+            string "Client private-key password (empty for unencrypted key)"
+            default ""
+            depends on ETH_EAP_METHOD_TLS || ETH_EAP_USE_CLIENT_CERT
+            help
+                Used with main/certs/client.pem and main/certs/client.key when
+                client certificate authentication is configured. Do not commit
+                production private-key passwords in sdkconfig.
+    endmenu
+
+    menu "MKA / MACsec settings"
+        depends on ETH_SECURITY_EXAMPLE_MODE_MKA_PSK || ETH_SECURITY_EXAMPLE_MODE_EAP_MKA
+
+        config ETH_MKA_INTEGRITY_ONLY
+            bool "Integrity only (do not encrypt payloads)"
+            default n
+            help
+                Disabled selects confidentiality + integrity protection.
+
+        config ETH_MKA_REPLAY_PROTECT
+            bool "Enable replay protection"
+            default y
+
+        config ETH_MKA_REPLAY_WINDOW
+            int "Replay window"
+            range 0 63
+            default 0
+            depends on ETH_MKA_REPLAY_PROTECT
+            help
+                Zero requires strict packet-number ordering. For a non-zero
+                value N, an authenticated, previously unseen packet number may
+                be accepted at most N - 1 positions behind the high-water mark.
+                Duplicate packet numbers are always rejected.
+
+        config ETH_MKA_ACTOR_PRIORITY
+            int "MKA actor priority"
+            range 0 255
+            default 255
+            help
+                Lower numeric values have higher key-server priority.
+
+        config ETH_MKA_PSK_CAK
+            string "CAK (hex)"
+            default ""
+            depends on ETH_SECURITY_EXAMPLE_MODE_MKA_PSK
+            help
+                16-byte or 32-byte Connectivity Association Key encoded as hex.
+                Provision a deployment-specific key; do not commit production CAKs.
+
+        config ETH_MKA_PSK_CKN
+            string "CKN (hex)"
+            default ""
+            depends on ETH_SECURITY_EXAMPLE_MODE_MKA_PSK
+            help
+                1..32-byte Connectivity Association Key Name encoded as hex.
+    endmenu
+endmenu

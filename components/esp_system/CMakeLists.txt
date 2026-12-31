@@ -78,6 +78,7 @@ else()
             "esp_sys_event.c"
             "freertos_hooks.c"
             "panic.c"
+            "esp_reset_reason.c"
             "esp_system.c"
             "startup.c"
             "startup_funcs.c"

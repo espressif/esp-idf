@@ -6,7 +6,7 @@
  * See README for more details.
  */
 
-#ifdef CONFIG_WPA3_SAE
+#if defined(CONFIG_WPA3_SAE) || (defined(ESP_SUPPLICANT) && defined(CONFIG_SAE))
 
 #include "utils/includes.h"
 #include "utils/common.h"
@@ -1919,6 +1919,23 @@ static u16 sae_parse_commit_element_ecc(struct sae_data *sae, const u8 **pos,
 	wpa_hexdump(MSG_DEBUG, "SAE: Peer commit-element(y)",
 		    *pos + sae->tmp->prime_len, sae->tmp->prime_len);
 
+#if defined(ESP_SUPPLICANT) && defined(CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT)
+    if (sae->defer_commit_element_ecc) {
+        const size_t point_len = 2 * sae->tmp->prime_len;
+
+        /*
+         * The scalar and coordinate range have already been checked. The
+         * expensive point creation/curve validation runs only after this
+         * SAE context has been detached and handed to the crypto worker.
+         */
+        if (point_len > sizeof(sae->tmp->deferred_ecc_point))
+            return WLAN_STATUS_UNSPECIFIED_FAILURE;
+        os_memcpy(sae->tmp->deferred_ecc_point, *pos, point_len);
+        sae->tmp->deferred_ecc_point_len = point_len;
+        *pos += point_len;
+        return WLAN_STATUS_SUCCESS;
+    }
+#endif
 	crypto_ec_point_deinit(sae->tmp->peer_commit_element_ecc, 0);
 	sae->tmp->peer_commit_element_ecc =
 		crypto_ec_point_from_bin(sae->tmp->ec, *pos);
@@ -1937,6 +1954,7 @@ static u16 sae_parse_commit_element_ecc(struct sae_data *sae, const u8 **pos,
 
 	return WLAN_STATUS_SUCCESS;
 }
+
 
 
 static u16 sae_parse_commit_element_ffc(struct sae_data *sae, const u8 **pos,
@@ -2191,6 +2209,16 @@ u16 sae_parse_commit(struct sae_data *sae, const u8 *data, size_t len,
 #endif /* CONFIG_IEEE80211R */
 	}
 
+#if defined(ESP_SUPPLICANT) && defined(CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT)
+    /*
+     * Peer EC point creation has been deferred to the crypto worker. It
+     * performs the full scalar+element reflection check once the validated
+     * point exists; never compare an old/stale point from this STA here.
+     */
+    if (sae->defer_commit_element_ecc && sae->tmp->ec)
+        return WLAN_STATUS_SUCCESS;
+#endif
+
 	/*
 	 * Check whether peer-commit-scalar and PEER-COMMIT-ELEMENT are same as
 	 * the values we sent which would be evidence of a reflection attack.
@@ -2440,4 +2468,4 @@ const char * sae_state_txt(enum sae_state state)
 	return "?";
 }
 
-#endif /* CONFIG_WPA3_SAE */
+#endif /* CONFIG_WPA3_SAE || (ESP_SUPPLICANT && CONFIG_SAE) */

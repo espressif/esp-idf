@@ -304,4 +304,115 @@ menu "Ethernet"
 
     endif # ETH_SUBLAYER_SUPPORT
 
+    config ETH_802_1X_ENABLE
+        bool "Enable IEEE 802.1X EAP authentication (EXPERIMENTAL)"
+        depends on ETH_ENABLED && IDF_EXPERIMENTAL_FEATURES
+        select ETH_SUBLAYER_SUPPORT
+        select ETH_SUBLAYER_IODRIVER_PROVIDER
+        select ETH_SUBLAYER_TRANSMIT_MUTEX
+        select MBEDTLS_TLS_ENABLED
+        select MBEDTLS_TLS_CLIENT
+        select MBEDTLS_AES_C
+        select MBEDTLS_ECP_C
+        select MBEDTLS_ECDH_C
+        select MBEDTLS_ECDSA_C
+        select MBEDTLS_CMAC_C
+        select MBEDTLS_ECP_DP_SECP256R1_ENABLED
+        default n
+        help
+            Enable IEEE 802.1X port-based network access control for Ethernet.
+            Supports EAP-TLS, PEAP, and EAP-TTLS. When used with MKA, the
+            CAK can be derived from the authenticated EAP MSK.
+
+            This feature is experimental because it builds on the experimental
+            Ethernet sublayer. Its API may change in future ESP-IDF releases.
+
+    menu "MACsec (IEEE 802.1AE) Encryption"
+        depends on ETH_ENABLED
+
+        config ETH_MACSEC_ENABLE
+            bool
+            select MBEDTLS_AES_C
+            select MBEDTLS_GCM_C
+            help
+                IEEE 802.1AE MACsec SecY backend. It has no public data path of
+                its own, so it is not user-selectable: ETH_MACSEC_MKA_ENABLE
+                selects it together with the Ethernet sublayer that carries the
+                protected traffic. Application lifecycle and policy are managed
+                by the Ethernet security session API; the mutable low-level
+                SecY interface remains private. The software backend supports
+                GCM-AES-128 and GCM-AES-256 where available, while integrated
+                MKA currently negotiates GCM-AES-128 only.
+
+        config ETH_MACSEC_MKA_ENABLE
+            bool "Enable MACsec with MKA (MACsec Key Agreement) (EXPERIMENTAL)"
+            depends on IDF_EXPERIMENTAL_FEATURES
+            select ETH_MACSEC_ENABLE
+            select ETH_SUBLAYER_SUPPORT
+            select ETH_SUBLAYER_IODRIVER_PROVIDER
+            select ETH_SUBLAYER_TRANSMIT_MUTEX
+            default n
+            help
+                Enable IEEE 802.1AE MACsec protection, keyed by IEEE 802.1X-2010
+                MKA (MACsec key agreement and secure association key
+                distribution).
+
+                Key source options:
+                - PSK: use a pre-configured CAK/CKN
+                - EAP: derive CAK from an authenticated 802.1X EAP MSK
+
+                This feature is experimental because it builds on the experimental
+                Ethernet sublayer. Its API may change in future ESP-IDF releases.
+
+        config ETH_MACSEC_TEST_ENABLE
+            bool "Enable internal MACsec regression helpers"
+            select ETH_MACSEC_ENABLE
+            default n
+            help
+                Build the MACsec backend with the private synthetic-context and
+                packet-number helpers used only by ESP-IDF MACsec regression
+                tests. Not intended for applications.
+
+        config ETH_MACSEC_CRYPTO_PSA
+            bool
+            depends on ETH_MACSEC_ENABLE
+            default y if MBEDTLS_VER_4_X_SUPPORT
+            default n
+            help
+                Internal backend selector. mbedTLS 4 exposes GCM through PSA
+                Crypto, so PSA is mandatory there. Older mbedTLS versions use
+                the legacy mbedTLS GCM API. This hidden symbol deliberately
+                prevents unsupported backend/version combinations.
+
+        config ETH_MACSEC_VERBOSE_LOGS
+            bool "Enable verbose MACsec logs"
+            depends on ETH_MACSEC_ENABLE
+            default n
+            help
+                Promote MACsec diagnostic metadata to INFO level. Packet
+                payloads and key material are never dumped.
+
+        config ETH_MACSEC_REPLAY_PROTECT
+            bool "Enable replay protection"
+            depends on ETH_MACSEC_ENABLE
+            default y
+            help
+                Reject duplicate authenticated packet numbers and enforce the
+                configured receive replay window. A zero window requires
+                strictly increasing authenticated packet numbers.
+
+        config ETH_MACSEC_REPLAY_WINDOW
+            int "Replay protection window"
+            depends on ETH_MACSEC_REPLAY_PROTECT
+            range 0 63
+            default 0
+            help
+                Replay-window size in packet-number positions. Zero requires
+                strict monotonic receive ordering. For a non-zero window N,
+                a previously unseen authenticated packet may be accepted at
+                most N - 1 positions behind the current high-water mark.
+                Duplicate packet numbers are always rejected.
+
+    endmenu
+
 endmenu

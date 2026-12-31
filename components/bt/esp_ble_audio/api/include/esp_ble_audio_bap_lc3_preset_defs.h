@@ -10,6 +10,8 @@
 
 #include "sdkconfig.h"
 
+#include "esp_assert.h"
+
 #include <zephyr/bluetooth/audio/bap_lc3_preset.h>
 
 #include "esp_ble_audio_lc3_defs.h"
@@ -42,6 +44,8 @@ typedef struct bt_bap_lc3_preset    esp_ble_audio_bap_lc3_preset_t;
  */
 #define ESP_BLE_AUDIO_BAP_LC3_PRESET_DEFINE_QOS(_name, _freq, _duration, _loc, _len, \
                                                 _frames_per_sdu, _stream_context, _qos) \
+    ESP_STATIC_ASSERT(CONFIG_BT_AUDIO_CODEC_CFG_MAX_METADATA_SIZE >= 4, \
+                      "BT_AUDIO_CODEC_CFG_MAX_METADATA_SIZE must be >= 4 for LC3 presets"); \
     static uint8_t codec_cfg_data_##_name[CONFIG_BT_AUDIO_CODEC_CFG_MAX_DATA_SIZE] = \
         ESP_BLE_AUDIO_CODEC_CFG_LC3_DATA(_freq, _duration, _loc, _len, _frames_per_sdu); \
     static uint8_t codec_cfg_meta_##_name[CONFIG_BT_AUDIO_CODEC_CFG_MAX_METADATA_SIZE] = \

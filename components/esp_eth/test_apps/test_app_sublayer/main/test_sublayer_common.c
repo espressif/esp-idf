@@ -122,17 +122,8 @@ void sublayer_test_start_and_wait_connect(sublayer_test_ctx_t *ctx)
 /*  Teardown                                                          */
 /* ------------------------------------------------------------------ */
 
-void sublayer_test_teardown(sublayer_test_ctx_t *ctx)
+void sublayer_test_delete_sublayer(sublayer_test_ctx_t *ctx)
 {
-    if (ctx->eth_handles != NULL && ctx->eth_cnt > 0) {
-        esp_eth_stop(ctx->eth_handles[0]);
-        if (ctx->eg != NULL) {
-            xEventGroupWaitBits(ctx->eg, SUBLAYER_TEST_ETH_STOP_BIT, pdTRUE, pdTRUE,
-                                pdMS_TO_TICKS(SUBLAYER_TEST_ETH_STOP_TIMEOUT_MS));
-        }
-        vTaskDelay(pdMS_TO_TICKS(100));
-    }
-
     for (int i = 0; i < ctx->netif_count; i++) {
         if (ctx->netifs[i] != NULL) {
             esp_netif_destroy(ctx->netifs[i]);
@@ -142,9 +133,43 @@ void sublayer_test_teardown(sublayer_test_ctx_t *ctx)
     ctx->netif_count = 0;
 
     if (ctx->sub != NULL) {
-        esp_eth_sublayer_del(ctx->sub);
+        TEST_ESP_OK(esp_eth_sublayer_del(ctx->sub));
         ctx->sub = NULL;
     }
+}
+
+void sublayer_test_teardown(sublayer_test_ctx_t *ctx)
+{
+#if CONFIG_ETH_802_1X_ENABLE || CONFIG_ETH_MACSEC_MKA_ENABLE
+    if (ctx->security_ctx != NULL) {
+        /* Leave the EAPOL endpoint valid through STOP, until the detach hook runs. */
+        TEST_ESP_OK(esp_eth_security_set_port_auth(ctx->security_ctx, ESP_ETH_PORT_AUTH_UNAUTHORIZED));
+        TEST_ESP_OK(esp_eth_security_quiesce_events(ctx->security_ctx));
+    }
+#endif
+
+    if (ctx->eth_handles != NULL && ctx->eth_cnt > 0) {
+        esp_err_t stop_ret = esp_eth_stop(ctx->eth_handles[0]);
+        if (stop_ret == ESP_OK) {
+            if (ctx->eg != NULL) {
+                xEventGroupWaitBits(ctx->eg, SUBLAYER_TEST_ETH_STOP_BIT, pdTRUE, pdTRUE,
+                                    pdMS_TO_TICKS(SUBLAYER_TEST_ETH_STOP_TIMEOUT_MS));
+            }
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
+    }
+
+    sublayer_test_delete_sublayer(ctx);
+
+#if CONFIG_ETH_802_1X_ENABLE || CONFIG_ETH_MACSEC_MKA_ENABLE
+    if (ctx->security_ctx != NULL) {
+        esp_err_t ret = esp_eth_security_deinit(ctx->security_ctx);
+        if (ret != ESP_OK) {
+            ESP_LOGW(TAG, "security teardown failed: %s", esp_err_to_name(ret));
+        }
+        ctx->security_ctx = NULL;
+    }
+#endif
 
     if (ctx->eth_evt_inst != NULL) {
         esp_event_handler_instance_unregister(ETH_EVENT, ESP_EVENT_ANY_ID, ctx->eth_evt_inst);

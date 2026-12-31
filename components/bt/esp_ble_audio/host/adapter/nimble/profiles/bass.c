@@ -23,6 +23,7 @@
 #include "host/ble_gatt.h"
 #include "host/ble_hs_mbuf.h"
 
+#include "nimble/init.h"
 #include "nimble/server.h"
 
 #include "common/host.h"
@@ -81,6 +82,8 @@ static void bass_svc_add_recv_state_chr(struct ble_gatt_chr_def *chrs)
     }
 }
 
+static BT_AUDIO_EXT_RAM_BSS_ATTR bool bass_registered;
+
 int bt_le_nimble_bass_attr_handle_set(void)
 {
     struct bt_gatt_service *bass_svc;
@@ -104,7 +107,11 @@ int bt_le_nimble_bass_attr_handle_set(void)
         return -ENODEV;
     }
 
-    BT_LE_ASSERT(bass_control_point_handle >= 2);
+    if (bass_control_point_handle < 2) {
+        LOG_ERR("[N]BassNoAttrHdl");
+        return -ENODEV;
+    }
+
     start_handle = bass_control_point_handle - 2;     /* server attr handle & char def handle */
     end_handle = bass_recv_state_handle[CONFIG_BT_BAP_SCAN_DELEGATOR_RECV_STATE_COUNT - 1] + 1; /* cccd attr handle */
 
@@ -172,9 +179,17 @@ static int bass_svc_check(void)
 
 int bt_le_nimble_bass_init(void)
 {
-    bool bass_added = false;
     uint16_t chr_count;
     int rc;
+
+    if (bass_registered) {
+        return 0;
+    }
+
+    if (bt_le_nimble_is_gatts_started()) {
+        LOG_ERR("[N]BassInitAfterStart");
+        return -EBUSY;
+    }
 
     /* An additional characteristic consist of all 0s indicating end of characteristics */
     chr_count = 1 + CONFIG_BT_BAP_SCAN_DELEGATOR_RECV_STATE_COUNT + 1;
@@ -188,18 +203,13 @@ int bt_le_nimble_bass_init(void)
 
     bass_svc_add_recv_state_chr((void *)(gatt_svc_bass->characteristics + 1));
 
-    rc = ble_gatts_count_cfg(gatt_svc_bass);
-    if (rc) {
-        LOG_ERR("[N]BassCountCfgFail[%d]", rc);
-        goto free;
-    }
-
-    rc = ble_gatts_add_svcs(gatt_svc_bass);
+    rc = bt_le_nimble_svc_add(gatt_svc_bass);
     if (rc) {
         LOG_ERR("[N]BassAddSvcsFail[%d]", rc);
         goto free;
     }
-    bass_added = true;
+
+    bass_registered = true;
 
     rc = bass_svc_check();
     if (rc) {
@@ -209,12 +219,14 @@ int bt_le_nimble_bass_init(void)
     return 0;
 
 free:
-    /* Once ble_gatts_add_svcs() succeeds NimBLE keeps the svc_def pointer and
+    /* Once bt_le_nimble_svc_add() succeeds NimBLE keeps the svc_def pointer and
      * offers no per-service unregister, so an added service must be leaked
      * rather than freed into a dangling entry of its global list. */
-    if (!bass_added) {
-        free((void *)gatt_svc_bass->characteristics);
-        gatt_svc_bass->characteristics = NULL;
+    if (!bass_registered) {
+        if (gatt_svc_bass->characteristics != NULL) {
+            free((void *)gatt_svc_bass->characteristics);
+            gatt_svc_bass->characteristics = NULL;
+        }
     }
     return rc;
 }

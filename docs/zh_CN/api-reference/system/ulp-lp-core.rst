@@ -104,6 +104,11 @@ ULP LP 内核代码会与 ESP-IDF 项目共同编译，生成一个单独的二�
     # 设置自定义编译标志
     target_compile_options(${ULP_APP_NAME} PRIVATE -msave-restore)
 
+构建系统 v2 中的 ULP 项目配置
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. include:: inc/ulp-own-configuration.rst
+
 构建项目
 ~~~~~~~~
 

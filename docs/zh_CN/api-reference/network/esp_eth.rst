@@ -777,6 +777,8 @@ ESP-IDF 在宏 :c:macro:`ETH_DEFAULT_CONFIG` 中为安装驱动程序提供了�
 
   * :example:`ethernet/ptp` 演示了如何在以太网上使用精确时间协议 (PTP) 同步时间。
 
+  * :example:`ethernet/eth_802_1x` 演示了如何使用实验性的以太网安全会话 API，通过 IEEE 802.1X 认证和 MACsec 加密保护以太网链路。
+
   * :example:`network/vlan_support` 演示了如何在以太网上创建虚拟网络接口，包括 VLAN 和非 VLAN 接口。
 
   * :example:`network/sta2eth` 演示了如何使用 Wi-Fi station 和有线接口（如以太网或 USB）创建 1 对 1 的桥接。
@@ -876,6 +878,35 @@ ESP-IDF 以太网驱动程序所需的大部分 PHY 管理功能都已涵盖在 
 
 可参考 :example:`ethernet/sublayer` 中的示例，该示例演示了如何在一个未打标签的 ``esp_netif`` 和一个带标签的 VLAN ``esp_netif`` 之间共享同一个以太网驱动程序。
 
+.. _ethernet-security:
+
+以太网安全
+^^^^^^^^^^
+
+``esp_eth_security`` 组件通过 IEEE 802.1X 认证和 MACsec (IEEE 802.1AE) 加密保护以太网链路，并使用 MKA（MACsec 密钥协商）管理密钥。一个安全会话通过 :ref:`以太网子层 <ethernet-sublayer>` 控制一个物理以太网驱动程序。在链路受到保护之前，会话会阻止除 EAPOL 帧以外的所有流量。
+
+.. note::
+    以太网安全是一项 **实验性** 功能。需先启用 :menuitem:`CONFIG_IDF_EXPERIMENTAL_FEATURES`，再启用 :menuitem:`CONFIG_ETH_802_1X_ENABLE` 以使用 802.1X 认证，启用 :menuitem:`CONFIG_ETH_MACSEC_MKA_ENABLE` 以使用 MACsec。该 API 在未来的 ESP-IDF 版本中可能会发生变更。
+
+会话模式决定链路的保护方式：
+
+- :cpp:enumerator:`ESP_ETH_SECURITY_MODE_EAP_ONLY`：仅进行 802.1X 认证，不加密数据帧。
+- :cpp:enumerator:`ESP_ETH_SECURITY_MODE_MKA_PSK`：使用预共享密钥的 MACsec。
+- :cpp:enumerator:`ESP_ETH_SECURITY_MODE_EAP_MKA`：先进行 802.1X 认证，再使用由认证结果派生的密钥启用 MACsec。
+
+创建会话的步骤如下：
+
+1. 安装以太网驱动程序，并调用 :cpp:func:`esp_eth_security_session_new` 创建会话。
+2. 将子层配置传给 :cpp:func:`esp_eth_security_session_configure_sublayer`，然后调用 ``esp_eth_sublayer_new()`` 创建子层。
+3. 将网络接口连接到子层，并启动以太网。
+4. 等待 :cpp:enumerator:`ESP_ETH_SECURITY_EVENT_READY` 事件后再使用网络。:cpp:enumerator:`ESP_ETH_SECURITY_EVENT_AUTH_SUCCESS` 仅表示认证已完成。在 ``ESP_ETH_SECURITY_MODE_EAP_MKA`` 模式下，MKA 和 MACsec 也建立完成之前，流量仍会被阻止。
+
+拆除会话的步骤如下：
+
+1. 调用 :cpp:func:`esp_eth_security_session_quiesce`。
+2. 停止以太网，并等待 :cpp:enumerator:`ETHERNET_EVENT_STOP` 事件。
+3. 销毁网络接口，删除子层，然后调用 :cpp:func:`esp_eth_security_session_del`。
+
 .. ---------------------------- API Reference ----------------------------------
 
 API 参考
@@ -891,3 +922,6 @@ API 参考
 .. include-build-file:: inc/esp_eth_phy.inc
 .. include-build-file:: inc/esp_eth_phy_802_3.inc
 .. include-build-file:: inc/esp_eth_netif_glue.inc
+.. include-build-file:: inc/esp_eth_security_session.inc
+.. include-build-file:: inc/esp_eth_security.inc
+.. include-build-file:: inc/esp_eth_macsec.inc

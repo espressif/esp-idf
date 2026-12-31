@@ -558,57 +558,69 @@ static inline void dma2d_ll_rx_configure_color_space_conv(dma2d_dev_t *dev, uint
     case DMA2D_CSC_RX_YUV420_TO_RGB888_601:
     case DMA2D_CSC_RX_YUV422_TO_RGB888_601:
     case DMA2D_CSC_RX_YUV420_TO_RGB888_601_FULL:
+    case DMA2D_CSC_RX_YUV422_TO_RGB888_601_FULL:
         input_sel = 0;
         proc_en = true;
-        table = (csc_sel == DMA2D_CSC_RX_YUV420_TO_RGB888_601_FULL) ? dma2d_csc_param_yuv2rgb_bt601_full_table : dma2d_csc_param_yuv2rgb_bt601_table;
+        table = (csc_sel == DMA2D_CSC_RX_YUV420_TO_RGB888_601_FULL || csc_sel == DMA2D_CSC_RX_YUV422_TO_RGB888_601_FULL)
+                ? dma2d_csc_param_yuv2rgb_bt601_full_table : dma2d_csc_param_yuv2rgb_bt601_table;
         output_sel = 1;
         break;
     case DMA2D_CSC_RX_YUV420_TO_RGB565_601:
     case DMA2D_CSC_RX_YUV422_TO_RGB565_601:
     case DMA2D_CSC_RX_YUV420_TO_RGB565_601_FULL:
+    case DMA2D_CSC_RX_YUV422_TO_RGB565_601_FULL:
         input_sel = 0;
         proc_en = true;
-        table = (csc_sel == DMA2D_CSC_RX_YUV420_TO_RGB565_601_FULL) ? dma2d_csc_param_yuv2rgb_bt601_full_table : dma2d_csc_param_yuv2rgb_bt601_table;
+        table = (csc_sel == DMA2D_CSC_RX_YUV420_TO_RGB565_601_FULL || csc_sel == DMA2D_CSC_RX_YUV422_TO_RGB565_601_FULL)
+                ? dma2d_csc_param_yuv2rgb_bt601_full_table : dma2d_csc_param_yuv2rgb_bt601_table;
         output_sel = 0;
         break;
     case DMA2D_CSC_RX_YUV420_TO_RGB888_709:
     case DMA2D_CSC_RX_YUV422_TO_RGB888_709:
     case DMA2D_CSC_RX_YUV420_TO_RGB888_709_FULL:
+    case DMA2D_CSC_RX_YUV422_TO_RGB888_709_FULL:
         input_sel = 0;
         proc_en = true;
-        table = (csc_sel == DMA2D_CSC_RX_YUV420_TO_RGB888_709_FULL) ? dma2d_csc_param_yuv2rgb_bt709_full_table : dma2d_csc_param_yuv2rgb_bt709_table;
+        table = (csc_sel == DMA2D_CSC_RX_YUV420_TO_RGB888_709_FULL || csc_sel == DMA2D_CSC_RX_YUV422_TO_RGB888_709_FULL)
+                ? dma2d_csc_param_yuv2rgb_bt709_full_table : dma2d_csc_param_yuv2rgb_bt709_table;
         output_sel = 1;
         break;
     case DMA2D_CSC_RX_YUV420_TO_RGB565_709:
     case DMA2D_CSC_RX_YUV422_TO_RGB565_709:
     case DMA2D_CSC_RX_YUV420_TO_RGB565_709_FULL:
+    case DMA2D_CSC_RX_YUV422_TO_RGB565_709_FULL:
         input_sel = 0;
         proc_en = true;
-        table = (csc_sel == DMA2D_CSC_RX_YUV420_TO_RGB565_709_FULL) ? dma2d_csc_param_yuv2rgb_bt709_full_table : dma2d_csc_param_yuv2rgb_bt709_table;
+        table = (csc_sel == DMA2D_CSC_RX_YUV420_TO_RGB565_709_FULL || csc_sel == DMA2D_CSC_RX_YUV422_TO_RGB565_709_FULL)
+                ? dma2d_csc_param_yuv2rgb_bt709_full_table : dma2d_csc_param_yuv2rgb_bt709_table;
         output_sel = 0;
         break;
     case DMA2D_CSC_RX_YUV444_TO_RGB888_601:
+    case DMA2D_CSC_RX_YUV444_TO_RGB888_601_FULL:
         input_sel = 2;
         proc_en = true;
-        table = dma2d_csc_param_yuv2rgb_bt601_table;
+        table = (csc_sel == DMA2D_CSC_RX_YUV444_TO_RGB888_601_FULL) ? dma2d_csc_param_yuv2rgb_bt601_full_table : dma2d_csc_param_yuv2rgb_bt601_table;
         output_sel = 1;
         break;
     case DMA2D_CSC_RX_YUV444_TO_RGB565_601:
+    case DMA2D_CSC_RX_YUV444_TO_RGB565_601_FULL:
         input_sel = 2;
         proc_en = true;
-        table = dma2d_csc_param_yuv2rgb_bt601_table;
+        table = (csc_sel == DMA2D_CSC_RX_YUV444_TO_RGB565_601_FULL) ? dma2d_csc_param_yuv2rgb_bt601_full_table : dma2d_csc_param_yuv2rgb_bt601_table;
         output_sel = 0;
         break;
     case DMA2D_CSC_RX_YUV444_TO_RGB888_709:
+    case DMA2D_CSC_RX_YUV444_TO_RGB888_709_FULL:
         input_sel = 2;
         proc_en = true;
-        table = dma2d_csc_param_yuv2rgb_bt709_table;
+        table = (csc_sel == DMA2D_CSC_RX_YUV444_TO_RGB888_709_FULL) ? dma2d_csc_param_yuv2rgb_bt709_full_table : dma2d_csc_param_yuv2rgb_bt709_table;
         output_sel = 1;
         break;
     case DMA2D_CSC_RX_YUV444_TO_RGB565_709:
+    case DMA2D_CSC_RX_YUV444_TO_RGB565_709_FULL:
         input_sel = 2;
         proc_en = true;
-        table = dma2d_csc_param_yuv2rgb_bt709_table;
+        table = (csc_sel == DMA2D_CSC_RX_YUV444_TO_RGB565_709_FULL) ? dma2d_csc_param_yuv2rgb_bt709_full_table : dma2d_csc_param_yuv2rgb_bt709_table;
         output_sel = 0;
         break;
     default:

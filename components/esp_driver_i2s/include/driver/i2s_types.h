@@ -103,7 +103,7 @@ typedef struct {
 typedef struct {
     int32_t             curr_mclk_hz;        /*!< The current MCLK frequency after tuned */
     int32_t             delta_mclk_hz;       /*!< The current changed MCLK frequency comparing to the initial MCLK frequency */
-    uint32_t            water_mark;          /*!< The water mark of the internal buffer, in percent */
+    uint32_t            water_mark;          /*!< DMA buffer occupancy of the specified channel handle, in percent (0 when the channel does not use DMA) */
 } i2s_tuning_info_t;
 
 typedef struct i2s_channel_obj_t       *i2s_chan_handle_t;     /*!< I2S channel object handle, the control unit of the I2S driver*/

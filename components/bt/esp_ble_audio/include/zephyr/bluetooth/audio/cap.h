@@ -1145,10 +1145,20 @@ struct bt_cap_handover_broadcast_to_unicast_param {
      */
     struct bt_cap_broadcast_source *broadcast_source;
 
-    /** Parameters for the unicast group to be created */
+    /**
+     * @brief Parameters for the unicast group to be created.
+     *
+     * These parameters (and all nested pointers/arrays) shall remain valid until
+     * the procedure has completed.
+     */
     struct bt_cap_unicast_group_param *unicast_group_param;
 
-    /** Parameters for starting the unicast audio */
+    /**
+     * @brief Parameters for starting the unicast audio.
+     *
+     * These parameters (and all nested pointers/arrays) shall remain valid until
+     * the procedure has completed.
+     */
     struct bt_cap_unicast_audio_start_param *unicast_start_param;
 };
 

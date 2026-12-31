@@ -928,13 +928,13 @@ esp_err_t sdmmc_mmc_sanitize(sdmmc_card_t* card, uint32_t timeout_ms)
 
 esp_err_t sdmmc_full_erase(sdmmc_card_t* card)
 {
-    sdmmc_erase_arg_t arg = SDMMC_SD_ERASE_ARG; // erase by default for SD card
+    sdmmc_erase_arg_t arg = SDMMC_ERASE_ARG; // erase on SD, trim on MMC
     esp_err_t err;
     if (card->is_mmc) {
-        arg = sdmmc_mmc_can_sanitize(card) == ESP_OK ? SDMMC_MMC_DISCARD_ARG: SDMMC_MMC_TRIM_ARG;
+        arg = sdmmc_mmc_can_sanitize(card) == ESP_OK ? SDMMC_DISCARD_ARG : SDMMC_ERASE_ARG;
     }
     err = sdmmc_erase_sectors(card, 0, card->csd.capacity, arg);
-    if ((err == ESP_OK) && (arg == SDMMC_MMC_DISCARD_ARG)) {
+    if ((err == ESP_OK) && (arg == SDMMC_DISCARD_ARG)) {
         uint32_t timeout_ms = sdmmc_get_erase_timeout_ms(card, SDMMC_MMC_DISCARD_ARG, card->csd.capacity * ((uint64_t) card->csd.sector_size) / 1024);
         return sdmmc_mmc_sanitize(card, timeout_ms);
     }

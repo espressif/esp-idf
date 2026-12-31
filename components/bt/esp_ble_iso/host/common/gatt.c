@@ -1820,7 +1820,7 @@ int bt_gatt_write(struct bt_conn *conn, struct bt_gatt_write_params *params)
     BT_LE_ASSERT(params);
     BT_LE_ASSERT(params->func);
     BT_LE_ASSERT(params->handle);
-    BT_LE_ASSERT((!params->data ^ !params->length) == 0);
+    BT_LE_ASSERT(params->length == 0 || params->data != NULL);
 
     LOG_DBG("GattWr[%u][%u][%u]", params->handle, params->length, params->offset);
 
@@ -1849,7 +1849,11 @@ int bt_gatt_write_without_response_cb(struct bt_conn *conn, uint16_t handle,
 {
     BT_LE_ASSERT(conn);
     BT_LE_ASSERT(handle);
-    BT_LE_ASSERT((!data ^ !length) == 0);
+    BT_LE_ASSERT(length == 0 || data != NULL);
+
+    if (length == 0) {
+        data = NULL;
+    }
 
     ARG_UNUSED(user_data);
 

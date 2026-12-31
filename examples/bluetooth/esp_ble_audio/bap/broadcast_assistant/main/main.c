@@ -200,9 +200,9 @@ static bool base_subgroup_cb(const esp_ble_audio_bap_base_subgroup_t *subgroup,
         return false;
     }
 
-    /* Caller-owned buffers, memcpy'd into unconditionally: a zeroed codec_cfg
-     * faults, and anything under the Kconfig maximum overflows — that is what
-     * the decoder bounds-checks against, not the real size. */
+    /* Caller-owned buffers: NULL data/meta returns ESP_ERR_INVALID_ARG, and any
+     * buffer smaller than the Kconfig maximum overflows — that is what the
+     * decoder bounds-checks against, not the real size. */
     codec_cfg.data = codec_cfg_data;
     codec_cfg.meta = subgroup_meta[subgroup_count];
 

@@ -5,7 +5,7 @@
  */
 
 /* U-mode domain API. Creates domains, maps the memory provided by the caller into their page tables,
- * checks the entry point and the stack, runs the domain code on the calling task and destroys domains. */
+ * checks the entry point and the stack, runs the domain code on the calling task, stops runs and destroys domains. */
 
 #include <assert.h>
 #include <inttypes.h>
@@ -16,6 +16,7 @@
 #include "esp_memory_utils.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "riscv/rv_utils.h"
 #include "esp_privilege_umode_domain.h"
 #include "esp_private/privilege_domain_address_space.h"
@@ -28,9 +29,13 @@
 static const char *TAG = "esp_privilege";
 
 struct esp_privilege_umode_domain {
-    privilege_domain_address_space_t *space;
-    esp_privilege_umode_domain_entry_t start;
-    bool finalized; /* The memory map is fixed, and the domain can run */
+    privilege_domain_address_space_t *space;  /*!< Address space of the domain, with its page tables */
+    esp_privilege_umode_domain_entry_t start; /*!< Entry point and stack */
+    bool finalized;                           /*!< The memory map is fixed, and the domain can run */
+    uint32_t stop;                            /*!< Set to 1 by the first stop and never cleared. Ends the run in
+                                                   progress and every later run */
+    SemaphoreHandle_t lock;                   /*!< Mutex that a run holds until the run ends */
+    StaticSemaphore_t lock_storage;           /*!< Storage of the mutex */
 };
 
 /* The esp_privilege_umode_domain API allocates, blocks and signals other cores, so it needs a task with interrupts
@@ -133,6 +138,7 @@ esp_err_t esp_privilege_umode_domain_create(esp_privilege_umode_domain_handle_t 
         heap_caps_free(created);
         return err;
     }
+    created->lock = xSemaphoreCreateMutexStatic(&created->lock_storage);
     *domain = created;
     return ESP_OK;
 }
@@ -199,22 +205,43 @@ esp_err_t esp_privilege_umode_domain_run(esp_privilege_umode_domain_handle_t dom
     if (!domain->finalized) {
         return ESP_ERR_INVALID_STATE;
     }
+    /* A domain has one stack, so only one run at a time can use the domain. The run holds the mutex until it ends. A
+     * second run and a destroy see that the domain is in use, and a stop can wait for the end of the run. */
+    const bool taken = xSemaphoreTake(domain->lock, 0) == pdTRUE;
     memset(result, 0, sizeof(*result));
-    privilege_domain_run_context_t context = {0};
+    if (!taken) {
+        /* The mutex is held by another run, or for a moment by a stop that waited */
+        if (!__atomic_load_n(&domain->stop, __ATOMIC_RELAXED)) {
+            return ESP_ERR_INVALID_STATE;
+        }
+        result->reason = ESP_PRIVILEGE_UMODE_DOMAIN_EXIT_STOP;
+        return ESP_OK;
+    }
+    privilege_domain_run_context_t context = {
+        .stop = &domain->stop,
+    };
     /* Runs the entry function in U-mode on this task and returns when the run ends */
     uint64_t returned = esp_privilege_umode_call_code((esp_privilege_umode_fn_t)domain->start.entry, arg0, arg1,
                                                       (void *)(domain->start.stack + domain->start.stack_size),
                                                       privilege_domain_address_space_satp(domain->space), &context);
-    if ((returned >> 32) == RV_UEXIT_FAULT) {
+    switch (returned >> 32) {
+    case RV_UEXIT_FAULT:
         result->reason = ESP_PRIVILEGE_UMODE_DOMAIN_EXIT_FAULT;
         result->fault = context.fault;
         ESP_LOGE(TAG, "Run of domain %p ended: exception cause %" PRIu32 ", pc 0x%08" PRIx32 ", sp 0x%08" PRIx32
                  ", tval 0x%08" PRIx32, domain, result->fault.cause, result->fault.pc, result->fault.regs[2],
                  result->fault.tval);
-    } else {
+        break;
+    case RV_UEXIT_STOPPED:
+        result->reason = ESP_PRIVILEGE_UMODE_DOMAIN_EXIT_STOP;
+        break;
+    default:
         result->reason = ESP_PRIVILEGE_UMODE_DOMAIN_EXIT_RETURN;
         result->value = (int32_t)returned;
+        break;
     }
+    /* Last access of the run to the domain, because another task can destroy the domain once the mutex is given */
+    xSemaphoreGive(domain->lock);
     return ESP_OK;
 }
 
@@ -223,13 +250,38 @@ esp_err_t esp_privilege_umode_domain_destroy(esp_privilege_umode_domain_handle_t
     if (!domain || !domain_in_task_context()) {
         return ESP_ERR_INVALID_ARG;
     }
+    if (xSemaphoreTake(domain->lock, 0) != pdTRUE) {
+        return ESP_ERR_INVALID_STATE;
+    }
     /* Stale translations are flushed on every core before the page tables are freed and the caller may free
      * the memory they map. */
     esp_err_t err = privilege_domain_address_space_flush_all_cores(domain->space);
+    /* A task gives a mutex that it holds before the mutex is deleted */
+    xSemaphoreGive(domain->lock);
     if (err != ESP_OK) {
         return err;
     }
     privilege_domain_address_space_delete(domain->space);
+    vSemaphoreDelete(domain->lock);
     heap_caps_free(domain);
+    return ESP_OK;
+}
+
+esp_err_t esp_privilege_umode_domain_stop(esp_privilege_umode_domain_handle_t domain, TickType_t ticks_to_wait)
+{
+    if (!domain || !domain_in_task_context()) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    /* The flag is set without the mutex, which the run in progress holds. Every entry and return to U-mode checks
+     * the flag, so the next interrupt of the task that runs the domain code ends the run. */
+    __atomic_store_n(&domain->stop, 1, __ATOMIC_RELAXED);
+    if (ticks_to_wait == 0) {
+        return ESP_OK;
+    }
+    /* The run in progress gives the mutex when it ends */
+    if (xSemaphoreTake(domain->lock, ticks_to_wait) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    xSemaphoreGive(domain->lock);
     return ESP_OK;
 }

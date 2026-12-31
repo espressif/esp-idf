@@ -174,6 +174,17 @@ eth_sublayer_transmit()                            [esp_eth_sublayer.c]
 
 ---
 
+### Transform MTU budget
+
+If a hook makes frames longer (for example, MACsec adds up to 32 bytes), set `esp_eth_sublayer_config_t::netif_mtu_overhead` to the largest number of bytes it can add. The sublayer then caps the MTU of every child netif at `ETH_MAX_PAYLOAD_LEN - netif_mtu_overhead`, and applies the cap again after the netif starts or gets an IPv4 address. A smaller MTU set by the application is kept.
+
+* Do not count the 4-byte 802.1Q tag of a VLAN child: the maximum tagged frame size already allows for it.
+* 0 leaves the MTU unchanged.
+* An overhead that would reduce the MTU below 1280 bytes, the IPv6 minimum, is rejected.
+* An application that raises a child MTU after start must respect the cap itself.
+
+---
+
 ## L2TAP Integration
 
 L2TAP provides POSIX-like file-descriptor access to raw Ethernet frames
@@ -229,11 +240,13 @@ VID = 20                       ← EtherType == 0x8100, TCI & 0x0FFF == 20
 
 ---
 
-## Optional TX / RX Hooks
+## Optional hooks
 
 ```c
 esp_eth_sublayer_config_t sub_cfg = ESP_ETH_SUBLAYER_CONFIG_DEFAULT();
 sub_cfg.eth_handle = eth_handle;
+sub_cfg.attach_hook = attach_hook;
+sub_cfg.detach_hook = detach_hook;
 sub_cfg.tx_hook = tx_hook;
 sub_cfg.post_tx_hook = post_tx_hook;
 sub_cfg.rx_hook = rx_hook;
@@ -242,7 +255,11 @@ esp_eth_sublayer_handle_t sub = NULL;
 ESP_ERROR_CHECK(esp_eth_sublayer_new(&sub_cfg, &sub));
 ```
 
-Hooks are called on every frame passing through the sublayer before VLAN demux (RX) or after VLAN tag insertion (TX).  Pass `NULL` for a hook to leave that callback unhooked.  Hooks are fixed at sublayer creation and cannot be changed at runtime.
+Set hooks in the configuration before creating the sublayer. All hooks are optional and share the same `hook_ctx`, which must remain valid until deletion succeeds. Hooks stay fixed for the lifetime of the sublayer.
+
+* `attach_hook(sub, hook_ctx)` runs when the IO provider is ready, just before the sublayer installs the driver RX path, while Ethernet is stopped. For example, an 802.1X session can resolve the IO functions it needs to transmit EAPOL and release received buffers. If the hook fails, it must undo its own work. Creation then returns the error without calling the detach hook and leaves the driver's current RX path unchanged, so a sublayer already using the driver keeps receiving.
+* `detach_hook(sub, hook_ctx)` runs before the sublayer clears the RX path and releases the IO provider. Stop Ethernet and drain outstanding IO before deletion. If deletion fails, keep Ethernet stopped and retry. A successful detach hook runs only once.
+* `rx_hook` and `tx_hook` process frames before VLAN demux on RX and after VLAN tag insertion on TX. Route all traffic through the sublayer so L2 TAP and lwIP share the same transformations. Hooks may query driver properties directly, including properties of the ingress port identified by the RX hook's Ethernet handle.
 
 `post_tx_hook` is an optional companion to `tx_hook`: it is invoked after the TX hook returns `ESP_OK` with `*tx_bufs->buf_count > 0`, so the hook can free any buffers it allocated. It is not called when the TX hook sets `*tx_bufs->buf_count` to 0 or returns an error.
 

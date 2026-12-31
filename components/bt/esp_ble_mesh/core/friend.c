@@ -378,6 +378,7 @@ static struct net_buf *create_friend_pdu(struct bt_mesh_friend *frnd,
                                          struct net_buf_simple *sdu)
 {
     struct net_buf *buf = NULL;
+    size_t mic_len = info->ctl ? BLE_MESH_MIC_LONG : BLE_MESH_MIC_SHORT;
 
     BT_DBG("CreatFrndPDU");
 
@@ -398,6 +399,13 @@ static struct net_buf *create_friend_pdu(struct bt_mesh_friend *frnd,
 
     net_buf_add_be16(buf, info->src);
     net_buf_add_be16(buf, info->dst);
+
+    if (sdu->len + mic_len > net_buf_tailroom(buf)) {
+        BT_ERR("Friend PDU too large: sdu %u mic %u tailroom %u",
+               sdu->len, (unsigned)mic_len, (unsigned)net_buf_tailroom(buf));
+        net_buf_unref(buf);
+        return NULL;
+    }
 
     net_buf_add_mem(buf, sdu->data, sdu->len);
 
@@ -1820,6 +1828,12 @@ void bt_mesh_friend_enqueue_rx(struct bt_mesh_net_rx *rx,
         return;
     }
 
+    if (sbuf->len + (rx->ctl ? BLE_MESH_MIC_LONG : BLE_MESH_MIC_SHORT) >
+        BLE_MESH_ADV_DATA_SIZE - BLE_MESH_NET_HDR_LEN) {
+        BT_ERR("Oversized Friend RX PDU (len %u, ctl %u)", sbuf->len, rx->ctl);
+        return;
+    }
+
     BT_DBG("NetIdx 0x%04x Src 0x%04x Dst 0x%04x",
            rx->sub->net_idx, rx->ctx.addr, rx->ctx.recv_dst);
 
@@ -1854,6 +1868,12 @@ bool bt_mesh_friend_enqueue_tx(struct bt_mesh_net_tx *tx,
 
     if (!bt_mesh_friend_match(tx->sub->net_idx, tx->ctx->addr) ||
         bt_mesh_friend_get() != BLE_MESH_FRIEND_ENABLED) {
+        return matched;
+    }
+
+    if (sbuf->len + ((tx->ctx->app_idx == BLE_MESH_KEY_UNUSED) ? BLE_MESH_MIC_LONG : BLE_MESH_MIC_SHORT) >
+        BLE_MESH_ADV_DATA_SIZE - BLE_MESH_NET_HDR_LEN) {
+        BT_ERR("Oversized Friend TX PDU (len %u)", sbuf->len);
         return matched;
     }
 

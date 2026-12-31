@@ -47,7 +47,7 @@ esp_err_t esp_ble_audio_vocs_register(esp_ble_audio_vocs_t *vocs,
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_vocs_register(vocs, param);
 
@@ -70,7 +70,7 @@ esp_err_t esp_ble_audio_vocs_state_get(esp_ble_audio_vocs_t *inst)
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_vocs_state_get(inst);
 
@@ -91,7 +91,7 @@ esp_err_t esp_ble_audio_vocs_state_set(esp_ble_audio_vocs_t *inst, int16_t offse
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_vocs_state_set(inst, offset);
 
@@ -112,7 +112,7 @@ esp_err_t esp_ble_audio_vocs_location_get(esp_ble_audio_vocs_t *inst)
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_vocs_location_get(inst);
 
@@ -133,7 +133,7 @@ esp_err_t esp_ble_audio_vocs_location_set(esp_ble_audio_vocs_t *inst, uint32_t l
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_vocs_location_set(inst, location);
 
@@ -154,7 +154,7 @@ esp_err_t esp_ble_audio_vocs_description_get(esp_ble_audio_vocs_t *inst)
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_vocs_description_get(inst);
 
@@ -176,7 +176,7 @@ esp_err_t esp_ble_audio_vocs_description_set(esp_ble_audio_vocs_t *inst,
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_vocs_description_set(inst, description);
 
@@ -198,7 +198,7 @@ esp_err_t esp_ble_audio_vocs_client_cb_register(esp_ble_audio_vocs_t *inst,
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     bt_vocs_client_cb_register(inst, cb);
 
@@ -228,7 +228,7 @@ esp_err_t esp_ble_audio_vocs_client_free_instance(esp_ble_audio_vocs_t *inst)
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_vocs_client_free_instance(inst);
 
@@ -268,7 +268,7 @@ esp_err_t esp_ble_audio_vocs_discover(uint16_t conn_handle,
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     conn = bt_le_acl_conn_find(conn_handle);
     if (conn == NULL) {

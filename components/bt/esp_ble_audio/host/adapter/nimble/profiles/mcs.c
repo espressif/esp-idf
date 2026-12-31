@@ -28,6 +28,7 @@
 #include "host/ble_gatt.h"
 #include "host/ble_hs_mbuf.h"
 
+#include "nimble/init.h"
 #include "nimble/server.h"
 
 #include "common/host.h"
@@ -392,6 +393,22 @@ static int inc_ots_attr_handle_set(void)
 }
 #endif /* CONFIG_BT_OTS */
 
+static BT_AUDIO_EXT_RAM_BSS_ATTR bool gmcs_registered;
+static BT_AUDIO_EXT_RAM_BSS_ATTR bool mcs_registered;
+
+bool bt_le_nimble_mcs_is_registered(void)
+{
+    if (!gmcs_registered) {
+        return false;
+    }
+
+#if CONFIG_BT_MCS_INSTANCE_COUNT > 0
+    return mcs_registered;
+#else
+    return true;
+#endif
+}
+
 int bt_le_nimble_gmcs_attr_handle_set(void)
 {
     struct bt_gatt_service *gmcs_svc;
@@ -646,6 +663,21 @@ int bt_le_nimble_gmcs_init(bool ots_included)
 
     LOG_DBG("[N]GmcsInit[%u]", ots_included);
 
+    if (gmcs_registered) {
+#if CONFIG_BT_OTS
+        if (ots_included) {
+            ots = lib_mcs_get_ots();
+            inc_ots_svc_count = (ots && ots->service) ? 1 : 0;
+        }
+#endif /* CONFIG_BT_OTS */
+        return 0;
+    }
+
+    if (bt_le_nimble_is_gatts_started()) {
+        LOG_ERR("[N]GmcsInitAfterStart");
+        return -EBUSY;
+    }
+
 #if CONFIG_BT_OTS
     if (ots_included) {
         inc_ots_svc_count = 1;
@@ -668,13 +700,7 @@ int bt_le_nimble_gmcs_init(bool ots_included)
 
         gmcs_inc_svcs[0] = &gatt_svc_inc_ots[0];
 
-        rc = ble_gatts_count_cfg(gatt_svc_inc_ots);
-        if (rc) {
-            LOG_ERR("[N]IncOtsCountCfgFail[%d]", rc);
-            goto free;
-        }
-
-        rc = ble_gatts_add_svcs(gatt_svc_inc_ots);
+        rc = bt_le_nimble_svc_add(gatt_svc_inc_ots);
         if (rc) {
             LOG_ERR("[N]IncOtsAddSvcsFail[%d]", rc);
             goto free;
@@ -693,17 +719,13 @@ int bt_le_nimble_gmcs_init(bool ots_included)
     gatt_svc_gmcs[0].includes = (const struct ble_gatt_svc_def **)gmcs_inc_svcs;
 #endif /* CONFIG_BT_OTS */
 
-    rc = ble_gatts_count_cfg(gatt_svc_gmcs);
-    if (rc) {
-        LOG_ERR("[N]GmcsCountCfgFail[%d]", rc);
-        goto free;
-    }
-
-    rc = ble_gatts_add_svcs(gatt_svc_gmcs);
+    rc = bt_le_nimble_svc_add(gatt_svc_gmcs);
     if (rc) {
         LOG_ERR("[N]GmcsAddSvcsFail[%d]", rc);
         goto free;
     }
+
+    gmcs_registered = true;
 
     rc = gmcs_svc_check();
     if (rc) {
@@ -714,25 +736,29 @@ int bt_le_nimble_gmcs_init(bool ots_included)
 
 free:
 #if CONFIG_BT_OTS
-    /* Once ble_gatts_add_svcs() succeeds NimBLE keeps the svc_def pointer and
+    /* Once bt_le_nimble_svc_add() succeeds NimBLE keeps the svc_def pointer and
      * offers no per-service unregister, so an added service must be leaked
      * rather than freed into a dangling entry of its global list. */
-    if (ots_included) {
+    if (ots_included && !gmcs_registered) {
         inc_ots_svc_count = 0;
 
-        free(gmcs_inc_svcs);
-        gmcs_inc_svcs = NULL;
+        if (gmcs_inc_svcs != NULL) {
+            free(gmcs_inc_svcs);
+            gmcs_inc_svcs = NULL;
+        }
 
         if (!inc_ots_added) {
-            if (gatt_svc_inc_ots[0].characteristics) {
+            if (gatt_svc_inc_ots[0].characteristics != NULL) {
                 free((void *)gatt_svc_inc_ots[0].characteristics);
                 gatt_svc_inc_ots[0].characteristics = NULL;
             }
-            free(gatt_svc_inc_ots);
-            gatt_svc_inc_ots = NULL;
+            if (gatt_svc_inc_ots != NULL) {
+                free(gatt_svc_inc_ots);
+                gatt_svc_inc_ots = NULL;
+            }
         }
+        gatt_svc_gmcs[0].includes = NULL;
     }
-    gatt_svc_gmcs[0].includes = NULL;
 #endif /* CONFIG_BT_OTS */
     return rc;
 }
@@ -814,13 +840,21 @@ static int mcs_svc_check(void)
 int bt_le_nimble_mcs_init(void)
 {
     uint8_t count = CONFIG_BT_MCS_INSTANCE_COUNT;
-    bool mcs_added = false;
     int rc;
 
     /* NULL when CONFIG_BT_MCS_INSTANCE_COUNT == 0: nothing discrete to add. */
     if (!lib_mcs_server_list_get()) {
         LOG_DBG("[N]McsDiscreteOff");
         return 0;
+    }
+
+    if (mcs_registered) {
+        return 0;
+    }
+
+    if (bt_le_nimble_is_gatts_started()) {
+        LOG_ERR("[N]McsInitAfterStart");
+        return -EBUSY;
     }
 
     LOG_DBG("[N]McsInit[%d]", count);
@@ -843,18 +877,13 @@ int bt_le_nimble_mcs_init(void)
 #endif /* CONFIG_BT_OTS */
     }
 
-    rc = ble_gatts_count_cfg(gatt_svc_mcs);
-    if (rc) {
-        LOG_ERR("[N]McsCountCfgFail[%d]", rc);
-        goto free;
-    }
-
-    rc = ble_gatts_add_svcs(gatt_svc_mcs);
+    rc = bt_le_nimble_svc_add(gatt_svc_mcs);
     if (rc) {
         LOG_ERR("[N]McsAddSvcsFail[%d]", rc);
         goto free;
     }
-    mcs_added = true;
+
+    mcs_registered = true;
 
     rc = mcs_svc_check();
     if (rc) {
@@ -864,12 +893,14 @@ int bt_le_nimble_mcs_init(void)
     return 0;
 
 free:
-    /* Once ble_gatts_add_svcs() succeeds NimBLE keeps the svc_def pointer and
+    /* Once bt_le_nimble_svc_add() succeeds NimBLE keeps the svc_def pointer and
      * offers no per-service unregister, so an added service must be leaked
      * rather than freed into a dangling entry of its global list. */
-    if (!mcs_added) {
-        free(gatt_svc_mcs);
-        gatt_svc_mcs = NULL;
+    if (!mcs_registered) {
+        if (gatt_svc_mcs != NULL) {
+            free(gatt_svc_mcs);
+            gatt_svc_mcs = NULL;
+        }
     }
     return rc;
 }

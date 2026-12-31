@@ -25,6 +25,11 @@ idf_component_register(SRCS "${srcs}"
                        PRIV_REQUIRES "${priv_requires}"
                        LDFRAGMENTS linker.lf)
 
+if(CONFIG_PM_ENABLE)
+    # Keep the power-management system-init registration in pm_impl.c.
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-u esp_pm_impl_init")
+endif()
+
 if(CONFIG_PM_WORKAROUND_FREQ_LIMIT_ENABLED)
     # Force linking init_flash ESP_SYSTEM_INIT_FN to ensure it's not discarded by linker
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-u pm_c5_flash_freq_limit_init_include_func")

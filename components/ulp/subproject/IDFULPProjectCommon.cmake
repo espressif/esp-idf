@@ -3,28 +3,22 @@
 # caller's directory, not this one.
 set(__ULP_SUBPROJECT_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
+# Set the BUILD_* flags the ULP subproject's CMake files use, from the type the
+# application resolved and passed as ULP_TYPE.
 macro(ulp_detect_build_type)
-    # Logic to determine ULP type and set reusable flags
     set(BUILD_RISCV OFF)
     set(BUILD_FSM OFF)
     set(BUILD_LP_CORE OFF)
 
-    # If ULP_TYPE is explicitly set, use it; otherwise fall back to CONFIG checks
-    if(ULP_TYPE)
-        string(TOLOWER "${ULP_TYPE}" ulp_type_lower)
-        if(ulp_type_lower STREQUAL "riscv")
-            set(BUILD_RISCV ON)
-        elseif(ulp_type_lower STREQUAL "fsm")
-            set(BUILD_FSM ON)
-        elseif(ulp_type_lower STREQUAL "lp_core")
-            set(BUILD_LP_CORE ON)
-        endif()
-    elseif(CONFIG_ULP_COPROC_TYPE_RISCV)
+    if(ULP_TYPE STREQUAL "riscv")
         set(BUILD_RISCV ON)
-    elseif(CONFIG_ULP_COPROC_TYPE_LP_CORE)
-        set(BUILD_LP_CORE ON)
-    elseif(CONFIG_ULP_COPROC_TYPE_FSM)
+    elseif(ULP_TYPE STREQUAL "fsm")
         set(BUILD_FSM ON)
+    elseif(ULP_TYPE STREQUAL "lp_core")
+        set(BUILD_LP_CORE ON)
+    else()
+        message(FATAL_ERROR "ULP_TYPE '${ULP_TYPE}' is not riscv, fsm or lp_core. Enable "
+                            "CONFIG_ULP_COPROC_ENABLED and the ULP type in the application's menuconfig.")
     endif()
 endmacro()
 
@@ -34,6 +28,12 @@ macro(ulp_apply_build_type_options)
     # so use C preprocessor definitions for generated ASM rules.
     if(BUILD_FSM AND ULP_PREPROCESS_FSM_ASM_IN_TOOLCHAIN)
         set(CMAKE_ASM_DEFINE_FLAG "-D")
+    endif()
+
+    # With TEE enabled, ESP-IDF headers include the TEE secure service header
+    # unless NON_OS_BUILD is defined. The ULP build does not generate this header.
+    if(CONFIG_SECURE_ENABLE_TEE)
+        add_compile_definitions(NON_OS_BUILD=1)
     endif()
 endmacro()
 

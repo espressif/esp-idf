@@ -7,6 +7,7 @@
 #include "sdkconfig.h"
 #include "unity.h"
 #include "driver/isp.h"
+#include "esp_private/isp_private.h"
 #include "soc/soc_caps.h"
 #include "hal/isp_ll.h"
 
@@ -33,6 +34,33 @@ TEST_CASE("ISP processor exhausted allocation", "[isp]")
     for (int i = 0; i < ISP_LL_PERIPH_NUMS; i++) {
         TEST_ESP_OK(esp_isp_del_processor(isp_proc[i]));
     }
+}
+
+TEST_CASE("ISP recoverable error recovery", "[isp]")
+{
+    esp_isp_processor_cfg_t isp_config = {
+        .clk_hz = 80 * 1000 * 1000,
+        .input_data_source = ISP_INPUT_DATA_SOURCE_CSI,
+        .input_data_color_type = ISP_COLOR_RAW8,
+        .output_data_color_type = ISP_COLOR_RGB565,
+    };
+    isp_proc_handle_t isp_proc = NULL;
+    TEST_ESP_OK(esp_isp_new_processor(&isp_config, &isp_proc));
+    isp_dev_t *hw = (isp_dev_t *)isp_proc->hal.hw;
+
+    TEST_ASSERT_EQUAL_UINT32(1, hw->int_ena.isp_async_fifo_ovf_int_ena);
+    TEST_ASSERT_EQUAL_UINT32(1, hw->int_ena.isp_data_type_setting_err_int_ena);
+
+    isp_ll_enable_intr(hw, ISP_LL_EVENT_ASYNC_FIFO_OVF, false);
+    TEST_ASSERT_EQUAL_UINT32(0, hw->int_ena.isp_async_fifo_ovf_int_ena);
+    TEST_ASSERT_EQUAL_UINT32(1, hw->int_ena.isp_data_type_setting_err_int_ena);
+
+    TEST_ESP_OK(esp_isp_recover_from_error(isp_proc));
+    TEST_ASSERT_EQUAL_UINT32(1, hw->int_ena.isp_async_fifo_ovf_int_ena);
+    TEST_ASSERT_EQUAL_UINT32(1, hw->int_ena.isp_data_type_setting_err_int_ena);
+
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, esp_isp_recover_from_error(NULL));
+    TEST_ESP_OK(esp_isp_del_processor(isp_proc));
 }
 
 /*---------------------------------------------------------------

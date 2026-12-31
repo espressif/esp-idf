@@ -28,11 +28,30 @@ components/esp_eth/test_apps/test_app_eth:
     - lwip
     - soc
 
+components/esp_eth/test_apps/test_app_macsec:
+  enable:
+    - if: SOC_EMAC_SUPPORTED == 1
+      reason: Software MACsec needs no PHY; built where the SoC has Ethernet, tested on ESP32 (board and QEMU) and ESP32-S31 (AES-GCM hardware).
+  depends_components:
+    - esp_eth
+    - mbedtls
+
 components/esp_eth/test_apps/test_app_sublayer:
   enable:
     - if: IDF_TARGET in ["esp32", "esp32p4"]
       reason: ESP32 and ESP32P4 have internal EMAC.
   depends_components:
     - esp_eth
+    - esp_eth_security
     - esp_netif
     - lwip
+    - wpa_supplicant
+
+components/esp_eth/test_apps/test_eth_security_api_minimal:
+  enable:
+    - if: IDF_TARGET in ["esp32", "esp32c3"]
+      reason: Build-only check; ESP32 covers the internal EMAC and Wi-Fi coexistence, ESP32-C3 covers SPI Ethernet.
+  depends_components:
+    - esp_eth
+    - esp_eth_security
+    - wpa_supplicant

@@ -1,0 +1,2 @@
+# The sensor program's own config defaults.
+CONFIG_SENSOR_SAMPLE_RATE_HZ=100

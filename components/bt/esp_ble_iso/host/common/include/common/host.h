@@ -9,6 +9,7 @@
 #define HOST_COMMON_HOST_H_
 
 #include <stdint.h>
+#include <errno.h>
 
 #include <zephyr/autoconf.h>
 #include <zephyr/bluetooth/iso.h>
@@ -44,6 +45,8 @@ void bt_le_host_unlock(void);
 
 int bt_le_host_lock_timeout(void);
 
+int bt_le_host_lock_if_active(void);
+
 /* For the app-facing api/ wrappers, which run on the application's own tasks:
  * acquire, or bail out with the caller's failure value so a task holding a lock
  * of its own never waits here indefinitely - that is the AB-BA edge that
@@ -54,6 +57,16 @@ int bt_le_host_lock_timeout(void);
     do {                                            \
         if (bt_le_host_lock_timeout() != 0) {       \
             return (_err);                          \
+        }                                           \
+    } while (0)
+
+#define BT_LE_HOST_LOCK_OR_RETURN_ERROR()           \
+    do {                                            \
+        int _lock_err = bt_le_host_lock_timeout();  \
+        if (_lock_err != 0) {                       \
+            return (_lock_err == -ESHUTDOWN) ?      \
+                   ESP_ERR_INVALID_STATE :          \
+                   ESP_ERR_TIMEOUT;                 \
         }                                           \
     } while (0)
 

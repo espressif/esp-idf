@@ -51,6 +51,7 @@ extern "C" {
 #define MALLOC_CAP_CACHE_ALIGNED    (1U<<19) ///< Memory must be aligned to the cache line size of any intermediate caches
 #define MALLOC_CAP_SIMD             (1U<<20) ///< Memory must be capable of being used for SIMD instructions (i.e. allow for SIMD-specific-bit data accesses)
 #define MALLOC_CAP_SPIRAM_NO_ENC    (1U<<21) ///< Memory must be in the PSRAM region exempt from flash encryption (plaintext in PSRAM; see CONFIG_SPIRAM_ENC_EXEMPT)
+#define MALLOC_CAP_FAST             (1U<<22) ///< Memory must be fast: average access time (including cache effects) within 10x of the main internal RAM. E.g., excludes RTC fast memory on ESP32-P4 and ESP32-S31
 
 /** @cond */
 /*

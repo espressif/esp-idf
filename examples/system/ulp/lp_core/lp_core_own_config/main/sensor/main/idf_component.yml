@@ -1,0 +1,3 @@
+dependencies:
+  # Fetched from the ESP Component Registry into the sensor program.
+  example/cmp: "^3.3.3"

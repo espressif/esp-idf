@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2024-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2024-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -143,7 +143,9 @@ esp_err_t esp_isp_ae_controller_enable(isp_ae_ctlr_t ae_ctlr)
     ESP_RETURN_ON_FALSE(atomic_compare_exchange_strong(&ae_ctlr->fsm, &expected_fsm, ISP_FSM_ENABLE),
                         ESP_ERR_INVALID_STATE, TAG, "controller not in init state");
 
+    esp_os_enter_critical(&ae_ctlr->isp_proc->spinlock);
     isp_ll_enable_intr(ae_ctlr->isp_proc->hal.hw, ISP_LL_EVENT_AE_MASK, true);
+    esp_os_exit_critical(&ae_ctlr->isp_proc->spinlock);
     isp_ll_ae_enable(ae_ctlr->isp_proc->hal.hw, true);
 
     return ESP_OK;
@@ -156,7 +158,9 @@ esp_err_t esp_isp_ae_controller_disable(isp_ae_ctlr_t ae_ctlr)
     ESP_RETURN_ON_FALSE(atomic_compare_exchange_strong(&ae_ctlr->fsm, &expected_fsm, ISP_FSM_INIT),
                         ESP_ERR_INVALID_STATE, TAG, "controller not in enable state");
 
+    esp_os_enter_critical(&ae_ctlr->isp_proc->spinlock);
     isp_ll_enable_intr(ae_ctlr->isp_proc->hal.hw, ISP_LL_EVENT_AE_MASK, false);
+    esp_os_exit_critical(&ae_ctlr->isp_proc->spinlock);
     isp_ll_ae_enable(ae_ctlr->isp_proc->hal.hw, false);
     esp_intr_disable(ae_ctlr->intr_handle);
 
@@ -224,7 +228,9 @@ esp_err_t esp_isp_ae_controller_set_env_detector(isp_ae_ctlr_t ae_ctlr, const es
 
     isp_ll_clear_intr(ae_ctlr->isp_proc->hal.hw, ISP_LL_EVENT_AE_ENV);
     isp_ll_ae_env_detector_set_period(ae_ctlr->isp_proc->hal.hw, env_config->interval);
+    esp_os_enter_critical(&ae_ctlr->isp_proc->spinlock);
     isp_ll_enable_intr(ae_ctlr->isp_proc->hal.hw, ISP_LL_EVENT_AE_ENV, true);
+    esp_os_exit_critical(&ae_ctlr->isp_proc->spinlock);
 
     return ESP_OK;
 }

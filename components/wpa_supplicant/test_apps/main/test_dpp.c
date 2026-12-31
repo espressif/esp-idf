@@ -54,6 +54,9 @@ static u32 dpp_test_prod_limit_us(void)
     return 0;
 #elif CONFIG_IDF_TARGET_ESP32 || CONFIG_IDF_TARGET_ESP32S2 || CONFIG_IDF_TARGET_ESP32S3 || CONFIG_IDF_TARGET_ESP32C3
     return 305000;
+#elif CONFIG_IDF_TARGET_ESP32C2
+    /* Lower CPU clock than the other Wi-Fi chips with ECC hardware */
+    return 120000;
 #elif SOC_ECC_SUPPORTED
     return 100000;
 #else

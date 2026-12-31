@@ -29,6 +29,8 @@ extern "C" {
 #ifndef MACADDR_LEN
 #define MACADDR_LEN             6
 #endif
+/* Key index for every NM-TK install and delete. */
+#define NAN_NM_TK_KEY_IDX       1
 #define MACADDR_EQUAL(a1, a2)   (memcmp(a1, a2, MACADDR_LEN) == 0)
 #define MACADDR_COPY(dst, src)  (memcpy(dst, src, MACADDR_LEN))
 
@@ -81,6 +83,11 @@ extern "C" {
  * NAN_DATA_LOCK before initiator datapath_req`, `fix(nan): unlock
  * NAN_DATA on all paths in ndp_indication_cb`) trace back to forgotten
  * unlocks; new sites that call the blob must follow this pattern.
+ *
+ * The lock must stay a recursive mutex: some helpers take it while their
+ * caller already holds it (e.g. esp_nan_app_nm_tk_install() from
+ * nan_app_ndp_confirm_cb()). NAN_DATA_UNLOCK() in such a nested helper does
+ * not release the lock, so it must not call esp_nan_internal_* either.
  */
 extern void *s_nan_data_lock;
 #define NAN_DATA_LOCK()   os_mutex_lock(s_nan_data_lock)
@@ -427,6 +434,8 @@ typedef struct {
     uint32_t nik_lifetime;
     /* §7.4 NDI pairwise SA (single secured datapath for now). */
     struct nan_ndi_sec_sa ndi_sec_sa;
+    /* Peer NMI the firmware NM-TK is installed for; all zero if none. */
+    uint8_t nm_tk_holder[MACADDR_LEN];
 #endif
 #ifdef CONFIG_ESP_WIFI_PASN_SUPPORT
     struct nan_pasn_data *nan_pasn_data;

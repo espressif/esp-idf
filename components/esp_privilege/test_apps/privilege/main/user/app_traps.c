@@ -54,6 +54,14 @@ int user_main(uint32_t selector, uint32_t arg)
         return overflow_stack(0, UINT32_MAX);
     case APP_TRAPS_SUM:
         return (int)app_traps_sum(arg);
+    case APP_TRAPS_MASK_INTERRUPTS:
+        CSR_WRITE(UINTTHRESH_CSR, 255);
+        CSR_WRITE(USTATUS_CSR, 0);
+        __attribute__((fallthrough));
+    case APP_TRAPS_MARK_SPIN:
+        *(volatile uint32_t *)arg = 1;
+        for (;;) {
+        }
     case APP_TRAPS_WRITE_JVT:
         CSR_WRITE(JVT_CSR, arg);
         return 0;

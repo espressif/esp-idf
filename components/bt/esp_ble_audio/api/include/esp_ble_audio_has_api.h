@@ -180,7 +180,9 @@ esp_err_t esp_ble_audio_has_client_preset_name_write(esp_ble_audio_has_t *has,
  *
  * @param   features    Hearing Access Service register parameters.
  *
- * @return  ESP_OK on success, or an error code on failure.
+ * @return  ESP_OK on success, ESP_ERR_INVALID_STATE if first-time registration
+ *          is attempted after esp_ble_audio_common_start() on NimBLE (or before
+ *          esp_ble_audio_common_init()), or an error code on failure.
  */
 esp_err_t esp_ble_audio_has_register(const esp_ble_audio_has_features_param_t *features);
 

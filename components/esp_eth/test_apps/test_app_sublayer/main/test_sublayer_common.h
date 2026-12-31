@@ -17,6 +17,10 @@
 #include "esp_netif.h"
 #include "esp_eth.h"
 
+#if CONFIG_ETH_802_1X_ENABLE || CONFIG_ETH_MACSEC_MKA_ENABLE
+#include "esp_private/esp_eth_security_internal.h"
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -45,6 +49,9 @@ typedef struct {
     esp_netif_t *netifs[SUBLAYER_TEST_MAX_NETIFS];
     uint8_t netif_count;
     bool l2tap_registered;
+#if CONFIG_ETH_802_1X_ENABLE || CONFIG_ETH_MACSEC_MKA_ENABLE
+    esp_eth_security_ctx_t *security_ctx;
+#endif
 } sublayer_test_ctx_t;
 
 /**
@@ -77,6 +84,9 @@ esp_netif_t *sublayer_test_create_eth_netif(sublayer_test_ctx_t *ctx,
  * Enable PHY loopback, start ETH driver, and wait for START + CONNECT events.
  */
 void sublayer_test_start_and_wait_connect(sublayer_test_ctx_t *ctx);
+
+/** Destroy tracked netifs and the sublayer while keeping the driver installed. */
+void sublayer_test_delete_sublayer(sublayer_test_ctx_t *ctx);
 
 /**
  * Graceful teardown: stop ETH, destroy tracked netifs, delete sublayer,

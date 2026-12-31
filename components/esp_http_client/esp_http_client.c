@@ -567,7 +567,11 @@ esp_err_t esp_http_client_cancel_request(esp_http_client_handle_t client)
         ESP_LOGD(TAG, "Invalid State: %d", client->state);
         return ESP_ERR_INVALID_STATE;
     }
-    if (esp_transport_close(client->transport) != 0) {
+    esp_err_t close_err = esp_http_client_close(client);
+    /* Drop the body this request cached in fetch_headers(), even if the close
+     * failed */
+    esp_http_client_clear_response_buffer(client);
+    if (close_err != ESP_OK) {
         return ESP_FAIL;
     }
 
@@ -805,6 +809,12 @@ static esp_err_t esp_http_client_prepare_digest_auth(esp_http_client_handle_t cl
         HTTP_GOTO_ON_FALSE_DBG(http_utils_append_string(&client->auth_data->uri, "?", -1), ESP_ERR_NO_MEM, error, TAG, "Failed to append string");
         HTTP_GOTO_ON_FALSE_DBG(http_utils_append_string(&client->auth_data->uri, client->connection_info.query, -1), ESP_ERR_NO_MEM, error, TAG, "Failed to append string");
     }
+
+    /* The digest hashes the method of the request it is sent with (RFC 7616,
+     * section 3.4.3), and the method can change after the 401 that set it: a
+     * followed 303 turns a POST into a GET, and the app can call
+     * esp_http_client_set_method(). */
+    HTTP_GOTO_ON_FALSE_DBG(http_utils_assign_string(&client->auth_data->method, HTTP_METHOD_MAPPING[client->connection_info.method], -1), ESP_ERR_NO_MEM, error, TAG, "failed to assign string");
 
     client->auth_data->cnonce = ((uint64_t)esp_random() << 32) + esp_random();
     auth_response = http_auth_digest(client->connection_info.username, client->connection_info.password, client->auth_data);
@@ -1233,6 +1243,23 @@ esp_err_t esp_http_client_cleanup(esp_http_client_handle_t client)
     return ESP_OK;
 }
 
+/* The content-specific header fields removed when a redirect changes the request
+ * method to GET: the ones RFC 9110, section 15.4, item 5 lists, plus
+ * Content-Digest and Repr-Digest, which RFC 9530 defines in place of Digest.
+ * Content-Length is listed for completeness: the request writer also drops it
+ * from a request without a body. */
+static const char *const s_content_header_fields[] = {
+    "Content-Encoding",
+    "Content-Language",
+    "Content-Location",
+    "Content-Type",
+    "Content-Length",
+    "Digest",
+    "Content-Digest",
+    "Repr-Digest",
+    "Last-Modified",
+};
+
 esp_err_t esp_http_client_set_redirection(esp_http_client_handle_t client)
 {
     if (client == NULL) {
@@ -1259,6 +1286,25 @@ esp_err_t esp_http_client_set_redirection(esp_http_client_handle_t client)
     if (err == ESP_OK) {
         client->redirect_counter ++;
         client->process_again = 1;  // used only in the blocking mode (when esp_http_client_perform() is called)
+        if (client->response->status_code == HttpStatus_SeeOther &&
+            client->connection_info.method != HTTP_METHOD_HEAD) {
+            /* RFC 9110, section 15.4.4: a 303 is followed with a retrieval
+             * request, GET or HEAD, and no body. A HEAD stays a HEAD, so a caller
+             * that asked for headers only does not download the target; any other
+             * method becomes a GET. Done here, when the redirect is followed, so a
+             * 303 handed back with disable_auto_redirect leaves the app's request
+             * as it set it. */
+            client->connection_info.method = HTTP_METHOD_GET;
+            client->post_data = NULL;
+            client->post_len = 0;
+            /* RFC 9110, section 15.4, item 5: on a followed 303 that is not a
+             * HEAD, the content-specific header fields go with the body, whether
+             * the client or the app set them. ESP_ERR_NOT_FOUND only means a field
+             * was not set. */
+            for (size_t i = 0; i < sizeof(s_content_header_fields) / sizeof(s_content_header_fields[0]); i++) {
+                http_header_delete(client->request->headers, s_content_header_fields[i]);
+            }
+        }
     }
     return err;
 }
@@ -1289,7 +1335,13 @@ static esp_err_t esp_http_check_response(esp_http_client_handle_t client)
         case HttpStatus_TemporaryRedirect:
         case HttpStatus_PermanentRedirect:
             if (client->disable_auto_redirect) {
+                /* The app follows redirects itself, so it gets the event even
+                 * without a Location and decides what to do with the 3xx. */
                 http_dispatch_event(client, HTTP_EVENT_REDIRECT, NULL, 0);
+            } else if (client->location == NULL) {
+                /* Nothing to follow: the 3xx is the answer and goes back to
+                 * the caller as-is, instead of failing the request. */
+                break;
             } else {
                 esp_err_t redir_err = esp_http_client_set_redirection(client);
                 if (redir_err != ESP_OK) {
@@ -1859,9 +1911,7 @@ static esp_err_t esp_http_client_connect(esp_http_client_handle_t client)
         }
         client->state = HTTP_STATE_CONNECTED;
 #ifdef CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS
-        /* Perform handle-dependent session-ticket bookkeeping before dispatching the user
-         * callback: a synchronous HTTP_EVENT_ON_CONNECTED handler is permitted to destroy
-         * the client, so dereferencing the handle afterwards would be a UAF (CWE-416). */
+        /* Save the ticket while this TLS session is still open, before user code runs. */
         if (client->session_ticket_state != SESSION_TICKET_UNUSED) {
             esp_transport_ssl_session_ticket_operation(client->transport, ESP_TRANSPORT_SESSION_TICKET_SAVE);
             client->session_ticket_state = SESSION_TICKET_SAVED;

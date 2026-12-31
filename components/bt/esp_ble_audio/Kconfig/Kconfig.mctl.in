@@ -34,9 +34,10 @@ if BT_MCTL
     config BT_MCTL_LOCAL_PLAYER_REMOTE_CONTROL
         bool "Support for remote control of local media players"
         depends on BT_MCTL_LOCAL_PLAYER_CONTROL
+        depends on BT_MPL
         help
             This option enables support for remote control of local media
-            players.
+            players. Requires the built-in Media Player (BT_MPL).
 
     config BT_MCTL_REMOTE_PLAYER_CONTROL
         bool "Support for control of remote media player"

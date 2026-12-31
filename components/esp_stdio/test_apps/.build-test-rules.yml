@@ -20,3 +20,4 @@ components/esp_stdio/test_apps/stdio:
     - esp_rom
     - esp_hal_uart
     - esp_hal_usb
+    - esp_system

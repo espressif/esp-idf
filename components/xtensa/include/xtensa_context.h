@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: MIT
  *
- * SPDX-FileContributor: 2016-2022 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileContributor: 2016-2026 Espressif Systems (Shanghai) CO LTD
  */
 /*
  * Copyright (c) 2015-2019 Cadence Design Systems, Inc.
@@ -270,7 +270,7 @@ STRUCT_END(XtSolFrame)
   otherwise a thread retains ownership of the co-processor even when it loses
   control of the processor. An Xtensa co-processor exception is triggered when
   any co-processor instruction is executed by a thread that is not the owner,
-  and the context switch of that co-processor is then peformed by the handler.
+  and the context switch of that co-processor is then performed by the handler.
   Ownership represents which thread's state is currently in the co-processor.
 
   Co-processors may not be used by interrupt or exception handlers. If an
@@ -291,9 +291,10 @@ STRUCT_END(XtSolFrame)
   XT_CPENABLE
     The contents of a non-running thread's CPENABLE register.
     It represents the co-processors owned (and whose state is still needed)
-    by the thread. When a thread is preempted, its CPENABLE is saved here.
-    When a thread solicits a context-swtich, its CPENABLE is cleared - the
-    compiler has saved the (caller-saved) co-proc state if it needs to.
+    by the thread. When a thread is preempted or solicits a context-switch,
+    its CPENABLE is saved here, so the thread keeps ownership of its co-procs
+    and their full state (including control and status registers) is saved
+    if another thread takes them.
     When a non-running thread loses ownership of a CP, its bit is cleared.
     When a thread runs, it's XT_CPENABLE is loaded into the CPENABLE reg.
     Avoids co-processor exceptions when no change of ownership is needed.
@@ -309,10 +310,11 @@ STRUCT_END(XtSolFrame)
   XT_CP_CS_ST
     A bitmask with the same layout as CPENABLE, a bit per co-processor.
     Indicates whether callee-saved state is saved in the state save area.
-    Callee-saved state is saved by itself on a solicited context switch,
-    and restored when needed by the coprocessor exception handler.
-    Unsolicited switches will cause the entire coprocessor to be saved
-    when necessary.
+    Callee-saved state is saved by itself on a solicited context switch.
+    The coprocessor exception handler restores it only when the full state
+    is not saved (XT_CPSTORED bit clear). A thread keeps ownership of its
+    co-procs across both kinds of context switch, so their full state is
+    saved and restored if another thread takes them.
 
   XT_CP_ASA
     Pointer to the aligned save area.  Allows it to be aligned more than

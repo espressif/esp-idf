@@ -508,10 +508,14 @@ typedef struct {
 typedef struct {
     gpio_num_t clk;                /*!< PDM clk pin, output */
     gpio_num_t dout;               /*!< DATA pin, output */
+    gpio_num_t dout_neg;           /*!< Inverted output GPIO for dout, used only when dout_differential is set */
+    bool dout_differential;        /*!< Enable differential output on dout and dout_neg */
 #if SOC_I2S_PDM_MAX_TX_LINES > 1
     gpio_num_t dout2;              /*!< The second data pin for the DAC dual-line mode,
                                     *   only take effect when the line mode is `I2S_PDM_TX_TWO_LINE_DAC`
                                     */
+    gpio_num_t dout2_neg;          /*!< Inverted output GPIO for dout2, used only when dout2_differential is set */
+    bool dout2_differential;       /*!< Enable differential output on dout2 and dout2_neg in dual-line DAC mode */
 #endif
     struct {
         uint32_t   clk_inv: 1;     /*!< Set 1 to invert the clk output */

@@ -179,6 +179,7 @@ esp_err_t test_domain_load_app_with(const uint8_t *elf, size_t size, uint32_t ca
 static void runner_task(void *arg)
 {
     test_runner_t *runner = arg;
+    __atomic_store_n(&runner->started, 1, __ATOMIC_RELEASE);
     runner->err = esp_privilege_umode_domain_run(runner->domain, runner->selector, runner->arg, &runner->result);
     xSemaphoreGive(runner->done);
     /* The task that waits for the run deletes this task */
@@ -207,4 +208,12 @@ void test_runner_wait(test_runner_t *runner)
     delete_runner(runner);
     TEST_ASSERT_TRUE(ended);
     TEST_ESP_OK(runner->err);
+}
+
+void test_runner_stop(test_runner_t *runner)
+{
+    const esp_err_t err = esp_privilege_umode_domain_stop(runner->domain, pdMS_TO_TICKS(5000));
+    test_runner_wait(runner);
+    TEST_ESP_OK(err);
+    TEST_ASSERT_EQUAL(ESP_PRIVILEGE_UMODE_DOMAIN_EXIT_STOP, runner->result.reason);
 }

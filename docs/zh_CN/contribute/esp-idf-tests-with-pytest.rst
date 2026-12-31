@@ -839,18 +839,18 @@ Pytest 使用技巧
 
     def test_hello_world(
         dut: IdfDut,
-        log_performance: Callable[[str, object], None],
+        log_performance: Callable[..., None],
     ) -> None:
-        log_performance('test', 1)
+        log_performance('test', 1, 'ms')
 
 
-以上示例可实现用预定义格式 ``[performance][test]: 1`` 记录性能数据，并在指定 ``--junitxml <filepath>`` 的情况下将其记录在 JUnit 报告的 ``properties`` tag 下。相应的 JUnit 测试用例节点如下所示：
+以上示例可实现用预定义格式 ``[Performance][test]: 1 ms`` 记录性能数据，并在指定 ``--junitxml <filepath>`` 的情况下将其记录在 JUnit 报告的 ``properties`` tag 下。相应的 JUnit 测试用例节点如下所示：
 
 .. code:: html
 
     <testcase classname="examples.get-started.hello_world.pytest_hello_world" file="examples/get-started/hello_world/pytest_hello_world.py" line="13" name="esp32.default.test_hello_world" time="8.389">
         <properties>
-            <property name="test" value="1"/>
+            <property name="test" value="1 ms"/>
         </properties>
     </testcase>
 

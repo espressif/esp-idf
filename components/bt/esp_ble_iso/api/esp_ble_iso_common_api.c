@@ -59,7 +59,7 @@ esp_err_t esp_ble_iso_server_register(esp_ble_iso_server_t *server)
 {
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_iso_server_register(server);
 
@@ -76,7 +76,7 @@ esp_err_t esp_ble_iso_server_unregister(esp_ble_iso_server_t *server)
 {
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_iso_server_unregister(server);
 
@@ -96,7 +96,7 @@ esp_err_t esp_ble_iso_cig_create(esp_ble_iso_cig_param_t *param,
 {
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_iso_cig_create(param, out_cig);
 
@@ -114,7 +114,7 @@ esp_err_t esp_ble_iso_cig_reconfigure(esp_ble_iso_cig_t *cig,
 {
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_iso_cig_reconfigure(cig, param);
 
@@ -131,7 +131,7 @@ esp_err_t esp_ble_iso_cig_terminate(esp_ble_iso_cig_t *cig)
 {
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_iso_cig_terminate(cig);
 
@@ -155,7 +155,7 @@ esp_err_t esp_ble_iso_chan_connect(esp_ble_iso_connect_param_t *param,
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     conn = bt_le_acl_conn_find(conn_handle);
     if (conn == NULL) {
@@ -183,7 +183,7 @@ esp_err_t esp_ble_iso_chan_disconnect(esp_ble_iso_chan_t *chan)
 {
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_iso_chan_disconnect(chan);
 
@@ -216,7 +216,7 @@ esp_err_t esp_ble_iso_setup_data_path(const esp_ble_iso_chan_t *chan, uint8_t di
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_iso_setup_data_path(chan, dir, path);
 
@@ -237,7 +237,7 @@ esp_err_t esp_ble_iso_remove_data_path(const esp_ble_iso_chan_t *chan, uint8_t d
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_iso_remove_data_path(chan, dir);
 
@@ -259,7 +259,7 @@ esp_err_t esp_ble_iso_big_register_cb(esp_ble_iso_big_cb_t *cb)
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_iso_big_register_cb(cb);
 
@@ -281,7 +281,7 @@ esp_err_t esp_ble_iso_big_ext_adv_add(esp_ble_iso_ext_adv_info_t *info)
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_le_ext_adv_new(info->adv_handle, info->addr_type,
                             info->addr, info->sid);
@@ -303,7 +303,7 @@ esp_err_t esp_ble_iso_big_ext_adv_delete(esp_ble_iso_ext_adv_info_t *info)
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_le_ext_adv_delete(info->adv_handle);
 
@@ -324,7 +324,7 @@ esp_err_t esp_ble_iso_big_create(uint8_t adv_handle,
     void *adv;
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     adv = bt_le_ext_adv_find(adv_handle);
     if (adv == NULL) {
@@ -353,7 +353,7 @@ esp_err_t esp_ble_iso_big_sync(uint16_t sync_handle,
     void *per_adv_sync;
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     per_adv_sync = bt_le_per_adv_sync_find(sync_handle);
     if (per_adv_sync == NULL) {
@@ -377,7 +377,7 @@ esp_err_t esp_ble_iso_big_terminate(esp_ble_iso_big_t *big)
 {
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_iso_big_terminate(big);
 
@@ -396,7 +396,7 @@ esp_err_t esp_ble_iso_chan_get_info(esp_ble_iso_chan_t *chan,
 {
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_iso_chan_get_info(chan, info);
 
@@ -415,7 +415,7 @@ esp_err_t esp_ble_iso_chan_get_tx_sync(esp_ble_iso_chan_t *chan,
 {
     int err;
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_iso_chan_get_tx_sync(chan, info);
 
@@ -444,7 +444,7 @@ esp_err_t esp_ble_iso_chan_send(esp_ble_iso_chan_t *chan,
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_iso_chan_send(chan, &buf, seq_num);
 
@@ -474,7 +474,7 @@ esp_err_t esp_ble_iso_chan_send_ts(esp_ble_iso_chan_t *chan,
         return ESP_ERR_INVALID_ARG;
     }
 
-    BT_LE_HOST_LOCK_OR_RETURN(ESP_ERR_TIMEOUT);
+    BT_LE_HOST_LOCK_OR_RETURN_ERROR();
 
     err = bt_iso_chan_send_ts(chan, &buf, seq_num, ts);
 
@@ -545,7 +545,7 @@ esp_err_t esp_ble_iso_common_deinit(const esp_ble_iso_deinit_info_t *info)
 
     err = bt_le_host_deinit();
     if (err) {
-        return (err == -EBUSY) ? ESP_ERR_INVALID_STATE : ESP_ERR_TIMEOUT;
+        return (err == -EBUSY || err == -EINVAL) ? ESP_ERR_INVALID_STATE : ESP_ERR_TIMEOUT;
     }
 
     if (reset_ext_adv) {

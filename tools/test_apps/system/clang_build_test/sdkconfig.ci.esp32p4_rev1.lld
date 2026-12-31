@@ -1,0 +1,4 @@
+# Build test: link with LLD instead of GNU ld (esp32p4 revisions below v3.0)
+CONFIG_IDF_TARGET="esp32p4"
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+CONFIG_COMPILER_USE_LLD=y

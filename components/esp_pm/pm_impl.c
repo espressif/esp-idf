@@ -226,6 +226,9 @@ static const char* TAG = "pm";
 
 static void do_switch(pm_mode_t new_mode);
 static void leave_idle(void);
+#if CONFIG_FREERTOS_USE_TICKLESS_IDLE
+static inline bool periph_should_skip_light_sleep(void);
+#endif
 static void on_freq_update(uint32_t old_ticks_per_us, uint32_t ticks_per_us);
 
 pm_mode_t esp_pm_impl_get_mode(esp_pm_lock_type_t type, int arg)
@@ -783,6 +786,21 @@ static void IRAM_ATTR leave_idle(void)
     }
 }
 
+/* Release this core's RTOS PM lock once it is idle. The caller masks interrupts, so that an
+ * interrupt cannot take the lock again through leave_idle() before the caller acts on it. */
+FORCE_INLINE_ATTR void enter_idle(void)
+{
+    int core_id = xPortGetCoreID();
+    if (!s_core_idle[core_id]
+#ifdef CONFIG_FREERTOS_USE_TICKLESS_IDLE
+    && !periph_should_skip_light_sleep()
+#endif
+    ) {
+        esp_pm_lock_release(s_rtos_lock_handle[core_id]);
+        s_core_idle[core_id] = true;
+    }
+}
+
 #if CONFIG_FREERTOS_USE_TICKLESS_IDLE
 
 esp_err_t esp_pm_register_skip_light_sleep_callback(skip_light_sleep_cb_t cb)
@@ -830,6 +848,14 @@ static inline bool IRAM_ATTR periph_should_skip_light_sleep(void)
     return false;
 }
 
+/* Light sleep is blocked by the PM mode, a mode switch, or a peripheral veto. Unlike
+ * should_skip_light_sleep(), this neither consumes the other core's one-shot skip request
+ * nor updates s_skipped_light_sleep. */
+FORCE_INLINE_ATTR bool light_sleep_blocked(void)
+{
+    return (s_mode != PM_MODE_LIGHT_SLEEP) || s_is_switching || periph_should_skip_light_sleep();
+}
+
 static inline bool IRAM_ATTR should_skip_light_sleep(int core_id)
 {
 #if CONFIG_FREERTOS_NUMBER_OF_CORES == 2
@@ -840,11 +866,7 @@ static inline bool IRAM_ATTR should_skip_light_sleep(int core_id)
     }
 #endif // CONFIG_FREERTOS_NUMBER_OF_CORES == 2
 
-    if (s_mode != PM_MODE_LIGHT_SLEEP || s_is_switching || periph_should_skip_light_sleep()) {
-        s_skipped_light_sleep[core_id] = true;
-    } else {
-        s_skipped_light_sleep[core_id] = false;
-    }
+    s_skipped_light_sleep[core_id] = light_sleep_blocked();
     return s_skipped_light_sleep[core_id];
 }
 
@@ -869,7 +891,9 @@ static inline void IRAM_ATTR other_core_should_skip_light_sleep(int core_id)
  * interrupts masked, so WFI cannot be issued there. Phase 1 arms the LP alarm, suppresses the OS
  * tick, and records the wake deadline in s_waiti_plan[]; phase 2 runs in esp_vApplicationIdleHook()
  * on the next idle-loop iteration to enter WFI, disarm, restore the tick, and advance xTickCount
- * via xTaskCatchUpTicks() on core 0.
+ * via xTaskCatchUpTicks() on core 0. Before entering WFI, phase 2 rechecks light-sleep eligibility
+ * under s_switch_lock and drops the plan if light sleep has become available. A one-shot skip forced
+ * by the other core does not prepare a plan: that core takes plain WFI and retries on the next tick.
  * esp_pm_impl_waiti() handles plain WFI for shorter idle windows.
  * --------------------------------------------------------------------------------------------------------------- */
 
@@ -981,21 +1005,42 @@ static bool tickless_waiti_enter(void)
         return false;
     }
 
+    /* An interrupt after esp_pm_impl_idle_hook() takes the RTOS lock again through leave_idle().
+     * Drop it here and keep interrupts masked through the recheck, so that such an interrupt does
+     * not make the recheck see light sleep as blocked. Interrupts are enabled again before WFI,
+     * so one arriving after the recheck can still take the lock before this core parks. */
+    portDISABLE_INTERRUPTS();
+    enter_idle();
+
     portENTER_CRITICAL(&s_switch_lock);
     s_waiti_plan[core_id].valid = false;
 
+    /* The plan was prepared in the previous idle-loop pass. PM locks and peripheral
+     * state can change before this phase enters WAITI, so recheck under the switch lock.
+     *
+     * The recheck must not consume a skip request from the other core: one made after the
+     * plan stays pending for the next vApplicationSleep(), which takes plain WFI for it.
+     * Consuming it here would keep this core in WAITI for the whole plan instead. */
+    bool light_sleep_allowed = !light_sleep_blocked();
     int64_t remaining_us = s_waiti_plan[core_id].deadline_us - esp_timer_get_time();
-    if ((remaining_us < configEXPECTED_IDLE_TIME_BEFORE_SLEEP * portTICK_PERIOD_MS * 1000LL)
+    const int64_t min_idle_us = configEXPECTED_IDLE_TIME_BEFORE_SLEEP * portTICK_PERIOD_MS * 1000LL;
+    if (light_sleep_allowed || (remaining_us < min_idle_us)
 #if CONFIG_FREERTOS_NUMBER_OF_CORES > 1
         /* core 0 owns the global tick; it must not suppress it while core 1 is still active. */
         || (core_id == 0 && !(s_waiti_parked_mask & BIT(1)))
 #endif
         ) {
+        if (light_sleep_allowed) {
+            /* Light sleep is available now. Skip the plain WFI in esp_pm_impl_waiti()
+             * so this idle pass can continue to vApplicationSleep(). */
+            s_skipped_light_sleep[core_id] = false;
+        }
         /* Abort without Claim/CatchUp: systimer counter kept running while the alarm int was
          * masked, so the next SysTickIsrHandler will recover missed ticks via its diff path. */
         tickless_waiti_disarm_alarm(core_id);
         tickless_waiti_restore_sys_tick_intr(core_id);
         portEXIT_CRITICAL(&s_switch_lock);
+        portENABLE_INTERRUPTS();
         return false;
     }
 
@@ -1011,6 +1056,7 @@ static bool tickless_waiti_enter(void)
 #endif
 #endif
     portEXIT_CRITICAL(&s_switch_lock);
+    portENABLE_INTERRUPTS();
 
     if (stop_global_tick) {
         /* Tick hook no longer runs while the global tick is suppressed, so the watchdogs it feeds
@@ -1142,6 +1188,12 @@ void vApplicationSleep( TickType_t xExpectedIdleTime )
 {
     portENTER_CRITICAL(&s_switch_lock);
     int core_id = xPortGetCoreID();
+#if CONFIG_PM_TICKLESS_IDLE_WAITI
+    bool forced_skip = false;
+#if CONFIG_FREERTOS_NUMBER_OF_CORES == 2
+    forced_skip = s_skip_light_sleep[core_id];
+#endif
+#endif
     if (!should_skip_light_sleep(core_id)) {
         /* Calculate how much we can sleep */
         int64_t sleep_time_us = pm_get_min_idle_us(xExpectedIdleTime);
@@ -1196,6 +1248,10 @@ void vApplicationSleep( TickType_t xExpectedIdleTime )
             /* core 0 owns the global tick; it must not suppress it while core 1 is still active. */
             && (core_id != 0 || (s_waiti_parked_mask & BIT(1)))
 #endif
+            /* A skip forced by the other core skips one light-sleep attempt, so that the other
+             * core's interrupts can run. Take plain WFI and retry on the next tick rather than
+             * parking in WAITI for the whole idle period. */
+            && !forced_skip
         ) {
             s_waiti_plan[core_id].deadline_us = esp_timer_get_time() + sleep_time_us;
             s_waiti_plan[core_id].valid = true;
@@ -1339,8 +1395,6 @@ void esp_pm_impl_init(void)
 }
 
 #if CONFIG_PM_ENABLE
-/* The interrupt vectors call esp_pm_impl_isr_hook() when CONFIG_PM_ENABLE is set,
- * which links this file, and with it this registration, into every such app. */
 ESP_SYSTEM_INIT_FN(init_pm, SECONDARY, BIT(0), 201)
 {
     esp_pm_impl_init();
@@ -1357,14 +1411,7 @@ void esp_pm_impl_idle_hook(void)
 #else
     uint32_t state = portSET_INTERRUPT_MASK_FROM_ISR();
 #endif
-    if (!s_core_idle[core_id]
-#ifdef CONFIG_FREERTOS_USE_TICKLESS_IDLE
-    && !periph_should_skip_light_sleep()
-#endif
-    ) {
-        esp_pm_lock_release(s_rtos_lock_handle[core_id]);
-        s_core_idle[core_id] = true;
-    }
+    enter_idle();
 #if CONFIG_FREERTOS_SMP
     portRESTORE_INTERRUPTS(state);
 #else

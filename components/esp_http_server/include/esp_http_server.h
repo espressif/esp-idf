@@ -1779,12 +1779,16 @@ void *httpd_get_global_transport_ctx(httpd_handle_t handle);
  * @note    If the connection on @p sockfd already closed and a new client uses the fd,
  *          the new client is closed. Stop using an fd when httpd_config_t::close_fn runs.
  *
+ * @note    On the HTTP server task it neither waits nor fails for lack of a
+ *          control queue slot. The close runs after the work already queued,
+ *          and the session is not served meanwhile.
+ *
  * @param[in] handle    Handle to server returned by httpd_start
  * @param[in] sockfd    The socket descriptor of the session to be closed
  *
  * @return
  *  - ESP_OK    : On successfully initiating closure
- *  - ESP_FAIL  : Failure to queue work
+ *  - ESP_FAIL  : Failure to queue work (not on the HTTP server task)
  *  - ESP_ERR_NOT_FOUND   : Socket fd not found
  *  - ESP_ERR_INVALID_ARG : Null arguments
  */

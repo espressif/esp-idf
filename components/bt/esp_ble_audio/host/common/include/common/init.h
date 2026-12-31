@@ -51,6 +51,8 @@ int bt_le_ascs_init(void);
 
 int bt_le_ascs_deinit(void);
 
+int bt_le_pacs_init(void);
+
 int bt_le_pacs_deinit(void);
 
 int bt_le_csis_deinit(const void *svc_inst);
@@ -65,7 +67,7 @@ int bt_le_gtbs_init(void);
 
 int bt_le_gtbs_deinit(void);
 
-int bt_le_tbs_init(void);
+int bt_le_tbs_init(uint8_t bearer_index);
 
 int bt_le_tbs_deinit(uint8_t bearer_index);
 
@@ -78,6 +80,14 @@ int bt_le_vcp_vol_rend_init(void);
 int bt_le_micp_mic_dev_init(void);
 
 int bt_le_audio_start(void *info);
+
+bool bt_le_audio_is_started(void);
+
+bool bt_le_audio_gmas_role_locked(void);
+
+uint32_t bt_le_audio_init_gen_get(void);
+
+bool bt_le_audio_svc_add_allowed(uint16_t svc_uuid);
 
 void bt_le_audio_lib_compressed_out(uint8_t log_level, uint32_t log_index, size_t arg_cnt, ...);
 

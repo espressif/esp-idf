@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* Prepares the CPU to resume U-mode code */
+/* Prepares the CPU to resume U-mode code, or to end the run when a stop is requested */
 
 #include "sdkconfig.h"
 #include "soc/soc_caps.h"
@@ -16,7 +16,8 @@
 /**
  * @brief Prepare the CPU to resume a task in U-mode
  *
- * Switches the CPU state to the U-mode code of the task.
+ * Switches the CPU state to the U-mode code of the task. When a stop is requested, sets the status of the run to
+ * RV_UEXIT_STOPPED and mepc to RV_USER_RETURN_ADDRESS, where the run ends as after the return of the entry function.
  *
  * @note Must be called with interrupts disabled and with the user sp in mscratch.
  *
@@ -25,6 +26,15 @@
     .global rv_user_trap_resume
     .type rv_user_trap_resume, @function
 rv_user_trap_resume:
+    lw      t1, RV_UCTX_RUNTIME(t0)
+    lw      t1, RV_URUN_STOP(t1)
+    lw      t1, 0(t1)
+    beqz    t1, .Lresume_user
+    li      t1, RV_USER_RETURN_ADDRESS
+    csrw    mepc, t1
+    li      t1, RV_UEXIT_STOPPED
+    sw      t1, RV_UCTX_STATUS(t0)
+.Lresume_user:
     /* Disable the CPU extensions that hold task state, so that U-mode code cannot change the extension registers */
 
     /* Disable the FPU for U-mode code */

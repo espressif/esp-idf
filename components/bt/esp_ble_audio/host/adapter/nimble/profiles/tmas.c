@@ -21,9 +21,11 @@
 #include "host/ble_gatt.h"
 #include "host/ble_hs_mbuf.h"
 
+#include "nimble/init.h"
 #include "nimble/server.h"
 
 #include "common/host.h"
+#include "common/audio_attr.h"
 
 #include "../../../lib/include/lib_exports.h"
 
@@ -54,6 +56,13 @@ static const struct ble_gatt_svc_def gatt_svc_tmas[] = {
         0, /* No more services. */
     },
 };
+
+static BT_AUDIO_EXT_RAM_BSS_ATTR bool tmas_registered;
+
+bool bt_le_nimble_tmas_is_registered(void)
+{
+    return tmas_registered;
+}
 
 int bt_le_nimble_tmas_attr_handle_set(void)
 {
@@ -132,19 +141,19 @@ int bt_le_nimble_tmas_init(void)
 {
     int rc;
 
-    LOG_DBG("[N]TmasInit");
-
-    rc = ble_gatts_count_cfg(gatt_svc_tmas);
-    if (rc) {
-        LOG_ERR("[N]TmasCountCfgFail[%d]", rc);
-        return rc;
+    if (tmas_registered) {
+        return 0;
     }
 
-    rc = ble_gatts_add_svcs(gatt_svc_tmas);
+    LOG_DBG("[N]TmasInit");
+
+    rc = bt_le_nimble_svc_add(gatt_svc_tmas);
     if (rc) {
         LOG_ERR("[N]TmasAddSvcsFail[%d]", rc);
         return rc;
     }
+
+    tmas_registered = true;
 
     rc = tmas_svc_check();
     if (rc) {

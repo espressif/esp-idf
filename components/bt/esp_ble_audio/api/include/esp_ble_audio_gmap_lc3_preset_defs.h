@@ -8,6 +8,8 @@
 #ifndef ESP_BLE_AUDIO_GMAP_LC3_PRESET_DEFS_H_
 #define ESP_BLE_AUDIO_GMAP_LC3_PRESET_DEFS_H_
 
+#include "esp_assert.h"
+
 #include <zephyr/bluetooth/audio/gmap_lc3_preset.h>
 
 #include "esp_ble_audio_bap_lc3_preset_defs.h"
@@ -38,6 +40,8 @@ extern "C" {
 #define ESP_BLE_AUDIO_GMAP_LC3_PRESET_DEFINE(_name, _freq, _duration, _loc, _len, \
                                              _frames_per_sdu, _stream_context, \
                                              _interval, _sdu, _rtn, _latency, _pd) \
+    ESP_STATIC_ASSERT(CONFIG_BT_AUDIO_CODEC_CFG_MAX_METADATA_SIZE >= 4, \
+                      "BT_AUDIO_CODEC_CFG_MAX_METADATA_SIZE must be >= 4 for LC3 presets"); \
     static uint8_t codec_cfg_data_##_name[CONFIG_BT_AUDIO_CODEC_CFG_MAX_DATA_SIZE] = \
         ESP_BLE_AUDIO_CODEC_CFG_LC3_DATA(_freq, _duration, _loc, _len, _frames_per_sdu); \
     static uint8_t codec_cfg_meta_##_name[CONFIG_BT_AUDIO_CODEC_CFG_MAX_METADATA_SIZE] = \

@@ -23,6 +23,7 @@
 #include "host/ble_gatt.h"
 #include "host/ble_hs_mbuf.h"
 
+#include "nimble/init.h"
 #include "nimble/server.h"
 
 #include "common/host.h"
@@ -203,6 +204,8 @@ static struct ble_gatt_svc_def *tbs_svc_def_new(uint16_t *anchor)
 }
 #endif /* CONFIG_BT_TBS_BEARER_COUNT > 0 */
 
+static BT_AUDIO_EXT_RAM_BSS_ATTR bool gtbs_registered;
+
 int bt_le_nimble_gtbs_attr_handle_set(void)
 {
     struct bt_gatt_service *gtbs_svc;
@@ -280,19 +283,19 @@ int bt_le_nimble_gtbs_init(void)
 {
     int rc;
 
-    LOG_DBG("[N]GtbsInit");
-
-    rc = ble_gatts_count_cfg(gatt_svc_gtbs);
-    if (rc) {
-        LOG_ERR("[N]GtbsCountCfgFail[%d]", rc);
-        return rc;
+    if (gtbs_registered) {
+        return 0;
     }
 
-    rc = ble_gatts_add_svcs(gatt_svc_gtbs);
+    LOG_DBG("[N]GtbsInit");
+
+    rc = bt_le_nimble_svc_add(gatt_svc_gtbs);
     if (rc) {
         LOG_ERR("[N]GtbsAddSvcsFail[%d]", rc);
         return rc;
     }
+
+    gtbs_registered = true;
 
     rc = gtbs_svc_check();
     if (rc) {
@@ -347,15 +350,13 @@ int bt_le_nimble_tbs_attr_handle_set(void)
 }
 
 #if CONFIG_BT_TBS_BEARER_COUNT > 0
-static int tbs_svc_check(void)
+static int tbs_svc_check(const struct bt_gatt_service *tbs_svc)
 {
-    struct bt_gatt_service *tbs_list;
     const struct bt_uuid_16 *uuid;
     bool chr_found;
 
-    tbs_list = lib_tbs_server_list_get();
-    if (!tbs_list) {
-        LOG_ERR("[N]TbsSvcListGetFail");
+    if (!tbs_svc || !tbs_svc->attrs || tbs_svc->attr_count == 0) {
+        LOG_ERR("[N]TbsSvcGetFail");
         return -ENODEV;
     }
 
@@ -368,8 +369,8 @@ static int tbs_svc_check(void)
 
         chr_found = false;
 
-        for (size_t i = 0; i < tbs_list[0].attr_count; i++) {
-            uuid = (const struct bt_uuid_16 *)(tbs_list[0].attrs + i)->uuid;
+        for (size_t i = 0; i < tbs_svc->attr_count; i++) {
+            uuid = (const struct bt_uuid_16 *)(tbs_svc->attrs + i)->uuid;
 
             if (uuid && uuid->uuid.type == BT_LE_NIMBLE_GATT_UUID_TO_Z(check->u.type) &&
                     uuid->val == check->value) {
@@ -388,57 +389,66 @@ static int tbs_svc_check(void)
 }
 #endif /* CONFIG_BT_TBS_BEARER_COUNT > 0 */
 
-int bt_le_nimble_tbs_init(void)
+int bt_le_nimble_tbs_init(uint8_t bearer_index)
 {
 #if CONFIG_BT_TBS_BEARER_COUNT > 0
     struct bt_gatt_service *tbs_list;
     int rc;
-    int i;
+
+    if (bearer_index >= CONFIG_BT_TBS_BEARER_COUNT) {
+        LOG_ERR("[N]TbsInvBearerIdx[%u]", bearer_index);
+        return -EINVAL;
+    }
 
     tbs_list = lib_tbs_server_list_get();
     if (!tbs_list) {
         return 0;
     }
 
-    /* Runs once per bearer registration and gets no index, so sweep for the slot
-     * that is registered but not yet added - as bt_le_bluedroid_tbs_init() does. */
-    for (i = 0; i < CONFIG_BT_TBS_BEARER_COUNT; i++) {
-        if (tbs_list[i].attr_count == 0 || tbs_svc_defs[i]) {
-            continue;
-        }
-
-        LOG_DBG("[N]TbsInit[%d]", i);
-
-        tbs_svc_defs[i] = tbs_svc_def_new(&tbs_anchor_handle[i]);
-        if (!tbs_svc_defs[i]) {
-            LOG_ERR("[N]TbsSvcDefAllocFail[%d]", i);
-            return -ENOMEM;
-        }
-
-        rc = ble_gatts_count_cfg(tbs_svc_defs[i]);
-        if (rc) {
-            LOG_ERR("[N]TbsCountCfgFail[%d]", rc);
-            goto free;
-        }
-
-        rc = ble_gatts_add_svcs(tbs_svc_defs[i]);
-        if (rc) {
-            LOG_ERR("[N]TbsAddSvcsFail[%d]", rc);
-            goto free;
-        }
+    if (tbs_list[bearer_index].attrs == NULL || tbs_list[bearer_index].attr_count == 0) {
+        LOG_ERR("[N]TbsNotReg[%u]", bearer_index);
+        return -ENODEV;
     }
 
-    return tbs_svc_check();
+    if (tbs_svc_defs[bearer_index] != NULL) {
+        return 0;
+    }
+
+    if (bt_le_nimble_is_gatts_started()) {
+        LOG_ERR("[N]TbsInitAfterStart[%u]", bearer_index);
+        return -EBUSY;
+    }
+
+    LOG_DBG("[N]TbsInit[%u]", bearer_index);
+
+    tbs_svc_defs[bearer_index] = tbs_svc_def_new(&tbs_anchor_handle[bearer_index]);
+    if (!tbs_svc_defs[bearer_index]) {
+        LOG_ERR("[N]TbsSvcDefAllocFail[%u]", bearer_index);
+        return -ENOMEM;
+    }
+
+    rc = bt_le_nimble_svc_add(tbs_svc_defs[bearer_index]);
+    if (rc) {
+        LOG_ERR("[N]TbsAddSvcsFail[%u][%d]", bearer_index, rc);
+        goto free;
+    }
+
+    return tbs_svc_check(&tbs_list[bearer_index]);
 
 free:
-    /* Only reachable before ble_gatts_add_svcs() succeeded; after that NimBLE
+    /* Only reachable before bt_le_nimble_svc_add() succeeded; after that NimBLE
      * holds the def and it must be leaked instead. */
-    free((void *)tbs_svc_defs[i]->characteristics);
-    free(tbs_svc_defs[i]);
-    tbs_svc_defs[i] = NULL;
+    if (tbs_svc_defs[bearer_index] != NULL) {
+        if (tbs_svc_defs[bearer_index]->characteristics != NULL) {
+            free((void *)tbs_svc_defs[bearer_index]->characteristics);
+        }
+        free(tbs_svc_defs[bearer_index]);
+        tbs_svc_defs[bearer_index] = NULL;
+    }
     return rc;
 #else
-    return 0;
+    ARG_UNUSED(bearer_index);
+    return -EINVAL;
 #endif /* CONFIG_BT_TBS_BEARER_COUNT > 0 */
 }
 

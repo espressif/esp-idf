@@ -95,17 +95,17 @@ static void s_i2s_channel_update_tx_sync_callback(i2s_chan_handle_t tx_handle,
                                                   void *user_data);
 #endif
 
-FORCE_INLINE_ATTR void *i2s_dma_calloc(i2s_chan_handle_t handle, size_t num, size_t size)
+FORCE_INLINE_ATTR void *i2s_dma_calloc(const i2s_dma_t *dma, size_t num, size_t size)
 {
-    uint32_t caps = handle->dma.buffer_in_psram ?
+    uint32_t caps = dma->buffer_in_psram ?
                     (MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA | MALLOC_CAP_8BIT) : I2S_DMA_ALLOC_CAPS;
-    return heap_caps_aligned_calloc(handle->dma.buf_alignment, num, size, caps);
+    return heap_caps_aligned_calloc(dma->buf_alignment, num, size, caps);
 }
 
-FORCE_INLINE_ATTR void IRAM_ATTR i2s_dma_buf_sync(i2s_chan_handle_t handle, void *buf, size_t size, int flags)
+FORCE_INLINE_ATTR void IRAM_ATTR i2s_dma_buf_sync(const i2s_dma_t *dma, void *buf, size_t size, int flags)
 {
 #if CONFIG_SPIRAM
-    if ((flags & ESP_CACHE_MSYNC_FLAG_DIR_M2C) && handle->dma.buffer_in_psram) {
+    if ((flags & ESP_CACHE_MSYNC_FLAG_DIR_M2C) && dma->buffer_in_psram) {
         esp_psram_mspi_mb();
     }
 #endif
@@ -114,13 +114,13 @@ FORCE_INLINE_ATTR void IRAM_ATTR i2s_dma_buf_sync(i2s_chan_handle_t handle, void
     }
 }
 
-static void i2s_dma_bufs_sync_for_start(i2s_chan_handle_t handle)
+void i2s_dma_sync_buffers_for_start(const i2s_dma_t *dma)
 {
-    if (!handle->dma.bufs) {
+    if (!dma || !dma->bufs) {
         return;
     }
-    for (int i = 0; i < handle->dma.desc_num; i++) {
-        i2s_dma_buf_sync(handle, handle->dma.bufs[i], handle->dma.buf_size,
+    for (int i = 0; i < dma->desc_num; i++) {
+        i2s_dma_buf_sync(dma, dma->bufs[i], dma->buf_size,
                          ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
     }
 }
@@ -344,7 +344,7 @@ static void i2s_tx_channel_start(i2s_chan_handle_t handle)
     i2s_hal_tx_reset_fifo(&(handle->controller->hal));
     handle->dma.link_index = 0;
     /* Write back CPU updates (e.g. preload) then drop cache lines before DMA owns the buffers. */
-    i2s_dma_bufs_sync_for_start(handle);
+    i2s_dma_sync_buffers_for_start(&handle->dma);
 #if SOC_GDMA_SUPPORTED
     if (handle->dma.dma_chan) {
         gdma_start((handle->dma.dma_chan), gdma_link_get_head_addr(handle->dma.dma_link));
@@ -364,27 +364,39 @@ static void i2s_rx_channel_start(i2s_chan_handle_t handle)
 {
     i2s_hal_rx_reset(&(handle->controller->hal));
 #if SOC_GDMA_SUPPORTED
-    if (handle->dma.dma_chan) {
-        gdma_reset(handle->dma.dma_chan);
-        handle->dma.link_index = 0;
-    }
+#if SOC_I2S_SUPPORTS_RX_RECOMB
+    if (I2S_CHANNEL_RX_RECOMB_ENABLED(handle)) {
+        i2s_recomb_reset_dma(handle);
+    } else
+#endif
+        if (handle->dma.dma_chan) {
+            gdma_reset(handle->dma.dma_chan);
+            handle->dma.link_index = 0;
+        }
 #else
     i2s_hal_rx_reset_dma(&(handle->controller->hal));
 #endif
     i2s_hal_rx_reset_fifo(&(handle->controller->hal));
-    handle->dma.link_index = 0;
-    /* Flush dirty CPU lines then invalidate so DMA writes cannot be overwritten by later evictions. */
-    i2s_dma_bufs_sync_for_start(handle);
-#if SOC_GDMA_SUPPORTED
-    if (handle->dma.dma_chan) {
-        gdma_start(handle->dma.dma_chan, gdma_link_get_head_addr(handle->dma.dma_link));
-    }
-#else
-    esp_intr_enable(handle->dma.dma_chan);
-    i2s_hal_rx_enable_intr(&(handle->controller->hal));
-    i2s_hal_rx_enable_dma(&(handle->controller->hal));
-    i2s_hal_rx_start_link(&(handle->controller->hal), gdma_link_get_head_addr(handle->dma.dma_link));
+#if SOC_I2S_SUPPORTS_RX_RECOMB
+    if (I2S_CHANNEL_RX_RECOMB_ENABLED(handle)) {
+        i2s_recomb_start_dma(handle);
+    } else
 #endif
+    {
+        handle->dma.link_index = 0;
+        /* Flush dirty CPU lines then invalidate so DMA writes cannot be overwritten by later evictions. */
+        i2s_dma_sync_buffers_for_start(&handle->dma);
+#if SOC_GDMA_SUPPORTED
+        if (handle->dma.dma_chan) {
+            gdma_start(handle->dma.dma_chan, gdma_link_get_head_addr(handle->dma.dma_link));
+        }
+#else
+        esp_intr_enable(handle->dma.dma_chan);
+        i2s_hal_rx_enable_intr(&(handle->controller->hal));
+        i2s_hal_rx_enable_dma(&(handle->controller->hal));
+        i2s_hal_rx_start_link(&(handle->controller->hal), gdma_link_get_head_addr(handle->dma.dma_link));
+#endif
+    }
     if (!handle->is_etm_start) {
         i2s_hal_rx_start(&(handle->controller->hal));
     }
@@ -413,9 +425,14 @@ static void i2s_rx_channel_stop(i2s_chan_handle_t handle)
         i2s_hal_rx_stop(&(handle->controller->hal));
     }
 #if SOC_GDMA_SUPPORTED
-    if (handle->dma.dma_chan) {
-        gdma_stop(handle->dma.dma_chan);
-    }
+#if SOC_I2S_SUPPORTS_RX_RECOMB
+    if (I2S_CHANNEL_RX_RECOMB_ENABLED(handle)) {
+        i2s_recomb_stop_dma(handle);
+    } else
+#endif
+        if (handle->dma.dma_chan) {
+            gdma_stop(handle->dma.dma_chan);
+        }
 #else
     i2s_hal_rx_stop_link(&(handle->controller->hal));
     i2s_hal_rx_disable_intr(&(handle->controller->hal));
@@ -553,6 +570,60 @@ static inline bool i2s_take_available_channel(i2s_controller_t *i2s_obj, int id,
     return is_available;
 }
 
+esp_err_t i2s_channel_alloc_data_sync(i2s_chan_handle_t handle, uint32_t desc_num)
+{
+    esp_err_t ret = ESP_OK;
+    handle->msg_queue = xQueueCreateWithCaps(desc_num - 1, sizeof(uint8_t *), I2S_MEM_ALLOC_CAPS);
+    ESP_GOTO_ON_FALSE(handle->msg_queue, ESP_ERR_NO_MEM, err, TAG, "No memory for message queue");
+    handle->binary = xSemaphoreCreateBinaryWithCaps(I2S_MEM_ALLOC_CAPS);
+    ESP_GOTO_ON_FALSE(handle->binary, ESP_ERR_NO_MEM, err, TAG, "No memory for binary semaphore");
+    return ESP_OK;
+err:
+    if (handle->msg_queue) {
+        vQueueDeleteWithCaps(handle->msg_queue);
+        handle->msg_queue = NULL;
+    }
+    if (handle->binary) {
+        vSemaphoreDeleteWithCaps(handle->binary);
+        handle->binary = NULL;
+    }
+    return ret;
+}
+
+void i2s_channel_free_data_resources(i2s_chan_handle_t handle)
+{
+    if (!handle) {
+        return;
+    }
+#if SOC_GDMA_SUPPORTED
+    if (handle->dma.dma_chan && handle->dma.connected) {
+        gdma_disconnect(handle->dma.dma_chan);
+        handle->dma.connected = false;
+    }
+#endif
+    if (handle->dma.bufs || handle->dma.dma_link) {
+        i2s_free_dma_resources(handle);
+    }
+    if (handle->msg_queue) {
+        vQueueDeleteWithCaps(handle->msg_queue);
+        handle->msg_queue = NULL;
+    }
+    if (handle->binary) {
+        vSemaphoreDeleteWithCaps(handle->binary);
+        handle->binary = NULL;
+    }
+    if (handle->dma.dma_chan) {
+#if SOC_GDMA_SUPPORTED
+        gdma_del_channel(handle->dma.dma_chan);
+#else
+        esp_intr_free(handle->dma.dma_chan);
+#endif
+        handle->dma.dma_chan = NULL;
+    }
+    memset(&handle->callbacks, 0, sizeof(handle->callbacks));
+    handle->user_data = NULL;
+}
+
 static esp_err_t i2s_register_channel(i2s_controller_t *i2s_obj, i2s_dir_t dir, uint32_t desc_num, bool use_dma)
 {
     I2S_NULL_POINTER_CHECK(TAG, i2s_obj);
@@ -574,10 +645,7 @@ static esp_err_t i2s_register_channel(i2s_controller_t *i2s_obj, i2s_dir_t dir, 
      * read/write/preload tasks. The binary semaphore is only used to block read/write while the
      * channel is disabled. Both are omitted when the data path does not use memory DMA, to save heap. */
     if (use_dma) {
-        new_chan->msg_queue = xQueueCreateWithCaps(desc_num - 1, sizeof(uint8_t *), I2S_MEM_ALLOC_CAPS);
-        ESP_GOTO_ON_FALSE(new_chan->msg_queue, ESP_ERR_NO_MEM, err, TAG, "No memory for message queue");
-        new_chan->binary = xSemaphoreCreateBinaryWithCaps(I2S_MEM_ALLOC_CAPS);
-        ESP_GOTO_ON_FALSE(new_chan->binary, ESP_ERR_NO_MEM, err, TAG, "No memory for binary semaphore");
+        ESP_GOTO_ON_ERROR(i2s_channel_alloc_data_sync(new_chan, desc_num), err, TAG, "allocate data sync primitives failed");
     }
 
     new_chan->callbacks.on_recv = NULL;
@@ -590,6 +658,9 @@ static esp_err_t i2s_register_channel(i2s_controller_t *i2s_obj, i2s_dir_t dir, 
     new_chan->start = NULL;
     new_chan->stop = NULL;
     new_chan->reserve_gpio_mask = 0;
+#if SOC_I2S_SUPPORTS_RX_RECOMB
+    new_chan->recomb_id = -1;
+#endif
 
     if (dir == I2S_DIR_TX) {
         ESP_GOTO_ON_FALSE(!i2s_obj->tx_chan, ESP_ERR_INVALID_STATE, err, TAG,
@@ -742,9 +813,10 @@ esp_err_t i2s_channel_register_event_callback(i2s_chan_handle_t handle, const i2
     }
 #endif
     i2s_controller_t *locked_controller = i2s_channel_lock(handle);
-    bool update_dma_cbs = dma_cb_supported && !(sync_only_update && handle->state == I2S_CHAN_STATE_RUNNING);
-    bool dma_cbs_can_update = handle->state == I2S_CHAN_STATE_REGISTER ||
-                              handle->state == I2S_CHAN_STATE_READY;
+    i2s_chan_handle_t owner = i2s_recomb_get_owner(handle);
+    bool update_dma_cbs = dma_cb_supported && !(sync_only_update && owner->state == I2S_CHAN_STATE_RUNNING);
+    bool dma_cbs_can_update = owner->state == I2S_CHAN_STATE_REGISTER ||
+                              owner->state == I2S_CHAN_STATE_READY;
     ESP_GOTO_ON_FALSE(!update_dma_cbs || dma_cbs_can_update,
                       ESP_ERR_INVALID_STATE, err, TAG,
                       "DMA event callbacks can't be changed while the channel is running or stopping");
@@ -802,29 +874,29 @@ uint32_t i2s_get_buf_size(i2s_chan_handle_t handle, uint32_t data_bit_width, uin
     return bufsize;
 }
 
-static void i2s_free_dma_buffers(i2s_chan_handle_t handle)
+static void i2s_free_dma_buffers_impl(i2s_dma_t *dma)
 {
-    if (handle->dma.bufs) {
-        for (int i = 0; i < handle->dma.desc_num; i++) {
-            if (handle->dma.bufs[i]) {
-                free(handle->dma.bufs[i]);
-                handle->dma.bufs[i] = NULL;
+    if (dma->bufs) {
+        for (int i = 0; i < dma->desc_num; i++) {
+            if (dma->bufs[i]) {
+                free(dma->bufs[i]);
+                dma->bufs[i] = NULL;
             }
         }
-        free(handle->dma.bufs);
-        handle->dma.bufs = NULL;
+        free(dma->bufs);
+        dma->bufs = NULL;
     }
 }
 
-static esp_err_t i2s_alloc_dma_buffers(i2s_chan_handle_t handle, uint32_t bufsize)
+static esp_err_t i2s_alloc_dma_buffers_impl(i2s_dma_t *dma, uint32_t bufsize)
 {
-    uint32_t num = handle->dma.desc_num;
-    handle->dma.bufs = (uint8_t **)heap_caps_calloc(num, sizeof(uint8_t *), I2S_MEM_ALLOC_CAPS);
-    ESP_RETURN_ON_FALSE(handle->dma.bufs, ESP_ERR_NO_MEM, TAG, "create I2S DMA buffer array failed");
+    uint32_t num = dma->desc_num;
+    dma->bufs = (uint8_t **)heap_caps_calloc(num, sizeof(uint8_t *), I2S_MEM_ALLOC_CAPS);
+    ESP_RETURN_ON_FALSE(dma->bufs, ESP_ERR_NO_MEM, TAG, "create I2S DMA buffer array failed");
     for (int i = 0; i < num; i++) {
-        handle->dma.bufs[i] = (uint8_t *)i2s_dma_calloc(handle, 1, bufsize * sizeof(uint8_t));
-        if (!handle->dma.bufs[i]) {
-            i2s_free_dma_buffers(handle);
+        dma->bufs[i] = (uint8_t *)i2s_dma_calloc(dma, 1, bufsize * sizeof(uint8_t));
+        if (!dma->bufs[i]) {
+            i2s_free_dma_buffers_impl(dma);
             ESP_LOGE(TAG, "allocate DMA buffer failed");
             return ESP_ERR_NO_MEM;
         }
@@ -832,23 +904,23 @@ static esp_err_t i2s_alloc_dma_buffers(i2s_chan_handle_t handle, uint32_t bufsiz
     return ESP_OK;
 }
 
-static esp_err_t i2s_mount_dma_link(i2s_chan_handle_t handle, uint32_t bufsize)
+static esp_err_t i2s_mount_dma_link_impl(i2s_dma_t *dma, uint32_t bufsize)
 {
     esp_err_t ret = ESP_OK;
-    uint32_t num = handle->dma.desc_num;
+    uint32_t num = dma->desc_num;
     gdma_link_list_config_t link_config = {
         .num_items = num,
         .item_alignment = 4,
     };
-    ESP_RETURN_ON_ERROR(gdma_new_link_list(&link_config, &handle->dma.dma_link), TAG, "create I2S DMA link failed");
+    ESP_RETURN_ON_ERROR(gdma_new_link_list(&link_config, &dma->dma_link), TAG, "create I2S DMA link failed");
 
     for (int i = 0; i < num; i++) {
         size_t buffer_alignment = 4;
 #if SOC_GDMA_SUPPORTED
-        buffer_alignment = gdma_get_buffer_alignment_constraint(handle->dma.dma_chan, handle->dma.bufs[i]);
+        buffer_alignment = gdma_get_buffer_alignment_constraint(dma->dma_chan, dma->bufs[i]);
 #endif
         gdma_buffer_mount_config_t mount_config = {
-            .buffer = handle->dma.bufs[i],
+            .buffer = dma->bufs[i],
             .buffer_alignment = buffer_alignment,
             .length = bufsize,
             .flags = {
@@ -856,18 +928,18 @@ static esp_err_t i2s_mount_dma_link(i2s_chan_handle_t handle, uint32_t bufsize)
                 .mark_final = (i == num - 1) ? GDMA_FINAL_LINK_TO_HEAD : GDMA_FINAL_LINK_TO_DEFAULT,
             },
         };
-        ESP_GOTO_ON_ERROR(gdma_link_mount_buffers(handle->dma.dma_link, i, &mount_config, 1, NULL),
+        ESP_GOTO_ON_ERROR(gdma_link_mount_buffers(dma->dma_link, i, &mount_config, 1, NULL),
                           err, TAG, "mount I2S DMA buffer failed");
         ESP_LOGV(TAG, "link item addr: %8p\tbuffer addr:%8p",
-                 (void *)gdma_link_get_item_addr(handle->dma.dma_link, i), handle->dma.bufs[i]);
+                 (void *)gdma_link_get_item_addr(dma->dma_link, i), dma->bufs[i]);
     }
-    handle->dma.link_index = 0;
+    dma->link_index = 0;
     return ESP_OK;
 
 err:
-    if (handle->dma.dma_link) {
-        gdma_del_link_list(handle->dma.dma_link);
-        handle->dma.dma_link = NULL;
+    if (dma->dma_link) {
+        gdma_del_link_list(dma->dma_link);
+        dma->dma_link = NULL;
     }
     return ret;
 }
@@ -884,16 +956,52 @@ void i2s_reset_dma_state(i2s_chan_handle_t handle)
     handle->dma.rw_pos = 0;
 }
 
+void i2s_dma_release_buffers(i2s_dma_t *dma)
+{
+    if (!dma) {
+        return;
+    }
+    if (dma->dma_link) {
+        gdma_del_link_list(dma->dma_link);
+        dma->dma_link = NULL;
+        dma->link_index = 0;
+    }
+    i2s_free_dma_buffers_impl(dma);
+    dma->buf_size = 0;
+    dma->curr_ptr = NULL;
+    dma->rw_pos = 0;
+}
+
+esp_err_t i2s_dma_setup_buffers(i2s_dma_t *dma, uint32_t bufsize)
+{
+    I2S_NULL_POINTER_CHECK(TAG, dma);
+    esp_err_t ret = ESP_OK;
+    size_t alignment = dma->buf_alignment;
+    uint32_t max_buf_size = I2S_DMA_BUFFER_MAX_SIZE & ~(alignment - 1);
+    ESP_RETURN_ON_FALSE(bufsize > 0 && bufsize <= max_buf_size && bufsize % alignment == 0,
+                        ESP_ERR_INVALID_ARG, TAG,
+                        "dma buffer must be aligned to %zu and no bigger than %"PRIu32, alignment, max_buf_size);
+    dma->buf_size = bufsize;
+
+    ESP_GOTO_ON_ERROR(i2s_alloc_dma_buffers_impl(dma, bufsize), err, TAG, "allocate I2S DMA buffers failed");
+#if SOC_GDMA_SUPPORTED
+    /* The initial link mount is deferred until the DMA channel has been configured. */
+    if (dma->dma_chan) {
+        ESP_GOTO_ON_ERROR(i2s_mount_dma_link_impl(dma, bufsize), err, TAG, "mount I2S DMA link failed");
+    }
+#else
+    ESP_GOTO_ON_ERROR(i2s_mount_dma_link_impl(dma, bufsize), err, TAG, "mount I2S DMA link failed");
+#endif
+    return ESP_OK;
+err:
+    i2s_dma_release_buffers(dma);
+    return ret;
+}
+
 esp_err_t i2s_free_dma_resources(i2s_chan_handle_t handle)
 {
     I2S_NULL_POINTER_CHECK(TAG, handle);
-    if (handle->dma.dma_link) {
-        gdma_del_link_list(handle->dma.dma_link);
-        handle->dma.dma_link = NULL;
-        handle->dma.link_index = 0;
-    }
-    i2s_free_dma_buffers(handle);
-    handle->dma.buf_size = 0;
+    i2s_dma_release_buffers(&handle->dma);
     i2s_reset_dma_state(handle);
     return ESP_OK;
 }
@@ -901,31 +1009,13 @@ esp_err_t i2s_free_dma_resources(i2s_chan_handle_t handle)
 esp_err_t i2s_alloc_dma_resources(i2s_chan_handle_t handle, uint32_t bufsize)
 {
     I2S_NULL_POINTER_CHECK(TAG, handle);
-    esp_err_t ret = ESP_OK;
-    size_t alignment = handle->dma.buf_alignment;
-    uint32_t max_buf_size = I2S_DMA_BUFFER_MAX_SIZE & ~(alignment - 1);
-    ESP_RETURN_ON_FALSE(bufsize <= max_buf_size && bufsize % alignment == 0, ESP_ERR_INVALID_ARG, TAG,
-                        "dma buffer must be aligned to %zu and no bigger than %"PRIu32, alignment, max_buf_size);
-    uint32_t num = handle->dma.desc_num;
-    handle->dma.buf_size = bufsize;
-
-    ESP_GOTO_ON_ERROR(i2s_alloc_dma_buffers(handle, bufsize), err, TAG, "allocate I2S DMA buffers failed");
-#if SOC_GDMA_SUPPORTED
-    /* The initial link mount is deferred until the DMA channel has been configured. */
-    if (handle->dma.dma_chan) {
-        ESP_GOTO_ON_ERROR(i2s_mount_dma_link(handle, bufsize), err, TAG, "mount I2S DMA link failed");
-    }
-#else
-    ESP_GOTO_ON_ERROR(i2s_mount_dma_link(handle, bufsize), err, TAG, "mount I2S DMA link failed");
-#endif
+    ESP_RETURN_ON_ERROR(i2s_dma_setup_buffers(&handle->dma, bufsize), TAG, "setup I2S DMA buffers failed");
     if (handle->dir == I2S_DIR_RX) {
         i2s_ll_rx_set_eof_num(handle->controller->hal.dev, bufsize);
     }
-    ESP_LOGD(TAG, "DMA malloc info: dma_desc_num = %"PRIu32", dma_desc_buf_size = dma_frame_num * slot_num * data_bit_width = %"PRIu32, num, bufsize);
+    ESP_LOGD(TAG, "DMA malloc info: dma_desc_num = %"PRIu32", dma_desc_buf_size = dma_frame_num * slot_num * data_bit_width = %"PRIu32,
+             handle->dma.desc_num, bufsize);
     return ESP_OK;
-err:
-    i2s_free_dma_resources(handle);
-    return ret;
 }
 
 /* Acquire the target source before resolving its frequency and programming channel dividers. */
@@ -1083,7 +1173,7 @@ static bool i2s_dma_rx_callback(gdma_channel_handle_t dma_chan, gdma_event_data_
     (void)dma_chan;
     (void)event_data;
     handle->dma.link_index = (finish_index + 1) % handle->dma.desc_num;
-    i2s_dma_buf_sync(handle, finish_buf, handle->dma.buf_size, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+    i2s_dma_buf_sync(&handle->dma, finish_buf, handle->dma.buf_size, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
     i2s_event_data_t evt = {
         .dma_buf = finish_buf,
         .size = handle->dma.buf_size,
@@ -1127,7 +1217,7 @@ static bool i2s_dma_tx_callback(gdma_channel_handle_t dma_chan, gdma_event_data_
     }
     /* Sync buffer after the callback in case users update the buffer in the callback */
     if (handle->dma.auto_clear_before_cb || handle->callbacks.on_sent) {
-        i2s_dma_buf_sync(handle, curr_buf, handle->dma.buf_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+        i2s_dma_buf_sync(&handle->dma, curr_buf, handle->dma.buf_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
     }
     if (xQueueIsQueueFullFromISR(handle->msg_queue)) {
         xQueueReceiveFromISR(handle->msg_queue, &dummy, &need_yield1);
@@ -1138,7 +1228,7 @@ static bool i2s_dma_tx_callback(gdma_channel_handle_t dma_chan, gdma_event_data_
     }
     if (handle->dma.auto_clear_after_cb) {
         memset(curr_buf, 0, handle->dma.buf_size);
-        i2s_dma_buf_sync(handle, curr_buf, handle->dma.buf_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+        i2s_dma_buf_sync(&handle->dma, curr_buf, handle->dma.buf_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
     }
     xQueueSendFromISR(handle->msg_queue, &curr_buf, &need_yield2);
 
@@ -1167,7 +1257,7 @@ static void i2s_dma_rx_callback(void *arg)
         uint32_t finish_index = handle->dma.link_index;
         void *finish_buf = gdma_link_get_buffer(handle->dma.dma_link, finish_index);
         handle->dma.link_index = (finish_index + 1) % handle->dma.desc_num;
-        i2s_dma_buf_sync(handle, finish_buf, handle->dma.buf_size, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+        i2s_dma_buf_sync(&handle->dma, finish_buf, handle->dma.buf_size, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
         evt.dma_buf = finish_buf;
         evt.size = handle->dma.buf_size;
         if (handle->callbacks.on_recv) {
@@ -1219,7 +1309,7 @@ static void i2s_dma_tx_callback(void *arg)
         }
         /* Sync buffer after the callback in case users update the buffer in the callback */
         if (handle->dma.auto_clear_before_cb || handle->callbacks.on_sent) {
-            i2s_dma_buf_sync(handle, curr_buf, handle->dma.buf_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+            i2s_dma_buf_sync(&handle->dma, curr_buf, handle->dma.buf_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
         }
         if (xQueueIsQueueFullFromISR(handle->msg_queue)) {
             xQueueReceiveFromISR(handle->msg_queue, &dummy, &need_yield1);
@@ -1230,7 +1320,7 @@ static void i2s_dma_tx_callback(void *arg)
         // Auto clear the dma buffer after data sent
         if (handle->dma.auto_clear_after_cb) {
             memset(curr_buf, 0, handle->dma.buf_size);
-            i2s_dma_buf_sync(handle, curr_buf, handle->dma.buf_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+            i2s_dma_buf_sync(&handle->dma, curr_buf, handle->dma.buf_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
         }
         xQueueSendFromISR(handle->msg_queue, &curr_buf, &need_yield2);
     }
@@ -1248,9 +1338,9 @@ esp_err_t i2s_prepare_dma(i2s_chan_handle_t handle)
         return ESP_OK;
     }
 
-    handle->dma.buf_alignment = 4;
 #if SOC_GDMA_SUPPORTED
     esp_err_t ret = ESP_OK;
+    handle->dma.buf_alignment = 4;
     gdma_channel_alloc_config_t dma_cfg = {
 #if CONFIG_I2S_ISR_IRAM_SAFE
         .flags.isr_cache_safe = true,
@@ -1275,7 +1365,18 @@ esp_err_t i2s_prepare_dma(i2s_chan_handle_t handle)
                       err, TAG, "get DMA alignment constraints failed");
     handle->dma.buf_alignment = handle->dma.buffer_in_psram ?
                                 alignment_info.ext_enc_mem_alignment : alignment_info.int_mem_alignment;
+
+    size_t cache_line_size = 0;
+    esp_cache_get_alignment(handle->dma.buffer_in_psram ? MALLOC_CAP_SPIRAM : MALLOC_CAP_INTERNAL, &cache_line_size);
+    handle->dma.buf_alignment = MAX(handle->dma.buf_alignment, cache_line_size);
+    return ESP_OK;
+
+err:
+    gdma_del_channel(handle->dma.dma_chan);
+    handle->dma.dma_chan = NULL;
+    return ret;
 #else  // I2S dedicated DMA (ESP32 / ESP32-S2)
+    handle->dma.buf_alignment = 4;
     if (handle->dma.buffer_in_psram) {
 #if I2S_LL_SUPPORT(DMA_EXT_MEM)
         i2s_ll_dma_set_ext_mem_block_size(handle->controller->hal.dev, I2S_LL_DMA_EXT_MEM_ALIGNMENT);
@@ -1289,18 +1390,11 @@ esp_err_t i2s_prepare_dma(i2s_chan_handle_t handle)
         return ESP_ERR_NOT_SUPPORTED;
 #endif  // I2S_LL_SUPPORT(DMA_EXT_MEM)
     }
-#endif  // SOC_GDMA_SUPPORTED
 
     size_t cache_line_size = 0;
     esp_cache_get_alignment(handle->dma.buffer_in_psram ? MALLOC_CAP_SPIRAM : MALLOC_CAP_INTERNAL, &cache_line_size);
     handle->dma.buf_alignment = MAX(handle->dma.buf_alignment, cache_line_size);
     return ESP_OK;
-
-#if SOC_GDMA_SUPPORTED
-err:
-    gdma_del_channel(handle->dma.dma_chan);
-    handle->dma.dma_chan = NULL;
-    return ret;
 #endif  // SOC_GDMA_SUPPORTED
 }
 
@@ -1327,14 +1421,26 @@ esp_err_t i2s_init_dma_intr(i2s_chan_handle_t handle, int intr_flag)
 
     switch (port_id) {
 #if I2S_LL_SUPPORT(GDMA_RECOMB)
-    // Minimum support for GDMA channels on esp32s31
-    case I2S_NUM_0:
-        trig.instance_id = SOC_GDMA_TRIG_PERIPH_I2S0CH0;
-        trig.bus_id = SOC_GDMA_TRIG_PERIPH_I2S0CH0_BUS;
+    case I2S_NUM_0: {
+        static const gdma_trigger_t s_i2s0_trig[] = {
+            GDMA_MAKE_TRIGGER(GDMA_TRIG_PERIPH_I2S0CH, 0),
+            GDMA_MAKE_TRIGGER(GDMA_TRIG_PERIPH_I2S0CH, 1),
+            GDMA_MAKE_TRIGGER(GDMA_TRIG_PERIPH_I2S0CH, 2),
+            GDMA_MAKE_TRIGGER(GDMA_TRIG_PERIPH_I2S0CH, 3),
+        };
+        int ch_idx = 0;
+#if SOC_I2S_SUPPORTS_RX_RECOMB
+        if (handle->recomb_id >= 0) {
+            ESP_RETURN_ON_FALSE(handle->recomb_id < (int)(sizeof(s_i2s0_trig) / sizeof(s_i2s0_trig[0])),
+                                ESP_ERR_INVALID_ARG, TAG, "invalid recomb DMA channel index %d", handle->recomb_id);
+            ch_idx = handle->recomb_id;
+        }
+#endif
+        trig = s_i2s0_trig[ch_idx];
         break;
+    }
     case I2S_NUM_1:
-        trig.instance_id = SOC_GDMA_TRIG_PERIPH_I2S1CH0;
-        trig.bus_id = SOC_GDMA_TRIG_PERIPH_I2S1CH0_BUS;
+        trig = GDMA_MAKE_TRIGGER(GDMA_TRIG_PERIPH_I2S1CH, 0);
         break;
 #else
 #if I2S_LL_GET(INST_NUM) > 2
@@ -1739,17 +1845,40 @@ esp_err_t i2s_del_channel(i2s_chan_handle_t handle)
     I2S_NULL_POINTER_CHECK(TAG, handle);
     esp_err_t ret = ESP_OK;
     i2s_controller_t *i2s_obj = i2s_channel_lock(handle);
-    ESP_GOTO_ON_FALSE(handle->state == I2S_CHAN_STATE_REGISTER ||
-                      handle->state == I2S_CHAN_STATE_READY,
+    i2s_chan_handle_t owner = i2s_recomb_get_owner(handle);
+    ESP_GOTO_ON_FALSE(owner->state == I2S_CHAN_STATE_REGISTER ||
+                      owner->state == I2S_CHAN_STATE_READY,
                       ESP_ERR_INVALID_STATE, err_unlock, TAG,
                       "the channel can't be deleted unless it is disabled");
 
+#if SOC_I2S_SUPPORTS_RX_RECOMB
+    if (i2s_recomb_is_forked(handle)) {
+        i2s_recomb_delete_forked(handle);
+        i2s_channel_unlock(i2s_obj);
+        return ESP_OK;
+    }
+    if (I2S_CHANNEL_RX_RECOMB_ENABLED(handle)) {
+        ESP_GOTO_ON_FALSE(handle->recomb_group->endpoint_count == 1,
+                          ESP_ERR_INVALID_STATE, err_unlock, TAG,
+                          "delete all forked RX channels before deleting this channel");
+    }
+#endif
+
     i2s_chan_handle_t survivor = i2s_channel_get_peer(handle);
+    if (i2s_obj->full_duplex && survivor) {
+        ESP_GOTO_ON_FALSE(survivor->state != I2S_CHAN_STATE_STOPPING,
+                          ESP_ERR_INVALID_STATE, err_unlock, TAG,
+                          "the paired duplex channel is still stopping");
+    }
+
+#if SOC_I2S_SUPPORTS_RX_RECOMB
+    if (I2S_CHANNEL_RX_RECOMB_ENABLED(handle)) {
+        i2s_recomb_deinit_group(handle);
+    }
+#endif
+
     if (i2s_obj->full_duplex) {
         if (survivor) {
-            ESP_GOTO_ON_FALSE(survivor->state != I2S_CHAN_STATE_STOPPING,
-                              ESP_ERR_INVALID_STATE, err_unlock, TAG,
-                              "the paired duplex channel is still stopping");
             survivor->full_duplex_slave = false;
         }
         i2s_obj->full_duplex = false;
@@ -1830,26 +1959,7 @@ esp_err_t i2s_del_channel(i2s_chan_handle_t handle)
     if (handle->mode_info) {
         free(handle->mode_info);
     }
-    if (handle->dma.bufs) {
-        i2s_free_dma_resources(handle);
-    }
-    if (handle->msg_queue) {
-        vQueueDeleteWithCaps(handle->msg_queue);
-    }
-    if (handle->binary) {
-        vSemaphoreDeleteWithCaps(handle->binary);
-    }
-    if (handle->dma.dma_chan) {
-#if SOC_GDMA_SUPPORTED
-        if (handle->dma.connected) {
-            gdma_disconnect(handle->dma.dma_chan);
-            handle->dma.connected = false;
-        }
-        gdma_del_channel(handle->dma.dma_chan);
-#else
-        esp_intr_free(handle->dma.dma_chan);
-#endif
-    }
+    i2s_channel_free_data_resources(handle);
     bool destroy_controller = false;
     portENTER_CRITICAL(&g_i2s.spinlock);
     if (handle == i2s_obj->tx_chan) {
@@ -1897,7 +2007,11 @@ esp_err_t i2s_channel_get_info(i2s_chan_handle_t handle, i2s_chan_info_t *chan_i
         portENTER_CRITICAL(&g_i2s.spinlock);
         for (int i = 0; i < I2S_LL_GET(INST_NUM); i++) {
             i2s_controller_t *controller = g_i2s.controller[i];
+#if SOC_I2S_SUPPORTS_RX_RECOMB
+            if (controller && i2s_recomb_find_registered_controller(controller, handle)) {
+#else
             if (controller && (controller->tx_chan == handle || controller->rx_chan == handle)) {
+#endif
                 locked_controller = controller;
                 break;
             }
@@ -1908,28 +2022,33 @@ esp_err_t i2s_channel_get_info(i2s_chan_handle_t handle, i2s_chan_info_t *chan_i
         }
 
         xSemaphoreTake(locked_controller->mutex, portMAX_DELAY);
+#if SOC_I2S_SUPPORTS_RX_RECOMB
+        if (i2s_recomb_find_registered_controller(locked_controller, handle)) {
+#else
         if (locked_controller->tx_chan == handle || locked_controller->rx_chan == handle) {
+#endif
             break;
         }
         i2s_channel_unlock(locked_controller);
         locked_controller = NULL;
     }
 
+    i2s_chan_handle_t owner = i2s_recomb_get_owner(handle);
     /* Assign the handle information */
-    chan_info->id = handle->controller->id;
-    chan_info->dir = handle->dir;
-    chan_info->role = handle->role;
-    chan_info->mode = handle->mode;
-    chan_info->is_enabled = handle->state == I2S_CHAN_STATE_RUNNING ||
-                            handle->state == I2S_CHAN_STATE_STOPPING;
-    chan_info->clk_src = handle->clk_src;
-    chan_info->sclk_hz = handle->sclk_hz;
-    chan_info->mclk_hz = handle->curr_mclk_hz;
-    chan_info->bclk_hz = handle->bclk_hz;
-    chan_info->mode_cfg = handle->mode_info;
-    chan_info->total_dma_buf_size = handle->state != I2S_CHAN_STATE_REGISTER ?
+    chan_info->id = owner->controller->id;
+    chan_info->dir = owner->dir;
+    chan_info->role = owner->role;
+    chan_info->mode = owner->mode;
+    chan_info->is_enabled = owner->state == I2S_CHAN_STATE_RUNNING ||
+                            owner->state == I2S_CHAN_STATE_STOPPING;
+    chan_info->clk_src = owner->clk_src;
+    chan_info->sclk_hz = owner->sclk_hz;
+    chan_info->mclk_hz = owner->curr_mclk_hz;
+    chan_info->bclk_hz = owner->bclk_hz;
+    chan_info->mode_cfg = owner->mode_info;
+    chan_info->total_dma_buf_size = owner->state != I2S_CHAN_STATE_REGISTER ?
                                     handle->dma.desc_num * handle->dma.buf_size : 0;
-    chan_info->pair_chan = handle->controller->full_duplex ? i2s_channel_get_peer(handle) : NULL;
+    chan_info->pair_chan = owner->controller->full_duplex ? i2s_channel_get_peer(owner) : NULL;
     i2s_channel_unlock(locked_controller);
 
     return ESP_OK;
@@ -1942,25 +2061,68 @@ esp_err_t i2s_channel_enable(i2s_chan_handle_t handle)
     esp_err_t ret = ESP_OK;
 
     i2s_controller_t *locked_controller = i2s_channel_lock(handle);
-    ESP_GOTO_ON_FALSE(handle->state == I2S_CHAN_STATE_READY, ESP_ERR_INVALID_STATE, err, TAG, "the channel has already enabled or not initialized");
+    ESP_GOTO_ON_FALSE(!i2s_recomb_is_forked(handle), ESP_ERR_INVALID_ARG, err, TAG,
+                      "a forked RX channel cannot be enabled independently");
+    ESP_GOTO_ON_FALSE(handle->state == I2S_CHAN_STATE_READY, ESP_ERR_INVALID_STATE, err, TAG,
+                      "the channel has already enabled or not initialized");
 #if SOC_I2S_SUPPORTS_APLL
     ESP_GOTO_ON_ERROR(i2s_apll_check_enable(handle), err, TAG, "APLL state is invalid");
+#endif
+#if SOC_I2S_SUPPORTS_RX_RECOMB
+    bool is_recomb = I2S_CHANNEL_RX_RECOMB_ENABLED(handle);
+    if (is_recomb) {
+        ESP_GOTO_ON_FALSE(i2s_recomb_all_orders_valid(handle), ESP_ERR_INVALID_STATE, err, TAG,
+                          "all recomb endpoints must have valid slot orders before enabling");
+    }
 #endif
 #if CONFIG_PM_ENABLE
     esp_pm_lock_acquire(handle->pm_lock);
 #endif
+    SemaphoreHandle_t binaries[
+#if SOC_I2S_SUPPORTS_RX_RECOMB
+        SOC_I2S_RX_RECOMB_CHANNEL_NUM
+#else
+        1
+#endif
+    ] = { NULL };
+    size_t binary_cnt = 0;
+#if SOC_I2S_SUPPORTS_RX_RECOMB
+    if (is_recomb) {
+        i2s_recomb_group_t *group = handle->recomb_group;
+        for (int i = 0; i < SOC_I2S_RX_RECOMB_CHANNEL_NUM; i++) {
+            i2s_chan_handle_t ep = group->endpoints[i];
+            if (!ep) {
+                continue;
+            }
+            if (ep->msg_queue) {
+                xQueueReset(ep->msg_queue);
+            }
+            ep->dma.curr_ptr = NULL;
+            ep->dma.rw_pos = 0;
+            if (ep->binary) {
+                binaries[binary_cnt++] = ep->binary;
+            }
+        }
+    } else
+#endif
+    {
+        if (handle->dir == I2S_DIR_RX && handle->msg_queue) {
+            /* RX queue is reset when the channel is enabled
+               In case legacy data received during disable process */
+            xQueueReset(handle->msg_queue);
+        }
+        if (handle->binary) {
+            binaries[binary_cnt++] = handle->binary;
+        }
+    }
     handle->start(handle);
     handle->state = I2S_CHAN_STATE_RUNNING;
-    if (handle->dir == I2S_DIR_RX && handle->msg_queue) {
-        /* RX queue is reset when the channel is enabled
-           In case legacy data received during disable process */
-        xQueueReset(handle->msg_queue);
+    /* Give the binary semaphore(s) before releasing the control lock so readers/writers
+     * and any subsequent disable see a consistent RUNNING state. */
+    for (size_t i = 0; i < binary_cnt; i++) {
+        xSemaphoreGive(binaries[i]);
     }
     i2s_channel_unlock(locked_controller);
-    /* Give the binary semaphore to enable reading / writing task */
-    if (handle->binary) {
-        xSemaphoreGive(handle->binary);
-    }
 
     ESP_LOGD(TAG, "i2s %s channel enabled", handle->dir == I2S_DIR_TX ? "tx" : "rx");
     return ret;
@@ -1976,24 +2138,61 @@ esp_err_t i2s_channel_disable(i2s_chan_handle_t handle)
     esp_err_t ret = ESP_OK;
 
     i2s_controller_t *locked_controller = i2s_channel_lock(handle);
+    ESP_GOTO_ON_FALSE(!i2s_recomb_is_forked(handle), ESP_ERR_INVALID_ARG, err, TAG,
+                      "a forked RX channel cannot be disabled independently");
     ESP_GOTO_ON_FALSE(handle->state == I2S_CHAN_STATE_RUNNING, ESP_ERR_INVALID_STATE, err, TAG,
                       "the channel has not been enabled yet");
     /* Mark the transition before dropping the control-plane locks. This makes
      * read/write leave their RUNNING loop and rejects conflicting control calls. */
     handle->state = I2S_CHAN_STATE_STOPPING;
+#if SOC_I2S_SUPPORTS_RX_RECOMB
+    SemaphoreHandle_t recomb_binaries[SOC_I2S_RX_RECOMB_CHANNEL_NUM] = { NULL };
+    size_t recomb_binary_cnt = 0;
+    bool is_recomb = I2S_CHANNEL_RX_RECOMB_ENABLED(handle);
+    if (is_recomb) {
+        i2s_recomb_group_t *group = handle->recomb_group;
+        for (int i = 0; i < SOC_I2S_RX_RECOMB_CHANNEL_NUM; i++) {
+            i2s_chan_handle_t ep = group->endpoints[i];
+            if (ep && ep->binary) {
+                recomb_binaries[recomb_binary_cnt++] = ep->binary;
+            }
+        }
+    }
+#endif
     i2s_channel_unlock(locked_controller);
 
     /* Waiting for reading/writing operation quit
      * It should be acquired before assigning the pointer to NULL,
      * otherwise may cause NULL pointer panic while reading/writing threads haven't release the lock */
-    if (handle->binary) {
-        xSemaphoreTake(handle->binary, portMAX_DELAY);
-    }
+#if SOC_I2S_SUPPORTS_RX_RECOMB
+    if (is_recomb) {
+        for (size_t i = 0; i < recomb_binary_cnt; i++) {
+            xSemaphoreTake(recomb_binaries[i], portMAX_DELAY);
+        }
+    } else
+#endif
+        if (handle->binary) {
+            xSemaphoreTake(handle->binary, portMAX_DELAY);
+        }
 
     locked_controller = i2s_channel_lock(handle);
     /* Reset the descriptor pointer */
-    handle->dma.curr_ptr = NULL;
-    handle->dma.rw_pos = 0;
+#if SOC_I2S_SUPPORTS_RX_RECOMB
+    if (is_recomb) {
+        i2s_recomb_group_t *group = handle->recomb_group;
+        for (int i = 0; i < SOC_I2S_RX_RECOMB_CHANNEL_NUM; i++) {
+            i2s_chan_handle_t ep = group->endpoints[i];
+            if (ep) {
+                ep->dma.curr_ptr = NULL;
+                ep->dma.rw_pos = 0;
+            }
+        }
+    } else
+#endif
+    {
+        handle->dma.curr_ptr = NULL;
+        handle->dma.rw_pos = 0;
+    }
     handle->stop(handle);
     if (handle->dir == I2S_DIR_TX && handle->msg_queue) {
         /* TX queue is reset when the channel is disabled
@@ -2057,7 +2256,7 @@ esp_err_t i2s_channel_preload_data(i2s_chan_handle_t tx_handle, const void *src,
         }
         /* Load the data from the last loaded position */
         memcpy((uint8_t *)(tx_handle->dma.curr_ptr + tx_handle->dma.rw_pos), data_ptr, bytes_can_load);
-        i2s_dma_buf_sync(tx_handle, tx_handle->dma.curr_ptr, tx_handle->dma.buf_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+        i2s_dma_buf_sync(&tx_handle->dma, tx_handle->dma.curr_ptr, tx_handle->dma.buf_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
         data_ptr += bytes_can_load;             // Move forward the data pointer
         total_loaded_bytes += bytes_can_load;   // Add to the total loaded bytes
         remain_bytes -= bytes_can_load;         // Update the remaining bytes to be loaded
@@ -2079,14 +2278,15 @@ esp_err_t i2s_channel_clear_data(i2s_chan_handle_t handle)
 
     esp_err_t ret = ESP_OK;
     i2s_controller_t *locked_controller = i2s_channel_lock(handle);
-    ESP_GOTO_ON_FALSE(handle->state == I2S_CHAN_STATE_READY, ESP_ERR_INVALID_STATE, err,
+    i2s_chan_handle_t owner = i2s_recomb_get_owner(handle);
+    ESP_GOTO_ON_FALSE(owner->state == I2S_CHAN_STATE_READY, ESP_ERR_INVALID_STATE, err,
                       TAG, "data can only be cleared when the channel is READY");
     ESP_GOTO_ON_FALSE(handle->dma.bufs != NULL, ESP_ERR_INVALID_STATE, err,
                       TAG, "DMA buffers have not been allocated");
 
     for (uint32_t i = 0; i < handle->dma.desc_num; i++) {
         memset(handle->dma.bufs[i], 0, handle->dma.buf_size);
-        i2s_dma_buf_sync(handle, handle->dma.bufs[i], handle->dma.buf_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+        i2s_dma_buf_sync(&handle->dma, handle->dma.bufs[i], handle->dma.buf_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
     }
     handle->dma.curr_ptr = NULL;
     handle->dma.rw_pos = 0;
@@ -2137,7 +2337,7 @@ esp_err_t i2s_channel_write(i2s_chan_handle_t handle, const void *src, size_t si
             bytes_can_write = size;
         }
         memcpy(data_ptr, src_byte, bytes_can_write);
-        i2s_dma_buf_sync(handle, handle->dma.curr_ptr, handle->dma.buf_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+        i2s_dma_buf_sync(&handle->dma, handle->dma.curr_ptr, handle->dma.buf_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
         size -= bytes_can_write;
         src_byte += bytes_can_write;
         handle->dma.rw_pos += bytes_can_write;
@@ -2157,6 +2357,7 @@ esp_err_t i2s_channel_read(i2s_chan_handle_t handle, void *dest, size_t size, si
     ESP_RETURN_ON_FALSE(I2S_CHANNEL_USES_DMA(handle), ESP_ERR_NOT_SUPPORTED, TAG,
                         "i2s_channel_read is unavailable when the DMA memory path is not selected");
 
+    i2s_chan_handle_t owner = i2s_recomb_get_owner(handle);
     esp_err_t ret = ESP_OK;
     uint8_t *data_ptr;
     uint8_t *dest_byte;
@@ -2167,7 +2368,7 @@ esp_err_t i2s_channel_read(i2s_chan_handle_t handle, void *dest, size_t size, si
     dest_byte = (uint8_t *)dest;
     /* The binary semaphore can only be taken when the channel has been enabled and no other reading operation in progress */
     ESP_RETURN_ON_FALSE(xSemaphoreTake(handle->binary, pdMS_TO_TICKS(timeout_ms)) == pdTRUE, ESP_ERR_INVALID_STATE, TAG, "The channel is not enabled");
-    while (size > 0 && handle->state == I2S_CHAN_STATE_RUNNING) {
+    while (size > 0 && *(volatile i2s_state_t *)&owner->state == I2S_CHAN_STATE_RUNNING) {
         /* Acquire the new DMA buffer while:
          * 1. The current buffer is fully read
          * 2. The current buffer is not set
@@ -2210,13 +2411,16 @@ esp_err_t i2s_channel_tune_rate(i2s_chan_handle_t handle, const i2s_tuning_confi
 
     ESP_RETURN_ON_FALSE(handle, ESP_ERR_INVALID_ARG, TAG, "NULL pointer");
     i2s_controller_t *locked_controller = i2s_channel_lock(handle);
-    ESP_GOTO_ON_FALSE(!handle->is_external, ESP_ERR_NOT_SUPPORTED, err_unlock,
+    i2s_chan_handle_t owner = i2s_recomb_get_owner(handle);
+    ESP_GOTO_ON_FALSE(!owner->is_external, ESP_ERR_NOT_SUPPORTED, err_unlock,
                       TAG, "Not support to tune rate for external mclk");
 
     /* If no tuning configuration given, just return the current information */
     if (tune_cfg == NULL) {
         goto result;
     }
+    ESP_GOTO_ON_FALSE(!i2s_recomb_is_forked(handle), ESP_ERR_INVALID_ARG, err_unlock,
+                      TAG, "rate tuning is not supported on a forked RX channel");
     ESP_GOTO_ON_ERROR(i2s_channel_check_reconfig_state(handle), err_unlock, TAG,
                       "invalid state for rate tuning");
     ESP_GOTO_ON_FALSE(tune_cfg->max_delta_mclk >= tune_cfg->min_delta_mclk,
@@ -2311,10 +2515,10 @@ esp_err_t i2s_channel_tune_rate(i2s_chan_handle_t handle, const i2s_tuning_confi
 result:
     /* Assign the information if needed */
     if (tune_info) {
-        tune_info->curr_mclk_hz = handle->curr_mclk_hz;
-        tune_info->delta_mclk_hz = (int32_t)handle->curr_mclk_hz - (int32_t)handle->origin_mclk_hz;
-        /* water_mark reflects DMA buffer occupancy. When this channel does not use the DMA memory path (e.g. Bluetooth), skip. */
-        if (I2S_CHANNEL_USES_DMA(handle)) {
+        tune_info->curr_mclk_hz = owner->curr_mclk_hz;
+        tune_info->delta_mclk_hz = (int32_t)owner->curr_mclk_hz - (int32_t)owner->origin_mclk_hz;
+        /* water_mark reflects DMA buffer occupancy of the specified channel handle. */
+        if (I2S_CHANNEL_USES_DMA(handle) && handle->dma.buf_size > 0 && handle->msg_queue) {
             uint32_t tot_size = handle->dma.buf_size * handle->dma.desc_num;
             uint32_t used_size = 0;
             if (handle->dir == I2S_DIR_TX) {

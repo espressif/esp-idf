@@ -48,12 +48,6 @@ ESP_LOG_ATTR_TAG(TAG, "dw-gdma");
 #define DW_GDMA_MEM_ALLOC_CAPS    MALLOC_CAP_DEFAULT
 #endif
 
-#if CONFIG_DW_GDMA_ISR_IRAM_SAFE
-#define DW_GDMA_INTR_ALLOC_FLAGS  (ESP_INTR_FLAG_IRAM)
-#else
-#define DW_GDMA_INTR_ALLOC_FLAGS  0
-#endif
-
 #define DW_GDMA_ALLOW_INTR_PRIORITY_MASK ESP_INTR_FLAG_LOWMED
 
 typedef struct dw_gdma_group_t dw_gdma_group_t;
@@ -88,6 +82,9 @@ struct dw_gdma_channel_t {
     dw_gdma_event_callbacks_t cbs; // Event callbacks
     dw_gdma_block_transfer_type_t src_transfer_type; // transfer type for source
     dw_gdma_block_transfer_type_t dst_transfer_type; // transfer type for destination
+    struct {
+        uint32_t isr_cache_safe: 1;
+    } flags;
 };
 
 // dw_gdma driver platform
@@ -254,6 +251,7 @@ esp_err_t dw_gdma_new_channel(const dw_gdma_channel_alloc_config_t *config, dw_g
     // basic initialization
     portMUX_INITIALIZE(&chan->spinlock);
     chan->intr_priority = config->intr_priority;
+    chan->flags.isr_cache_safe = config->flags.isr_cache_safe;
     chan->src_transfer_type = config->src.block_transfer_type;
     chan->dst_transfer_type = config->dst.block_transfer_type;
     // set transfer flow type
@@ -628,7 +626,10 @@ static esp_err_t dw_gdma_install_channel_interrupt(dw_gdma_channel_t *chan)
     // pre-alloc a interrupt handle, with handler disabled
     // DW_GDMA channels in the same group share one private interrupt group
     intr_handle_t intr = NULL;
-    int isr_flags = DW_GDMA_INTR_ALLOC_FLAGS | ESP_INTR_FLAG_SHARED_PRIVATE;
+    int isr_flags = ESP_INTR_FLAG_SHARED_PRIVATE;
+    if (chan->flags.isr_cache_safe) {
+        isr_flags |= ESP_INTR_FLAG_IRAM;
+    }
     if (chan->intr_priority) {
         isr_flags |= 1 << (chan->intr_priority);
     } else {
@@ -658,24 +659,24 @@ esp_err_t dw_gdma_channel_register_event_callbacks(dw_gdma_channel_handle_t chan
     dw_gdma_hal_context_t *hal = &group->hal;
     int chan_id = chan->chan_id;
 
-#if CONFIG_DW_GDMA_ISR_IRAM_SAFE
-    if (cbs->on_block_trans_done) {
-        ESP_RETURN_ON_FALSE(esp_ptr_in_iram(cbs->on_block_trans_done), ESP_ERR_INVALID_ARG,
-                            TAG, "on_block_trans_done not in IRAM");
+    if (chan->flags.isr_cache_safe) {
+        if (cbs->on_block_trans_done) {
+            ESP_RETURN_ON_FALSE(esp_ptr_in_iram(cbs->on_block_trans_done), ESP_ERR_INVALID_ARG,
+                                TAG, "on_block_trans_done not in IRAM");
+        }
+        if (cbs->on_full_trans_done) {
+            ESP_RETURN_ON_FALSE(esp_ptr_in_iram(cbs->on_full_trans_done), ESP_ERR_INVALID_ARG,
+                                TAG, "on_full_trans_done not in IRAM");
+        }
+        if (cbs->on_invalid_block) {
+            ESP_RETURN_ON_FALSE(esp_ptr_in_iram(cbs->on_invalid_block), ESP_ERR_INVALID_ARG,
+                                TAG, "on_invalid_block not in IRAM");
+        }
+        if (user_data) {
+            ESP_RETURN_ON_FALSE(esp_ptr_internal(user_data), ESP_ERR_INVALID_ARG,
+                                TAG, "user context not in internal RAM");
+        }
     }
-    if (cbs->on_full_trans_done) {
-        ESP_RETURN_ON_FALSE(esp_ptr_in_iram(cbs->on_full_trans_done), ESP_ERR_INVALID_ARG,
-                            TAG, "on_full_trans_done not in IRAM");
-    }
-    if (cbs->on_invalid_block) {
-        ESP_RETURN_ON_FALSE(esp_ptr_in_iram(cbs->on_invalid_block), ESP_ERR_INVALID_ARG,
-                            TAG, "on_invalid_block not in IRAM");
-    }
-    if (user_data) {
-        ESP_RETURN_ON_FALSE(esp_ptr_internal(user_data), ESP_ERR_INVALID_ARG,
-                            TAG, "user context not in internal RAM");
-    }
-#endif // CONFIG_DW_GDMA_ISR_IRAM_SAFE
 
     // lazy install interrupt service
     if (!chan->intr) {

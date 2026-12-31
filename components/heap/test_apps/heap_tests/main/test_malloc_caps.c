@@ -378,6 +378,30 @@ TEST_CASE("RTC memory should be lowest priority and its free size should be big 
 }
 #endif
 
+TEST_CASE("MALLOC_CAP_FAST is set on all internal and external memory except slow regions", "[heap][psram]")
+{
+    size_t slow_internal_size = 0;
+#if (CONFIG_IDF_TARGET_ESP32P4 || CONFIG_IDF_TARGET_ESP32S31) && CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP
+    TEST_ASSERT_NOT_EQUAL(0, heap_caps_get_total_size(MALLOC_CAP_RTCRAM));
+    TEST_ASSERT_EQUAL(0, heap_caps_get_total_size(MALLOC_CAP_RTCRAM | MALLOC_CAP_FAST));
+    slow_internal_size += heap_caps_get_total_size(MALLOC_CAP_RTCRAM);
+#endif
+#if CONFIG_ESP32_IRAM_AS_8BIT_ACCESSIBLE_MEMORY
+    TEST_ASSERT_EQUAL(0, heap_caps_get_total_size(MALLOC_CAP_IRAM_8BIT | MALLOC_CAP_FAST));
+    slow_internal_size += heap_caps_get_total_size(MALLOC_CAP_IRAM_8BIT);
+#endif
+
+    const size_t internal_size = heap_caps_get_total_size(MALLOC_CAP_INTERNAL);
+    TEST_ASSERT_NOT_EQUAL(0, internal_size);
+    TEST_ASSERT_EQUAL(internal_size - slow_internal_size, heap_caps_get_total_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_FAST));
+
+#if CONFIG_SPIRAM
+    const size_t spiram_size = heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
+    TEST_ASSERT_NOT_EQUAL(0, spiram_size);
+    TEST_ASSERT_EQUAL(spiram_size, heap_caps_get_total_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_FAST));
+#endif
+}
+
 #if CONFIG_HEAP_HAS_EXEC_HEAP
 TEST_CASE("test memory protection features", "[heap][mem_prot]")
 {

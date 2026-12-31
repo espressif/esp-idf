@@ -710,6 +710,8 @@
 #define SOC_I2S_SUPPORTS_TX_SYNC_CNT          (1)     // Support TX synchronization count (ideal_cnt)
 #define SOC_I2S_SUPPORTS_TX_FIFO_SYNC         (1)
 #define SOC_I2S_SUPPORTS_RX_RECOMB            (1)     // Support RX recomb for DMA data format reorganization
+#define SOC_I2S_RX_RECOMB_CHANNEL_NUM         (4)     // Number of RX recomb channels
+#define SOC_I2S_RX_RECOMB_SLOTS_PER_CHAN      (4)     // Maximum number of TDM slots per RX recomb channel
 #define SOC_I2S_SUPPORTS_TDM                  (1)
 #define SOC_I2S_SUPPORTS_BT_DEST              (1)     // Support routing I2S TX/RX data to Bluetooth (Classic sync link / voice path), not via DMA
 #define SOC_I2S_PDM_MAX_TX_LINES              (2)     // On I2S0

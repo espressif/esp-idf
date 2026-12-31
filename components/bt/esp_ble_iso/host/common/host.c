@@ -32,7 +32,9 @@
 LOG_MODULE_REGISTER(ISO_HOST, CONFIG_BT_ISO_LOG_LEVEL);
 
 static BT_ISO_CTRL_BSS_ATTR struct k_mutex host_mutex;
+static BT_ISO_CTRL_BSS_ATTR bool host_initialized;
 static BT_ISO_CTRL_BSS_ATTR bool host_stopping;
+static BT_ISO_CTRL_BSS_ATTR bool host_init_claimed;
 
 extern struct bt_conn iso_conns[CONFIG_BT_ISO_MAX_CHAN];
 
@@ -83,12 +85,41 @@ void bt_le_host_lock(void)
 
 int bt_le_host_lock_timeout(void)
 {
+    /* Permanent host_mutex: handle transitions NULL -> non-NULL once and is
+     * never deleted, so checking handle before locking has no TOCTOU. */
+    if (host_mutex.handle == NULL) {
+        return -ESHUTDOWN;
+    }
+
     /* The bounded variant, for callers that can report the failure upward - see
      * BT_LE_HOST_LOCK_OR_RETURN. Bounded by K_MUTEX_SHORT rather than
      * HOST_LOCK_ABORT_MS so that disabling the abort does not turn this into a
      * try-lock that fails on any contention. */
     if (k_mutex_lock(&host_mutex, K_MUTEX_SHORT) != 0) {
         return -EBUSY;
+    }
+
+    if (!host_initialized || host_stopping) {
+        k_mutex_unlock(&host_mutex);
+        return -ESHUTDOWN;
+    }
+
+    return 0;
+}
+
+/* Acquire host_mutex only while host is initialized and not stopping;
+ * returns -ESHUTDOWN without holding the lock otherwise. */
+int bt_le_host_lock_if_active(void)
+{
+    if (host_mutex.handle == NULL) {
+        return -ESHUTDOWN;
+    }
+
+    bt_le_host_lock();
+
+    if (!host_initialized || host_stopping) {
+        bt_le_host_unlock();
+        return -ESHUTDOWN;
     }
 
     return 0;
@@ -147,10 +178,19 @@ static size_t host_count_busy_locked(void)
 
 int bt_le_host_stop_begin(void)
 {
+    if (host_mutex.handle == NULL) {
+        return -EINVAL;
+    }
+
     /* Atomically re-check busy and close admission for new NimBLE GATT
      * procedures before stopping iso_task, eliminating check_idle -> deinit
      * TOCTOU while leaving iso_task intact if a busy check rejects deinit. */
     bt_le_host_lock();
+
+    if (!host_initialized) {
+        bt_le_host_unlock();
+        return -EINVAL;
+    }
 
     if (host_count_busy_locked() != 0) {
         bt_le_host_unlock();
@@ -166,10 +206,18 @@ int bt_le_host_stop_begin(void)
 
 void bt_le_host_stop_abort(void)
 {
+    if (host_mutex.handle == NULL) {
+        return;
+    }
+
     /* Call only if stopping iso_task failed while iso_task is still alive;
      * once iso_task has exited, admission must stay closed. */
     bt_le_host_lock();
-    host_stopping = false;
+
+    if (host_initialized) {
+        host_stopping = false;
+    }
+
     bt_le_host_unlock();
 }
 
@@ -177,7 +225,16 @@ int bt_le_host_check_idle(void)
 {
     size_t busy;
 
+    if (host_mutex.handle == NULL) {
+        return -EINVAL;
+    }
+
     bt_le_host_lock();
+
+    if (!host_initialized) {
+        bt_le_host_unlock();
+        return -EINVAL;
+    }
 
     /* A prior deinit already passed stop_begin() and stopped iso_task, and
      * timed out waiting on an admitted poster: let the retry through so it
@@ -189,6 +246,7 @@ int bt_le_host_check_idle(void)
     }
 
     busy = host_count_busy_locked();
+
     bt_le_host_unlock();
 
     return busy ? -EBUSY : 0;
@@ -200,16 +258,32 @@ int bt_le_host_init(void)
 
     LOG_DBG("HostInit");
 
-    /* Still set after a failed deinit (it returns before deleting it), or on a
-     * second init: refuse rather than reset what may still be in use. The caller
-     * retries deinit until it succeeds, see bt_le_iso_task_deinit(). */
-    if (host_mutex.handle != NULL) {
-        LOG_ERR("HostInitNotDeinit");
+    /* Claim init before touching host_mutex: two tasks entering with handle == NULL
+     * would otherwise both run k_mutex_create() and the whole unlocked init body. */
+    if (__atomic_exchange_n(&host_init_claimed, true, __ATOMIC_ACQ_REL)) {
+        LOG_ERR("HostInitRace");
         return -EALREADY;
     }
 
-    k_mutex_create(&host_mutex);
-    host_stopping = false;
+    if (host_mutex.handle == NULL) {
+        k_mutex_create(&host_mutex);
+    }
+
+    /* Still set after a failed deinit (it returns before clearing it), or on a
+     * second init: refuse rather than reset what may still be in use. The caller
+     * retries deinit until it succeeds, see bt_le_iso_task_deinit(). */
+    bt_le_host_lock();
+
+    if (host_initialized) {
+        bt_le_host_unlock();
+        LOG_ERR("HostInitNotDeinit");
+        __atomic_store_n(&host_init_claimed, false, __ATOMIC_RELEASE);
+        return -EALREADY;
+    }
+
+    host_stopping = true;
+
+    bt_le_host_unlock();
 
     bt_le_conn_init();
 
@@ -219,7 +293,7 @@ int bt_le_host_init(void)
 
     err = bt_le_scan_init();
     if (err) {
-        goto delete_mutex;
+        goto init_fail;
     }
 
 #if CONFIG_BT_BLUEDROID_ENABLED
@@ -247,6 +321,13 @@ int bt_le_host_init(void)
         goto deinit_iso;
     }
 
+    bt_le_host_lock();
+    host_stopping = false;
+    host_initialized = true;
+    bt_le_host_unlock();
+
+    __atomic_store_n(&host_init_claimed, false, __ATOMIC_RELEASE);
+
     return 0;
 
 deinit_iso:
@@ -257,8 +338,13 @@ deinit_gatt:
 deinit_scan:
 #endif /* CONFIG_BT_BLUEDROID_ENABLED */
     bt_le_scan_deinit();
-delete_mutex:
-    k_mutex_delete(&host_mutex);
+init_fail:
+    bt_le_host_lock();
+    host_initialized = false;
+    host_stopping = true;
+    bt_le_host_unlock();
+
+    __atomic_store_n(&host_init_claimed, false, __ATOMIC_RELEASE);
 
     return err;
 }
@@ -268,6 +354,19 @@ int bt_le_host_deinit(void)
     int err;
 
     LOG_DBG("HostDeinit");
+
+    if (host_mutex.handle == NULL) {
+        return -EINVAL;
+    }
+
+    bt_le_host_lock();
+
+    if (!host_initialized) {
+        bt_le_host_unlock();
+        return -EINVAL;
+    }
+
+    bt_le_host_unlock();
 
     /* bt_le_iso_task_deinit() closes GATT admission under host_lock before
      * stopping the task, so callers that invoke it directly (e.g. the BLE
@@ -287,7 +386,8 @@ int bt_le_host_deinit(void)
     bt_le_scan_deinit();
 
     /* Locked: NimBLE GATT callbacks walk gatt_db / client DB / NRP on the
-     * NimBLE host task. */
+     * NimBLE host task. Keep host_mutex permanently allocated so residual
+     * NimBLE callbacks and post-deinit API calls synchronize on it safely. */
     bt_le_host_lock();
 
 #if CONFIG_BT_NIMBLE_ENABLED
@@ -295,11 +395,10 @@ int bt_le_host_deinit(void)
 #endif /* CONFIG_BT_NIMBLE_ENABLED */
     bt_le_gatt_deinit();
 
-    bt_le_host_unlock();
+    host_initialized = false;
+    host_stopping = true;
 
-    /* Last: iso_task has exited and the callbacks above are gone, so nothing
-     * can take the mutex any more. */
-    k_mutex_delete(&host_mutex);
+    bt_le_host_unlock();
 
     return 0;
 }

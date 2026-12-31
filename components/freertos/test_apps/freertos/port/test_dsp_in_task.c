@@ -1,11 +1,12 @@
 /*
- * SPDX-FileCopyrightText: 2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2025-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #include "sdkconfig.h"
 #include <math.h>
+#include <string.h>
 #include "soc/soc_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -97,5 +98,65 @@ TEST_CASE("DSP: Usage in task", "[freertos]")
 
     vSemaphoreDelete(done_sem);
 }
+
+#if SOC_CPU_HAS_FPU
+/**
+ * @brief Load *src into out[0] with `esp.flw.xp`, out[1] receives src + step.
+ *        If enable_dsp is not 0, a DSP-only instruction is executed first.
+ */
+void dsp_flw_xp(const float *src, int step, uint32_t out[2], int enable_dsp);
+
+typedef struct {
+    const float *src;
+    int enable_dsp;
+    uint32_t out[2];
+    SemaphoreHandle_t done;
+} flw_xp_params_t;
+
+static void flw_xp_task(void *arg)
+{
+    flw_xp_params_t *param = (flw_xp_params_t *) arg;
+    /* The task must not use the FPU before this call: the FPU is disabled for a new task, so `esp.flw.xp`
+     * traps with both the DSP and FPU reasons set in EXT_ILL */
+    dsp_flw_xp(param->src, sizeof(float), param->out, param->enable_dsp);
+    xSemaphoreGive(param->done);
+    vTaskSuspend(NULL);
+}
+
+static void test_flw_xp_in_new_task(int enable_dsp)
+{
+    static const float src[2] = { 1234.5f, 0.0f };
+    flw_xp_params_t param = {
+        .src = src,
+        .enable_dsp = enable_dsp,
+        .done = xSemaphoreCreateBinary(),
+    };
+    TEST_ASSERT_NOT_NULL(param.done);
+
+    /* Lower priority than the test task: if the coprocessor exception is never resolved, the task
+     * re-traps on the same instruction forever, and the timeout below catches it */
+    TaskHandle_t task;
+    TEST_ASSERT_EQUAL(pdTRUE, xTaskCreatePinnedToCore(flw_xp_task, "flw_xp", 4096, &param, UNITY_FREERTOS_PRIORITY - 1, &task, UNITY_FREERTOS_CPU));
+    BaseType_t done = xSemaphoreTake(param.done, pdMS_TO_TICKS(1000));
+    vTaskDelete(task);
+    vSemaphoreDelete(param.done);
+
+    TEST_ASSERT_EQUAL_MESSAGE(pdTRUE, done, "esp.flw.xp never completed");
+    float loaded;
+    memcpy(&loaded, &param.out[0], sizeof(loaded));
+    TEST_ASSERT_EQUAL_FLOAT(src[0], loaded);
+    TEST_ASSERT_EQUAL_HEX32((uint32_t) &src[1], param.out[1]);
+}
+
+TEST_CASE("DSP: esp.flw.xp in task with DSP and FPU disabled", "[freertos]")
+{
+    test_flw_xp_in_new_task(0);
+}
+
+TEST_CASE("DSP: esp.flw.xp in task with DSP enabled and FPU disabled", "[freertos]")
+{
+    test_flw_xp_in_new_task(1);
+}
+#endif /* SOC_CPU_HAS_FPU */
 
 #endif /* SOC_CPU_HAS_DSP */

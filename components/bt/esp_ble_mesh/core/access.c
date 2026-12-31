@@ -250,8 +250,12 @@ static int publish_retransmit(struct bt_mesh_model *mod)
         ctx.send_tag |= BLE_MESH_TAG_SEND_SEGMENTED;
     }
 #if CONFIG_BLE_MESH_LONG_PACKET
-    if ((pub->msg->len <= MIN(BLE_MESH_EXT_TX_SDU_MAX, BLE_MESH_EXT_SDU_MAX_LEN) - BLE_MESH_MIC_SHORT) &&
-        (pub->msg->len > MIN(BLE_MESH_TX_SDU_MAX, BLE_MESH_SDU_MAX_LEN) - BLE_MESH_MIC_SHORT)) {
+    /* Publish buffers reserve BLE_MESH_MIC_LONG tailroom, and lengths > 11 are segmented. */
+    size_t mic_len = pub->send_szmic == BLE_MESH_SEG_SZMIC_SHORT ?
+                     BLE_MESH_MIC_SHORT : BLE_MESH_MIC_LONG;
+
+    if ((pub->msg->len <= MIN(BLE_MESH_EXT_TX_SDU_MAX, BLE_MESH_EXT_SDU_MAX_LEN) - mic_len) &&
+        (pub->msg->len > MIN(BLE_MESH_TX_SDU_MAX, BLE_MESH_SDU_MAX_LEN) - mic_len)) {
         ctx.enh.long_pkt_cfg_used = true;
         ctx.enh.long_pkt_cfg = BLE_MESH_LONG_PACKET_PREFER;
     }
@@ -1149,20 +1153,47 @@ static int model_send(const struct bt_mesh_model *model,
         return -EINVAL;
     }
 
+    bool segmented = bt_mesh_tag_send_segmented(tx->ctx->send_tag);
+
 #if CONFIG_BLE_MESH_LONG_PACKET
-    if (msg->len > MIN(BLE_MESH_EXT_TX_SDU_MAX, BLE_MESH_EXT_SDU_MAX_LEN) - BLE_MESH_MIC_SHORT) {
-        BT_ERR("Too big ext message (len %d)", msg->len);
-        return -EMSGSIZE;
+    if (tx->ctx->enh.long_pkt_cfg_used) {
+        if (tx->ctx->enh.long_pkt_cfg == BLE_MESH_LONG_PACKET_FORCE) {
+            segmented = segmented || msg->len > BLE_MESH_EXT_SDU_UNSEG_MAX;
+        } else if (tx->ctx->enh.long_pkt_cfg == BLE_MESH_LONG_PACKET_PREFER) {
+            segmented = segmented || msg->len > BLE_MESH_SDU_UNSEG_MAX;
+        }
+    } else
+#endif
+    if (msg->len > BLE_MESH_SDU_UNSEG_MAX) {
+        segmented = true;
     }
 
-    if ((msg->len <= MIN(BLE_MESH_EXT_TX_SDU_MAX, BLE_MESH_EXT_SDU_MAX_LEN) - BLE_MESH_MIC_SHORT) &&
-        (msg->len > MIN(BLE_MESH_TX_SDU_MAX, BLE_MESH_SDU_MAX_LEN) - BLE_MESH_MIC_SHORT) &&
-        !tx->ctx->enh.long_pkt_cfg_used) {
-        BT_ERR("Extended message length %d requires long packet mode, but long_pkt_cfg_used is false", msg->len);
+    size_t mic_len = (segmented && tx->ctx->send_szmic != BLE_MESH_SEG_SZMIC_SHORT &&
+                      net_buf_simple_tailroom(msg) >= BLE_MESH_MIC_LONG) ?
+                     BLE_MESH_MIC_LONG : BLE_MESH_MIC_SHORT;
+
+#if CONFIG_BLE_MESH_LONG_PACKET
+    bool long_pkt = tx->ctx->enh.long_pkt_cfg_used &&
+                    (tx->ctx->enh.long_pkt_cfg == BLE_MESH_LONG_PACKET_FORCE ||
+                     (tx->ctx->enh.long_pkt_cfg == BLE_MESH_LONG_PACKET_PREFER &&
+                      (size_t)msg->len + mic_len > BLE_MESH_TX_SDU_MAX));
+    size_t limit = long_pkt ?
+                   (segmented ? MIN(BLE_MESH_EXT_TX_SDU_MAX, BLE_MESH_EXT_SDU_MAX_LEN) :
+                    BLE_MESH_EXT_SDU_UNSEG_MAX + BLE_MESH_MIC_SHORT) :
+                   (segmented ? MIN(BLE_MESH_TX_SDU_MAX, BLE_MESH_SDU_MAX_LEN) :
+                    BLE_MESH_SDU_UNSEG_MAX + BLE_MESH_MIC_SHORT);
+
+    if (msg->len > limit - mic_len) {
+        if (!long_pkt && !tx->ctx->enh.long_pkt_cfg_used &&
+            msg->len <= MIN(BLE_MESH_EXT_TX_SDU_MAX, BLE_MESH_EXT_SDU_MAX_LEN) - mic_len) {
+            BT_ERR("Extended message length %d requires long packet mode, but long_pkt_cfg_used is false", msg->len);
+        } else {
+            BT_ERR("Too big message (len %d)", msg->len);
+        }
         return -EMSGSIZE;
     }
 #else
-    if (msg->len > MIN(BLE_MESH_TX_SDU_MAX, BLE_MESH_SDU_MAX_LEN) - BLE_MESH_MIC_SHORT) {
+    if (msg->len > MIN(BLE_MESH_TX_SDU_MAX, BLE_MESH_SDU_MAX_LEN) - mic_len) {
         BT_ERR("Too big message (len %d)", msg->len);
         return -EMSGSIZE;
     }
@@ -1265,12 +1296,17 @@ int bt_mesh_model_publish(struct bt_mesh_model *model)
     }
 
 #if CONFIG_BLE_MESH_LONG_PACKET
-    if (pub->msg->len + BLE_MESH_MIC_SHORT > MIN(BLE_MESH_EXT_TX_SDU_MAX, BLE_MESH_EXT_SDU_MAX_LEN)) {
-        BT_ERR("Message does not fit extended maximum SDU size");
+    /* Publish buffers reserve BLE_MESH_MIC_LONG tailroom, and lengths > 11 are segmented. */
+    size_t mic_len = pub->send_szmic == BLE_MESH_SEG_SZMIC_SHORT ?
+                     BLE_MESH_MIC_SHORT : BLE_MESH_MIC_LONG;
+
+    if (pub->msg->len + mic_len > MAX(MIN(BLE_MESH_EXT_TX_SDU_MAX, BLE_MESH_EXT_SDU_MAX_LEN),
+                                      MIN(BLE_MESH_TX_SDU_MAX, BLE_MESH_SDU_MAX_LEN))) {
+        BT_ERR("Message does not fit maximum SDU size");
         return -EMSGSIZE;
     }
-    if ((pub->msg->len <= MIN(BLE_MESH_EXT_TX_SDU_MAX, BLE_MESH_EXT_SDU_MAX_LEN) - BLE_MESH_MIC_SHORT) &&
-        (pub->msg->len > MIN(BLE_MESH_TX_SDU_MAX, BLE_MESH_SDU_MAX_LEN) - BLE_MESH_MIC_SHORT)) {
+    if ((pub->msg->len <= MIN(BLE_MESH_EXT_TX_SDU_MAX, BLE_MESH_EXT_SDU_MAX_LEN) - mic_len) &&
+        (pub->msg->len > MIN(BLE_MESH_TX_SDU_MAX, BLE_MESH_SDU_MAX_LEN) - mic_len)) {
         tx.ctx->enh.long_pkt_cfg_used = true;
         tx.ctx->enh.long_pkt_cfg = BLE_MESH_LONG_PACKET_PREFER;
     }

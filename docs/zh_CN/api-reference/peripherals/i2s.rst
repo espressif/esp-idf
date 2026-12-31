@@ -350,13 +350,30 @@ I2S 的数据传输（包括数据发送和接收）由 DMA 实现。在传输�
 
 - :cpp:func:`i2s_channel_preload_data`: 用于预加载音频数据到 I2S 内部缓存，使得 TX 通道使能后能够立即发送数据，以此降低音频初始输出延迟。
 - :cpp:func:`i2s_channel_clear_data`: 在通道处于 ``READY`` 状态时手动清空内部 DMA 缓冲区中的所有数据并重置软件队列状态，适用于在不开启自动清零的情况下清除残留或先前预加载的数据。
-- :cpp:func:`i2s_channel_tune_rate`: 用于在运行时动态微调音频速率，以匹配音频数据生产者和消费者的速度，从而防止因速率不匹配导致的中间缓存数据累积或不足。
+- :cpp:func:`i2s_channel_tune_rate`: 用于在运行时动态微调音频速率，以匹配音频数据生产者和消费者的速度，从而防止因速率不匹配导致的中间缓存数据累积或不足。:cpp:member:`i2s_tuning_info_t::water_mark` 表示当前传入通道句柄对应 DMA 缓冲区的占用率（未使用 DMA 数据路径时为 0）。
 
 .. only:: SOC_I2S_SUPPORTS_TX_SYNC_CNT
 
     - :cpp:func:`i2s_channel_get_sync_count`：通过 :cpp:type:`i2s_sync_count_t` 读取
       TX 同步计数器。当支持 TX FIFO 同步时，也会返回 ``diff_count``。
       该 API 也可通过 ``reset`` 参数主动清零计数器。
+
+.. only:: SOC_I2S_SUPPORTS_RX_RECOMB
+
+    RX 数据重组
+    """""""""""
+
+    {IDF_TARGET_NAME} 的 I2S0 支持在 TDM RX 数据进入 DMA 前对已启用的 slot 进行重组。同一个 TDM RX 通道组最多可包含 :c:macro:`SOC_I2S_RX_RECOMB_CHANNEL_NUM` 个 :cpp:type:`i2s_chan_handle_t` 端点句柄（包含最初创建的原始句柄及派生句柄），每个端点按指定顺序选择共享 TDM slot 中的部分或全部 slot。例如，共享 TDM slot mask 启用了 slot 1、3、5、7 时，一个端点可以按 7、1 顺序输出，另一个端点输出 slot 5，第三个端点输出 slot 1。不同端点可以重复选择同一个 slot，但单个端点内不允许重复选择。
+
+    通过 :cpp:func:`i2s_channel_init_tdm_mode` 进行普通 TDM RX 初始化时不会开启硬件数据重组；只有在首次调用 :cpp:func:`i2s_channel_reconfig_tdm_slot_order` 或 :cpp:func:`i2s_channel_fork` 时，驱动才会按需启用重组功能。该功能仅支持 I2S0、TDM RX、DMA 数据路径、非 mono slot 模式以及 1 至 :c:macro:`SOC_I2S_RX_RECOMB_SLOTS_PER_CHAN` 个已启用 slot。重组功能开启后不会自动退回原始 TDM DMA 输出，直至原始 RX 通道句柄被 :cpp:func:`i2s_del_channel` 删除。
+
+    通道组内的操作按原始句柄（由 :cpp:func:`i2s_new_channel` 创建）与派生句柄（由 :cpp:func:`i2s_channel_fork` 创建）划分权限：
+
+    - **组级操作** （仅允许对原始句柄调用）：:cpp:func:`i2s_channel_enable`、:cpp:func:`i2s_channel_disable`、:cpp:func:`i2s_channel_reconfig_tdm_clock`、:cpp:func:`i2s_channel_reconfig_tdm_slot`、:cpp:func:`i2s_channel_reconfig_tdm_gpio`、:cpp:func:`i2s_channel_tune_rate` （时钟微调）、:cpp:func:`i2s_channel_fork`、:cpp:func:`i2s_new_etm_event` 以及 :cpp:func:`i2s_new_etm_task`。
+    - **端点级操作** （原始句柄和派生句柄均可调用，仅作用于传入句柄自身）：:cpp:func:`i2s_channel_read`、:cpp:func:`i2s_channel_register_event_callback`、:cpp:func:`i2s_channel_reconfig_tdm_slot_order`、:cpp:func:`i2s_channel_clear_data`、:cpp:func:`i2s_channel_tune_rate` （当 ``tune_cfg`` 为 ``NULL`` 时）返回的 :cpp:member:`i2s_tuning_info_t::water_mark`，以及 :cpp:func:`i2s_channel_get_info` 返回的 :cpp:member:`i2s_chan_info_t::total_dma_buf_size`。
+    - **派生与删除**：:cpp:func:`i2s_channel_fork` 必须在原始句柄上调用，新创建的端点会复制原始句柄当前的 slot 顺序并继承组内 DMA 参数，但不会继承已注册的事件回调函数和用户上下文。通道组处于 ``READY`` 状态时，可通过 :cpp:func:`i2s_del_channel` 按任意顺序删除各派生句柄；必须先删除所有派生句柄后，才允许删除原始句柄。
+
+    组内所有端点的单个 DMA 缓冲区使用统一的有效采样帧数，使各路完成回调的触发时间窗口保持一致，而各端点的 DMA 缓冲区字节数按各自所选 slot 数量成比例计算。当通过 :cpp:func:`i2s_channel_reconfig_tdm_slot` 修改共享 TDM 的 ``slot_mask`` 时，组内所有端点的 slot 顺序均会失效；此时必须为所有剩余端点重新调用 :cpp:func:`i2s_channel_reconfig_tdm_slot_order` （或删除不需要的端点）后，才能再次使能或派生通道。
 
 .. only:: SOC_I2S_SUPPORTS_TX_FIFO_SYNC
 
@@ -788,29 +805,37 @@ STD RX 模式
 
     .. only:: not esp32
 
-        下表展示了不同 :cpp:member:`i2s_pdm_tx_slot_config_t::slot_mode` 和 :cpp:member:`i2s_pdm_tx_slot_config_t::slot_mask` 设置下线路上的真实数据。为方便理解，已将线路上的数据格式由 PDM 转为 PCM。
+        PDM TX 模式可通过 :cpp:member:`i2s_pdm_tx_slot_config_t::line_mode` 配置三种线路模式，分别为 ``I2S_PDM_TX_ONE_LINE_CODEC``、``I2S_PDM_TX_ONE_LINE_DAC`` 和 ``I2S_PDM_TX_TWO_LINE_DAC``。单线 Codec 用于需要时钟信号的 PDM 编解码器，编解码器通过时钟电平区分 ``dout`` 上的左右声道。两种 DAC 模式可通过低通滤波器直接驱动功率放大器，无需时钟信号，每条数据线仅输出单一声道，立体声模式下通过两条数据线分别输出两个声道。
 
-        +----------------+-----------+------+--------+--------+--------+--------+--------+--------+--------+--------+
-        |    线路模式    | 声道模式  | 线路 |     左 |     右 |     左 |     右 |     左 |     右 |     左 |     右 |
-        +================+===========+======+========+========+========+========+========+========+========+========+
-        |                |   单声道  | dout | 0x0001 | 0x0000 | 0x0002 | 0x0000 | 0x0003 | 0x0000 | 0x0004 | 0x0000 |
-        | 单线 Codec     +-----------+------+--------+--------+--------+--------+--------+--------+--------+--------+
-        |                |   立体声  | dout | 0x0001 | 0x0002 | 0x0003 | 0x0004 | 0x0005 | 0x0006 | 0x0007 | 0x0008 |
-        +----------------+-----------+------+--------+--------+--------+--------+--------+--------+--------+--------+
-        |  单线 DAC      |  单声道   | dout | 0x0001 | 0x0001 | 0x0002 | 0x0002 | 0x0003 | 0x0003 | 0x0004 | 0x0004 |
-        +----------------+-----------+------+--------+--------+--------+--------+--------+--------+--------+--------+
-        |                |   单声道  | dout | 0x0002 | 0x0002 | 0x0004 | 0x0004 | 0x0006 | 0x0006 | 0x0008 | 0x0008 |
-        |                |           +------+--------+--------+--------+--------+--------+--------+--------+--------+
-        |                |           | dout2| 0x0000 | 0x0000 | 0x0000 | 0x0000 | 0x0000 | 0x0000 | 0x0000 | 0x0000 |
-        |  双线 DAC      +-----------+------+--------+--------+--------+--------+--------+--------+--------+--------+
-        |                |   立体声  | dout | 0x0002 | 0x0002 | 0x0004 | 0x0004 | 0x0006 | 0x0006 | 0x0008 | 0x0008 |
-        |                |           +------+--------+--------+--------+--------+--------+--------+--------+--------+
-        |                |           | dout2| 0x0001 | 0x0001 | 0x0003 | 0x0003 | 0x0005 | 0x0005 | 0x0007 | 0x0007 |
-        +----------------+-----------+------+--------+--------+--------+--------+--------+--------+--------+--------+
+        对于 ``I2S_PDM_TX_ONE_LINE_CODEC`` 模式，不同 :cpp:member:`i2s_pdm_tx_slot_config_t::slot_mode` 设置下线路上的真实数据如下表所示（为方便理解，已将线路上的数据格式由 PDM 转为 PCM）：
+
+        +-----------+------+--------+--------+--------+--------+--------+--------+--------+--------+
+        | 声道模式  | 线路 |     左 |     右 |     左 |     右 |     左 |     右 |     左 |     右 |
+        +===========+======+========+========+========+========+========+========+========+========+
+        |   单声道  | dout | 0x0001 | 0x0000 | 0x0002 | 0x0000 | 0x0003 | 0x0000 | 0x0004 | 0x0000 |
+        +-----------+------+--------+--------+--------+--------+--------+--------+--------+--------+
+        |   立体声  | dout | 0x0001 | 0x0002 | 0x0003 | 0x0004 | 0x0005 | 0x0006 | 0x0007 | 0x0008 |
+        +-----------+------+--------+--------+--------+--------+--------+--------+--------+--------+
 
         .. note::
 
-            PDM TX 模式有三种线路模式，分别为 ``I2S_PDM_TX_ONE_LINE_CODEC``、 ``I2S_PDM_TX_ONE_LINE_DAC`` 和 ``I2S_PDM_TX_TWO_LINE_DAC``。单线 Codec 用于需要时钟信号的 PDM 编解码器，PDM 编解码器可以通过时钟电平来区分左右声道。另外两种模式可通过低通滤波器直接驱动功率放大器，而无需时钟信号，所以有两条线路来区分左右声道。此外，对于单线 Codec 的单声道模式，可以通过在 GPIO 配置中设置时钟反转标志，强制将声道改变为右声道。
+            对于单线 Codec 的单声道模式，可以通过在 GPIO 配置中设置时钟反转标志，强制将声道改变为右声道。
+
+        对于 ``I2S_PDM_TX_ONE_LINE_DAC`` 和 ``I2S_PDM_TX_TWO_LINE_DAC`` 模式，每条数据线仅输出单一声道，不区分左右声道时隙：
+
+        +--------------+-----------+-------+--------+--------+--------+--------+
+        |   线路模式   | 声道模式  | 线路  | 采样 0 | 采样 1 | 采样 2 | 采样 3 |
+        +==============+===========+=======+========+========+========+========+
+        |   单线 DAC   |   单声道  | dout  | 0x0001 | 0x0002 | 0x0003 | 0x0004 |
+        +--------------+-----------+-------+--------+--------+--------+--------+
+        |              |   单声道  | dout  | 0x0001 | 0x0002 | 0x0003 | 0x0004 |
+        |              |           +-------+--------+--------+--------+--------+
+        |              |           | dout2 | 0x0000 | 0x0000 | 0x0000 | 0x0000 |
+        |   双线 DAC   +-----------+-------+--------+--------+--------+--------+
+        |              |   立体声  | dout  | 0x0001 | 0x0003 | 0x0005 | 0x0007 |
+        |              |           +-------+--------+--------+--------+--------+
+        |              |           | dout2 | 0x0002 | 0x0004 | 0x0006 | 0x0008 |
+        +--------------+-----------+-------+--------+--------+--------+--------+
 
 
     .. code-block:: c
@@ -837,6 +862,13 @@ STD RX 模式
         i2s_channel_init_pdm_tx_mode(tx_handle, &pdm_tx_cfg);
 
         ...
+
+    差分输出
+    ~~~~~~~~
+
+    如需启用 ``dout`` 的差分输出，请将 ``gpio_cfg.dout_differential`` 设为 ``true``，并通过 ``gpio_cfg.dout_neg`` 指定反相输出引脚。双线 DAC 模式下，还可通过 ``gpio_cfg.dout2_differential`` 和 ``gpio_cfg.dout2_neg`` 独立配置 ``dout2`` 的差分输出。两路差分输出默认均关闭。各输出引脚应使用不同的 GPIO。
+
+    每对引脚以相反的极性输出同一路 PDM 比特流，例如可用于通过两路互补 PDM 信号经 RC 滤波后驱动差分模拟输入 Class-D 功放的音频系统。如需对调极性，交换这两个引脚的 GPIO 编号即可。互补输出不改变缓冲区的数据排列，单声道音频的每个采样只需写入一次。
 
 
 .. only:: SOC_I2S_SUPPORTS_PDM_RX
@@ -899,8 +931,6 @@ STD RX 模式
 
             在立体声模式下，右声道先被接收。如需切换缓冲区中的左右声道，可设置 :cpp:member:`i2s_pdm_rx_gpio_config_t::invert_flags::clk_inv` 来强制反转时钟信号。
 
-            ESP32-S3 在 PDM RX 模式下最多可以支持四条数据线，每条数据线可以连接到两个 PDM MIC 的左右两个声道，这意味着 ESP32-S3 的 PDM RX 模式最多可以支持八个 PDM MIC。如需启用多条数据线，可设置 :cpp:member:`i2s_pdm_rx_gpio_config_t::slot_mask` 中相应的位来启用相应声道，然后设置 :cpp:type:`i2s_pdm_rx_gpio_config_t` 中的数据 GPIO。
-
     .. code-block:: c
 
         #include "driver/i2s_pdm.h"
@@ -929,6 +959,13 @@ STD RX 模式
         i2s_channel_init_pdm_rx_mode(rx_handle, &pdm_rx_cfg);
 
         ...
+
+    .. only:: esp32s3 or esp32p4 or esp32s31
+
+        多线输入
+        ~~~~~~~~
+
+        {IDF_TARGET_NAME} 在 PDM RX 模式下最多支持四条数据线（仅 ``I2S0``）。每条数据线可以连接到两个 PDM MIC 的左右两个声道，因此 ``I2S0`` 的 PDM RX 模式最多可支持八个 PDM MIC。如需启用多条数据线，可先设置 :cpp:member:`i2s_pdm_rx_slot_config_t::slot_mask` 中相应的位来启用对应声道，再在 :cpp:type:`i2s_pdm_rx_gpio_config_t` 中配置各数据引脚 GPIO。
 
 
 .. only:: SOC_I2S_SUPPORTS_TDM

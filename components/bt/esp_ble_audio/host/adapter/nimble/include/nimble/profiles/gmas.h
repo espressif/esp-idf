@@ -16,6 +16,8 @@ extern "C" {
 
 int bt_le_nimble_gmas_attr_handle_set(void);
 
+bool bt_le_nimble_gmas_is_registered(void);
+
 int bt_le_nimble_gmas_init(void);
 
 #ifdef __cplusplus

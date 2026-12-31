@@ -13,6 +13,13 @@
 #include "esp_eth_driver.h"
 #include "esp_eth_sublayer.h"
 #include "esp_eth_sublayer_vlan.h"
+#include "esp_eth_spec.h"
+
+/* Keep the transform budget compatible with IPv6-capable network stacks
+ * without depending on a particular ESP-NETIF stack implementation. */
+#define ESP_ETH_SUBLAYER_MIN_NETIF_MTU          1280U
+#define ESP_ETH_SUBLAYER_MAX_NETIF_MTU_OVERHEAD (ETH_MAX_PAYLOAD_LEN - ESP_ETH_SUBLAYER_MIN_NETIF_MTU)
+
 #if CONFIG_ETH_SUBLAYER_SWITCH_SUPPORT
 #include "esp_eth_sublayer_switch.h"
 #endif
@@ -61,6 +68,11 @@ esp_err_t eth_sublayer_remove_vlan(esp_eth_sublayer_handle_t sub, esp_eth_sublay
  esp_err_t eth_sublayer_set_mac_filter(esp_eth_sublayer_handle_t sub, const uint8_t *eth_mac, size_t mac_len, bool add);
 
 /**
+ * @brief Get additional transformed-frame overhead reserved from child MTU.
+ */
+uint16_t eth_sublayer_get_netif_mtu_overhead(esp_eth_sublayer_handle_t sublayer);
+
+/**
  * @brief Transmit a frame through the sublayer.
  *
  * @param sub The sublayer handle.
@@ -80,6 +92,14 @@ esp_err_t eth_sublayer_transmit(esp_eth_sublayer_handle_t sub, esp_eth_sublayer_
  * @return void
  */
 void eth_sublayer_buf_free(esp_eth_sublayer_handle_t sub, void *buffer);
+
+#if CONFIG_ETH_MACSEC_TEST_ENABLE
+/**
+ * @brief Test-only access to the internal RX entry point.
+ */
+esp_err_t eth_sublayer_input(esp_eth_handle_t eth_handle, uint8_t *buffer,
+                             uint32_t length, void *priv, void *info);
+#endif
 
 #if CONFIG_ETH_SUBLAYER_SWITCH_SUPPORT
 /**

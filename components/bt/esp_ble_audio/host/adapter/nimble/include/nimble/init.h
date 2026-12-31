@@ -8,6 +8,9 @@
 #define HOST_NIMBLE_INIT_H_
 
 #include <stdint.h>
+#include <stdbool.h>
+
+#include "host/ble_gatt.h"
 
 #include "nimble/profiles/ascs.h"
 #include "nimble/profiles/bass.h"
@@ -37,6 +40,12 @@ int bt_le_nimble_vcp_vol_rend_init(void);
 int bt_le_nimble_micp_mic_dev_init(void);
 
 int bt_le_nimble_audio_start(void *info);
+
+bool bt_le_nimble_is_gatts_started(void);
+
+bool bt_le_nimble_svc_add_allowed(uint16_t svc_uuid);
+
+int bt_le_nimble_svc_add(const struct ble_gatt_svc_def *defs);
 
 #ifdef __cplusplus
 }

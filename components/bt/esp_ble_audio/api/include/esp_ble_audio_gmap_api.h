@@ -106,7 +106,14 @@ esp_err_t esp_ble_audio_gmap_discover(uint16_t conn_handle);
  * @param   features    Features of the roles. If a role is not in the @p role parameter, then
  *                      the feature value for that role is simply ignored.
  *
- * @return  ESP_OK on success, or an error code on failure.
+ * @note    On NimBLE, first-time registration must happen before the boot's
+ *          esp_ble_audio_common_start(). If rejected with ESP_ERR_INVALID_STATE
+ *          in a later cycle, deinit audio and re-init without enabling a new
+ *          profile that was absent at boot start.
+ *
+ * @return  ESP_OK on success, ESP_ERR_INVALID_STATE if first-time registration
+ *          is attempted after esp_ble_audio_common_start() on NimBLE (or before
+ *          esp_ble_audio_common_init()), or an error code on failure.
  */
 esp_err_t esp_ble_audio_gmap_register(esp_ble_audio_gmap_role_t role,
                                       esp_ble_audio_gmap_feat_t features);
@@ -114,15 +121,19 @@ esp_err_t esp_ble_audio_gmap_register(esp_ble_audio_gmap_role_t role,
 /**
  * @brief   Set one or multiple Gaming Audio Profile roles and features dynamically.
  *
- * Previously registered value will be overwritten. If there is a role change, this will trigger
- * a Gaming Audio Service (GMAS) service change. If there is only a feature change, no service
- * change will happen.
+ * @note    Changing the role is only allowed before esp_ble_audio_common_start();
+ *          after esp_ble_audio_common_start() has succeeded, attempting to change
+ *          @p role returns ESP_ERR_INVALID_STATE. On NimBLE, once a start attempt
+ *          has registered GMAS in the GATT database, the role remains locked until
+ *          chip reset even if that start failed. Updating @p features while
+ *          keeping the same @p role remains allowed at runtime.
  *
  * @param   role        Gaming Audio Profile role(s).
- * @param   features    Features of the roles. If a role is not in the @p role parameter, then
- *                      the feature value for that role is simply ignored.
-
- * @return  ESP_OK on success, or an error code on failure.
+ * @param   features    Features of the roles. If a role is not in the @p role parameter,
+ *                      then the feature value for that role is simply ignored.
+ *
+ * @return  ESP_OK on success, ESP_ERR_INVALID_STATE if changing role after
+ *          esp_ble_audio_common_start(), or an error code on failure.
  */
 esp_err_t esp_ble_audio_gmap_set_role(esp_ble_audio_gmap_role_t role,
                                       esp_ble_audio_gmap_feat_t features);
