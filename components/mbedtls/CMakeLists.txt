@@ -557,6 +557,19 @@ else()
     target_link_libraries(${COMPONENT_LIB} ${linkage_type} "-u mbedtls_psa_crypto_init_include_impl")
 endif()
 
+# On the linux target, libtfpsacrypto.a calls esp_mbedtls_mem_calloc(), esp_mbedtls_mem_free() and
+# mbedtls_ms_time(). They are in this component's library and Mbed TLS's own, which both come earlier
+# on the link line, and GNU ld searches those only once there. So an app that uses PSA Crypto directly,
+# without esp-tls, needs them forced in. The macOS linker doesn't need this.
+if(${IDF_TARGET} STREQUAL "linux" AND NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+    if(NOT CONFIG_MBEDTLS_CUSTOM_MEM_ALLOC)
+        target_link_libraries(${COMPONENT_LIB} ${linkage_type} "-u esp_mbedtls_mem_calloc")
+    endif()
+    if(CONFIG_MBEDTLS_HAVE_TIME)
+        target_link_libraries(${COMPONENT_LIB} ${linkage_type} "-u mbedtls_ms_time")
+    endif()
+endif()
+
 # Additional optional dependencies for the mbedcrypto library
 function(builtin_optional_deps component_name)
     idf_build_get_property(components BUILD_COMPONENTS)
