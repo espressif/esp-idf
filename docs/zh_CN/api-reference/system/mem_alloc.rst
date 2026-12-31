@@ -152,6 +152,19 @@ DMA 存储器
 
     ``MALLOC_CAP_SIMD`` 标志用于分配可被 SIMD（单指令多数据）指令访问的内存。使用该标志时，分配的内存会自动对齐到 SIMD 最佳数据对齐大小（{IDF_TARGET_SIMD_PREFERRED_DATA_ALIGNMENT}-byte），从而提升性能。
 
+快速内存
+^^^^^^^^
+
+使用 ``MALLOC_CAP_FAST`` 标志可分配快速内存。计入 cache 的影响后，这类内存的平均访问时间最多为主内部 RAM 访问时间的 10 倍。该标志可与其他属性组合，以细化分配请求。例如，``MALLOC_CAP_FAST | MALLOC_CAP_INTERNAL`` 会返回内部内存，同时排除访问速度明显更慢的内部内存区域。
+
+.. only:: esp32p4 or esp32s31
+
+    在 {IDF_TARGET_NAME} 上，RTC 快速内存不具备 ``MALLOC_CAP_FAST`` 属性。CPU 通过 LP 总线访问 RTC 快速内存，耗时超过访问主内部 RAM 的 10 倍。详情请参阅 :ref:`memory-layout`。
+
+.. only:: esp32
+
+    在 ESP32 上，启用 ``CONFIG_ESP32_IRAM_AS_8BIT_ACCESSIBLE_MEMORY`` 后，IRAM 的 8 位和 16 位访问均需通过软件模拟，因此 IRAM 不具备 ``MALLOC_CAP_FAST`` 属性。
+
 线程安全性
 -------------
 

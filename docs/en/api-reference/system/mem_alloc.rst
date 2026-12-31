@@ -159,7 +159,7 @@ Use the ``MALLOC_CAP_FAST`` flag to allocate memory whose average access time, i
 
 .. only:: esp32p4 or esp32s31
 
-    On {IDF_TARGET_NAME}, RTC FAST memory does not have the ``MALLOC_CAP_FAST`` capability, as it is accessed by the CPU through the LP bus and is more than 10 times slower to access than the main internal RAM. See :ref:`memory-layout` for more details.
+    On {IDF_TARGET_NAME}, RTC FAST memory does not have the ``MALLOC_CAP_FAST`` capability. For the CPU, accessing RTC FAST memory through the LP bus takes more than 10 times as long as accessing the main internal RAM. See :ref:`memory-layout` for more details.
 
 .. only:: esp32
 
