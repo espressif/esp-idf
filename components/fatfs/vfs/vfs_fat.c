@@ -742,7 +742,7 @@ static void update_stat_struct(struct stat *st, FILINFO *info)
     struct tm tm = {
         .tm_mday = fdate.mday,
         .tm_mon = fdate.mon - 1,    /* unlike tm_mday, tm_mon is zero-based */
-        .tm_year = fdate.year + 80,
+        .tm_year = fdate.year + FATFS_TM_YEAR_MIN,
         .tm_sec = ftime.sec * 2,
         .tm_min = ftime.min,
         .tm_hour = ftime.hour,
@@ -1433,40 +1433,38 @@ fail:
 
 static int vfs_fat_utime(void *ctx, const char *path, const struct utimbuf *times)
 {
-    FILINFO filinfo_time;
-
-    {
-        struct tm tm_time;
-
-        if (times) {
-            localtime_r(&times->modtime, &tm_time);
-        } else {
-            // use current time
-            struct timeval tv;
-            gettimeofday(&tv, NULL);
-            localtime_r(&tv.tv_sec, &tm_time);
-        }
-
-        if (tm_time.tm_year < 80) {
-            // FATFS cannot handle years before 1980
-            errno = EINVAL;
+    time_t mtime;
+    if (times) {
+        mtime = times->modtime;
+    } else {
+        struct timeval tv;
+        if (gettimeofday(&tv, NULL) != 0) {
             return -1;
         }
-
-        fat_date_t fdate;
-        fat_time_t ftime;
-
-        // this time transformation is essentially the reverse of the one in vfs_fat_stat()
-        fdate.mday = tm_time.tm_mday;
-        fdate.mon = tm_time.tm_mon + 1;     // January in fdate.mon is 1, and 0 in tm_time.tm_mon
-        fdate.year = tm_time.tm_year - 80;  // tm_time.tm_year=0 is 1900, tm_time.tm_year=0 is 1980
-        ftime.sec = tm_time.tm_sec / 2,     // ftime.sec counts seconds by 2
-        ftime.min = tm_time.tm_min;
-        ftime.hour = tm_time.tm_hour;
-
-        filinfo_time.fdate = fdate.as_int;
-        filinfo_time.ftime = ftime.as_int;
+        mtime = tv.tv_sec;
     }
+
+    struct tm tm_time;
+    if (localtime_r(&mtime, &tm_time) == NULL ||
+            tm_time.tm_year < FATFS_TM_YEAR_MIN || tm_time.tm_year > FATFS_TM_YEAR_MAX) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    fat_date_t fdate;
+    fat_time_t ftime;
+
+    // Reverse the time conversion in update_stat_struct().
+    fdate.mday = tm_time.tm_mday;
+    fdate.mon = tm_time.tm_mon + 1; // January is 1 in FAT and 0 in struct tm.
+    fdate.year = tm_time.tm_year - FATFS_TM_YEAR_MIN;
+    ftime.sec = tm_time.tm_sec / 2; // FAT stores seconds in two-second units.
+    ftime.min = tm_time.tm_min;
+    ftime.hour = tm_time.tm_hour;
+
+    FILINFO filinfo_time;
+    filinfo_time.fdate = fdate.as_int;
+    filinfo_time.ftime = ftime.as_int;
 
     vfs_fat_ctx_t *fat_ctx = (vfs_fat_ctx_t *) ctx;
     _lock_acquire(&fat_ctx->lock);
