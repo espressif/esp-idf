@@ -772,7 +772,6 @@ TEST_CASE("spi mosi released when idle", "[spi]")
     for (int polling = 0; polling < 2; polling++) {
         esp_err_t (*transmit)(spi_device_handle_t, spi_transaction_t *) = polling ? spi_device_polling_transmit : spi_device_transmit;
 
-        // Data is still driven, and the line is released afterwards
         spi_transaction_t fd_trans = {
             .flags = SPI_TRANS_USE_TXDATA | SPI_TRANS_USE_RXDATA,
             .length = 16,
@@ -783,8 +782,7 @@ TEST_CASE("spi mosi released when idle", "[spi]")
         esp_rom_delay_us(20);
         TEST_ASSERT_EQUAL_INT(1, gpio_get_level(PIN_NUM_MOSI));
 
-        // A read without command and address keeps the line released. If it was driven low before the read phase,
-        // the internal pull-up would be too slow for the first bits.
+        // The pull-up is too slow for the first bits if the line was driven low before the read
         spi_transaction_t sio_trans = {
             .flags = SPI_TRANS_USE_RXDATA,
             .rxlength = 8,

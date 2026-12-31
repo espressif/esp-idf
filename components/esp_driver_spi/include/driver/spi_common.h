@@ -98,9 +98,8 @@ typedef spi_common_dma_t spi_dma_chan_t;
  * @note Be advised that the slave driver does not use the quadwp/quadhd lines and fields in spi_bus_config_t referring to these lines will be ignored and can thus safely be left uninitialized.
  * @note Setting `SPICOMMON_BUSFLAG_DATA_OUT_INV` routes all configured bus signals through GPIO matrix and inverts data output signals, including their idle levels.
  * @note On ESP32, `data_io_default_level` only supports 0.
- * @note Setting `SPICOMMON_BUSFLAG_MOSI_IDLE_HIZ` routes all configured bus signals through GPIO matrix. The MOSI line floats when idle, so it needs a pull resistor.
- *       The turnaround from command/address to read within a transaction is done by hardware. After a transaction, the line is released by software,
- *       so the peripheral still drives it for a short time. Between the segments of a segmented (SCT) transaction, the line is not released.
+ * @note Setting `SPICOMMON_BUSFLAG_MOSI_IDLE_HIZ` routes all configured bus signals through GPIO matrix. The MOSI line needs a pull resistor, as it floats when idle.
+ *       The line is released by software shortly after a transaction. During a segmented (SCT) transaction, it's only released in read phases.
  *       Not supported on a bus with a flash chip added by `spi_bus_add_flash_device()`, which doesn't use the SPI master driver.
  */
 typedef struct {

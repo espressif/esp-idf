@@ -285,8 +285,7 @@ static void ipc_isr_reg_to_core(void *args)
 }
 #endif
 
-// The peripheral also drives MOSI when idle. With SPICOMMON_BUSFLAG_MOSI_IDLE_HIZ, it only controls the output enable from the start of a
-// transaction until the driver has seen its end. Otherwise the GPIO enable register does, where the output is disabled since the bus initialization.
+// The peripheral drives MOSI also when idle, so only let it control the output during a transaction
 static inline __attribute__((always_inline)) void spi_mosi_output_ctrl(spi_host_t *host, bool by_periph)
 {
     const spi_bus_config_t *bus_cfg = &host->bus_attr->bus_cfg;
@@ -1022,7 +1021,7 @@ static void SPI_MASTER_ISR_ATTR spi_new_trans(spi_device_t *dev, spi_trans_priv_
     }
 #endif // !SPI_LL_SUPPORT_FD_TX_WAIT_DMA
 #endif // CONFIG_SPIRAM && SOC_PSRAM_DMA_CAPABLE
-    //A 3-wire read without command and address never needs the output, the device may already drive the line
+    //In a 3-wire read without command and address, the device may already drive the line
     if (!hal_dev->sio || hal_trans.cmd_bits || hal_trans.addr_bits || hal_trans.send_buffer) {
         spi_mosi_output_ctrl(host, true);
     }

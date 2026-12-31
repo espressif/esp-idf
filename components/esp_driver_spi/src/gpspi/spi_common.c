@@ -747,7 +747,7 @@ esp_err_t spicommon_bus_initialize_io(spi_host_device_t host, const spi_bus_conf
     }
 
     bool data_out_inv = bus_config->flags & SPICOMMON_BUSFLAG_DATA_OUT_INV;
-    // With IO_MUX, the output enable is always controlled by the peripheral, which drives MOSI also when idle
+    // With IO_MUX, the output can't be taken from the peripheral, which drives MOSI also when idle
     bool mosi_idle_hiz = bus_config->flags & SPICOMMON_BUSFLAG_MOSI_IDLE_HIZ;
     SPI_CHECK(!mosi_idle_hiz || ((flags & SPICOMMON_BUSFLAG_MASTER) && bus_config->mosi_io_num >= 0),
               "SPICOMMON_BUSFLAG_MOSI_IDLE_HIZ requires master mode and a mosi pin", ESP_ERR_INVALID_ARG);
@@ -822,7 +822,7 @@ esp_err_t spicommon_bus_initialize_io(spi_host_device_t host, const spi_bus_conf
             int out_sig = spi_periph_signal[host].spid_out;// always connect output in case sio slave is used, output capability is checked in slave hd driver
             s_spi_common_bus_via_gpio(bus_config->mosi_io_num, in_sig, out_sig, data_out_inv, &gpio_reserv);
             if (mosi_idle_hiz) {
-                gpio_output_disable(bus_config->mosi_io_num); // signal stays routed, the master driver enables the output for transactions
+                gpio_output_disable(bus_config->mosi_io_num); // until the master driver starts a transaction
             }
         }
         if (bus_config->miso_io_num >= 0) {
