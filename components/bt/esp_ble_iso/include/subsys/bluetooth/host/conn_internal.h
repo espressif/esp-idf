@@ -77,6 +77,11 @@ struct bt_conn {
     uint8_t err;
 
     bt_conn_state_t state;
+
+    /* Monotonic disconnect counter (fills 1-byte padding at offset 9, ABI size unchanged);
+     * used with conn pointer to drop stale queued discovery events across handle reuse. */
+    uint8_t gen;
+
     uint16_t rx_len;
     struct net_buf *rx;
 

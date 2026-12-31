@@ -3601,11 +3601,19 @@ end:
     return err;
 }
 
-static int gattc_post_disc_event(uint16_t conn_handle, struct bt_gatt_discover_params *params,
+static int gattc_post_disc_event(const struct bt_conn *conn, struct bt_gatt_discover_params *params,
                                  uint8_t type)
 {
     struct bt_le_gatt_event_param *qev;
     int err;
+
+    BT_LE_ASSERT(conn);
+
+    /* Caller must hold bt_le_host_lock(). */
+    if (conn->state != BT_CONN_CONNECTED) {
+        LOG_WRN("[B]GattcDiscPostNotConn[%u][%u]", conn->handle, conn->state);
+        return -ENOTCONN;
+    }
 
     qev = bt_le_ext_calloc(1, sizeof(*qev));
     BT_LE_ASSERT(qev);
@@ -3613,8 +3621,10 @@ static int gattc_post_disc_event(uint16_t conn_handle, struct bt_gatt_discover_p
     qev->type = BT_LE_GATTC_DISCOVER_EVENT;
 
     qev->gattc_discover.type = type;
-    qev->gattc_discover.conn_handle = conn_handle;
+    qev->gattc_discover.conn_gen = conn->gen;
+    qev->gattc_discover.conn_handle = conn->handle;
     qev->gattc_discover.uuid = (params->uuid ? BT_UUID_16(params->uuid)->val : 0x0000);
+    qev->gattc_discover.conn = conn;
     qev->gattc_discover.params = params;
 
     err = bt_le_iso_task_post(ISO_QUEUE_ITEM_TYPE_GATT_EVENT, qev, sizeof(*qev));
@@ -3641,6 +3651,13 @@ static void handle_gattc_discover_event(struct bt_le_gattc_discover_event *event
     conn = bt_le_acl_conn_find(event->conn_handle);
     if (conn == NULL || conn->state != BT_CONN_CONNECTED) {
         LOG_INF("[B]GattcDiscNotConn[%u][%u]", event->conn_handle, BT_CONN_STATE_GET(conn));
+        return;
+    }
+
+    /* Pointer comparison only (never dereference event->conn); cross-slot reuse can share gen. */
+    if (conn != event->conn || conn->gen != event->conn_gen) {
+        LOG_INF("[B]GattcDiscStale[%u][%u][%u]", event->conn_handle,
+                event->conn_gen, conn->gen);
         return;
     }
 
@@ -3708,13 +3725,13 @@ int bt_le_bluedroid_gattc_discover(struct bt_conn *conn, struct bt_gatt_discover
             return -ENOTSUP;
         }
 
-        return gattc_post_disc_event(conn->handle, params, GATTC_DISC_TYPE_SVC_BY_UUID);
+        return gattc_post_disc_event(conn, params, GATTC_DISC_TYPE_SVC_BY_UUID);
 
     case BT_GATT_DISCOVER_INCLUDE:
-        return gattc_post_disc_event(conn->handle, params, GATTC_DISC_TYPE_INC_SVCS);
+        return gattc_post_disc_event(conn, params, GATTC_DISC_TYPE_INC_SVCS);
 
     case BT_GATT_DISCOVER_CHARACTERISTIC:
-        return gattc_post_disc_event(conn->handle, params,
+        return gattc_post_disc_event(conn, params,
                                      params->uuid ? GATTC_DISC_TYPE_CHRS_BY_UUID :
                                      GATTC_DISC_TYPE_ALL_CHRS);
 

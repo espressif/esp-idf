@@ -44,6 +44,7 @@ static esp_timer_handle_t start_timer;
 static bool adv_registered;
 static bool proc_active;
 static bool on_broadcast;
+static bool broadcast_stopping;
 
 /* Source ID of our broadcast on the Acceptor, needed to stop its reception. */
 static uint8_t recv_state_src_id;
@@ -452,6 +453,26 @@ static void unicast_to_broadcast_created_cb(esp_ble_audio_cap_broadcast_source_t
     }
 }
 
+static void broadcast_source_stop(void)
+{
+    if (broadcast_source == NULL || broadcast_stopping) {
+        return;
+    }
+
+    /* Stop feeding the BIG before terminating it: the ISO disconnect callbacks
+     * trail the HCI terminate by ~100 ms and every SDU in between fails.
+     * Resumed in cap_handover_proc_broadcast_stopped() once the BIG is down.
+     */
+    cap_handover_tx_pause();
+    broadcast_stopping = true;
+
+    if (esp_ble_audio_cap_initiator_broadcast_audio_stop(broadcast_source) != 0) {
+        ESP_LOGE(TAG, "Failed to stop broadcast source");
+        broadcast_stopping = false;
+        cap_handover_tx_resume();
+    }
+}
+
 static void unicast_to_broadcast_complete_cb(int err, esp_ble_conn_t *conn,
                                              esp_ble_audio_cap_unicast_group_t *group,
                                              esp_ble_audio_cap_broadcast_source_t *source)
@@ -460,28 +481,31 @@ static void unicast_to_broadcast_complete_cb(int err, esp_ble_conn_t *conn,
     unicast_group_set(group);
     broadcast_source = source;
     proc_active = false;
-    cap_handover_tx_resume();
 
     if (err) {
         ESP_LOGE(TAG, "Handover to broadcast failed, err %d", err);
 
         if (source != NULL) {
             /* The group is already gone, so a failure leaves us broadcasting to
-             * nobody. The stop callback deletes the source and restores unicast.
+             * nobody. Keep TX paused while the BIG tears down; the stop callback
+             * deletes the source, resumes TX, and restores unicast.
              */
-            if (esp_ble_audio_cap_initiator_broadcast_audio_stop(source) != 0) {
-                ESP_LOGE(TAG, "Failed to stop broadcast source");
+            broadcast_source_stop();
+        } else {
+            cap_handover_tx_resume();
+
+            if (peer.conn != NULL) {
+                /* Ended before the source existed, e.g. cancelled while the Acceptor
+                 * was releasing the ASEs. Their state is unknown, and a group whose
+                 * streams are not idle cannot be deleted: reconnect to start over.
+                 */
+                ESP_LOGW(TAG, "No broadcast source after the failed handover, disconnecting");
+                (void)conn_disconnect(peer.conn_handle);
             }
-        } else if (peer.conn != NULL) {
-            /* Ended before the source existed, e.g. cancelled while the Acceptor
-             * was releasing the ASEs. Their state is unknown, and a group whose
-             * streams are not idle cannot be deleted: reconnect to start over.
-             */
-            ESP_LOGW(TAG, "No broadcast source after the failed handover, disconnecting");
-            (void)conn_disconnect(peer.conn_handle);
         }
     } else {
         on_broadcast = true;
+        cap_handover_tx_resume();
 
         /* Needed by internal regression tests: do not change this log. */
         ESP_LOGI(TAG, "Handover to broadcast completed");
@@ -492,7 +516,9 @@ static void unicast_to_broadcast_complete_cb(int err, esp_ble_conn_t *conn,
         cap_handover_diag_sample("u2b-post", false);
     }
 
-    switch_timer_arm();
+    if (peer.conn != NULL) {
+        switch_timer_arm();
+    }
 }
 
 static void broadcast_to_unicast_complete_cb(int err, esp_ble_conn_t *conn,
@@ -503,7 +529,10 @@ static void broadcast_to_unicast_complete_cb(int err, esp_ble_conn_t *conn,
     unicast_group_set(group);
     broadcast_source = source;
     proc_active = false;
-    cap_handover_tx_resume();
+
+    if (!broadcast_stopping) {
+        cap_handover_tx_resume();
+    }
 
     if (err) {
         ESP_LOGE(TAG, "Handover to unicast failed, err %d", err);
@@ -524,7 +553,9 @@ static void broadcast_to_unicast_complete_cb(int err, esp_ble_conn_t *conn,
         cap_handover_diag_sample("b2u-post", false);
     }
 
-    switch_timer_arm();
+    if (peer.conn != NULL) {
+        switch_timer_arm();
+    }
 }
 
 static esp_ble_audio_cap_handover_cb_t handover_cb = {
@@ -684,6 +715,9 @@ void cap_handover_proc_broadcast_stopped(esp_ble_audio_cap_broadcast_source_t *s
         return;
     }
 
+    broadcast_stopping = false;
+    cap_handover_tx_resume();
+
     /* A source is only deletable once its BIG is down, so finish it here. */
     if (esp_ble_audio_cap_initiator_broadcast_audio_delete(source) != 0) {
         ESP_LOGE(TAG, "Failed to delete broadcast source");
@@ -711,18 +745,17 @@ void cap_handover_proc_reset(void)
         (void)esp_timer_stop(start_timer);
     }
 
-    if (broadcast_source != NULL) {
-        /* Deleted by cap_handover_proc_broadcast_stopped once the BIG is down. */
-        if (esp_ble_audio_cap_initiator_broadcast_audio_stop(broadcast_source) != 0) {
-            ESP_LOGE(TAG, "Failed to stop broadcast source");
-        }
-    }
+    /* Deleted by cap_handover_proc_broadcast_stopped once the BIG is down. */
+    broadcast_source_stop();
 
     proc_active = false;
     on_broadcast = false;
     recv_state_valid = false;
     recv_state_sweeping = false;
-    cap_handover_tx_resume();
+
+    if (!broadcast_stopping) {
+        cap_handover_tx_resume();
+    }
 }
 
 int cap_handover_proc_init(void)
