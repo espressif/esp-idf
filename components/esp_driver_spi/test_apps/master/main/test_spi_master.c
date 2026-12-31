@@ -28,6 +28,7 @@
 #include "esp_clk_tree.h"
 #include "esp_timer.h"
 #include "esp_log.h"
+#include "esp_rom_sys.h"
 #include "esp_cache.h"
 #include "test_utils.h"
 #include "test_spi_utils.h"
@@ -744,6 +745,58 @@ TEST_CASE("spi data output inversion", "[spi]")
         TEST_ESP_OK(spi_bus_remove_device(handle));
         TEST_ESP_OK(spi_bus_free(TEST_SPI_HOST));
     }
+}
+
+TEST_CASE("spi mosi released when idle", "[spi]")
+{
+    spi_bus_config_t buscfg = SPI_BUS_TEST_DEFAULT_CONFIG();
+    buscfg.data_io_default_level = false;   // so the pull-up only wins if the line is released
+    buscfg.flags = SPICOMMON_BUSFLAG_MOSI_IDLE_HIZ;
+    buscfg.mosi_io_num = -1;
+    TEST_ESP_ERR(ESP_ERR_INVALID_ARG, spi_bus_initialize(TEST_SPI_HOST, &buscfg, SPI_DMA_DISABLED));
+    buscfg.mosi_io_num = PIN_NUM_MOSI;
+    TEST_ESP_OK(spi_bus_initialize(TEST_SPI_HOST, &buscfg, SPI_DMA_DISABLED));
+
+    spi_device_interface_config_t devcfg = SPI_DEVICE_TEST_DEFAULT_CONFIG();
+    spi_device_handle_t fd_dev = NULL;
+    TEST_ESP_OK(spi_bus_add_device(TEST_SPI_HOST, &devcfg, &fd_dev));
+    devcfg.spics_io_num = -1;
+    devcfg.flags = SPI_DEVICE_HALFDUPLEX | SPI_DEVICE_3WIRE | SPI_DEVICE_NO_DUMMY;
+    spi_device_handle_t sio_dev = NULL;
+    TEST_ESP_OK(spi_bus_add_device(TEST_SPI_HOST, &devcfg, &sio_dev));
+
+    TEST_ESP_OK(gpio_set_pull_mode(PIN_NUM_MOSI, GPIO_PULLUP_ONLY));
+    // Loopback for the full duplex device
+    TEST_ESP_OK(gpio_matrix_input(PIN_NUM_MOSI, spi_periph_signal[TEST_SPI_HOST].spiq_in, false));
+
+    for (int polling = 0; polling < 2; polling++) {
+        esp_err_t (*transmit)(spi_device_handle_t, spi_transaction_t *) = polling ? spi_device_polling_transmit : spi_device_transmit;
+
+        // Data is still driven, and the line is released afterwards
+        spi_transaction_t fd_trans = {
+            .flags = SPI_TRANS_USE_TXDATA | SPI_TRANS_USE_RXDATA,
+            .length = 16,
+            .tx_data = {0xA5, 0x00},
+        };
+        TEST_ESP_OK(transmit(fd_dev, &fd_trans));
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(fd_trans.tx_data, fd_trans.rx_data, 2);
+        esp_rom_delay_us(20);
+        TEST_ASSERT_EQUAL_INT(1, gpio_get_level(PIN_NUM_MOSI));
+
+        // A read without command and address keeps the line released. If it was driven low before the read phase,
+        // the internal pull-up would be too slow for the first bits.
+        spi_transaction_t sio_trans = {
+            .flags = SPI_TRANS_USE_RXDATA,
+            .rxlength = 8,
+        };
+        TEST_ESP_OK(transmit(sio_dev, &sio_trans));
+        TEST_ASSERT_EQUAL_HEX8(0xFF, sio_trans.rx_data[0]);
+    }
+
+    TEST_ESP_OK(spi_bus_remove_device(fd_dev));
+    TEST_ESP_OK(spi_bus_remove_device(sio_dev));
+    TEST_ESP_OK(spi_bus_free(TEST_SPI_HOST));
+    TEST_ESP_OK(gpio_set_pull_mode(PIN_NUM_MOSI, GPIO_FLOATING));
 }
 
 TEST_CASE("SPI Master no response when switch from host1 (SPI2) to host2 (SPI3)", "[spi]")

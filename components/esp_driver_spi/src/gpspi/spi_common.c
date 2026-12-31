@@ -747,8 +747,12 @@ esp_err_t spicommon_bus_initialize_io(spi_host_device_t host, const spi_bus_conf
     }
 
     bool data_out_inv = bus_config->flags & SPICOMMON_BUSFLAG_DATA_OUT_INV;
+    // With IO_MUX, the output enable is always controlled by the peripheral, which drives MOSI also when idle
+    bool mosi_idle_hiz = bus_config->flags & SPICOMMON_BUSFLAG_MOSI_IDLE_HIZ;
+    SPI_CHECK(!mosi_idle_hiz || ((flags & SPICOMMON_BUSFLAG_MASTER) && bus_config->mosi_io_num >= 0),
+              "SPICOMMON_BUSFLAG_MOSI_IDLE_HIZ requires master mode and a mosi pin", ESP_ERR_INVALID_ARG);
     //check if the selected pins correspond to the iomux pins of the peripheral
-    bool use_iomux = !data_out_inv &&
+    bool use_iomux = !data_out_inv && !mosi_idle_hiz &&
                      !(flags & SPICOMMON_BUSFLAG_GPIO_PINS) &&
                      bus_uses_iomux_pins(host, bus_config);
     if (use_iomux) {
@@ -761,6 +765,7 @@ esp_err_t spicommon_bus_initialize_io(spi_host_device_t host, const spi_bus_conf
     missing_flag &= ~SPICOMMON_BUSFLAG_MASTER;  //don't check this flag
     missing_flag &= ~SPICOMMON_BUSFLAG_SLP_ALLOW_PD;
     missing_flag &= ~SPICOMMON_BUSFLAG_DATA_OUT_INV;
+    missing_flag &= ~SPICOMMON_BUSFLAG_MOSI_IDLE_HIZ;
 
     if (missing_flag != 0) {
         //check pins existence
@@ -816,6 +821,9 @@ esp_err_t spicommon_bus_initialize_io(spi_host_device_t host, const spi_bus_conf
             int in_sig  = spi_periph_signal[host].spid_in; // always connect input in case sio master is used
             int out_sig = spi_periph_signal[host].spid_out;// always connect output in case sio slave is used, output capability is checked in slave hd driver
             s_spi_common_bus_via_gpio(bus_config->mosi_io_num, in_sig, out_sig, data_out_inv, &gpio_reserv);
+            if (mosi_idle_hiz) {
+                gpio_output_disable(bus_config->mosi_io_num); // signal stays routed, the master driver enables the output for transactions
+            }
         }
         if (bus_config->miso_io_num >= 0) {
             int in_sig = ((flags & SPICOMMON_BUSFLAG_MASTER) || (temp_flag & SPICOMMON_BUSFLAG_DUAL)) ? spi_periph_signal[host].spiq_in : -1;

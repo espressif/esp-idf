@@ -131,6 +131,7 @@ We have two bits to control the interrupt:
 #include "driver/gpio.h"
 #include "hal/spi_hal.h"
 #include "hal/spi_ll.h"
+#include "hal/gpio_ll.h"
 #include "hal/hal_utils.h"
 
 #ifdef CONFIG_SPI_MASTER_ISR_IN_IRAM
@@ -283,6 +284,16 @@ static void ipc_isr_reg_to_core(void *args)
     *((spi_ipc_param_t *)args)->err = esp_intr_alloc(spicommon_irqsource_for_host(host->id), bus_attr->bus_cfg.intr_flags | ESP_INTR_FLAG_INTRDISABLED, spi_intr, host, &host->intr);
 }
 #endif
+
+// The peripheral also drives MOSI when idle. With SPICOMMON_BUSFLAG_MOSI_IDLE_HIZ, it only controls the output enable from the start of a
+// transaction until the driver has seen its end. Otherwise the GPIO enable register does, where the output is disabled since the bus initialization.
+static inline __attribute__((always_inline)) void spi_mosi_output_ctrl(spi_host_t *host, bool by_periph)
+{
+    const spi_bus_config_t *bus_cfg = &host->bus_attr->bus_cfg;
+    if (bus_cfg->flags & SPICOMMON_BUSFLAG_MOSI_IDLE_HIZ) {
+        gpio_ll_set_output_enable_ctrl(GPIO_LL_GET_HW(GPIO_PORT_0), bus_cfg->mosi_io_num, by_periph, false);
+    }
+}
 
 // Should be called before any devices are actually registered or used.
 // Currently automatically called after `spi_bus_initialize()` and when first device is registered.
@@ -1011,6 +1022,10 @@ static void SPI_MASTER_ISR_ATTR spi_new_trans(spi_device_t *dev, spi_trans_priv_
     }
 #endif // !SPI_LL_SUPPORT_FD_TX_WAIT_DMA
 #endif // CONFIG_SPIRAM && SOC_PSRAM_DMA_CAPABLE
+    //A 3-wire read without command and address never needs the output, the device may already drive the line
+    if (!hal_dev->sio || hal_trans.cmd_bits || hal_trans.addr_bits || hal_trans.send_buffer) {
+        spi_mosi_output_ctrl(host, true);
+    }
     //Kick off transfer
     spi_hal_user_start(hal, hal_trans.is_seg_trans);
 }
@@ -1082,6 +1097,7 @@ static void SPI_MASTER_ISR_ATTR spi_new_sct_trans(spi_device_t *dev, spi_sct_tra
         dev->cfg.pre_cb((spi_transaction_t *)cur_sct_trans->sct_trans_desc_head);
     }
 
+    spi_mosi_output_ctrl(dev->host, true);
     //Kick off transfer
     spi_hal_user_start(&dev->host->hal, true);
 }
@@ -1152,6 +1168,7 @@ static void SPI_MASTER_ISR_ATTR spi_intr(void *arg)
     if (!spi_bus_lock_bg_entry(lock)) {
         /*------------ deal with the in-flight transaction -----------------*/
         assert(host->cur_cs != DEV_NUM_MAX);
+        spi_mosi_output_ctrl(host, false);  // also between the parts of a transaction split by software
         // check if software split long trans is all finished.
         if (s_spi_sw_split_has_next(host)) {
             spi_new_trans(host->device[host->cur_cs], &host->cur_trans_buf);
@@ -1638,6 +1655,7 @@ esp_err_t SPI_MASTER_ISR_ATTR spi_device_polling_end(spi_device_handle_t handle,
             return ESP_ERR_TIMEOUT;
         }
     }
+    spi_mosi_output_ctrl(host, false);
     if (host->bus_attr->dma_enabled) {
         spicommon_dma_rx_mb(host->id, host->cur_trans_buf.buffer_to_rcv);
         spi_trans_dma_error_check(host);
