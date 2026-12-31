@@ -186,6 +186,12 @@ The ``DRAM_ATTR`` attribute can be used to force constants from DROM into the :r
 
         Remaining RTC FAST memory is added to the heap unless the option :menuitem:`CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP` is disabled. This memory can be used interchangeably with :ref:`DRAM`, but is slightly slower to access.
 
+    .. warning::
+
+        On certain targets, RTC FAST memory is located in the LP (low power) domain. The HP CPU accesses it through the LP bus, which is clocked by RTC_FAST_CLK, and each access takes around a dozen RTC_FAST_CLK cycles. As a result, accessing RTC FAST memory can be more than an order of magnitude slower than accessing :ref:`DRAM` (e.g., roughly 500 ns per 32-bit access with a ~20 MHz RTC_FAST_CLK, compared to a few CPU cycles for DRAM). On such targets, selecting a faster RTC fast clock source in menuconfig, when available, reduces this latency, but it remains much slower than DRAM. Consider running a benchmark on RTC memory access speed to measure the actual performance impact for your application.
+
+        Since the heap allocator may return RTC FAST memory for generic allocations once DRAM is exhausted, consider disabling :ref:`CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP` for performance-sensitive applications, or only use this memory explicitly via ``heap_caps_malloc(size, MALLOC_CAP_RTCRAM)`` for data that is rarely accessed.
+
 
 .. only:: SOC_MEM_SPM_SUPPORTED
 
