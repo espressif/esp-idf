@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 #
-# SPDX-FileCopyrightText: 2021-2024 Espressif Systems (Shanghai) CO LTD
+# SPDX-FileCopyrightText: 2021-2026 Espressif Systems (Shanghai) CO LTD
 # SPDX-License-Identifier: Apache-2.0
 #
 import os
@@ -10,6 +10,7 @@ import unittest
 from io import StringIO
 
 try:
+    from ldgen import fragments
     from ldgen.fragments import Align
     from ldgen.fragments import Flag
     from ldgen.fragments import Keep
@@ -19,6 +20,7 @@ try:
     from ldgen.sdkconfig import SDKConfig
 except ImportError:
     sys.path.append(os.path.dirname(os.path.dirname(__file__)))
+    from ldgen import fragments
     from ldgen.fragments import Align
     from ldgen.fragments import Flag
     from ldgen.fragments import Keep
@@ -29,6 +31,7 @@ except ImportError:
 
 from pyparsing import ParseException
 from pyparsing import ParseFatalException
+from pyparsing import rest_of_line
 
 
 class FragmentTest(unittest.TestCase):
@@ -332,6 +335,51 @@ entries:
 
 
 class SectionsTest(FragmentTest):
+    def test_repeated_parsing(self):
+        roots = (
+            fragments.Fragment.IDENTIFIER,
+            fragments.Sections.ENTRY,
+            fragments.Scheme.ENTRY,
+            fragments.Mapping.ARCHIVE,
+            fragments.Mapping.ENTRY,
+            fragments.Mapping.ENTRY_WITH_FLAG,
+            rest_of_line,
+        )
+        contents = '# comment\n[sections:test]\nentries:\n    .text+ # trailing comment\n'
+        first = parse_fragment_file(self.create_fragment_file(contents), self.sdkconfig)
+        counts = {expr: len(expr.ignoreExprs) for root in roots for expr in root.visit_all()}
+        for i in range(64):
+            source = self.create_fragment_file(contents, f'part{i % 2}.lf')
+            parsed = parse_fragment_file(source, self.sdkconfig)
+            self.assertEqual(parsed.fragments[0].entries, {'.text+'})
+            self.assertEqual(parsed.fragments[0].path, source.name)
+
+        for expr, count in counts.items():
+            self.assertEqual(len(expr.ignoreExprs), count, str(expr))
+        self.assertEqual(first.fragments[0].entries, {'.text+'})
+        self.assertEqual(first.fragments[0].path, 'test_fragment.lf')
+
+    def test_alternating_configs(self):
+        other = SDKConfig('data/Kconfig', 'data/sdkconfig')
+        other.config.syms['PERFORMANCE_LEVEL'].set_value('1')
+        contents = """
+[sections:test]
+entries:
+    if PERFORMANCE_LEVEL = 0:
+        .zero
+    else:
+        .other
+"""
+        for config, expected in [(self.sdkconfig, '.zero'), (other, '.other'), (self.sdkconfig, '.zero')]:
+            parsed = parse_fragment_file(self.create_fragment_file(contents), config)
+            self.assertEqual(parsed.fragments[0].entries, {expected})
+
+    def test_invalid_entry_after_comment(self):
+        source = self.create_fragment_file('# comment\n[sections:test]\nentries:\n    valid # comment\n    1invalid\n')
+        with self.assertRaises(ParseException) as error:
+            parse_fragment_file(source, self.sdkconfig)
+        self.assertEqual(error.exception.lineno, 5)
+
     def test_basic(self):
         test_fragment = self.create_fragment_file("""
 [sections:test]
