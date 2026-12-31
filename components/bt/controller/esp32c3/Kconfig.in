@@ -565,6 +565,17 @@ config BT_CTRL_LE_PING_EN
         If this option is disabled, The Controller will not start the LE authenticated payload timer.
         This option is used for some compatibility problems related to LE ping procedure.
 
+config BT_CTRL_CONN_PARAM_REQ_NO_OFFSET
+    bool "Name no anchor point offset in connection parameter requests with a single connection"
+    depends on BT_CTRL_BLE_MASTER
+    default n
+    help
+        When the host asks the peer for new connection parameters, the Controller names an anchor point offset
+        in the LL_CONNECTION_PARAM_REQ, and a central may move the connection there. With several connections
+        this keeps them apart. With a single one the Controller has nothing to keep clear of, but the central
+        may have, such as its connection to another peripheral, and is better placed to choose.
+        If this option is enabled, the Controller names no offset while it has a single connection.
+
 menu "BLE disconnects when Instant Passed (0x28) occurs"
     config BT_CTRL_BLE_LLCP_CONN_UPDATE
         bool "BLE ACL connection update procedure"

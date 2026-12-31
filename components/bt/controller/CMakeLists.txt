@@ -75,6 +75,10 @@ function(register_bt_ctrl_libs)
         endif()
     endif()
 
+    if(CONFIG_BT_CTRL_CONN_PARAM_REQ_NO_OFFSET)
+        target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=r_llc_llcp_send_eco")
+    endif()
+
     # Used to dump logs in the panic handler
     if(CONFIG_BT_LE_CONTROLLER_LOG_WRAP_PANIC_HANDLER_ENABLE)
         target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")

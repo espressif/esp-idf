@@ -344,6 +344,10 @@ extern void ble_ext_adv_funcs_reset(void);
 extern void ble_ext_scan_funcs_reset(void);
 extern void ble_base_funcs_reset(void);
 extern void ble_enc_funcs_reset(void);
+#if CONFIG_BT_CTRL_CONN_PARAM_REQ_NO_OFFSET
+extern uint8_t r_lld_con_count_get(void);
+extern void __real_r_llc_llcp_send_eco(uint8_t link_id, void *pdu, void *callback);
+#endif // CONFIG_BT_CTRL_CONN_PARAM_REQ_NO_OFFSET
 
 extern uint32_t _bt_bss_start;
 extern uint32_t _bt_bss_end;
@@ -1398,6 +1402,32 @@ static void btdm_funcs_table_ready_wrapper(void)
 
 #endif // CONFIG_BT_CTRL_RUN_IN_FLASH_ONLY
 }
+
+#if CONFIG_BT_CTRL_CONN_PARAM_REQ_NO_OFFSET
+#define LL_CONNECTION_PARAM_REQ (0x0F)
+
+// Fields of the LL_CONNECTION_PARAM_REQ, in the layout of the controller library
+typedef struct {
+    uint8_t opcode;
+    uint16_t interval_min;
+    uint16_t interval_max;
+    uint16_t latency;
+    uint16_t timeout;
+    uint8_t preferred_periodicity;
+    uint16_t reference_conn_event_count;
+    uint16_t offset[6];
+} ll_connection_param_req_t;
+_Static_assert(sizeof(ll_connection_param_req_t) == 26, "must match the controller library");
+
+void __wrap_r_llc_llcp_send_eco(uint8_t link_id, void *pdu, void *callback)
+{
+    ll_connection_param_req_t *req = pdu;
+    if (req->opcode == LL_CONNECTION_PARAM_REQ && r_lld_con_count_get() < 2) {
+        memset(req->offset, 0xFF, sizeof(req->offset)); // 0xFFFF is no offset
+    }
+    __real_r_llc_llcp_send_eco(link_id, pdu, callback);
+}
+#endif // CONFIG_BT_CTRL_CONN_PARAM_REQ_NO_OFFSET
 
 bool bt_async_wakeup_request(void)
 {
