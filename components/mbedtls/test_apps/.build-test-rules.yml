@@ -23,12 +23,14 @@ components/mbedtls/test_apps/mbedtls_ut:
 
 components/mbedtls/test_apps/persistent_storage_format:
   disable:
-    - if: CONFIG_NAME not in ["hmac", "ecdsa"]
-      reason: this app has no default config; only the hmac and ecdsa overlays are exercised
+    - if: CONFIG_NAME not in ["hmac", "ecdsa", "psa_its_nvs_partition", "psa_its_nvs_partition_plain"]
+      reason: this app has no default config; only the listed overlays are exercised
     - if: CONFIG_NAME == "hmac" and IDF_TARGET != "esp32c3"
       reason: nvs_encr_hmac runner (HMAC + RSA-DS persistent format consume) is esp32c3 only
     - if: CONFIG_NAME == "ecdsa" and IDF_TARGET != "esp32h2"
       reason: ECDSA persistent format consume runner is esp32h2 only
+    - if: CONFIG_NAME in ["psa_its_nvs_partition", "psa_its_nvs_partition_plain"] and IDF_TARGET not in ["esp32", "esp32c3"]
+      reason: PSA ITS partition code is target independent; two targets are enough
   depends_components:
     - mbedtls
     - esp_security

@@ -1,9 +1,11 @@
 # Persistent-storage-format test partition layout.
 # CONFIG_PARTITION_TABLE_CUSTOM=y is needed for this file to be picked up.
 # The NVS partition is the target for the pre-flashed fixture images
-# under fixtures/.
+# under fixtures/. psa_keys is used only by the PSA ITS partition configs
+# (test_psa_its_nvs_partition.c).
 #
 # Name,            Type,  SubType,    Offset,    Size, Flags
 nvs,               data,  nvs,        0xA000,    0x6000,
 esp_secure_cert,   0x3F,          ,   0x10000,   0x2000,
+psa_keys,          data,  nvs,        0x12000,   0x6000,
 factory,           app,   factory,    0x20000,         1M,

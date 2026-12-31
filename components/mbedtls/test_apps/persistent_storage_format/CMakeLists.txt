@@ -17,7 +17,9 @@ project(persistent_storage_format_test)
 # key id from the fixture.
 set(NVS_FIXTURE
     "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/nvs_efuse_v1.bin")
-if(EXISTS ${NVS_FIXTURE})
+# The PSA ITS partition configs do not use the fixture, and app_main erases
+# "nvs" at boot for them.
+if(EXISTS ${NVS_FIXTURE} AND NOT CONFIG_TEST_PSA_ITS_NVS_PARTITION)
     partition_table_get_partition_info(nvs_offset "--partition-name nvs" "offset")
     partition_table_get_partition_info(nvs_size   "--partition-name nvs" "size")
     if(NOT nvs_offset OR NOT nvs_size)

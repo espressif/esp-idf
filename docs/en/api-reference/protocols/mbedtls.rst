@@ -167,6 +167,46 @@ The new mbedTLS configuration system is organized into logical categories for ea
     X.509 certificate parsing, validation, and certificate bundle management.
 
 
+PSA ITS NVS Partition
+---------------------
+
+By default, ESP-IDF's PSA Internal Trusted Storage (ITS) implementation stores PSA ITS data, such as persistent PSA Crypto keys, in the default NVS partition (``nvs``). To store this data in a different NVS partition, for example to keep keys separate from application data or to encrypt them, call ``esp_psa_its_set_custom_partition()``, declared in ``esp_psa_its_nvs.h``:
+
+.. code-block:: c
+
+    #include "nvs_flash.h"
+    #include "mbedtls/platform_util.h"
+    #include "esp_psa_its_nvs.h"
+
+    /* At startup, before the first PSA ITS access (e.g. before using persistent keys).
+     * sec_cfg holds the NVS encryption keys, e.g. from nvs_flash_read_security_cfg_v2(). */
+    esp_err_t err = nvs_flash_secure_init_partition("psa_keys", &sec_cfg);
+    mbedtls_platform_zeroize(&sec_cfg, sizeof(sec_cfg));
+    if (err != ESP_OK) {
+        /* Apply the application's policy, e.g. whether to erase the partition */
+    }
+    psa_status_t status = esp_psa_its_set_custom_partition("psa_keys");
+    if (status != PSA_SUCCESS) {
+        /* Handle the error; see the return values below */
+    }
+
+The function is declared only when the NVS-based PSA ITS is built, that is, when ``nvs_flash`` is part of the build and the target is not Linux. It behaves as follows:
+
+- It does not initialize the partition. The application initializes it first, with ``nvs_flash_secure_init_partition()`` for an encrypted partition or ``nvs_flash_init_partition()``, and decides how to handle initialization errors, for example whether to erase the partition, which deletes the PSA keys stored in it. Do not deinitialize the partition while PSA ITS may use it.
+- If :menuitem:`CONFIG_MBEDTLS_PSA_ITS_CUSTOM_PARTITION_ENCRYPTED_ONLY` is enabled (the default), the partition must be NVS-encrypted, as reported by :cpp:func:`nvs_flash_partition_is_encrypted`. The option checks every partition passed to this function, ``nvs`` included. It does not check the default ``nvs`` partition that PSA ITS uses when this function is not called, since other components also use it. The check is made once, in this call: if the application later erases the partition, for example to recover from ``ESP_ERR_NVS_NO_FREE_PAGES``, it must initialize it again with ``nvs_flash_secure_init_partition()``, not ``nvs_flash_init_partition()``. It is independent of :menuitem:`CONFIG_NVS_ENCRYPTION`. See :doc:`../storage/nvs_encryption` for how to obtain the NVS encryption keys.
+- The partition can be set once per boot; a failed call does not count and can be retried. Until a call succeeds, a failed call keeps PSA ITS from falling back to ``nvs``: PSA ITS calls that use NVS fail with ``PSA_ERROR_STORAGE_FAILURE``. The first PSA ITS access that uses NVS fixes the partition for the rest of the boot, even if that access fails, for example because NVS is not initialized yet (the default ``nvs`` partition if none was set; keys handled by a custom storage backend do not count), after which the function returns ``PSA_ERROR_BAD_STATE``.
+- Return values: ``PSA_ERROR_INVALID_ARGUMENT`` if the label is ``NULL``, empty or too long; ``PSA_ERROR_BAD_STATE`` if the partition is already fixed, another call is setting it at the same time, or the NVS partition is not initialized (including a label that names no NVS partition); ``PSA_ERROR_NOT_PERMITTED`` if encryption is required and the partition is not NVS-encrypted; ``PSA_ERROR_STORAGE_FAILURE`` if NVS cannot be queried.
+
+.. warning::
+
+    Selecting a different partition on a device that already holds persistent keys, for example after a firmware update, makes the existing keys inaccessible. They are not migrated automatically. Their entries remain in the previous partition and are not erased; if they must not remain on flash, the application must erase them.
+
+    Likewise, keep the NVS encryption keys of the partition unchanged after the first boot. Entries written with different keys cannot be read: the partition then appears empty, and NVS erases those entries on a later write.
+
+The custom partition can be combined with the :ref:`PSA ITS custom storage backend <psa-its-custom-storage-backend>`: key IDs outside the custom backend range are then stored in the custom partition. For an example that uses both, refer to :example:`security/psa_its_custom_backend`.
+
+.. _psa-its-custom-storage-backend:
+
 PSA ITS Custom Storage Backend
 -------------------------------
 
@@ -187,7 +227,7 @@ Enable the feature via ``menuconfig`` under ``Component Config`` > ``mbedTLS``:
 - :menuitem:`CONFIG_MBEDTLS_PSA_ITS_CUSTOM_BACKEND_UID_MIN`: Start of the custom key ID range (default ``0x30000000``)
 - :menuitem:`CONFIG_MBEDTLS_PSA_ITS_CUSTOM_BACKEND_UID_MAX`: End of the custom key ID range (default ``0x3FFFFFFF``)
 
-PSA key IDs within the configured range are routed to the registered backend. All other key IDs (and internal PSA data such as the random seed) continue using the default NVS backend.
+PSA key IDs within the configured range are routed to the registered backend. All other key IDs continue using the default NVS backend, in the partition selected with ``esp_psa_its_set_custom_partition()`` if one was set.
 
 The custom backend requires the ``nvs_flash`` component to be part of the build: add it to the ``REQUIRES`` or ``PRIV_REQUIRES`` of a component (e.g., ``main``). If ``nvs_flash`` is missing, the build fails with an error. The option is not available on the Linux target.
 

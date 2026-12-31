@@ -36,11 +36,16 @@ examples/security/nvs_encryption_hmac:
 
 examples/security/psa_its_custom_backend:
   disable:
-    - if: IDF_TARGET not in ["esp32"]
+    - if: IDF_TARGET not in ["esp32", "esp32c3"]
+      reason: example is target-agnostic; esp32 and esp32c3 cover both configs
+    - if: CONFIG_NAME == "default" and IDF_TARGET != "esp32"
       reason: example is target-agnostic, one chip is enough for CI
+    - if: CONFIG_NAME == "nvs_encr_hmac" and IDF_TARGET != "esp32c3"
+      reason: needs SOC_HMAC_SUPPORTED; the nvs_encr_hmac runner is esp32c3 only
   depends_components:
     - mbedtls
     - nvs_flash
+    - nvs_sec_provider
   depends_filepatterns:
     - examples/security/psa_its_custom_backend/**/*
 
