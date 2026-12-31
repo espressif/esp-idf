@@ -16,6 +16,7 @@
  */
 
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include "esp_http_client.h"
 #include "esp_log.h"
@@ -817,5 +818,313 @@ TEST_CASE("Client handles response with empty body", "[esp_http_client][basic][p
     esp_http_client_cleanup(client);
     mock_http_transport_destroy(mock_transport);
 }
+
+#define INTERIM_100      "HTTP/1.1 100 Continue\r\n\r\n"
+#define INTERIM_103      "HTTP/1.1 103 Early Hints\r\nLink: </style.css>; rel=preload\r\n\r\n"
+#define INTERIM_103_BARE "HTTP/1.1 103 Early Hints\r\n\r\n"
+#define FINAL_200        "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\nhello world"
+
+static char s_final_body[32];
+static size_t s_final_body_len;
+/* Each header the app was given, as "<status>:<key>;", to check which status it came with. */
+static char s_header_log[128];
+/* Each status the app was given with HTTP_EVENT_ON_STATUS_CODE, as "<status>;". */
+static char s_status_log[32];
+
+static esp_err_t interim_event_handler(esp_http_client_event_t *evt)
+{
+    if (evt->event_id == HTTP_EVENT_ON_DATA) {
+        size_t space = sizeof(s_final_body) - 1 - s_final_body_len;
+        size_t copy = (size_t)evt->data_len < space ? (size_t)evt->data_len : space;
+        memcpy(s_final_body + s_final_body_len, evt->data, copy);
+        s_final_body_len += copy;
+        s_final_body[s_final_body_len] = '\0';
+    } else if (evt->event_id == HTTP_EVENT_ON_HEADER) {
+        size_t used = strlen(s_header_log);
+        snprintf(s_header_log + used, sizeof(s_header_log) - used, "%d:%s;",
+                 esp_http_client_get_status_code(evt->client), evt->header_key);
+    } else if (evt->event_id == HTTP_EVENT_ON_STATUS_CODE) {
+        size_t used = strlen(s_status_log);
+        snprintf(s_status_log + used, sizeof(s_status_log) - used, "%d;", *(int *)evt->data);
+    }
+    return ESP_OK;
+}
+
+/* Performs a GET on a mock that answers resp. The receive buffer is first_read
+ * bytes, so that the first read ends where the first interim response does. */
+static esp_err_t perform_interim(const char *resp, int first_read, esp_http_client_handle_t *out,
+                                 esp_transport_handle_t *mock)
+{
+    mock_http_transport_config_t mc = MOCK_HTTP_TRANSPORT_DEFAULT_CONFIG();
+    mc.response_data = resp;
+    *mock = mock_http_transport_create(&mc);
+    TEST_ASSERT_NOT_NULL(*mock);
+    esp_http_client_config_t cfg = {
+        .url = "http://test-server.local/interim",
+        .transport = *mock,
+        .buffer_size = first_read,
+        .event_handler = interim_event_handler,
+    };
+    *out = esp_http_client_init(&cfg);
+    TEST_ASSERT_NOT_NULL(*out);
+    s_final_body_len = 0;
+    s_final_body[0] = '\0';
+    s_header_log[0] = '\0';
+    s_status_log[0] = '\0';
+    return esp_http_client_perform(*out);
+}
+
+TEST_CASE("1xx interim responses are skipped and the final response is returned", "[esp_http_client][basic][p0][positive]")
+{
+    /* RFC 9110, section 15.2: a client keeps reading past interim responses. */
+    static const struct {
+        const char *resp;
+        int first_read;
+    } cases[] = {
+        { INTERIM_100 FINAL_200, sizeof(INTERIM_100) - 1 },
+        { INTERIM_103 FINAL_200, sizeof(INTERIM_103) - 1 },
+        { INTERIM_100 INTERIM_103_BARE FINAL_200, sizeof(INTERIM_100) - 1 },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        esp_http_client_handle_t client;
+        esp_transport_handle_t mock;
+        TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, perform_interim(cases[i].resp, cases[i].first_read, &client, &mock), cases[i].resp);
+        TEST_ASSERT_EQUAL_MESSAGE(200, esp_http_client_get_status_code(client), cases[i].resp);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("hello world", s_final_body, cases[i].resp);
+        esp_http_client_cleanup(client);
+        mock_http_transport_destroy(mock);
+    }
+}
+
+TEST_CASE("a 1xx header is reported with the 1xx status", "[esp_http_client][basic][p0][positive]")
+{
+    esp_http_client_handle_t client;
+    esp_transport_handle_t mock;
+    TEST_ASSERT_EQUAL(ESP_OK, perform_interim(INTERIM_103 FINAL_200, sizeof(INTERIM_103) - 1, &client, &mock));
+    /* The app gets the 103's Link while the status is still 103, and the final
+     * response's headers with 200. */
+    TEST_ASSERT_EQUAL_STRING("103:Link;200:Content-Length;", s_header_log);
+
+    esp_http_client_cleanup(client);
+    mock_http_transport_destroy(mock);
+}
+
+TEST_CASE("HTTP_EVENT_ON_STATUS_CODE is sent only for the final response", "[esp_http_client][basic][p0][positive]")
+{
+    esp_http_client_handle_t client;
+    esp_transport_handle_t mock;
+    /* One read: a status line split across reads is reported once per piece. */
+    TEST_ASSERT_EQUAL(ESP_OK, perform_interim(INTERIM_100 INTERIM_103 FINAL_200, 512, &client, &mock));
+    TEST_ASSERT_EQUAL_STRING("200;", s_status_log);
+
+    esp_http_client_cleanup(client);
+    mock_http_transport_destroy(mock);
+}
+
+TEST_CASE("a Location in a 1xx does not change where a redirect goes", "[esp_http_client][basic][p0][negative]")
+{
+    mock_http_transport_config_t mc = MOCK_HTTP_TRANSPORT_DEFAULT_CONFIG();
+    mc.response_data = "HTTP/1.1 100 Continue\r\nLocation: http://other.local/a\r\n\r\n"
+                       "HTTP/1.1 302 Found\r\nLocation: http://test-server.local/b\r\nContent-Length: 0\r\n\r\n";
+    esp_transport_handle_t mock = mock_http_transport_create(&mc);
+    TEST_ASSERT_NOT_NULL(mock);
+    TEST_ASSERT_EQUAL(ESP_OK, mock_http_transport_queue_response(mock, FINAL_200, 0));
+    esp_http_client_config_t cfg = { .url = "http://test-server.local/interim", .transport = mock };
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    TEST_ASSERT_NOT_NULL(client);
+
+    TEST_ASSERT_EQUAL(ESP_OK, esp_http_client_perform(client));
+    TEST_ASSERT_EQUAL(200, esp_http_client_get_status_code(client));
+    /* The redirect follows only the 302's own Location. */
+    char req[512];
+    TEST_ASSERT_EQUAL(ESP_OK, mock_http_transport_get_last_request(mock, req, sizeof(req), NULL));
+    TEST_ASSERT_EQUAL_MESSAGE(0, strncmp(req, "GET /b HTTP/1.1\r\n", 17), req);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(req, "Host: test-server.local\r\n"), req);
+
+    esp_http_client_cleanup(client);
+    mock_http_transport_destroy(mock);
+}
+
+#define RESP_101 "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"
+
+/* RFC 9110 15.2.2: the protocol switches after a 101, so no other response follows. */
+TEST_CASE("a 101 Switching Protocols is the final response", "[esp_http_client][basic][p0][positive]")
+{
+    esp_http_client_handle_t client;
+    esp_transport_handle_t mock;
+    TEST_ASSERT_EQUAL(ESP_OK, perform_interim(RESP_101, 512, &client, &mock));
+    TEST_ASSERT_EQUAL(101, esp_http_client_get_status_code(client));
+
+    esp_http_client_cleanup(client);
+    mock_http_transport_destroy(mock);
+}
+
+/* Writes n interim responses, then final, into buf. */
+static const char *interim_burst(char *buf, size_t size, int n, const char *final)
+{
+    size_t used = 0;
+    for (int i = 0; i < n; i++) {
+        TEST_ASSERT_LESS_THAN(size - used, sizeof(INTERIM_100) - 1);
+        used += snprintf(buf + used, size - used, "%s", INTERIM_100);
+    }
+    TEST_ASSERT_LESS_THAN(size - used, strlen(final));
+    snprintf(buf + used, size - used, "%s", final);
+    return buf;
+}
+
+/* A client on a mock that answers resp, then next (if not NULL) on the same
+ * connection, with the given max_interim_responses. */
+static esp_http_client_handle_t interim_limit_client(const char *resp, const char *next, int max_interim,
+                                                     esp_transport_handle_t *mock)
+{
+    mock_http_transport_config_t mc = MOCK_HTTP_TRANSPORT_DEFAULT_CONFIG();
+    mc.response_data = resp;
+    *mock = mock_http_transport_create(&mc);
+    TEST_ASSERT_NOT_NULL(*mock);
+    if (next) {
+        TEST_ASSERT_EQUAL(ESP_OK, mock_http_transport_queue_response(*mock, next, 0));
+    }
+    esp_http_client_config_t cfg = {
+        .url = "http://test-server.local/interim",
+        .transport = *mock,
+        .max_interim_responses = max_interim,
+    };
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    TEST_ASSERT_NOT_NULL(client);
+    return client;
+}
+
+/* Performs one GET with interim_limit_client() and returns its result. */
+static esp_err_t perform_with_interim_limit(const char *resp, const char *next, int max_interim)
+{
+    esp_transport_handle_t mock;
+    esp_http_client_handle_t client = interim_limit_client(resp, next, max_interim, &mock);
+    esp_err_t err = esp_http_client_perform(client);
+    esp_http_client_cleanup(client);
+    mock_http_transport_destroy(mock);
+    return err;
+}
+
+TEST_CASE("max_interim_responses bounds the 1xx responses of a request", "[esp_http_client][basic][p0][negative]")
+{
+    static char resp[12 * sizeof(INTERIM_100) + sizeof(FINAL_200)];
+    static char next[12 * sizeof(INTERIM_100) + sizeof(FINAL_200)];
+    TEST_ASSERT_EQUAL(ESP_OK, perform_with_interim_limit(interim_burst(resp, sizeof(resp), 2, FINAL_200), NULL, 2));
+    TEST_ASSERT_EQUAL(ESP_ERR_HTTP_FETCH_HEADER,
+                      perform_with_interim_limit(interim_burst(resp, sizeof(resp), 3, FINAL_200), NULL, 2));
+    /* 0 selects the default, 10. */
+    TEST_ASSERT_EQUAL(ESP_OK, perform_with_interim_limit(interim_burst(resp, sizeof(resp), 10, FINAL_200), NULL, 0));
+    TEST_ASSERT_EQUAL(ESP_ERR_HTTP_FETCH_HEADER,
+                      perform_with_interim_limit(interim_burst(resp, sizeof(resp), 11, FINAL_200), NULL, 0));
+    /* The count is per request: the redirected request gets its own 3. */
+    TEST_ASSERT_EQUAL(ESP_OK, perform_with_interim_limit(
+                          interim_burst(resp, sizeof(resp), 2, "HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 0\r\n\r\n"),
+                          interim_burst(next, sizeof(next), 2, FINAL_200), 3));
+
+    /* Past the limit there is no final response, so no status either. */
+    esp_transport_handle_t mock;
+    esp_http_client_handle_t client = interim_limit_client(interim_burst(resp, sizeof(resp), 3, FINAL_200), NULL, 2, &mock);
+    TEST_ASSERT_EQUAL(ESP_ERR_HTTP_FETCH_HEADER, esp_http_client_perform(client));
+    TEST_ASSERT_EQUAL(-1, esp_http_client_get_status_code(client));
+    esp_http_client_cleanup(client);
+    mock_http_transport_destroy(mock);
+
+    /* A second request on the kept connection counts from 0 again. */
+    client = interim_limit_client(interim_burst(resp, sizeof(resp), 2, FINAL_200),
+                                  interim_burst(next, sizeof(next), 2, FINAL_200), 3, &mock);
+    TEST_ASSERT_EQUAL(ESP_OK, esp_http_client_perform(client));
+    TEST_ASSERT_EQUAL(ESP_OK, esp_http_client_perform(client));
+    esp_http_client_cleanup(client);
+    mock_http_transport_destroy(mock);
+}
+
+/* RFC 9110 15.2: a 1xx has no content, whatever framing it declares. Read as a
+ * body, those bytes would come from the final response. */
+TEST_CASE("a body declared by a 1xx is not read", "[esp_http_client][basic][p0][negative]")
+{
+    static const char *const resps[] = {
+        "HTTP/1.1 100 Continue\r\nContent-Length: 5\r\n\r\n" FINAL_200,
+        "HTTP/1.1 103 Early Hints\r\nTransfer-Encoding: chunked\r\n\r\n" FINAL_200,
+    };
+    for (size_t i = 0; i < sizeof(resps) / sizeof(resps[0]); i++) {
+        esp_http_client_handle_t client;
+        esp_transport_handle_t mock;
+        TEST_ASSERT_EQUAL_MESSAGE(ESP_OK, perform_interim(resps[i], 512, &client, &mock), resps[i]);
+        TEST_ASSERT_EQUAL_MESSAGE(200, esp_http_client_get_status_code(client), resps[i]);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("hello world", s_final_body, resps[i]);
+        esp_http_client_cleanup(client);
+        mock_http_transport_destroy(mock);
+    }
+}
+
+/* An Upgrade header in a 1xx only announces support: the final response that
+ * follows in the same read must still be parsed. */
+TEST_CASE("a 1xx announcing an upgrade does not hide the final response", "[esp_http_client][basic][p0][negative]")
+{
+    esp_http_client_handle_t client;
+    esp_transport_handle_t mock;
+    TEST_ASSERT_EQUAL(ESP_OK, perform_interim("HTTP/1.1 100 Continue\r\nUpgrade: h2c\r\nConnection: Upgrade\r\n\r\n" FINAL_200,
+                                              512, &client, &mock));
+    TEST_ASSERT_EQUAL(200, esp_http_client_get_status_code(client));
+    TEST_ASSERT_EQUAL_STRING("hello world", s_final_body);
+
+    esp_http_client_cleanup(client);
+    mock_http_transport_destroy(mock);
+}
+
+#if CONFIG_ESP_HTTP_CLIENT_SAVE_RESPONSE_HEADERS
+/* A status line without a reason phrase: RFC 9112, section 4 allows it. */
+#define FINAL_200_NO_REASON "HTTP/1.1 200\r\nContent-Type: text/plain\r\nContent-Length: 11\r\n\r\nhello world"
+#define INTERIM_100_HEADER  "HTTP/1.1 100 Continue\r\nX-Interim: 1\r\n\r\n"
+
+/* Expects key saved with value, or not saved when value is NULL. */
+static void expect_saved_header(esp_http_client_handle_t client, const char *key, const char *value)
+{
+    char *got = NULL;
+    esp_err_t err = esp_http_client_get_response_header(client, key, &got);
+    if (value == NULL) {
+        TEST_ASSERT_EQUAL_HEX32_MESSAGE(ESP_ERR_NOT_FOUND, err, key);
+        return;
+    }
+    TEST_ASSERT_EQUAL_HEX32_MESSAGE(ESP_OK, err, key);
+    TEST_ASSERT_EQUAL_STRING(value, got);
+}
+
+TEST_CASE("saved response headers are kept for a status line without a reason phrase", "[esp_http_client][basic][p0][positive]")
+{
+    esp_http_client_handle_t client;
+    esp_transport_handle_t mock;
+    TEST_ASSERT_EQUAL(ESP_OK, perform_interim(FINAL_200_NO_REASON, 512, &client, &mock));
+    TEST_ASSERT_EQUAL(200, esp_http_client_get_status_code(client));
+    expect_saved_header(client, "Content-Type", "text/plain");
+
+    esp_http_client_cleanup(client);
+    mock_http_transport_destroy(mock);
+}
+
+TEST_CASE("saved response headers come from the final response, not a 1xx", "[esp_http_client][basic][p0][positive]")
+{
+    esp_http_client_handle_t client;
+    esp_transport_handle_t mock;
+    TEST_ASSERT_EQUAL(ESP_OK, perform_interim(INTERIM_100_HEADER FINAL_200_NO_REASON,
+                                              sizeof(INTERIM_100_HEADER) - 1, &client, &mock));
+    expect_saved_header(client, "Content-Type", "text/plain");
+    expect_saved_header(client, "X-Interim", NULL);
+
+    esp_http_client_cleanup(client);
+    mock_http_transport_destroy(mock);
+}
+
+TEST_CASE("saved response headers include a 101's", "[esp_http_client][basic][p0][positive]")
+{
+    esp_http_client_handle_t client;
+    esp_transport_handle_t mock;
+    TEST_ASSERT_EQUAL(ESP_OK, perform_interim(RESP_101, 512, &client, &mock));
+    expect_saved_header(client, "Upgrade", "websocket");
+
+    esp_http_client_cleanup(client);
+    mock_http_transport_destroy(mock);
+}
+#endif // CONFIG_ESP_HTTP_CLIENT_SAVE_RESPONSE_HEADERS
 
 #endif // CONFIG_ESP_HTTP_CLIENT_ENABLE_CUSTOM_TRANSPORT
