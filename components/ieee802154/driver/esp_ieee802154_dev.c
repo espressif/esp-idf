@@ -327,7 +327,7 @@ IEEE802154_STATIC IEEE802154_NOINLINE void set_next_rx_buffer(void)
         ESP_EARLY_LOGW(IEEE802154_TAG, "Rx buffer full.");
 #endif
     }
-    ieee802154_ll_set_rx_addr(next_rx_buffer);
+    IEEE802154_SET_RX_ADDR(next_rx_buffer);
 }
 
 IEEE802154_NOINLINE static bool stop_rx(void)
@@ -341,7 +341,7 @@ IEEE802154_NOINLINE static bool stop_rx(void)
         ieee802154_receive_done((uint8_t *)s_rx_frame[s_rx_index], &s_rx_frame_info[s_rx_index]);
     }
 
-    ieee802154_ll_clear_events(IEEE802154_EVENT_RX_DONE | IEEE802154_EVENT_RX_ABORT | IEEE802154_EVENT_RX_SFD_DONE);
+    IEEE802154_CLEAR_EVENTS(IEEE802154_EVENT_RX_DONE | IEEE802154_EVENT_RX_ABORT | IEEE802154_EVENT_RX_SFD_DONE);
 
     return true;
 }
@@ -353,7 +353,7 @@ IEEE802154_NOINLINE static bool stop_tx_ack(void)
 
     ieee802154_receive_done((uint8_t *)s_rx_frame[s_rx_index], &s_rx_frame_info[s_rx_index]);
 
-    ieee802154_ll_clear_events(IEEE802154_EVENT_ACK_TX_DONE | IEEE802154_EVENT_RX_ABORT | IEEE802154_EVENT_TX_SFD_DONE); // ZB-81: clear TX_SFD_DONE event
+    IEEE802154_CLEAR_EVENTS(IEEE802154_EVENT_ACK_TX_DONE | IEEE802154_EVENT_RX_ABORT | IEEE802154_EVENT_TX_SFD_DONE); // ZB-81: clear TX_SFD_DONE event
 
     return true;
 }
@@ -370,7 +370,7 @@ IEEE802154_NOINLINE static bool stop_tx(void)
     if (s_ieee802154_state == IEEE802154_STATE_TX_ENH_ACK) {
         // if current operation is sending 2015 Enh-ack, SW should create the receive-done event.
         ieee802154_receive_done((uint8_t *)s_rx_frame[s_rx_index], &s_rx_frame_info[s_rx_index]);
-        ieee802154_ll_clear_events(IEEE802154_EVENT_ACK_TX_DONE);
+        IEEE802154_CLEAR_EVENTS(IEEE802154_EVENT_ACK_TX_DONE);
     } else if ((events & IEEE802154_EVENT_TX_DONE) && (!ieee802154_frame_is_ack_required(s_tx_frame) || !ieee802154_ll_get_rx_auto_ack())) {
         // if the tx is already done, and the frame is not ack request OR auto ack rx is disabled.
         ieee802154_transmit_done(s_tx_frame, NULL, NULL);
@@ -378,7 +378,7 @@ IEEE802154_NOINLINE static bool stop_tx(void)
         ieee802154_inner_transmit_failed(s_tx_frame, ESP_IEEE802154_TX_ERR_ABORT);
     }
 
-    ieee802154_ll_clear_events(IEEE802154_EVENT_TX_DONE | IEEE802154_EVENT_TX_ABORT | IEEE802154_EVENT_TX_SFD_DONE);
+    IEEE802154_CLEAR_EVENTS(IEEE802154_EVENT_TX_DONE | IEEE802154_EVENT_TX_ABORT | IEEE802154_EVENT_TX_SFD_DONE);
 
     return true;
 }
@@ -386,14 +386,14 @@ IEEE802154_NOINLINE static bool stop_tx(void)
 IEEE802154_NOINLINE static bool stop_cca(void)
 {
     ieee802154_set_cmd(IEEE802154_CMD_STOP);
-    ieee802154_ll_clear_events(IEEE802154_EVENT_ED_DONE | IEEE802154_EVENT_RX_ABORT);
+    IEEE802154_CLEAR_EVENTS(IEEE802154_EVENT_ED_DONE | IEEE802154_EVENT_RX_ABORT);
     return true;
 }
 
 IEEE802154_NOINLINE static bool stop_tx_cca(void)
 {
     stop_tx(); // in case the transmission already started
-    ieee802154_ll_clear_events(IEEE802154_EVENT_TX_ABORT);
+    IEEE802154_CLEAR_EVENTS(IEEE802154_EVENT_TX_ABORT);
     return true;
 }
 
@@ -414,7 +414,7 @@ IEEE802154_NOINLINE static bool stop_rx_ack(void)
         ieee802154_inner_transmit_failed(s_tx_frame, ESP_IEEE802154_TX_ERR_NO_ACK);
     }
 
-    ieee802154_ll_clear_events(IEEE802154_EVENT_ACK_RX_DONE | IEEE802154_EVENT_RX_SFD_DONE | IEEE802154_EVENT_TX_ABORT);
+    IEEE802154_CLEAR_EVENTS(IEEE802154_EVENT_ACK_RX_DONE | IEEE802154_EVENT_RX_SFD_DONE | IEEE802154_EVENT_TX_ABORT);
 
     return true;
 }
@@ -423,7 +423,7 @@ IEEE802154_NOINLINE static bool stop_ed(void)
 {
     ieee802154_set_cmd(IEEE802154_CMD_STOP);
 
-    ieee802154_ll_clear_events(IEEE802154_EVENT_ED_DONE | IEEE802154_EVENT_RX_ABORT);
+    IEEE802154_CLEAR_EVENTS(IEEE802154_EVENT_ED_DONE | IEEE802154_EVENT_RX_ABORT);
 
     return true;
 }
@@ -584,7 +584,7 @@ static IRAM_ATTR void isr_handle_rx_done(void)
                 extcoex_tx_stage_start();
 #if !CONFIG_IEEE802154_TEST
                 // Send the Enh-Ack frame if generator succeeds.
-                ieee802154_ll_set_tx_addr(s_enh_ack_frame);
+                IEEE802154_SET_TX_ADDR(s_enh_ack_frame);
                 s_tx_frame = s_enh_ack_frame;
                 ieee802154_ll_enhack_generate_done_notify();
                 ieee802154_set_state(IEEE802154_STATE_TX_ENH_ACK);
@@ -842,7 +842,7 @@ IEEE802154_NOINLINE static void ieee802154_isr(void *arg)
     ieee802154_ll_tx_abort_reason_t tx_abort_reason = ieee802154_ll_get_tx_abort_reason();
     IEEE802154_PROBE(events);
 
-    ieee802154_ll_clear_events(events);
+    IEEE802154_CLEAR_EVENTS(events);
 
     if (events & IEEE802154_EVENT_RX_ABORT) {
         // First phase rx abort process, will clear RX_ABORT event in second.
@@ -1057,7 +1057,7 @@ IEEE802154_STATIC void tx_init(const uint8_t *frame)
     stop_current_operation();
     ieee802154_pib_update();
 
-    ieee802154_ll_set_tx_addr(s_tx_frame);
+    IEEE802154_SET_TX_ADDR(s_tx_frame);
 
     if (ieee802154_frame_is_ack_required(frame)) {
         // set rx pointer for ack frame

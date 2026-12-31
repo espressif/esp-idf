@@ -6,6 +6,15 @@ menu "OpenThread"
         help
             Select this option to enable OpenThread and show the submenu with OpenThread configuration choices.
 
+    config OPENTHREAD_LINUX_PORT
+        bool "Build the ESP OpenThread platform port on Linux"
+        depends on IDF_TARGET_LINUX && OPENTHREAD_ENABLED
+        default n
+        help
+            Compile ESP platform sources with the selected radio and network
+            options. The Linux application must provide the corresponding
+            hardware and OS interfaces. Leave disabled for an external port.
+
     menu "Thread Task Parameters"
         depends on OPENTHREAD_ENABLED
 
@@ -202,7 +211,9 @@ menu "OpenThread"
         endchoice
 
         menu "Thread Trel Radio Link"
-            depends on EXAMPLE_CONNECT_WIFI || EXAMPLE_CONNECT_ETHERNET
+            depends on !OPENTHREAD_LINUX_PORT || OPENTHREAD_FTD
+            depends on EXAMPLE_CONNECT_WIFI || EXAMPLE_CONNECT_ETHERNET || \
+                (OPENTHREAD_LINUX_PORT && OPENTHREAD_PLATFORM_NETIF)
 
             config OPENTHREAD_RADIO_TREL
                 bool "Enable Thread Radio Encapsulation Link (TREL)"

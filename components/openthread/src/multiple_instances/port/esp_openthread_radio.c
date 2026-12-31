@@ -89,7 +89,7 @@ static uint32_t s_csl_period;
 static uint32_t s_csl_sample_time;
 #endif // OPENTHREAD_CONFIG_MAC_CSL_RECEIVER_ENABLE
 
-#if OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
+// The radio advertises transmit security for every supported Thread version.
 typedef struct {
     uint32_t mac_frame_counter;
     uint8_t key_id;
@@ -101,15 +101,16 @@ typedef struct {
     uint8_t current_key_bytes[16];
     uint8_t next_key_bytes[16];
 #endif
+#if OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
     bool with_security_enh_ack;
     uint32_t ack_frame_counter;
     uint8_t ack_key_id;
+#endif
     uint8_t security_key[16];
     uint8_t security_addr[8];
 } esp_openthread_radio_security_ctx_t;
 
 static esp_openthread_radio_security_ctx_t s_sec_ctx[OT_INSTANCE_COUNT];
-#endif // OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
 
 /* Head is the in-flight TX; remaining entries are pending.
  * Only touched in OpenThread task context (ISR only reads head/index). */
@@ -122,7 +123,6 @@ typedef struct {
 static esp_openthread_radio_transmit_context_t s_tx_queue[OT_INSTANCE_COUNT];
 static esp_openthread_tx_queue_info_t s_tx_queue_info = {.head = 0, .tail = 0, .used = 0};
 
-#if OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
 static void ot_set_security_key_from_key_material(int8_t idx, struct otMacKeyMaterial a_key_material)
 {
     if (idx < 0 || idx >= OT_INSTANCE_COUNT) {
@@ -144,7 +144,6 @@ static void ot_set_security_key_from_key_material(int8_t idx, struct otMacKeyMat
            sizeof(a_key_material.mKeyMaterial.mKey.m8));
 #endif
 }
-#endif // OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
 
 static esp_openthread_circular_queue_info_t s_recv_queue = {.head = 0, .tail = 0, .used = 0};
 
@@ -216,8 +215,10 @@ static void ot_radio_transmit_done(const uint8_t *frame, const uint8_t *ack,
 static void ot_radio_transmit_failed(const uint8_t *frame, esp_ieee802154_tx_error_t error);
 static void ot_radio_transmit_sfd_done(uint8_t *frame);
 static void ot_radio_energy_detect_done(int8_t power);
+#if OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
 static esp_err_t ot_radio_enh_ack_generator(uint8_t *frame, esp_ieee802154_frame_info_t *frame_info,
-                                            uint8_t *enhack_frame);
+                                           uint8_t *enhack_frame);
+#endif
 
 static void radio_init_software_context(void)
 {
@@ -256,7 +257,9 @@ esp_err_t esp_openthread_radio_init(const esp_openthread_platform_config_t *conf
         .tx_failed_cb = ot_radio_transmit_failed,
         .tx_sfd_done_cb = ot_radio_transmit_sfd_done,
         .ed_done_cb = ot_radio_energy_detect_done,
+#if OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
         .enh_ack_generator_cb = ot_radio_enh_ack_generator,
+#endif
     };
     ESP_RETURN_ON_ERROR(esp_ieee802154_event_callback_list_register(cb_list), OT_PLAT_LOG_TAG,
                         "Failed to register ieee802154 event callbacks");
@@ -673,7 +676,6 @@ void otPlatDiagAlarmCallback(otInstance *aInstance)
 
 #endif // CONFIG_OPENTHREAD_DIAG
 
-#if OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
 void otPlatRadioSetMacKey(otInstance *aInstance, uint8_t aKeyIdMode, uint8_t aKeyId, const otMacKeyMaterial *aPrevKey,
                           const otMacKeyMaterial *aCurrKey, const otMacKeyMaterial *aNextKey, otRadioKeyType aKeyType)
 {
@@ -714,7 +716,6 @@ void otPlatRadioSetMacFrameCounterIfLarger(otInstance *aInstance, uint32_t aMacF
         s_sec_ctx[idx].mac_frame_counter = aMacFrameCounter;
     }
 }
-#endif // OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
 
 uint64_t otPlatRadioGetNow(otInstance *aInstance)
 {
@@ -809,6 +810,7 @@ static void IRAM_ATTR convert_to_ot_frame(uint8_t *data, esp_ieee802154_frame_in
     radio_frame->mInfo.mRxInfo.mTimestamp = frame_info->timestamp;
 }
 
+#if OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
 static esp_err_t IRAM_ATTR enh_ack_set_security_addr_and_key(otRadioFrame *ack_frame, int8_t idx)
 {
     struct otMacKeyMaterial *key = NULL;
@@ -900,11 +902,10 @@ static esp_err_t IRAM_ATTR ot_radio_enh_ack_generator(uint8_t *frame, esp_ieee80
     }
     return ESP_OK;
 }
+#endif // OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
 
 static void IRAM_ATTR ot_radio_receive_done(uint8_t *data, esp_ieee802154_frame_info_t *frame_info)
 {
-    otRadioFrame ot_frame;
-    ot_frame.mPsdu = data + 1;
     int8_t rx_idx = (int8_t)frame_info->mpf_index;
     assert((rx_idx >= 0 && rx_idx < OT_INSTANCE_COUNT) || rx_idx == ESP_IEEE802154_MULTIPAN_MAX);
 
@@ -914,16 +915,17 @@ static void IRAM_ATTR ot_radio_receive_done(uint8_t *data, esp_ieee802154_frame_
         return;
     }
 
-    convert_to_ot_frame(data, frame_info, &(s_receive_frame[s_recv_queue.tail].frame));
+    otRadioFrame *ot_frame = &s_receive_frame[s_recv_queue.tail].frame;
+    convert_to_ot_frame(data, frame_info, ot_frame);
     s_receive_frame[s_recv_queue.tail].index = rx_idx;
 #if OPENTHREAD_CONFIG_THREAD_VERSION >= OT_THREAD_VERSION_1_2
     // Default to false for broadcast/unmatched frames or non-2015/non-AR data frames.
-    s_receive_frame[s_recv_queue.tail].frame.mInfo.mRxInfo.mAckedWithSecEnhAck = false;
+    ot_frame->mInfo.mRxInfo.mAckedWithSecEnhAck = false;
     if (rx_idx >= 0 && rx_idx < OT_INSTANCE_COUNT &&
-        otMacFrameIsAckRequested(&ot_frame) && otMacFrameIsVersion2015(&ot_frame)) {
-        s_receive_frame[s_recv_queue.tail].frame.mInfo.mRxInfo.mAckedWithSecEnhAck = s_sec_ctx[rx_idx].with_security_enh_ack;
-        s_receive_frame[s_recv_queue.tail].frame.mInfo.mRxInfo.mAckFrameCounter = s_sec_ctx[rx_idx].ack_frame_counter;
-        s_receive_frame[s_recv_queue.tail].frame.mInfo.mRxInfo.mAckKeyId = s_sec_ctx[rx_idx].ack_key_id;
+        otMacFrameIsAckRequested(ot_frame) && otMacFrameIsVersion2015(ot_frame)) {
+        ot_frame->mInfo.mRxInfo.mAckedWithSecEnhAck = s_sec_ctx[rx_idx].with_security_enh_ack;
+        ot_frame->mInfo.mRxInfo.mAckFrameCounter = s_sec_ctx[rx_idx].ack_frame_counter;
+        ot_frame->mInfo.mRxInfo.mAckKeyId = s_sec_ctx[rx_idx].ack_key_id;
     }
     if (rx_idx >= 0 && rx_idx < OT_INSTANCE_COUNT) {
         s_sec_ctx[rx_idx].with_security_enh_ack = false;
