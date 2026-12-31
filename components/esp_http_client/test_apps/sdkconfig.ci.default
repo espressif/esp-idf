@@ -18,6 +18,9 @@ CONFIG_ESP_HTTP_CLIENT_ENABLE_CUSTOM_TRANSPORT=y
 # client-code change - the mock transport never touches the network.
 CONFIG_ESP_HTTP_CLIENT_ENABLE_BASIC_AUTH=y
 
+# Save response headers so the tests of esp_http_client_get_response_header() run.
+CONFIG_ESP_HTTP_CLIENT_SAVE_RESPONSE_HEADERS=y
+
 # Digest authentication, for the case in test_http_client_redirect.c that checks
 # the method a Digest response hashes after a followed 303. Off by default
 # upstream; test-only, the mock transport never touches the network.

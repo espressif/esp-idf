@@ -107,6 +107,8 @@ struct esp_http_client {
     int                         redirect_counter;
     int                         max_redirection_count;
     int                         max_authorization_retries;
+    int                         max_interim_responses;
+    int                         interim_response_count;   /*!< Interim (1xx) responses received for the current request */
     int                         process_again;
     struct http_parser          *parser;
     struct http_parser_settings *parser_settings;
@@ -172,6 +174,7 @@ static const char *DEFAULT_HTTP_PROTOCOL = "HTTP/1.1";
 static const char *DEFAULT_HTTP_PATH = "/";
 static const int DEFAULT_MAX_REDIRECT = 10;
 static const int DEFAULT_MAX_AUTH_RETRIES = 10;
+static const int DEFAULT_MAX_INTERIM_RESPONSES = 10;
 static const int DEFAULT_TIMEOUT_MS = 5000;
 static const int DEFAULT_KEEP_ALIVE_IDLE = 5;
 static const int DEFAULT_KEEP_ALIVE_INTERVAL= 5;
@@ -255,6 +258,13 @@ static int http_on_url(http_parser *parser, const char *at, size_t length)
     return 0;
 }
 
+/* RFC 9110 15.2: a 1xx is an interim response, and the final one follows. 101 is
+ * final: the protocol switches right after it (RFC 9110 15.2.2). */
+static bool http_status_is_interim(int status_code)
+{
+    return status_code >= 100 && status_code < 200 && status_code != 101;
+}
+
 static int http_on_status(http_parser *parser, const char *at, size_t length)
 {
     esp_http_client_handle_t client = parser->data;
@@ -263,11 +273,34 @@ static int http_on_status(http_parser *parser, const char *at, size_t length)
     /* Store the status code in the response structure */
     client->response->status_code = parser->status_code;
 
-    http_dispatch_event(client, HTTP_EVENT_ON_STATUS_CODE, &client->response->status_code, sizeof(int));
-    http_dispatch_event_to_event_loop(HTTP_EVENT_ON_STATUS_CODE, &client, sizeof(esp_http_client_handle_t));
+    /* The event reports the response's status: an interim one is not it. */
+    if (!http_status_is_interim(parser->status_code)) {
+        http_dispatch_event(client, HTTP_EVENT_ON_STATUS_CODE, &client->response->status_code, sizeof(int));
+        http_dispatch_event_to_event_loop(HTTP_EVENT_ON_STATUS_CODE, &client, sizeof(esp_http_client_handle_t));
+    }
 
     return 0;
 }
+
+#if CONFIG_ESP_HTTP_CLIENT_SAVE_RESPONSE_HEADERS
+/* Saves the current header as a header of the response, within the configured limits. */
+static void http_save_response_header(esp_http_client_handle_t client)
+{
+    if (client->response->saved_response_header_count >= CONFIG_ESP_HTTP_CLIENT_MAX_SAVED_RESPONSE_HEADERS) {
+        ESP_LOGW(TAG, "Response header limit (%d) exceeded", CONFIG_ESP_HTTP_CLIENT_MAX_SAVED_RESPONSE_HEADERS);
+        return;
+    }
+    if (strlen(client->current_header_key) > CONFIG_ESP_HTTP_CLIENT_MAX_RESPONSE_HEADER_SIZE ||
+            strlen(client->current_header_value) > CONFIG_ESP_HTTP_CLIENT_MAX_RESPONSE_HEADER_SIZE) {
+        ESP_LOGW(TAG, "Header '%s' exceeds max size (%d): key=%zu, value=%zu",
+                 client->current_header_key, CONFIG_ESP_HTTP_CLIENT_MAX_RESPONSE_HEADER_SIZE,
+                 strlen(client->current_header_key), strlen(client->current_header_value));
+        return;
+    }
+    http_header_set(client->response->headers, client->current_header_key, client->current_header_value);
+    client->response->saved_response_header_count++;
+}
+#endif // CONFIG_ESP_HTTP_CLIENT_SAVE_RESPONSE_HEADERS
 
 static int http_on_header_event(esp_http_client_handle_t client)
 {
@@ -279,18 +312,11 @@ static int http_on_header_event(esp_http_client_handle_t client)
         http_dispatch_event_to_event_loop(HTTP_EVENT_ON_HEADER, &client, sizeof(esp_http_client_handle_t));
 
 #if CONFIG_ESP_HTTP_CLIENT_SAVE_RESPONSE_HEADERS
-        if (client->response->saved_response_header_count >= CONFIG_ESP_HTTP_CLIENT_MAX_SAVED_RESPONSE_HEADERS) {
-            ESP_LOGW(TAG, "Response header limit (%d) exceeded", CONFIG_ESP_HTTP_CLIENT_MAX_SAVED_RESPONSE_HEADERS);
-        } else {
-            if (strlen(client->current_header_key) > CONFIG_ESP_HTTP_CLIENT_MAX_RESPONSE_HEADER_SIZE ||
-                strlen(client->current_header_value) > CONFIG_ESP_HTTP_CLIENT_MAX_RESPONSE_HEADER_SIZE) {
-                ESP_LOGW(TAG, "Header '%s' exceeds max size (%d): key=%zu, value=%zu",
-                    client->current_header_key, CONFIG_ESP_HTTP_CLIENT_MAX_RESPONSE_HEADER_SIZE,
-                    strlen(client->current_header_key), strlen(client->current_header_value));
-            } else {
-                http_header_set(client->response->headers, client->current_header_key, client->current_header_value);
-                client->response->saved_response_header_count++;
-            }
+        /* An interim (1xx) header is only reported: the saved headers are the final
+         * response's. The parser's status is the current message's; the response's
+         * is -1 until the headers end if the status line has no reason phrase. */
+        if (!http_status_is_interim(client->parser->status_code)) {
+            http_save_response_header(client);
         }
 #endif // CONFIG_ESP_HTTP_CLIENT_SAVE_RESPONSE_HEADERS
 
@@ -315,6 +341,13 @@ static int http_on_header_value(http_parser *parser, const char *at, size_t leng
 {
     esp_http_client_handle_t client = parser->data;
     if (client->current_header_key == NULL) {
+        return 0;
+    }
+    if (http_status_is_interim(parser->status_code)) {
+        /* An interim (1xx) response: its headers are reported to the app as
+         * HTTP_EVENT_ON_HEADER and are not used by the client, so a Location or
+         * WWW-Authenticate in one cannot mix into the final response's. */
+        HTTP_RET_ON_FALSE_DBG(http_utils_append_string(&client->current_header_value, at, length), -1, TAG, "Failed to append string");
         return 0;
     }
 #if CONFIG_ESP_HTTP_CLIENT_ENABLE_GET_CONTENT_RANGE
@@ -372,7 +405,22 @@ static bool http_response_is_bodyless(esp_http_client_handle_t client)
 static int http_on_headers_complete(http_parser *parser)
 {
     esp_http_client_handle_t client = parser->data;
+    /* The last header is reported while its message's status is still current. */
     http_on_header_event(client);
+    if (http_status_is_interim(parser->status_code)) {
+        /* RFC 9110 15.2: a 1xx is not the final response and has no content.
+         * Returning 1 makes the parser skip any body it declares, and clearing
+         * upgrade keeps it parsing: an Upgrade header in a 1xx only announces
+         * support. The state is left as is, so fetch_headers() reads on. */
+        client->response->status_code = -1;
+        parser->upgrade = 0;
+        if (client->interim_response_count >= client->max_interim_responses) {
+            ESP_LOGE(TAG, "Error, interim responses exceed max_interim_responses=%d", client->max_interim_responses);
+            return -1;
+        }
+        client->interim_response_count++;
+        return 1;
+    }
     client->response->status_code = parser->status_code;
     client->response->data_offset = parser->nread;
     client->response->content_length = parser->content_length;
@@ -666,6 +714,7 @@ static esp_err_t _set_config(esp_http_client_handle_t client, const esp_http_cli
     client->timeout_ms = config->timeout_ms;
     client->max_redirection_count = config->max_redirection_count;
     client->max_authorization_retries = config->max_authorization_retries;
+    client->max_interim_responses = config->max_interim_responses;
     client->user_data = config->user_data;
     client->buffer_size_rx = config->buffer_size;
     client->buffer_size_tx = config->buffer_size_tx;
@@ -681,6 +730,10 @@ static esp_err_t _set_config(esp_http_client_handle_t client, const esp_http_cli
 
     if (client->max_redirection_count == 0) {
         client->max_redirection_count = DEFAULT_MAX_REDIRECT;
+    }
+
+    if (client->max_interim_responses == 0) {
+        client->max_interim_responses = DEFAULT_MAX_INTERIM_RESPONSES;
     }
 
     if (client->max_authorization_retries == 0) {
@@ -1987,6 +2040,7 @@ esp_err_t esp_http_client_request_send(esp_http_client_handle_t client, int writ
             return first_line_len;
         }
         client->first_line_prepared = true;
+        client->interim_response_count = 0;
         client->header_index = 0;
         client->data_written_index = 0;
         client->data_write_left = 0;
