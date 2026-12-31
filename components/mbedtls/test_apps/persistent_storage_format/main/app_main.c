@@ -18,6 +18,7 @@
  * PSA storage state). Prime it before leak accounting so consume tests are
  * not charged ~1.2 KB against the 1200-byte critical threshold — the same
  * pattern mbedtls_ut uses for AES interrupt allocation. */
+#if !CONFIG_TEST_PSA_ITS_NVS_PARTITION
 static void prime_psa_its(psa_key_id_t id)
 {
     psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
@@ -25,12 +26,17 @@ static void prime_psa_its(psa_key_id_t id)
     psa_reset_key_attributes(&attr);
     (void)psa_purge_key(id);
 }
+#endif
 
 void setUp(void)
 {
+#if !CONFIG_TEST_PSA_ITS_NVS_PARTITION
+    /* Not with a custom ITS partition (prime_psa_its() above is skipped too):
+     * the first ITS access would fix the partition before the test chooses it. */
     prime_psa_its(ESP_PERSISTENT_FIXTURE_DS_KEY_ID);
     prime_psa_its(ESP_PERSISTENT_FIXTURE_HMAC_KEY_ID);
     prime_psa_its(ESP_PERSISTENT_FIXTURE_ECDSA_KEY_ID);
+#endif
 
     test_utils_record_free_mem();
     test_utils_set_leak_level(CONFIG_UNITY_CRITICAL_LEAK_LEVEL_GENERAL,
@@ -56,8 +62,16 @@ static void test_task(void *pvParameters)
     unity_run_menu();
 }
 
+#if CONFIG_TEST_PSA_ITS_NVS_PARTITION
+/* Defined in test_psa_its_nvs_partition.c */
+void psa_its_nvs_partition_boot_erase(void);
+#endif
+
 void app_main(void)
 {
+#if CONFIG_TEST_PSA_ITS_NVS_PARTITION
+    psa_its_nvs_partition_boot_erase();
+#endif
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_ERROR_CHECK(nvs_flash_erase());

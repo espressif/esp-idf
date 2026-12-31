@@ -1,0 +1,13 @@
+menu "persistent_storage_format test app"
+
+    config TEST_PSA_ITS_NVS_PARTITION
+        bool "Run the esp_psa_its_set_custom_partition() tests"
+        default n
+        help
+            Build the PSA ITS custom NVS partition tests instead of the
+            persistent format tests: the NVS fixture is not flashed, the PSA
+            ITS cache is not primed in setUp() (that would fix the partition
+            before a test chooses it), and app_main erases the partitions at
+            boot. Set by the sdkconfig.ci.psa_its_nvs_partition* configs.
+
+endmenu

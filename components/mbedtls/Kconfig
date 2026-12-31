@@ -35,6 +35,27 @@ menu "mbedTLS"
                 which is added through vfs component for ESP32 based targets or by
                 the host system when the target is Linux.
 
+        config MBEDTLS_PSA_ITS_CUSTOM_PARTITION_ENCRYPTED_ONLY
+            bool "Accept only an NVS-encrypted partition in esp_psa_its_set_custom_partition()"
+            default y
+            depends on !IDF_TARGET_LINUX
+            help
+                When enabled, esp_psa_its_set_custom_partition() accepts only an NVS
+                partition that is NVS-encrypted, as reported by
+                nvs_flash_partition_is_encrypted() (for example one initialized with
+                nvs_flash_secure_init_partition()), and returns
+                PSA_ERROR_NOT_PERMITTED for an unencrypted one.
+
+                This option checks every partition passed to
+                esp_psa_its_set_custom_partition(), "nvs" included. It does not
+                check the default "nvs" partition that PSA ITS uses when that
+                function is not called, since other components share it. It is
+                independent of CONFIG_NVS_ENCRYPTION.
+
+                The check is made once, when esp_psa_its_set_custom_partition() is
+                called. The application must not deinitialize or erase the partition
+                and initialize it again without encryption afterwards.
+
         config MBEDTLS_PSA_ITS_CUSTOM_STORAGE_BACKEND
             bool "Enable custom storage backend for PSA ITS"
             default n

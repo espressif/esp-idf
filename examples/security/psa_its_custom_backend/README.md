@@ -1,20 +1,21 @@
-| Supported Targets | ESP32 |
-| ----------------- | ----- |
+| Supported Targets | ESP32 | ESP32-C3 |
+| ----------------- | ----- | -------- |
 
 # PSA ITS Custom Storage Backend
 
 ## Overview
 
-This example demonstrates the PSA ITS (Internal Trusted Storage) custom storage backend feature, which lets the application route persistent PSA Crypto keys to a user-defined storage implementation based on the key ID range.
+This example demonstrates two ways to control where PSA ITS (Internal Trusted Storage) keeps persistent PSA Crypto keys:
 
-By default, all persistent PSA keys are stored in NVS (Non-Volatile Storage) under the framework-owned `psa_its` namespace. With the custom storage backend enabled, a configurable range of key IDs is routed to user-registered callbacks where the application controls where and how those keys are stored.
+- **Custom NVS partition**: `esp_psa_its_set_custom_partition()` moves the default NVS backend from the `nvs` partition to a partition of the application's choice, which the application initializes, with NVS encryption when it is enabled.
+- **Custom storage backend**: a configurable range of key IDs is routed to user-registered callbacks where the application controls where and how those keys are stored.
 
-This example registers a single custom backend that handles one key ID range:
+By default, all persistent PSA keys are stored in the `nvs` partition under the framework-owned `psa_its` namespace. This example uses both features:
 
 | Key ID Range | Storage Backend | Description |
 |---|---|---|
-| `0x00000001` - `0x2FFFFFFF` | Default NVS (`psa_its`) | Handled by the framework, no custom code needed |
-| `0x30000000` - `0x3FFFFFFF` | Custom NVS namespace (`psa_its_ext`) | Implemented in this example, stores the PSA blob verbatim |
+| `0x00000001` - `0x2FFFFFFF` | Default NVS backend, partition `psa_keys` | Handled by the framework; the example only selects the partition |
+| `0x30000000` - `0x3FFFFFFF` | Custom NVS namespace (`psa_its_ext`) in `nvs` | Implemented in this example, stores the PSA blob verbatim |
 
 Two persistent AES-256 keys are provisioned — one per storage path — and used for AES-CBC encrypt/decrypt to verify correct operation.
 
@@ -26,11 +27,24 @@ Backends that need to optimise on-disk size, expose pre-provisioned hardware key
 
 > Note: `PSA_STORAGE_FLAG_WRITE_ONCE` is intentionally not tracked in this minimal example.
 
+### How the custom NVS partition is set up
+
+After `nvs_flash_init()` and before any persistent key is used, `app_main()`:
+
+- initializes the `psa_keys` partition itself. With `CONFIG_NVS_ENCRYPTION` it reads the keys of the default NVS security scheme, which `nvs_flash_init()` provisions on first boot, and calls `nvs_flash_secure_init_partition()`; otherwise it calls `nvs_flash_init_partition()`;
+- calls `esp_psa_its_set_custom_partition("psa_keys")`. With `CONFIG_MBEDTLS_PSA_ITS_CUSTOM_PARTITION_ENCRYPTED_ONLY` the call refuses an unencrypted partition. It can be made only once per boot, and only before the first PSA ITS access, which fixes the partition.
+
+The default configuration does not enable `CONFIG_NVS_ENCRYPTION`, so it disables `CONFIG_MBEDTLS_PSA_ITS_CUSTOM_PARTITION_ENCRYPTED_ONLY`, and the PSA keys in both partitions, `psa_keys` and `nvs`, are stored unencrypted. To encrypt them, see [Hardware Required](#hardware-required).
+
+Selecting a different partition on a device that already holds persistent keys makes those keys inaccessible: they are not migrated.
+
 ## How to use the example
 
 ### Hardware Required
 
-This example can be executed on any ESP32 development board.
+This example can be executed on any ESP32 development board. To try NVS encryption, enable `CONFIG_NVS_ENCRYPTION` and `CONFIG_MBEDTLS_PSA_ITS_CUSTOM_PARTITION_ENCRYPTED_ONLY`. On chips with an HMAC peripheral, such as ESP32-C3, the HMAC-based scheme needs no partition table change, but `CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID` must name an eFuse key block; if that block is empty, the first boot burns a new HMAC key into it, which cannot be undone. `sdkconfig.ci.nvs_encr_hmac` shows such a configuration. Other chips, such as ESP32, use the flash encryption-based scheme, which needs flash encryption enabled and an `nvs_keys` partition; see [NVS Encryption](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/storage/nvs_encryption.html).
+
+Switching an existing device between the plain and the encrypted configuration makes the keys stored in `psa_keys` unreadable; erase the flash when switching.
 
 ### Configure the project
 
@@ -45,6 +59,7 @@ The default configuration in `sdkconfig.defaults` enables the custom storage bac
 - `Component Config` > `mbedTLS` > `Enable custom storage backend for PSA ITS`
 - `Component Config` > `mbedTLS` > `Minimum UID for custom backend range`
 - `Component Config` > `mbedTLS` > `Maximum UID for custom backend range`
+- `Component Config` > `mbedTLS` > `Accept only an NVS-encrypted partition in esp_psa_its_set_custom_partition()` (disabled in `sdkconfig.defaults`)
 
 ### Build and Flash
 
@@ -60,6 +75,8 @@ First boot (keys generated):
 
 ```log
 I (286) example: === PSA ITS Custom Storage Backend ===
+I (296) esp_psa_its: PSA ITS uses NVS partition "psa_keys" (not encrypted)
+I (296) example: PSA ITS partition set to "psa_keys"
 I (306) example: Custom ITS backend registered
 I (306) example: --- Provisioning keys ---
 I (416) example: [NVS] Generated persistent key 0x1
@@ -70,10 +87,14 @@ I (456) example: [CUSTOM] Encrypt/decrypt OK with key 0x30000001
 I (456) example: === All tests passed ===
 ```
 
+With `CONFIG_NVS_ENCRYPTION` enabled, the log also contains `NVS partition "nvs" is encrypted.` after the banner, and the `esp_psa_its` line ends with `(NVS-encrypted)`.
+
 Subsequent boots (keys loaded from storage):
 
 ```log
 I (286) example: === PSA ITS Custom Storage Backend ===
+I (296) esp_psa_its: PSA ITS uses NVS partition "psa_keys" (not encrypted)
+I (296) example: PSA ITS partition set to "psa_keys"
 I (306) example: Custom ITS backend registered
 I (306) example: --- Provisioning keys ---
 I (306) example: [NVS] Key 0x1 already exists
@@ -88,7 +109,8 @@ I (336) example: === All tests passed ===
 
 ```
 main/
-  app_main.c                 - Application entry point, registers the custom backend
+  app_main.c                 - Application entry point, selects the PSA ITS partition
+                               and registers the custom backend
   custom_nvs_its_backend.c/h - Custom NVS namespace storage implementation
 partitions_example.csv       - Partition table
 ```

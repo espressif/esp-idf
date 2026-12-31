@@ -167,6 +167,46 @@ ESP-IDF 为 Mbed TLS 提供了基于预设的配置系统，用于简化设置�
     X.509 证书解析、验证和证书包管理。
 
 
+PSA ITS NVS 分区
+-----------------
+
+ESP-IDF 的 PSA 内部可信存储 (Internal Trusted Storage, ITS) 实现默认将 PSA ITS 数据（如持久化 PSA Crypto 密钥）存储在默认 NVS 分区 (``nvs``) 中。如需将这些数据存储在其他 NVS 分区中，例如将密钥与应用数据分开存放或对其加密，请调用 ``esp_psa_its_nvs.h`` 中声明的 ``esp_psa_its_set_custom_partition()``：
+
+.. code-block:: c
+
+    #include "nvs_flash.h"
+    #include "mbedtls/platform_util.h"
+    #include "esp_psa_its_nvs.h"
+
+    /* 在启动时、首次访问 PSA ITS 之前（例如使用持久化密钥之前）调用。
+     * sec_cfg 为 NVS 加密密钥，例如通过 nvs_flash_read_security_cfg_v2() 获取。 */
+    esp_err_t err = nvs_flash_secure_init_partition("psa_keys", &sec_cfg);
+    mbedtls_platform_zeroize(&sec_cfg, sizeof(sec_cfg));
+    if (err != ESP_OK) {
+        /* 按应用程序的策略处理，例如是否擦除该分区 */
+    }
+    psa_status_t status = esp_psa_its_set_custom_partition("psa_keys");
+    if (status != PSA_SUCCESS) {
+        /* 处理错误，参见下文的返回值说明 */
+    }
+
+仅当构建了基于 NVS 的 PSA ITS（即 ``nvs_flash`` 组件参与构建且目标不是 Linux）时，才会声明该函数。该函数的行为如下：
+
+- 该函数不会初始化分区。应用程序须先自行初始化分区：加密分区使用 ``nvs_flash_secure_init_partition()``，否则使用 ``nvs_flash_init_partition()``；并自行决定如何处理初始化错误，例如是否擦除分区（擦除会删除其中存储的 PSA 密钥）。在 PSA ITS 可能使用该分区期间，请勿反初始化该分区。
+- 如果启用了 :menuitem:`CONFIG_MBEDTLS_PSA_ITS_CUSTOM_PARTITION_ENCRYPTED_ONLY` （默认启用），该分区必须经过 NVS 加密，以 :cpp:func:`nvs_flash_partition_is_encrypted` 的结果为准。该选项会检查传给此函数的任何分区（包括 ``nvs``）；未调用此函数时 PSA ITS 所用的默认 ``nvs`` 分区不会被检查，因为其他组件也在使用该分区。该检查仅在调用此函数时进行一次：如果应用程序之后擦除了该分区（例如为从 ``ESP_ERR_NVS_NO_FREE_PAGES`` 中恢复），必须使用 ``nvs_flash_secure_init_partition()`` 而非 ``nvs_flash_init_partition()`` 重新初始化该分区。该选项与 :menuitem:`CONFIG_NVS_ENCRYPTION` 无关。关于如何获取 NVS 加密密钥，请参阅 :doc:`../storage/nvs_encryption`。
+- 每次启动只能设置一次分区；调用失败不计入次数，可以重试。在调用成功之前，失败的调用会阻止 PSA ITS 回退到 ``nvs``：使用 NVS 的 PSA ITS 调用将返回 ``PSA_ERROR_STORAGE_FAILURE``。首次通过 NVS 访问 PSA ITS 会在本次启动的剩余时间内固定所用分区，即使该次访问失败（例如 NVS 尚未初始化）也是如此（如未设置，则为默认 ``nvs`` 分区；由自定义存储后端处理的密钥不计在内），此后调用该函数将返回 ``PSA_ERROR_BAD_STATE``。
+- 返回值：标签为 ``NULL``、为空或过长时，返回 ``PSA_ERROR_INVALID_ARGUMENT``；分区已固定、另一调用正在同时设置分区，或 NVS 分区未初始化（包括标签未指向任何 NVS 分区）时，返回 ``PSA_ERROR_BAD_STATE``；要求加密但分区未经 NVS 加密时，返回 ``PSA_ERROR_NOT_PERMITTED``；无法查询 NVS 时，返回 ``PSA_ERROR_STORAGE_FAILURE``。
+
+.. warning::
+
+    在已存有持久化密钥的设备上选择其他分区（例如在固件更新之后）会导致现有密钥无法访问。这些密钥不会被自动迁移，其条目仍保留在原分区中且不会被擦除；如果这些条目不应保留在 flash 中，应用程序必须自行擦除。
+
+    同样，首次启动后请勿更改分区的 NVS 加密密钥。以不同密钥写入的条目将无法读取：此时该分区看起来为空，且 NVS 会在之后的写入中擦除这些条目。
+
+自定义分区可以与 :ref:`PSA ITS 自定义存储后端 <psa-its-custom-storage-backend>` 结合使用：此时，自定义后端范围之外的密钥 ID 将存储在自定义分区中。有关同时使用这两项功能的示例，请参阅 :example:`security/psa_its_custom_backend`。
+
+.. _psa-its-custom-storage-backend:
+
 PSA ITS 自定义存储后端
 -----------------------
 
@@ -187,7 +227,7 @@ ESP-IDF 的 PSA 内部可信存储 (Internal Trusted Storage, ITS) 实现默认�
 - :menuitem:`CONFIG_MBEDTLS_PSA_ITS_CUSTOM_BACKEND_UID_MIN`：自定义密钥 ID 范围的起始值（默认 ``0x30000000``）
 - :menuitem:`CONFIG_MBEDTLS_PSA_ITS_CUSTOM_BACKEND_UID_MAX`：自定义密钥 ID 范围的结束值（默认 ``0x3FFFFFFF``）
 
-配置范围内的 PSA 密钥 ID 会被路由到已注册的后端。其他所有密钥 ID（以及随机种子等 PSA 内部数据）继续使用默认的 NVS 后端。
+配置范围内的 PSA 密钥 ID 会被路由到已注册的后端。其他所有密钥 ID 继续使用默认的 NVS 后端；如果通过 ``esp_psa_its_set_custom_partition()`` 设置了分区，则使用该分区。
 
 自定义后端要求构建中包含 ``nvs_flash`` 组件：请将其添加到某个组件（如 ``main``）的 ``REQUIRES`` 或 ``PRIV_REQUIRES`` 中。如果缺少 ``nvs_flash``，构建将报错失败。该选项在 Linux 目标上不可用。
 

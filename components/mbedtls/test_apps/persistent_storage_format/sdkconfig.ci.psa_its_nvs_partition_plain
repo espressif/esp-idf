@@ -1,0 +1,10 @@
+# esp_psa_its_set_custom_partition() tests without
+# CONFIG_MBEDTLS_PSA_ITS_CUSTOM_PARTITION_ENCRYPTED_ONLY, and without the
+# custom storage backend (the other config covers it). Generic runners.
+CONFIG_TEST_PSA_ITS_NVS_PARTITION=y
+CONFIG_MBEDTLS_PSA_ITS_CUSTOM_PARTITION_ENCRYPTED_ONLY=n
+
+# NVS keeps each initialized partition (and its XTS context) allocated, and
+# PSA keeps loaded key slots; the tests initialize partitions themselves.
+# Measured peak: 1708 bytes (esp32c3), 1572 bytes (esp32).
+CONFIG_UNITY_CRITICAL_LEAK_LEVEL_GENERAL=2048
