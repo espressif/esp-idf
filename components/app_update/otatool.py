@@ -22,6 +22,7 @@ from esp_pylib.logger import log
 from rich.markup import escape
 
 try:
+    import gen_esp32part as gen
     from parttool import PARTITION_TABLE_OFFSET
     from parttool import PartitionName
     from parttool import PartitionType
@@ -30,6 +31,7 @@ except ImportError:
     COMPONENTS_PATH = os.path.expandvars(os.path.join('$IDF_PATH', 'components'))
     PARTTOOL_DIR = os.path.join(COMPONENTS_PATH, 'partition_table')
     sys.path.append(PARTTOOL_DIR)
+    import gen_esp32part as gen
     from parttool import PARTITION_TABLE_OFFSET
     from parttool import PartitionName
     from parttool import PartitionType
@@ -54,16 +56,20 @@ class OtatoolTarget:
         esptool_write_args=[],
         esptool_read_args=[],
         esptool_erase_args=[],
+        primary_bootloader_offset=None,
+        recovery_bootloader_offset=None,
     ):
         self.target = ParttoolTarget(
-            port,
-            baud,
-            partition_table_offset,
-            partition_table_file,
-            esptool_args,
-            esptool_write_args,
-            esptool_read_args,
-            esptool_erase_args,
+            port=port,
+            baud=baud,
+            partition_table_offset=partition_table_offset,
+            primary_bootloader_offset=primary_bootloader_offset,
+            recovery_bootloader_offset=recovery_bootloader_offset,
+            partition_table_file=partition_table_file,
+            esptool_args=esptool_args,
+            esptool_write_args=esptool_write_args,
+            esptool_read_args=esptool_read_args,
+            esptool_erase_args=esptool_erase_args,
         )
         self.spi_flash_sec_size = spi_flash_sec_size
 
@@ -109,8 +115,6 @@ class OtatoolTarget:
 
     def switch_ota_partition(self, ota_id):
         self._check_otadata_partition()
-
-        import gen_esp32part as gen
 
         def is_otadata_info_valid(status):
             seq = status.seq % (1 << 32)
@@ -265,6 +269,8 @@ def _target_kwargs_from_ctx(ctx_obj, spi_flash_sec_size=None):
         ('port', ctx_obj.get('port')),
         ('baud', ctx_obj.get('baud')),
         ('partition_table_offset', ctx_obj.get('partition_table_offset')),
+        ('primary_bootloader_offset', ctx_obj.get('primary_bootloader_offset')),
+        ('recovery_bootloader_offset', ctx_obj.get('recovery_bootloader_offset')),
         ('partition_table_file', ctx_obj.get('partition_table_file')),
         ('esptool_args', ctx_obj.get('esptool_args')),
         ('esptool_write_args', ctx_obj.get('esptool_write_args')),
@@ -370,11 +376,31 @@ def _slot_or_name_options(func):
 @click.option('--baud', '-b', type=int, help='baudrate to use')
 @click.option('--partition-table-offset', '-o', type=AnyIntType(), help='offset to read the partition table from')
 @click.option(
+    '--primary-bootloader-offset',
+    type=AnyIntType(),
+    help='offset of the primary bootloader; needed only if --partition-table-file is a CSV file '
+    'with bootloader partitions (primary or recovery), not needed for a binary partition table',
+)
+@click.option(
+    '--recovery-bootloader-offset',
+    type=AnyIntType(),
+    help='offset of the recovery bootloader; needed only if --partition-table-file is a CSV file '
+    'with a recovery bootloader partition, not needed for a binary partition table',
+)
+@click.option(
     '--partition-table-file',
     '-f',
     type=click.Path(),
     help='file (CSV/binary) to read the partition table from; '
     'overrides device attached to specified port as the partition table source when defined',
+)
+@click.option(
+    '--extra-partition-subtypes',
+    multiple=True,
+    cls=OptionEatAll,
+    type=str,
+    help='extra partition subtype entries (type,subtype,value); needed only if --partition-table-file '
+    'is a CSV file that uses custom subtype names, not needed for a binary partition table',
 )
 @click.pass_context
 def cli(
@@ -387,10 +413,16 @@ def cli(
     port,
     baud,
     partition_table_offset,
+    primary_bootloader_offset,
+    recovery_bootloader_offset,
     partition_table_file,
+    extra_partition_subtypes,
 ):
     if quiet:
         log.set_verbosity(Verbosity.SILENT)
+
+    if extra_partition_subtypes:
+        gen.add_extra_subtypes(extra_partition_subtypes)
 
     ctx.ensure_object(dict)
     ctx.obj.update(
@@ -403,6 +435,8 @@ def cli(
             'port': port,
             'baud': baud,
             'partition_table_offset': partition_table_offset,
+            'primary_bootloader_offset': primary_bootloader_offset,
+            'recovery_bootloader_offset': recovery_bootloader_offset,
             'partition_table_file': partition_table_file,
         }
     )
