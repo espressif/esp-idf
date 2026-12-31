@@ -15,6 +15,43 @@
 
 static const char *TAG = "ppa_srm";
 
+// DIG-734: a small reordered block can finish before DMA2D accepts its descriptor,
+// causing DMA2D to miss the block and never signal EOF.
+static bool ppa_srm_should_bypass_mb_order(const ppa_srm_oper_t *op, ppa_ll_srm_mb_size_t mb_size)
+{
+    const uint32_t denom = PPA_LL_SRM_SCALING_FRAG_MAX;
+    const uint32_t sx = op->scale_x_int * denom + op->scale_x_frag;
+    const uint32_t sy = op->scale_y_int * denom + op->scale_y_frag;
+    const bool swap_axes = op->rotation_angle == PPA_SRM_ROTATION_ANGLE_90 || op->rotation_angle == PPA_SRM_ROTATION_ANGLE_270;
+    const uint32_t mb = mb_size == PPA_LL_SRM_MB_SIZE_16_16 ? 16 : 32;
+    const uint32_t block_w = mb * (swap_axes ? sy : sx) / denom;
+    const uint32_t block_h = mb * (swap_axes ? sx : sy) / denom;
+    const bool wide_pixel = op->out.srm_cm == PPA_SRM_COLOR_MODE_ARGB8888 || op->out.srm_cm == PPA_SRM_COLOR_MODE_RGB888;
+    // Outside these scaled block dimensions the hardware already disables reordering.
+    if (block_w == 0 || block_w > (wide_pixel ? 16 : 32) || block_h == 0 || block_h > 32) {
+        return false;
+    }
+
+    // SRM packs whole scaled blocks into 32-pixel groups. Narrow formats combine
+    // two groups, so double *after* division (e.g. 3-pixel blocks give 20, not 21).
+    const uint32_t blocks_per_group = (32 / block_w) * (wide_pixel ? 1 : 2);
+    const uint32_t group_w = block_w * blocks_per_group;
+    const uint32_t w_out = (swap_axes ? op->in.block_h * sy : op->in.block_w * sx) / denom;
+    const uint32_t h_out = (swap_axes ? op->in.block_w * sx : op->in.block_h * sy) / denom;
+    // Output dimensions are validated as nonzero. An exact multiple ends in a full group.
+    const uint32_t w_left = (w_out - 1) % group_w + 1;
+    const uint32_t h_left = (h_out - 1) % block_h + 1;
+    const bool multi_unit = w_out > group_w || h_out > block_h;
+    color_space_pixel_format_t out_pixel_format = {
+        .color_type_id = op->out.srm_cm,
+    };
+    const uint32_t pixel_bits = color_hal_pixel_format_get_bit_depth(out_pixel_format);
+    const uint32_t leftover_bits = w_left * h_left * pixel_bits;
+    // Allow for buffering in the DMA2D pipeline and PPA in addition to the L2 FIFO.
+    const uint32_t guard_bits = 288U * 8U;
+    return multi_unit && leftover_bits <= guard_bits;
+}
+
 bool ppa_srm_transaction_on_picked(uint32_t num_chans, const dma2d_trans_channel_info_t *dma2d_chans, void *user_config)
 {
     assert(num_chans == 2 && dma2d_chans && user_config);
@@ -154,47 +191,7 @@ bool ppa_srm_transaction_on_picked(uint32_t num_chans, const dma2d_trans_channel
     ppa_ll_srm_enable_mirror_x(platform->hal.dev, srm_trans_desc->mirror_x);
     ppa_ll_srm_enable_mirror_y(platform->hal.dev, srm_trans_desc->mirror_y);
 
-    // Hardware bug workaround (DIG-734)
-    // Leftover block data size less than DMA FIFO depth could cause DMA to miss the counting of such batch,
-    // so DMA never thinks it has received all the data, and will not raise EOF/DONE interrupt.
-    // The workaround is to bypass macro block order, so no such small leftover blocks.
-    uint32_t in_block_w, in_block_h;
-    uint32_t scale_x_int, scale_x_frag, scale_y_int, scale_y_frag;
-    if (srm_trans_desc->rotation_angle == PPA_SRM_ROTATION_ANGLE_90 || srm_trans_desc->rotation_angle == PPA_SRM_ROTATION_ANGLE_270) {
-        in_block_w = srm_trans_desc->in.block_h;
-        in_block_h = srm_trans_desc->in.block_w;
-        scale_x_int = srm_trans_desc->scale_y_int;
-        scale_x_frag = srm_trans_desc->scale_y_frag;
-        scale_y_int = srm_trans_desc->scale_x_int;
-        scale_y_frag = srm_trans_desc->scale_x_frag;
-    } else {
-        in_block_w = srm_trans_desc->in.block_w;
-        in_block_h = srm_trans_desc->in.block_h;
-        scale_x_int = srm_trans_desc->scale_x_int;
-        scale_x_frag = srm_trans_desc->scale_x_frag;
-        scale_y_int = srm_trans_desc->scale_y_int;
-        scale_y_frag = srm_trans_desc->scale_y_frag;
-    }
-    uint32_t w_out = in_block_w * scale_x_int + in_block_w * scale_x_frag / PPA_LL_SRM_SCALING_FRAG_MAX;
-    uint32_t w_divisor = (ppa_out_color_mode == PPA_SRM_COLOR_MODE_ARGB8888 || ppa_out_color_mode == PPA_SRM_COLOR_MODE_RGB888) ? 32 : 64;
-    uint32_t w_left = w_out % w_divisor;
-    w_left = (w_left == 0) ? w_divisor : w_left;
-    uint32_t h_mb = (ppa_ll_srm_get_mb_size(platform->hal.dev) == PPA_LL_SRM_MB_SIZE_16_16) ? 16 : 32;
-    uint32_t h_in_left = in_block_h % h_mb;
-    h_in_left = (h_in_left == 0) ? h_mb : h_in_left;
-    uint32_t h_left = h_in_left * scale_y_int + h_in_left * scale_y_frag / PPA_LL_SRM_SCALING_FRAG_MAX;
-    const uint32_t dma2d_fifo_depth_bits = 12 * 128;
-    color_space_pixel_format_t out_pixel_format = {
-        .color_type_id = ppa_out_color_mode,
-    };
-    uint32_t out_pixel_depth = color_hal_pixel_format_get_bit_depth(out_pixel_format);
-    bool bypass_mb_order = false;
-    if (((w_out > w_divisor) || (in_block_h > h_mb)) && // will be cut into more than one trans unit
-            ((w_left * h_left * out_pixel_depth) < dma2d_fifo_depth_bits)
-       ) {
-        bypass_mb_order = true;
-    }
-    ppa_ll_srm_bypass_mb_order(platform->hal.dev, bypass_mb_order);
+    ppa_ll_srm_bypass_mb_order(platform->hal.dev, ppa_srm_should_bypass_mb_order(srm_trans_desc, ppa_ll_srm_get_mb_size(platform->hal.dev)));
 
     ppa_ll_srm_start(platform->hal.dev);
 
