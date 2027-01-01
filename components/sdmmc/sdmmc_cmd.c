@@ -841,7 +841,7 @@ esp_err_t sdmmc_erase_sectors(sdmmc_card_t* card, size_t start_sector,
     cmd.flags = SCF_CMD_AC | SCF_RSP_R1B | SCF_WAIT_BUSY;
     cmd.opcode = MMC_ERASE;
     cmd.arg = cmd38_arg;
-    cmd.timeout_ms = sdmmc_get_erase_timeout_ms(card, cmd38_arg, sector_count * card->csd.sector_size / 1024);
+    cmd.timeout_ms = sdmmc_get_erase_timeout_ms(card, cmd38_arg, (uint64_t) sector_count * card->csd.sector_size / 1024);
 
     err = sdmmc_send_cmd(card, &cmd);
     if (err != ESP_OK) {
