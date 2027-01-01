@@ -70,6 +70,7 @@ struct tls_data {
     /* Data for mbedtls */
     struct wpabuf *in_data;
     size_t in_data_off;
+    bool in_data_borrowed; /* in_data belongs to the caller of tls_connection_handshake() */
     /* Data from mbedtls */
     struct wpabuf *out_data;
 };
@@ -121,12 +122,13 @@ static void tls_mbedtls_conn_delete(tls_context_t *tls)
 
 static void tls_mbedtls_reset_in_data(struct tls_data *data)
 {
-    if (data->in_data) {
+    if (data->in_data && !data->in_data_borrowed) {
         wpabuf_free(data->in_data);
     }
 
     data->in_data = NULL;
     data->in_data_off = 0;
+    data->in_data_borrowed = false;
 }
 
 static void tls_mbedtls_reset_out_data(struct tls_data *data)
@@ -866,10 +868,10 @@ static uint32_t tls_mbedtls_get_handshake_verify_result(const mbedtls_ssl_contex
 }
 #endif
 
-struct wpabuf * tls_connection_handshake(void *tls_ctx,
-                                         struct tls_connection *conn,
-                                         const struct wpabuf *in_data,
-                                         struct wpabuf **appl_data)
+static struct wpabuf * tls_connection_handshake_run(void *tls_ctx,
+                                                    struct tls_connection *conn,
+                                                    const struct wpabuf *in_data,
+                                                    struct wpabuf **appl_data)
 {
     tls_context_t *tls = conn->tls;
     int ret = 0;
@@ -961,6 +963,51 @@ struct wpabuf * tls_connection_handshake(void *tls_ctx,
 end:
     resp = conn->tls_io_data.out_data;
     conn->tls_io_data.out_data = NULL;
+    return resp;
+}
+
+struct wpabuf * tls_connection_handshake(void *tls_ctx,
+                                         struct tls_connection *conn,
+                                         const struct wpabuf *in_data,
+                                         struct wpabuf **appl_data)
+{
+    struct tls_data *data = &conn->tls_io_data;
+    struct wpabuf borrowed;
+    struct wpabuf *resp;
+
+    if (data->in_data || in_data == NULL || wpabuf_len(in_data) == 0) {
+        /* Unread input is waiting, queue the new data behind it */
+        return tls_connection_handshake_run(tls_ctx, conn, in_data, appl_data);
+    }
+
+    /*
+     * Read the caller's buffer in place: a copy would hold the whole server
+     * flight in memory twice while the certificates are being verified.
+     */
+    wpabuf_set(&borrowed, wpabuf_head(in_data), wpabuf_len(in_data));
+    data->in_data = &borrowed;
+    data->in_data_off = 0;
+    data->in_data_borrowed = true;
+
+    resp = tls_connection_handshake_run(tls_ctx, conn, NULL, appl_data);
+
+    if (data->in_data_borrowed) {
+        /* The caller frees its buffer, so keep a copy of what was not read */
+        struct wpabuf *rest = wpabuf_alloc_copy(wpabuf_head_u8(&borrowed) + data->in_data_off,
+                                                wpabuf_len(&borrowed) - data->in_data_off);
+        tls_mbedtls_reset_in_data(data);
+        if (rest == NULL) {
+            wpa_printf(MSG_ERROR, "%s: failed to keep unread TLS input", __func__);
+            wpabuf_free(resp);
+            if (appl_data) {
+                wpabuf_free(*appl_data);
+                *appl_data = NULL;
+            }
+            return NULL;
+        }
+        data->in_data = rest;
+    }
+
     return resp;
 }
 
