@@ -50,6 +50,7 @@ typedef struct {
     uint32_t transmitted;
     uint32_t received;
     uint32_t interval_ms;
+    uint32_t timeout_ms;
     uint32_t elapsed_time_ms;
     uint32_t total_time_ms;
     uint8_t ttl;
@@ -89,14 +90,34 @@ static esp_err_t esp_ping_send(esp_ping_t *ep)
 static int esp_ping_receive(esp_ping_t *ep)
 {
     char buf[IP_ICMP_HDR_SIZE];
-    int len = 0;
+    int len = -1;
     struct sockaddr_storage from;
     int fromlen = sizeof(from);
     uint16_t data_head = 0;
     ip_addr_t recv_addr;
+    uint32_t start_ms = sys_now();
     ip_addr_copy(recv_addr, *IP_ADDR_ANY);
 
-    while ((len = recvfrom(ep->sock, buf, sizeof(buf), 0, (struct sockaddr *)&from, (socklen_t *)&fromlen)) > 0) {
+    while (1) {
+        if (!(ep->flags & PING_FLAGS_START) || !(ep->flags & PING_FLAGS_INIT)) {
+            return -1;
+        }
+        if (ep->timeout_ms > 0) {
+            uint32_t elapsed_ms = sys_now() - start_ms;
+            if (elapsed_ms >= ep->timeout_ms) {
+                return -1;
+            }
+            uint32_t remaining_ms = ep->timeout_ms - elapsed_ms;
+            struct timeval timeout;
+            timeout.tv_sec = remaining_ms / 1000;
+            timeout.tv_usec = (remaining_ms % 1000) * 1000;
+            setsockopt(ep->sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        }
+        fromlen = sizeof(from);
+        len = recvfrom(ep->sock, buf, sizeof(buf), 0, (struct sockaddr *)&from, (socklen_t *)&fromlen);
+        if (len <= 0) {
+            break;
+        }
 #if CONFIG_LWIP_IPV4
         if (from.ss_family == AF_INET) {
             // IPv4
@@ -144,7 +165,6 @@ static int esp_ping_receive(esp_ping_t *ep)
             }
 #endif // CONFIG_LWIP_IPV6
         }
-        fromlen = sizeof(from);
     }
     // if timeout, len will be -1
     return len;
@@ -179,6 +199,9 @@ static void esp_ping_thread(void *args)
                         ep->on_ping_success((esp_ping_handle_t)ep, ep->cb_args);
                     }
                 } else {
+                    if (!(ep->flags & PING_FLAGS_START) || !(ep->flags & PING_FLAGS_INIT)) {
+                        break;
+                    }
                     if (ep->on_ping_timeout) {
                         ep->on_ping_timeout((esp_ping_handle_t)ep, ep->cb_args);
                     }
@@ -238,6 +261,7 @@ esp_err_t esp_ping_new_session(const esp_ping_config_t *config, const esp_ping_c
     ep->recv_addr = config->target_addr;
     ep->count = config->count;
     ep->interval_ms = config->interval_ms;
+    ep->timeout_ms = config->timeout_ms;
     ep->icmp_pkt_size = sizeof(struct icmp_echo_hdr) + config->data_size;
     ep->packet_hdr = mem_calloc(1, ep->icmp_pkt_size);
     ESP_GOTO_ON_FALSE(ep->packet_hdr,ESP_ERR_NO_MEM, err, TAG, "no memory for echo packet");
