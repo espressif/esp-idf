@@ -409,6 +409,12 @@ class FragmentFile:
         return str(self.__dict__)
 
 
+# pyparsing propagates ignore rules to shared subexpressions. Reuse one
+# Suppress instance so that each subexpression registers the rule only once.
+_COMMENT = Literal('#') + rest_of_line.copy()
+_IGNORED_COMMENT = Suppress(_COMMENT)
+
+
 def parse_fragment_file(path, sdkconfig):
     def parse_conditional(toks):
         this = toks[0]
@@ -443,7 +449,7 @@ def parse_fragment_file(path, sdkconfig):
         return FragmentFile([tok for tok in toks if not isinstance(tok, Empty)])
 
     # comment
-    comment = (Literal('#') + rest_of_line).set_parse_action(lambda s, loc, toks: Empty())
+    comment = _COMMENT.copy().set_parse_action(lambda s, loc, toks: Empty())
 
     # section
     section_entry = Sections.ENTRY.set_parse_action(Sections.parse_entry)
@@ -473,7 +479,7 @@ def parse_fragment_file(path, sdkconfig):
 
     # highest level
     fragment = section | scheme | mapping | get_conditional_stmt(section | scheme | mapping)
-    parser = ZeroOrMore(fragment).ignore(comment).set_parse_action(parse)
+    parser = ZeroOrMore(fragment).ignore(_IGNORED_COMMENT).set_parse_action(parse)
     fragment_file = parser.parse_file(path, parse_all=True)[0]
     # Normalize to a path string — `path` may be a file-like object when
     # called via the --fragments CLI path, and file objects are not
