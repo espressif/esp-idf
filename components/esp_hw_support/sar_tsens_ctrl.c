@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2022-2026 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2022-2027 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -98,6 +98,11 @@ int16_t temp_sensor_get_raw_value(bool *range_changed)
     if (s_first_temp_read == true) {
         int64_t timer2 = esp_timer_get_time();
         int64_t diff = timer2 - timer1;
+        if (diff < 0) {
+            // esp_timer went backwards since the sensor was enabled, so the elapsed time is unknown.
+            // Wait for the full regression time, never longer: interrupts are disabled here.
+            diff = 0;
+        }
         if (diff < TSENS_LINE_REGRESSION_US) {
             esp_rom_delay_us(TSENS_LINE_REGRESSION_US - diff);
         }
