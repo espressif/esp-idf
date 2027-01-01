@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2021-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2021-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Unlicense OR CC0-1.0
  */
@@ -11,6 +11,7 @@
 #include "driver/uhci.h"
 #include "nvs_flash.h"
 #include "esp_bt.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 
 static const char *tag = "UHCI";
@@ -19,8 +20,17 @@ static const char *tag = "UHCI";
 
 #define UART_RX_THRS       (120)
 
-#define UHCI_MAX_RX_BUFFER_SIZE (512)
+// The receive is continuous over this buffer, which the driver splits across its DMA nodes.
+// It is large enough for two nodes, so one fills while the callback copies the other.
+#define UHCI_MAX_RX_BUFFER_SIZE (4096)
 #define UHCI_MAX_TX_BUFFER_SIZE (512)
+
+// Data without a pause is delivered in blocks of this size, each in a DMA node of its own. A block must not be larger
+// than a node. This avoids a fault in the UHCI driver (https://github.com/espressif/esp-idf/issues/19796): if data runs
+// on into the next node and ends 1 to 7 bytes later, the driver gets "node full" and "end of frame" in one interrupt.
+// It then delivers all later data one transfer late, and an event can run past the end of the buffer.
+#define UHCI_RX_BLOCK_SIZE      (512)
+_Static_assert(UHCI_RX_BLOCK_SIZE <= UHCI_MAX_RX_BUFFER_SIZE / 2, "a block must fit in one DMA node");
 
 #define GPIO_UART_TXD_OUT  (4)
 #define GPIO_UART_RXD_IN   (5)
@@ -52,7 +62,6 @@ struct uart_env_tag {
     uhci_controller_handle_t uhci_handle;
     SemaphoreHandle_t rx_process_sema;
     RingbufHandle_t ringbufhandle;
-    volatile bool rx_eof;
     uint8_t rx_data_buffer[UHCI_MAX_RX_BUFFER_SIZE];
 };
 
@@ -150,9 +159,6 @@ static IRAM_ATTR bool uhci_rx_event_cb(uhci_controller_handle_t uhci_ctrl, const
     if (!done) {
         assert(0);
     }
-    if (edata->flags.totally_received) {
-        uart_env.rx_eof = true;
-    }
 
     return true;
 }
@@ -166,12 +172,6 @@ static void uhci_rx_done_process_task(void *arg)
     xSemaphoreTake(uart_env.rx_process_sema, portMAX_DELAY);
     while (1) {
         data = xRingbufferReceiveUpTo(uart_env.ringbufhandle, &item_size, portMAX_DELAY, uart_env.rx.size);
-        // prepare next receive
-        if (uart_env.rx_eof) {
-            uhci_receive(uart_env.uhci_handle, uart_env.rx_data_buffer, UHCI_MAX_RX_BUFFER_SIZE);
-            uart_env.rx_eof = false;
-        }
-
         memcpy(uart_env.rx.buf, data, item_size);
         vRingbufferReturnItem(uart_env.ringbufhandle, data);
         uart_env.rx.size -= item_size;
@@ -204,9 +204,11 @@ static void uhci_rx_done_process_task(void *arg)
 
 static void uhci_rx_prepare(void)
 {
-    uhci_receive(uart_env.uhci_handle, uart_env.rx_data_buffer, UHCI_MAX_RX_BUFFER_SIZE);
-
-    uart_env.ringbufhandle = xRingbufferCreate(UHCI_MAX_RX_BUFFER_SIZE * 4, RINGBUF_TYPE_BYTEBUF);
+    // Internal RAM: with CONFIG_UHCI_ISR_CACHE_SAFE, uhci_rx_event_cb() writes here while the cache is disabled.
+    // No task empties it in that time, but the HCI flow control limits what the host can send. On ESP32-S3 with the
+    // default options that is 12 ACL data packets of 256 bytes and 5 commands of 259 bytes, 4367 bytes in all.
+    uart_env.ringbufhandle = xRingbufferCreateWithCaps(UHCI_MAX_RX_BUFFER_SIZE * 2, RINGBUF_TYPE_BYTEBUF,
+                                                       MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (uart_env.ringbufhandle == NULL) {
         ESP_LOGE(tag, "Ringbuffer create failed");
         return;
@@ -214,6 +216,11 @@ static void uhci_rx_prepare(void)
 
     uart_env.rx_process_sema = xSemaphoreCreateBinary();
     xTaskCreate(uhci_rx_done_process_task, "trigger controller task", 4096, NULL, 5, NULL);
+
+    // Start receiving last: a byte on RxD runs uhci_rx_event_cb(), which needs the ring buffer.
+    // Start once: the DMA keeps running across idle EOFs, so no receive is re-armed and no byte is lost.
+    ESP_ERROR_CHECK(uhci_start_receive_continuous(uart_env.uhci_handle, uart_env.rx_data_buffer,
+                                                  UHCI_MAX_RX_BUFFER_SIZE));
 }
 
 
@@ -242,7 +249,9 @@ void uhci_uart_install(void)
         .max_receive_internal_mem = UHCI_MAX_RX_BUFFER_SIZE,
         .max_transmit_size = UHCI_MAX_TX_BUFFER_SIZE,
         .dma_burst_size = 32,
+        .max_packet_receive = UHCI_RX_BLOCK_SIZE,
         .rx_eof_flags.idle_eof = 1,
+        .rx_eof_flags.length_eof = 1,
     };
 
     ESP_ERROR_CHECK(uhci_new_controller(&uhci_cfg, &uart_env.uhci_handle));
