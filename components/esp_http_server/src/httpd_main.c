@@ -435,6 +435,32 @@ static int httpd_process_session(struct sock_db *session, void *context)
     return 1;
 }
 
+typedef struct {
+    struct httpd_data *hd;
+    bool found;
+} find_pending_context_t;
+
+/* Finds a session with input that is already off its socket: left over from the block that
+ * ended the previous request, or decrypted by TLS. */
+static int httpd_find_pending_session(struct sock_db *session, void *context)
+{
+    find_pending_context_t *ctx = (find_pending_context_t *)context;
+
+    /* Their buffered input is not read now, so the server task could spin on it */
+    if (session->fd < 0 || session->for_async_req || session->close_requested) {
+        return 1;
+    }
+#ifdef CONFIG_HTTPD_WS_SUPPORT
+    /* It is closing, and serving it closes the connection. That is left to the next event,
+     * such as the peer's Close frame. */
+    if (session->ws_close) {
+        return 1;
+    }
+#endif
+    ctx->found = httpd_sess_pending(ctx->hd, session);
+    return ctx->found ? 0 : 1;
+}
+
 /* Manage in-coming connection or data requests */
 static esp_err_t httpd_server(struct httpd_data *hd)
 {
@@ -457,8 +483,14 @@ static esp_err_t httpd_server(struct httpd_data *hd)
     tmp_max_fd = maxfd;
     maxfd = MAX(hd->ctrl_fd, tmp_max_fd);
 
+    /* select() cannot see input that a session has already buffered, so do not wait in it
+     * while there is some: only check the sockets, and go on */
+    find_pending_context_t pending = { .hd = hd };
+    httpd_sess_enum(hd, httpd_find_pending_session, &pending);
+    struct timeval no_wait = { 0 };
+
     ESP_LOGD(TAG, LOG_FMT("doing select maxfd+1 = %d"), maxfd + 1);
-    int active_cnt = select(maxfd + 1, &read_set, NULL, NULL, NULL);
+    int active_cnt = select(maxfd + 1, &read_set, NULL, NULL, pending.found ? &no_wait : NULL);
     if (active_cnt < 0) {
         ESP_LOGE(TAG, LOG_FMT("error in select (%d)"), errno);
         httpd_sess_delete_invalid(hd);
