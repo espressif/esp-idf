@@ -30,6 +30,10 @@
 #include "lwip/prot/dhcp.h"
 #include "lwip/prot/acd.h"
 #include "lwip/prot/etharp.h"
+#include "esp_netif.h"
+#include "esp_netif_net_stack.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 
 #define ETH_PING_END_BIT BIT(1)
 #define ETH_PING_DURATION_MS (5000)
@@ -612,6 +616,98 @@ TEST(lwip, dhcps_parse_options_req_ipaddr_truncated)
 
 #endif /* LWIP_DHCPS_TEST_PARSE_OPTIONS */
 
+#if CONFIG_LWIP_DHCP_RESTORE_LAST_IP
+
+static esp_err_t dummy_transmit(void *hd, void *buf, size_t length)
+{
+    return ESP_OK;
+}
+
+/* Brings up an interface whose driver drops everything that is sent */
+static esp_netif_t *last_ip_start_netif(esp_netif_flags_t flags)
+{
+    esp_netif_driver_ifconfig_t driver_config = { .handle = (void *)1, .transmit = dummy_transmit };
+    esp_netif_inherent_config_t base_config = { .flags = flags, .if_key = "last_ip", .if_desc = "last_ip" };
+    esp_netif_config_t config = {
+        .base = &base_config, .stack = ESP_NETIF_NETSTACK_DEFAULT_ETH, .driver = &driver_config,
+    };
+    esp_netif_t *esp_netif = esp_netif_new(&config);
+    TEST_ASSERT_NOT_NULL(esp_netif);
+    esp_netif_action_start(esp_netif, NULL, 0, NULL);
+    esp_netif_action_connected(esp_netif, NULL, 0, NULL);
+    return esp_netif;
+}
+
+/* What is stored for the interface: see gen_if_key() in dhcp_state.c */
+static esp_err_t last_ip_stored(esp_netif_t *esp_netif, uint32_t *addr)
+{
+    struct netif *netif = esp_netif_get_netif_impl(esp_netif);
+    char key[4];
+    nvs_handle_t nvs;
+    snprintf(key, sizeof(key), "%u", netif->num);
+    esp_err_t err = nvs_open("dhcp_state", NVS_READONLY, &nvs);
+    if (err == ESP_OK) {
+        err = nvs_get_u32(nvs, key, addr);
+        nvs_close(nvs);
+    }
+    return err;
+}
+
+static esp_err_t last_ip_set_link_local(void *ctx)
+{
+    ip4_addr_t ip, netmask;
+    IP4_ADDR(&ip, 169, 254, 10, 20);
+    IP4_ADDR(&netmask, 255, 255, 0, 0);
+    netif_set_addr((struct netif *)ctx, &ip, &netmask, IP4_ADDR_ANY4);
+    return ESP_OK;
+}
+
+/* As the DHCP client does when the server acknowledges its request */
+static esp_err_t last_ip_bind_lease(void *ctx)
+{
+    struct netif *netif = (struct netif *)ctx;
+    struct dhcp *dhcp = netif_dhcp_data(netif);
+    ip4_addr_t netmask;
+    IP4_ADDR(&dhcp->offered_ip_addr, 192, 168, 88, 4);
+    IP4_ADDR(&netmask, 255, 255, 255, 0);
+    dhcp->state = DHCP_STATE_BOUND;
+    netif_set_addr(netif, &dhcp->offered_ip_addr, &netmask, IP4_ADDR_ANY4);
+    return ESP_OK;
+}
+
+TEST(lwip, dhcp_restore_last_ip_stores_only_a_lease)
+{
+    test_case_uses_tcpip();
+    TEST_ESP_OK(nvs_flash_erase());
+    TEST_ESP_OK(nvs_flash_init());
+    uint32_t stored = 0;
+
+    /* An address set while the DHCP client is discovering is not a lease */
+    esp_netif_t *esp_netif = last_ip_start_netif(ESP_NETIF_DHCP_CLIENT | ESP_NETIF_FLAG_AUTOUP);
+    void *netif = esp_netif_get_netif_impl(esp_netif);
+    TEST_ESP_OK(esp_netif_tcpip_exec(last_ip_set_link_local, netif));
+    TEST_ASSERT_EQUAL(ESP_ERR_NVS_NOT_FOUND, last_ip_stored(esp_netif, &stored));
+
+    /* A lease is */
+    TEST_ESP_OK(esp_netif_tcpip_exec(last_ip_bind_lease, netif));
+    TEST_ESP_OK(last_ip_stored(esp_netif, &stored));
+    TEST_ASSERT_EQUAL_HEX32(ESP_IP4TOADDR(192, 168, 88, 4), stored);
+    esp_netif_action_stop(esp_netif, NULL, 0, NULL);
+    esp_netif_destroy(esp_netif);
+
+    /* An interface without a DHCP client has nothing to store */
+    TEST_ESP_OK(nvs_flash_erase());
+    TEST_ESP_OK(nvs_flash_init());
+    esp_netif = last_ip_start_netif(ESP_NETIF_FLAG_AUTOUP);
+    TEST_ESP_OK(esp_netif_tcpip_exec(last_ip_set_link_local, esp_netif_get_netif_impl(esp_netif)));
+    TEST_ASSERT_EQUAL(ESP_ERR_NVS_NOT_FOUND, last_ip_stored(esp_netif, &stored));
+    esp_netif_action_stop(esp_netif, NULL, 0, NULL);
+    esp_netif_destroy(esp_netif);
+    TEST_ESP_OK(nvs_flash_deinit());
+}
+
+#endif /* CONFIG_LWIP_DHCP_RESTORE_LAST_IP */
+
 TEST_GROUP_RUNNER(lwip)
 {
     RUN_TEST_CASE(lwip, localhost_ping_test)
@@ -621,6 +717,9 @@ TEST_GROUP_RUNNER(lwip)
     RUN_TEST_CASE(lwip, sntp_client_time_2015)
     RUN_TEST_CASE(lwip, sntp_client_time_2048)
     RUN_TEST_CASE(lwip, dhcp_arp_probe_self_mac_is_ok)
+#if CONFIG_LWIP_DHCP_RESTORE_LAST_IP
+    RUN_TEST_CASE(lwip, dhcp_restore_last_ip_stores_only_a_lease)
+#endif
 #if LWIP_DHCPS_TEST_PARSE_OPTIONS
     RUN_TEST_CASE(lwip, dhcps_parse_options_well_formed_discover)
     RUN_TEST_CASE(lwip, dhcps_parse_options_well_formed_request_ack)
