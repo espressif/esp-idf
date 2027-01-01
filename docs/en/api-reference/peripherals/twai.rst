@@ -366,6 +366,8 @@ Software can retrieve the node status from tasks via the function :cpp:func:`twa
 
 When the node’s error state changes, the :cpp:member:`twai_event_callbacks_t::on_state_change` callback is triggered, allowing the application to respond to the state transition. If the node is offline and needs recovery, call :cpp:func:`twai_node_recover` from a task context. **Note that recovery is not immediate; the controller will automatically reconnect to the bus only after detecting 129 consecutive recessive bits (11 bits each).**
 
+A frame that is being sent when the node goes offline is dropped by the hardware. The driver reports it as failed through the :cpp:member:`twai_event_callbacks_t::on_tx_done` callback, right after :cpp:member:`twai_event_callbacks_t::on_state_change`. The frames still in the transmit queue stay there.
+
 When recovery completes, the :cpp:member:`twai_event_callbacks_t::on_state_change` callback will be triggered again, the node changes its state from :cpp:enumerator:`TWAI_ERROR_BUS_OFF` to :cpp:enumerator:`TWAI_ERROR_ACTIVE`. A recovered node can immediately resume transmissions; if there are pending tasks in the transmit queue, the driver will start transmitting them right away.
 
 Power Management

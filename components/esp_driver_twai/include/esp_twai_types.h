@@ -59,7 +59,8 @@ typedef struct {
  * @brief TWAI "TX done" event data
  */
 typedef struct {
-    bool is_tx_success;                 /**< Indicate if frame send successful, refer `on_error` callback for fail reason if send failed */
+    bool is_tx_success;                 /**< Indicate if frame send successful, refer `on_error` callback for fail reason if send failed.
+                                             A frame being sent when the node goes bus-off fails, after the `on_state_change` callback */
     const twai_frame_t *done_tx_frame;  /**< Frame that finished. The frame contents are unchanged */
     uint64_t timestamp;                 /**< Timebase sample when the driver handles TX completion, in timestamp ticks; 0 when disabled. Distinct from `done_tx_frame->header.trigger_time` */
 } twai_tx_done_event_data_t;

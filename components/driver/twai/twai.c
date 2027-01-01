@@ -661,7 +661,8 @@ esp_err_t twai_start_v2(twai_handle_t handle)
     p_twai_obj->tx_msg_count = 0;
     twai_hal_start(p_twai_obj->hal);
 
-    p_twai_obj->state = TWAI_STATE_RUNNING;
+    //A controller in bus-off starts with the bus recovery
+    p_twai_obj->state = twai_hal_check_state_flags(p_twai_obj->hal, TWAI_HAL_STATE_FLAG_RECOVERING) ? TWAI_STATE_RECOVERING : TWAI_STATE_RUNNING;
     portEXIT_CRITICAL(&handle->spinlock);
     return ESP_OK;
 }

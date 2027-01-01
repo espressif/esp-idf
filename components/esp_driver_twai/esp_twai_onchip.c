@@ -62,7 +62,8 @@ typedef struct {
     esp_pm_lock_handle_t pm_lock;
 #endif
 
-    _Atomic twai_error_state_t state;
+    atomic_bool enabled;
+    _Atomic twai_error_state_t state;   // also TWAI_ERROR_BUS_OFF while disabled
     twai_node_record_t history;
     uint8_t tx_slot_num;
 
@@ -180,14 +181,17 @@ static void _node_start_trans(twai_onchip_ctx_t *node, uint8_t buffer_idx)
     twai_hal_set_tx_buffer_and_transmit(hal, &hal_buf, buffer_idx);
 }
 
-static uint8_t _node_start_tx_batch_from_isr(twai_onchip_ctx_t *node, BaseType_t *yield_required)
+// `yield_required` is NULL when called from a task
+static uint8_t _node_start_tx_batch(twai_onchip_ctx_t *node, BaseType_t *yield_required)
 {
     uint8_t tx_idx = 0;
     // Note: hardware slot has default priority (like 0>1>2...),
     // we should fill slot with same order to avoid data inverse
     while (tx_idx < node->tx_slot_num) {    // try best to fill all tx slots
         const twai_frame_t *frame = NULL;
-        if (twai_frame_queue_pop_from_isr(node->tx_queue, &frame, (bool *)yield_required) != ESP_OK) {
+        esp_err_t ret = yield_required ? twai_frame_queue_pop_from_isr(node->tx_queue, &frame, (bool *)yield_required)
+                        : twai_frame_queue_pop(node->tx_queue, &frame);
+        if (ret != ESP_OK) {
             break;
         }
         node->p_curr_tx[tx_idx] = frame;
@@ -238,11 +242,29 @@ static inline uint64_t _node_get_timestamp(twai_onchip_ctx_t *twai_ctx)
     return timestamp;
 }
 
+// Report the frame in a hardware slot as done and free the slot, returns whether a yield is required
+static bool _node_finish_tx(twai_onchip_ctx_t *node, uint8_t tx_idx, bool is_success)
+{
+    bool do_yield = false;
+    const twai_frame_t *done_frame = node->p_curr_tx[tx_idx];
+    node->p_curr_tx[tx_idx] = NULL;
+    if (node->cbs.on_tx_done) {
+        twai_tx_done_event_data_t tx_ev = {
+            .is_tx_success = is_success,  // find 'on_error_cb' if not success
+            .done_tx_frame = done_frame,
+            .timestamp = _node_get_timestamp(node),
+        };
+        do_yield = node->cbs.on_tx_done(&node->api_base, &tx_ev, node->user_data);
+    }
+    return do_yield;
+}
+
 static void _node_isr_main(void *arg)
 {
     BaseType_t do_yield = pdFALSE;
     twai_onchip_ctx_t *twai_ctx = arg;
     uint32_t events = twai_hal_get_events(twai_ctx->hal);    //Get the events that triggered the interrupt
+    bool bus_off_changed = false;
 
 #if TWAI_LL_HAS_RX_FRAME_ISSUE || TWAI_LL_HAS_RX_FIFO_ISSUE
     // Errata workaround: Reset the peripheral on detection of this errata condition.
@@ -282,15 +304,7 @@ static void _node_isr_main(void *arg)
             e_data.timestamp = _node_get_timestamp(twai_ctx);
             do_yield |= twai_ctx->cbs.on_state_change(&twai_ctx->api_base, &e_data, twai_ctx->user_data);
         }
-        // node recover from busoff, restart remain tx transaction
-        if ((e_data.old_sta == TWAI_ERROR_BUS_OFF) && (e_data.new_sta == TWAI_ERROR_ACTIVE)) {
-            if (_node_start_tx_batch_from_isr(twai_ctx, &do_yield)) {
-                atomic_store(&twai_ctx->hw_busy, true);
-            } else {
-                _node_mark_tx_idle(twai_ctx);
-                xEventGroupSetBitsFromISR(twai_ctx->event_group, TWAI_IDLE_EVENT_BIT, &do_yield);
-            }
-        }
+        bus_off_changed = (e_data.old_sta == TWAI_ERROR_BUS_OFF) != (e_data.new_sta == TWAI_ERROR_BUS_OFF);
     }
 
     // deal RX event, then TX later, TODO: DIG-620
@@ -319,30 +333,36 @@ static void _node_isr_main(void *arg)
     }
 
     // deal TX event
-    if (events & TWAI_HAL_EVENT_TX_DONE_MASK) {
-        uint32_t tx_done_events = (events & TWAI_HAL_EVENT_TX_DONE_MASK) >> __builtin_ctz(TWAI_HAL_EVENT_TX0_DONE);
-        while (tx_done_events) {
-            uint32_t slot_event = tx_done_events & -tx_done_events; // get the lowest event bit
-            uint8_t tx_idx = __builtin_ctz(slot_event) / 2;
-            assert((tx_idx < twai_ctx->tx_slot_num) && twai_ctx->p_curr_tx[tx_idx]);
-            if (twai_ctx->cbs.on_tx_done) {
-                twai_tx_done_event_data_t tx_ev = {
-                    .is_tx_success = (events & TWAI_HAL_EVENT_TX_SUCC_SLOT(tx_idx)),  // find 'on_error_cb' if not success
-                    .done_tx_frame = twai_ctx->p_curr_tx[tx_idx],
-                    .timestamp = _node_get_timestamp(twai_ctx),
-                };
-                do_yield |= twai_ctx->cbs.on_tx_done(&twai_ctx->api_base, &tx_ev, twai_ctx->user_data);
-            }
-            twai_ctx->p_curr_tx[tx_idx] = NULL;
-            tx_done_events &= ~slot_event;
+    uint32_t tx_done_events = (events & TWAI_HAL_EVENT_TX_DONE_MASK) >> __builtin_ctz(TWAI_HAL_EVENT_TX0_DONE);
+    bool tx_ended = bus_off_changed;
+    while (tx_done_events) {
+        uint32_t slot_event = tx_done_events & -tx_done_events; // get the lowest event bit
+        uint8_t tx_idx = __builtin_ctz(slot_event) / 2;
+        assert(tx_idx < twai_ctx->tx_slot_num);
+        // the event of a frame that bus-off ended can come late, when its slot is empty
+        if (twai_ctx->p_curr_tx[tx_idx]) {
+            do_yield |= _node_finish_tx(twai_ctx, tx_idx, events & TWAI_HAL_EVENT_TX_SUCC_SLOT(tx_idx));
+            tx_ended = true;
         }
+        tx_done_events &= ~slot_event;
+    }
 
-        // start a new TX batch only when all hardware TX buffers from this batch are done
-        if (_node_is_tx_all_done(twai_ctx) && (atomic_load(&twai_ctx->state) != TWAI_ERROR_BUS_OFF)) {
-            if (!_node_start_tx_batch_from_isr(twai_ctx, &do_yield)) {
-                _node_mark_tx_idle(twai_ctx);
-                xEventGroupSetBitsFromISR(twai_ctx->event_group, TWAI_IDLE_EVENT_BIT, &do_yield);
+    if (bus_off_changed) {
+        // bus-off drops the frames in the hardware, which may raise no event for them
+        for (uint8_t tx_idx = 0; tx_idx < twai_ctx->tx_slot_num; tx_idx++) {
+            if (twai_ctx->p_curr_tx[tx_idx]) {
+                do_yield |= _node_finish_tx(twai_ctx, tx_idx, false);
             }
+        }
+        // frames wait in the queue until the node is back
+        atomic_store(&twai_ctx->hw_busy, true);
+    }
+
+    // start a new TX batch only when all hardware TX buffers from this batch are done
+    if (tx_ended && _node_is_tx_all_done(twai_ctx) && (atomic_load(&twai_ctx->state) != TWAI_ERROR_BUS_OFF)) {
+        if (!_node_start_tx_batch(twai_ctx, &do_yield)) {
+            _node_mark_tx_idle(twai_ctx);
+            xEventGroupSetBitsFromISR(twai_ctx->event_group, TWAI_IDLE_EVENT_BIT, &do_yield);
         }
     }
 
@@ -495,7 +515,7 @@ static esp_err_t _node_calc_set_bit_timing(twai_node_handle_t node, const twai_t
 static esp_err_t _node_enable(twai_node_handle_t node)
 {
     twai_onchip_ctx_t *twai_ctx = __containerof(node, twai_onchip_ctx_t, api_base);
-    ESP_RETURN_ON_FALSE(atomic_load(&twai_ctx->state) == TWAI_ERROR_BUS_OFF, ESP_ERR_INVALID_STATE, TAG, "node already enabled");
+    ESP_RETURN_ON_FALSE(!atomic_load(&twai_ctx->enabled), ESP_ERR_INVALID_STATE, TAG, "node already enabled");
 
 #if CONFIG_PM_ENABLE
     //Acquire pm_lock until _node_disable for potential receive
@@ -507,19 +527,31 @@ static esp_err_t _node_enable(twai_node_handle_t node)
 #if TWAI_LL_SUPPORT(TIMESTAMP)
     if (twai_ctx->timestamp_freq_hz) {
         twai_hal_timer_start_with(twai_ctx->hal, _time_us_to_timestamp(esp_timer_get_time(), twai_ctx->timestamp_freq_hz));
-        ESP_RETURN_ON_ERROR(esp_intr_enable(twai_ctx->timer_intr_hdl), TAG, "enable timer interrupt failed");
     }
 #endif
     twai_error_state_t hw_state = twai_hal_get_err_state(twai_ctx->hal);
-    atomic_store(&twai_ctx->state, hw_state);
     // continuing the transaction if there be
     if (atomic_load(&twai_ctx->hw_busy) && hw_state != TWAI_ERROR_BUS_OFF) {
-        for (uint8_t tx_idx = 0; tx_idx < twai_ctx->tx_slot_num; tx_idx++) {
-            if (twai_ctx->p_curr_tx[tx_idx]) {
-                _node_start_trans(twai_ctx, tx_idx);
+        if (_node_is_tx_all_done(twai_ctx)) {
+            if (!_node_start_tx_batch(twai_ctx, NULL)) {
+                _node_mark_tx_idle(twai_ctx);
+                xEventGroupSetBits(twai_ctx->event_group, TWAI_IDLE_EVENT_BIT);
+            }
+        } else {
+            for (uint8_t tx_idx = 0; tx_idx < twai_ctx->tx_slot_num; tx_idx++) {
+                if (twai_ctx->p_curr_tx[tx_idx]) {
+                    _node_start_trans(twai_ctx, tx_idx);
+                }
             }
         }
     }
+    atomic_store(&twai_ctx->state, hw_state);
+    atomic_store(&twai_ctx->enabled, true);
+#if TWAI_LL_SUPPORT(TIMESTAMP)
+    if (twai_ctx->timestamp_freq_hz) {
+        ESP_RETURN_ON_ERROR(esp_intr_enable(twai_ctx->timer_intr_hdl), TAG, "enable timer interrupt failed");
+    }
+#endif
     ESP_RETURN_ON_ERROR(esp_intr_enable(twai_ctx->intr_hdl), TAG, "enable interrupt failed");
     return ESP_OK;
 }
@@ -527,7 +559,7 @@ static esp_err_t _node_enable(twai_node_handle_t node)
 static esp_err_t _node_disable(twai_node_handle_t node)
 {
     twai_onchip_ctx_t *twai_ctx = __containerof(node, twai_onchip_ctx_t, api_base);
-    ESP_RETURN_ON_FALSE(atomic_load(&twai_ctx->state) != TWAI_ERROR_BUS_OFF, ESP_ERR_INVALID_STATE, TAG, "node already disabled");
+    ESP_RETURN_ON_FALSE(atomic_load(&twai_ctx->enabled), ESP_ERR_INVALID_STATE, TAG, "node already disabled");
 
 #if TWAI_LL_SUPPORT(TIMESTAMP)
     if (twai_ctx->timestamp_freq_hz) {
@@ -536,6 +568,7 @@ static esp_err_t _node_disable(twai_node_handle_t node)
     }
 #endif
     ESP_RETURN_ON_ERROR(esp_intr_disable(twai_ctx->intr_hdl), TAG, "disable interrupt failed");
+    atomic_store(&twai_ctx->enabled, false);
     atomic_store(&twai_ctx->state, TWAI_ERROR_BUS_OFF);
     twai_hal_stop(twai_ctx->hal);
 #if TWAI_LL_HAS_RX_FRAME_ISSUE
@@ -592,7 +625,7 @@ static esp_err_t _node_config_range_filter(twai_node_handle_t node, uint8_t filt
 static esp_err_t _node_recover(twai_node_handle_t node)
 {
     twai_onchip_ctx_t *twai_ctx = __containerof(node, twai_onchip_ctx_t, api_base);
-    ESP_RETURN_ON_FALSE(atomic_load(&twai_ctx->state) == TWAI_ERROR_BUS_OFF, ESP_ERR_INVALID_STATE, TAG, "node not in bus off");
+    ESP_RETURN_ON_FALSE(atomic_load(&twai_ctx->enabled) && (atomic_load(&twai_ctx->state) == TWAI_ERROR_BUS_OFF), ESP_ERR_INVALID_STATE, TAG, "node not in bus off");
 
     // After recover command, the hardware require 128 consecutive occurrences of 11 recessive bits received, so that it can be active again!
     // Checking `twai_node_status_t::state` Or waiting `on_state_change` callback can know if recover is finish
