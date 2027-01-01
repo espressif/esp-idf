@@ -23,7 +23,7 @@
 extern "C" {
 #endif
 
-#ifdef CONFIG_SPIRAM_WORKAROUND_NEED_VOLATILE_SPINLOCK
+#if defined(CONFIG_SPIRAM_WORKAROUND_NEED_VOLATILE_SPINLOCK) || (defined(__riscv) && !CONFIG_ESP_SYSTEM_SINGLE_CORE_MODE)
 #define NEED_VOLATILE_MUX volatile
 #else
 #define NEED_VOLATILE_MUX
@@ -278,7 +278,12 @@ static inline void __attribute__((always_inline)) spinlock_release_impl(spinlock
     lock->count--;
 
     if (!lock->count) { // If this is the last recursive release of the lock, mark the lock as free
+#if __riscv
+        /* Ensure lock->count-- and critical-section writes are visible before releasing the lock under RVWMO. */
+        __atomic_store_n(&lock->owner, SPINLOCK_FREE, __ATOMIC_RELEASE);
+#else
         lock->owner = SPINLOCK_FREE;
+#endif
     } else {
         assert(lock->count < 0x100); // Indicates memory corruption
     }
