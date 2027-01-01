@@ -106,6 +106,17 @@ config BT_A2DP_ENABLE
     help
         Advanced Audio Distribution Profile
 
+config BT_A2DP_SOURCE_LIMIT_TX_CATCH_UP
+    bool "Limit A2DP source catch-up when the TX queue constrains scheduling"
+    depends on BT_A2DP_ENABLE && !BT_A2DP_USE_EXTERNAL_CODEC
+    default n
+    help
+        Discard whole frames of scheduling debt beyond the TX queue budget,
+        keeping the fractional PCM remainder. This does not drop queued audio
+        or skip input samples. It can slow progress relative to wall time.
+        Leave disabled to retain the existing catch-up behavior, including
+        for applications that already control pacing end to end.
+
 config BT_A2DP_USE_EXTERNAL_CODEC
     bool "Use External Codec for A2DP"
     depends on BT_A2DP_ENABLE
