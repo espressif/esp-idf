@@ -8,3 +8,6 @@
             - array
             - ignore_arg
             - callback
+          :strippables:
+            - '(?:__attribute__\s*\(+.*?\)+)'
+            - '(?:FLAG_ATTR\s*\(\s*\w+\s*\))'
