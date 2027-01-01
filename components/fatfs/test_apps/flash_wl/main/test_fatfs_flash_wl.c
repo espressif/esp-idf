@@ -224,6 +224,13 @@ TEST_CASE("(WL) can ftruncate", "[fatfs][wear_levelling]")
     test_teardown();
 }
 
+TEST_CASE("(WL) ftruncate and truncate report a full volume as ENOSPC", "[fatfs][wear_levelling][timeout=120]")
+{
+    test_setup();
+    test_fatfs_resize_on_full_volume("/spiflash/grow.txt", "/spiflash/filler.bin");
+    test_teardown();
+}
+
 TEST_CASE("(WL) can esp_vfs_fat_create_contiguous_file", "[fatfs][wear_levelling]")
 {
     test_setup();
