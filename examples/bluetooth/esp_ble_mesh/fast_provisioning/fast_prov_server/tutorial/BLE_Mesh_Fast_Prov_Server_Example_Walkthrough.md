@@ -22,7 +22,7 @@ Code initialization part reference [Initializing Bluetooth and BLE Mesh](../../.
 
 ### 2.1  Data Structure
 
-This section introduces the `example_fast_prov_server_t` strut for this demo, and its variables in groups.
+This section introduces the `example_fast_prov_server_t` struct for this demo, and its variables in groups.
 
 ```
 typedef struct {
