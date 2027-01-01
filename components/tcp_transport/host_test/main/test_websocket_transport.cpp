@@ -14,6 +14,7 @@
 #include <vector>
 #include <netinet/in.h>
 #include <netdb.h>
+#include <sys/mman.h>
 #include <unistd.h>
 #include "fmt/core.h"
 #include "fmt/ranges.h"
@@ -1267,5 +1268,102 @@ TEST_CASE_METHOD(HostTestCMockReset, "WebSocket Transport UTF-8 validation", "[u
         REQUIRE(esp_transport_poll_read(websocket_transport.get(), timeout) == 1);
         REQUIRE(esp_transport_read(websocket_transport.get(), buffer, sizeof(buffer), timeout) == 2);
         REQUIRE(std::string(buffer, 2) == "ok");
+    }
+}
+
+TEST_CASE_METHOD(HostTestCMockReset, "WebSocket Transport masked writes do not mutate const payload", "[write]")
+{
+    constexpr static auto timeout = 50;
+    constexpr static auto port = 8080;
+    constexpr static auto host = "localhost";
+    unique_transport parent_handle{esp_transport_init(), esp_transport_destroy};
+    REQUIRE(parent_handle);
+    esp_transport_set_func(parent_handle.get(), mock_connect, mock_read, mock_write, mock_close, mock_poll_read, mock_poll_write, mock_destroy);
+
+    unique_transport websocket_transport{esp_transport_ws_init(parent_handle.get()), esp_transport_destroy};
+    REQUIRE(websocket_transport);
+
+    esp_transport_ws_config_t ws_config = {
+        .ws_path = "/",
+        .sub_protocol = nullptr,
+        .user_agent = nullptr,
+        .headers = nullptr,
+        .header_hook = NULL,
+        .header_user_context = NULL,
+        .auth = nullptr,
+        .response_headers = nullptr,
+        .response_headers_len = 0,
+        .propagate_control_frames = false,
+    };
+    REQUIRE(esp_transport_ws_set_config(websocket_transport.get(), &ws_config) == ESP_OK);
+
+    mock_write_Stub(mock_write_capture_callback);
+    mock_read_Stub(mock_stream_read_callback);
+    mock_poll_read_Stub(mock_stream_poll_read_callback);
+    mock_poll_write_Stub(mock_poll_write_ready_callback);
+    mock_close_Stub(mock_close_count_callback);
+    mock_connect_ExpectAndReturn(parent_handle.get(), host, port, timeout, ESP_OK);
+    s_client_bytes_written.clear();
+    s_close_calls = 0;
+
+    set_server_stream({});
+    REQUIRE(esp_transport_connect(websocket_transport.get(), host, port, timeout) == 0);
+    const size_t handshake_len = s_client_bytes_written.size();
+
+    // Map a hardware read-only page to emulate Flash/DROM .rodata on ESP targets
+    const long sys_page = sysconf(_SC_PAGESIZE);
+    const size_t page_size = sys_page > 0 ? static_cast<size_t>(sys_page) : 4096;
+    constexpr size_t payload_len = 600; // Spans multiple masking chunks and uses 16-bit WS length
+    REQUIRE(page_size >= payload_len);
+
+    void *mapped = mmap(nullptr, page_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    REQUIRE(mapped != MAP_FAILED);
+    struct PageGuard {
+        void *ptr;
+        size_t len;
+        ~PageGuard() { munmap(ptr, len); }
+    } guard{mapped, page_size};
+
+    char *raw = static_cast<char *>(mapped);
+    for (size_t i = 0; i < payload_len; ++i) {
+        raw[i] = static_cast<char>((i * 37 + 13) & 0xFF);
+    }
+    REQUIRE(mprotect(mapped, page_size, PROT_READ) == 0);
+    const char *ro_payload = static_cast<const char *>(mapped);
+
+    SECTION("esp_transport_ws_send_raw masks multi-chunk read-only payload without mutating input") {
+        const auto opcode = static_cast<ws_transport_opcodes_t>(WS_TRANSPORT_OPCODES_TEXT | WS_TRANSPORT_OPCODES_FIN);
+        REQUIRE(esp_transport_ws_send_raw(websocket_transport.get(), opcode, ro_payload, static_cast<int>(payload_len), timeout) == static_cast<int>(payload_len));
+
+        const std::string frame = s_client_bytes_written.substr(handshake_len);
+        REQUIRE(frame.size() == 8 + payload_len);
+        REQUIRE(static_cast<uint8_t>(frame[0]) == 0x81);
+        REQUIRE(static_cast<uint8_t>(frame[1]) == (0x80 | 126));
+        REQUIRE(static_cast<uint8_t>(frame[2]) == static_cast<uint8_t>((payload_len >> 8) & 0xFF));
+        REQUIRE(static_cast<uint8_t>(frame[3]) == static_cast<uint8_t>(payload_len & 0xFF));
+
+        const char *mask = frame.data() + 4;
+        std::string unmasked(payload_len, '\0');
+        for (size_t i = 0; i < payload_len; ++i) {
+            unmasked[i] = static_cast<char>(frame[8 + i] ^ mask[i % 4]);
+        }
+        REQUIRE(unmasked == std::string(ro_payload, payload_len));
+    }
+
+    SECTION("esp_transport_write masks short read-only payload without mutating input") {
+        constexpr size_t short_len = 23;
+        REQUIRE(esp_transport_write(websocket_transport.get(), ro_payload, static_cast<int>(short_len), timeout) == static_cast<int>(short_len));
+
+        const std::string frame = s_client_bytes_written.substr(handshake_len);
+        REQUIRE(frame.size() == 6 + short_len);
+        REQUIRE(static_cast<uint8_t>(frame[0]) == 0x82);
+        REQUIRE(static_cast<uint8_t>(frame[1]) == static_cast<uint8_t>(0x80 | short_len));
+
+        const char *mask = frame.data() + 2;
+        std::string unmasked(short_len, '\0');
+        for (size_t i = 0; i < short_len; ++i) {
+            unmasked[i] = static_cast<char>(frame[6 + i] ^ mask[i % 4]);
+        }
+        REQUIRE(unmasked == std::string(ro_payload, short_len));
     }
 }
