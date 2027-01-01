@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "sdkconfig.h"
@@ -54,6 +55,8 @@ _Static_assert(offsetof(esp_console_repl_com_t, repl_core) == 0,
 
 _Static_assert(offsetof(esp_console_repl_universal_t, repl_com) == 0,
                "repl_com must be the first member of esp_console_repl_universal_t");
+
+bool esp_console_is_initialized(void);
 
 void esp_console_repl_task(void *args);
 

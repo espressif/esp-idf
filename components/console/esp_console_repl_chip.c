@@ -55,6 +55,12 @@ static esp_err_t esp_console_new_repl_uart_legacy(const esp_console_dev_uart_con
         ret = ESP_ERR_INVALID_ARG;
         goto _exit;
     }
+    /* Check this before anything is set up, because the console and its I/O driver are in use */
+    if (esp_console_is_initialized()) {
+        ret = ESP_ERR_INVALID_STATE;
+        goto _exit;
+    }
+
     // allocate memory for console REPL context
     uart_repl = calloc(1, sizeof(esp_console_repl_universal_t));
     if (!uart_repl) {
