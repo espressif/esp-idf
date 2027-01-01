@@ -1476,6 +1476,17 @@ esp_err_t esp_netif_transmit_wrap(esp_netif_t *esp_netif, void *data, size_t len
 
 esp_err_t esp_netif_receive(esp_netif_t *esp_netif, void *buffer, size_t len, void *eb)
 {
+    /* Frames can arrive between driver start and the netif being attached
+     * to this handle; drop and free them here, where the handle is known.
+     * The L2 allocation is eb when the driver hands one over (Wi-Fi),
+     * otherwise the frame itself (esp_eth). */
+    if (unlikely(esp_netif->lwip_netif == NULL || !netif_is_up(esp_netif->lwip_netif))) {
+        if (esp_netif->driver_free_rx_buffer != NULL && (eb != NULL || buffer != NULL)) {
+            esp_netif->driver_free_rx_buffer(esp_netif->driver_handle,
+                                             eb != NULL ? eb : buffer);
+        }
+        return ESP_FAIL;
+    }
 #ifdef CONFIG_ESP_NETIF_REPORT_DATA_TRAFFIC
     if (unlikely(esp_netif->tx_rx_events_enabled)) {
         ip_event_tx_rx_t evt = {
