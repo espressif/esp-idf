@@ -204,6 +204,26 @@ struct spi_flash_chip_t {
      *  Configure the host registers to use the specified read mode set in the ``chip->read_mode``.
      */
     esp_err_t (*config_host_io_mode)(esp_flash_t *chip, uint32_t flags);
+
+    /**
+     *  Called after the OS flash-operation guard has been entered and before
+     *  the chip operation starts. This callback is optional and is intended
+     *  for chip-specific state that must be established for every operation.
+     *
+     *  The callback may run with the cache disabled, so it must be placed in
+     *  IRAM and use only IRAM/DRAM/ROM data and functions.
+     */
+    esp_err_t (*pre_operation)(esp_flash_t *chip, uint32_t flags);
+
+    /**
+     *  Called before the OS flash-operation guard is released after a chip
+     *  operation. This callback is optional and is intended to restore
+     *  chip-specific state before XIP/cache access resumes.
+     *
+     *  The callback may run with the cache disabled, so it must be placed in
+     *  IRAM and use only IRAM/DRAM/ROM data and functions.
+     */
+    esp_err_t (*post_operation)(esp_flash_t *chip, esp_err_t operation_err);
 };
 
 /* Pointer to an array of pointers to all known drivers for flash chips. This array is used

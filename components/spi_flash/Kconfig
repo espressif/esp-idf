@@ -304,6 +304,14 @@ menu "SPI Flash driver"
                 given by ``chip_drv`` member of the chip struct. This adds support for variant
                 chips, however will extend detecting time.
 
+        config SPI_FLASH_SUPPORT_PUYA_CHIP
+            bool "Puya PY25Q256HB"
+            default n
+            help
+                Enable the exact-match driver for the Puya PY25Q256HB 32 MiB
+                flash. The driver keeps the chip extended address register at
+                zero around every IDF SPI flash operation.
+
         config SPI_FLASH_SUPPORT_MXIC_CHIP
             bool "MXIC"
             default y if SPI_FLASH_VENDOR_MXIC_SUPPORT_ENABLED
