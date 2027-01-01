@@ -176,7 +176,7 @@ FORCE_INLINE_ATTR void UNW_GET_CONTEXT(ExecutionFrame* frame)
                          "i"(UNW_RISCV_S10 * ARCH_WORD_SIZE),
                          "i"(UNW_RISCV_S11 * ARCH_WORD_SIZE),
                          "i"(UNW_RISCV_T3 * ARCH_WORD_SIZE)
-                        );
+                        : "t0", "memory");
     /* GCC doesn't allow us to have more than 30 operands in a single
      * __asm__ __volatile__ definition, so we have to split it into 2 */
     __asm__ __volatile__("sw t4, %1(%0)\n"
@@ -205,7 +205,7 @@ FORCE_INLINE_ATTR void UNW_GET_CONTEXT(ExecutionFrame* frame)
                          "i"(UNW_RISCV_MTVAL * ARCH_WORD_SIZE),
                          "i"(UNW_RISCV_MHARTID * ARCH_WORD_SIZE),
                          "i"(UNW_RISCV_T0 * ARCH_WORD_SIZE)
-                        );
+                        : "memory");
 }
 
 #ifdef __cplusplus
