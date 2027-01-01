@@ -240,6 +240,12 @@ void app_main(void)
     ble_store_config_init();
 
     ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
+    /* Pairing policy is set by the application: bond with Secure Connections
+     * and exchange the encryption and identity keys. */
+    ble_hs_cfg.sm_bonding = 1;
+    ble_hs_cfg.sm_sc = 1;
+    ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
 	/* Starting nimble task after gatts is initialized*/
     nimble_port_freertos_init(ble_hid_host_task);
 
