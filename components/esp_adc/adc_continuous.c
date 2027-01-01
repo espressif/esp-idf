@@ -372,7 +372,7 @@ esp_err_t adc_continuous_start(adc_continuous_handle_t handle)
     adc_hal_digi_reset();
     adc_hal_digi_dma_link(&handle->hal, handle->rx_dma_buf);
 #if SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE
-    esp_err_t ret = esp_cache_msync(handle->hal.rx_desc, handle->adc_desc_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+    esp_err_t ret = esp_cache_msync(handle->hal.rx_desc, handle->adc_desc_size, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
     assert(ret == ESP_OK);
     (void)ret;
 
