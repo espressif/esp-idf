@@ -5,6 +5,7 @@
  */
 #include <stdint.h>
 #include "esp_cpu.h"
+#include "esp_macros.h"
 
 void *__getreent(void)
 {
@@ -15,5 +16,11 @@ void *__getreent(void)
      * Note: if code accesses other fields in struct _reent
      * that are not intended to be "public," data corruption may occur.
      */
-    return esp_cpu_get_threadptr();
+    uintptr_t threadptr = (uintptr_t)esp_cpu_get_threadptr();
+#if __XTENSA__
+    // On Xtensa, TLS data starts the aligned TCB size (8) above THREADPTR, see uxInitialiseStackTLS()
+    extern char _tls_section_alignment;
+    threadptr += ESP_ALIGN_UP(8, (uintptr_t)&_tls_section_alignment);
+#endif
+    return (void *)threadptr;
 }
