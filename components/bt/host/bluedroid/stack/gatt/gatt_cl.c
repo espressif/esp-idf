@@ -405,6 +405,45 @@ void gatt_send_prepare_write(tGATT_TCB  *p_tcb, tGATT_CLCB *p_clcb)
 
 /*******************************************************************************
 **
+** Function         gatt_sort_disc_records
+**
+** Description      Sort the fixed size records of a discovery response by the
+**                  handle each record starts with. Some peers list the records
+**                  out of handle order; the handle checks in the parsers would
+**                  end the discovery on such a response and the GATT cache
+**                  expects the records in ascending handle order. Trailing
+**                  bytes shorter than a record are left in place.
+**
+** Returns          void
+**
+*******************************************************************************/
+static void gatt_sort_disc_records(UINT8 *p_records, UINT16 len, UINT16 rec_len)
+{
+    UINT16  count = len / rec_len;
+    UINT16  i, j, k, prev_handle, cur_handle;
+    UINT8   *p_prev, *p_cur, tmp;
+
+    for (i = 1; i < count; i++) {
+        for (j = i; j > 0; j--) {
+            p_prev = p_records + (j - 1) * rec_len;
+            p_cur = p_prev + rec_len;
+            prev_handle = p_prev[0] | (p_prev[1] << 8);
+            cur_handle = p_cur[0] | (p_cur[1] << 8);
+
+            if (prev_handle <= cur_handle) {
+                break;
+            }
+            for (k = 0; k < rec_len; k++) {
+                tmp = p_prev[k];
+                p_prev[k] = p_cur[k];
+                p_cur[k] = tmp;
+            }
+        }
+    }
+}
+
+/*******************************************************************************
+**
 ** Function         gatt_process_find_type_value_rsp
 **
 ** Description      This function is called to handle find by type value response.
@@ -429,6 +468,8 @@ void gatt_process_find_type_value_rsp (tGATT_TCB *p_tcb, tGATT_CLCB *p_clcb, UIN
 
     req_s_handle = p_clcb->s_handle;
     prev_e_handle = req_s_handle - 1;
+
+    gatt_sort_disc_records(p, len, 4); /* start and end handle per record */
 
     memset (&result, 0, sizeof(tGATT_DISC_RES));
     result.type.len = 2;
@@ -518,6 +559,8 @@ void gatt_process_read_info_rsp(tGATT_TCB *p_tcb, tGATT_CLCB *p_clcb, UINT8 op_c
         gatt_end_operation(p_clcb, GATT_INVALID_PDU, NULL);
         return;
     }
+
+    gatt_sort_disc_records(p, len, uuid_len + 2);
 
     while (len >= uuid_len + 2) {
         STREAM_TO_UINT16 (result.handle, p);
@@ -902,8 +945,12 @@ void gatt_process_read_by_type_rsp (tGATT_TCB *p_tcb, tGATT_CLCB *p_clcb, UINT8 
         return;
     }
 
-    value_len -= handle_len; /* subtract the handle pairs bytes */
     len -= 1;
+    if (is_discovery) {
+        gatt_sort_disc_records(p, len, value_len);
+    }
+
+    value_len -= handle_len; /* subtract the handle pairs bytes */
 
     while (len >= (handle_len + value_len)) {
         STREAM_TO_UINT16(handle, p);
