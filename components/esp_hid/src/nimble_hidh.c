@@ -33,7 +33,21 @@
 #include "services/hid/ble_svc_hid.h"
 #include "services/dis/ble_svc_dis.h"
 
-#if CONFIG_BT_NIMBLE_HID_SERVICE
+/*
+ * The HID host is a GATT client, so it does not need the local HID GATT service
+ * (CONFIG_BT_NIMBLE_HID_SERVICE). ble_svc_hid.h defines the HID UUIDs only when that
+ * service is enabled, so define the ones used here when the header did not.
+ */
+#ifndef BLE_SVC_HID_UUID16
+#define BLE_SVC_HID_UUID16                      0x1812
+#define BLE_SVC_HID_CHR_UUID16_REPORT_MAP       0x2A4B
+#define BLE_SVC_HID_CHR_UUID16_RPT              0x2A4D
+#define BLE_SVC_HID_DSC_UUID16_RPT_REF          0x2908
+#define BLE_SVC_HID_CHR_UUID16_PROTOCOL_MODE    0x2A4E
+#define BLE_SVC_HID_CHR_UUID16_BOOT_KBD_INP     0x2A22
+#define BLE_SVC_HID_CHR_UUID16_BOOT_KBD_OUT     0x2A32
+#define BLE_SVC_HID_CHR_UUID16_BOOT_MOUSE_INP   0x2A33
+#endif
 
 #define ESP_BD_ADDR_STR         "%02x:%02x:%02x:%02x:%02x:%02x"
 #define ESP_BD_ADDR_HEX(addr)   addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]
@@ -1051,34 +1065,6 @@ esp_hidh_gattc_event_handler(struct ble_gap_event *event, void *arg)
                  desc.sec_state.authenticated, desc.sec_state.bonded);
         return 0;
 
-    case BLE_GAP_EVENT_PASSKEY_ACTION:
-        switch (event->passkey.params.action) {
-        case BLE_SM_IOACT_NUMCMP: {
-            struct ble_sm_io pkey = {
-                .action = BLE_SM_IOACT_NUMCMP,
-                .numcmp_accept = 1,
-            };
-            rc = ble_sm_inject_io(event->passkey.conn_handle, &pkey);
-            ESP_LOGI(TAG, "PASSKEY NUMCMP auto-accept rc=%d", rc);
-            return 0;
-        }
-        case BLE_SM_IOACT_DISP:
-            ESP_LOGI(TAG, "PASSKEY display requested");
-            return 0;
-        case BLE_SM_IOACT_INPUT: {
-            struct ble_sm_io pkey = {
-                .action = BLE_SM_IOACT_INPUT,
-                .passkey = 123456,
-            };
-            rc = ble_sm_inject_io(event->passkey.conn_handle, &pkey);
-            ESP_LOGI(TAG, "PASSKEY INPUT injected rc=%d", rc);
-            return 0;
-        }
-        default:
-            ESP_LOGW(TAG, "PASSKEY action=%u", event->passkey.params.action);
-            return 0;
-        }
-
     case BLE_GAP_EVENT_MTU:
         MODLOG_DFLT(INFO, "mtu update event; conn_handle=%d cid=%d mtu=%d\n",
                     event->mtu.conn_handle,
@@ -1230,10 +1216,6 @@ esp_err_t esp_ble_hidh_init(const esp_hidh_config_t *config)
 
     s_prev_reset_cb = ble_hs_cfg.reset_cb;
     s_prev_sync_cb = ble_hs_cfg.sync_cb;
-    /* Enforce secure pairing defaults for HID traffic. */
-    ble_hs_cfg.sm_io_cap = BLE_HS_IO_KEYBOARD_ONLY;
-    ble_hs_cfg.sm_bonding = 1;
-    ble_hs_cfg.sm_sc = 1;
     ble_hs_cfg.reset_cb = nimble_host_reset;
     ble_hs_cfg.sync_cb = nimble_host_synced;
     return ret;
@@ -1359,4 +1341,3 @@ esp_hidh_dev_t *esp_ble_hidh_dev_open(uint8_t *bda, uint8_t address_type)
     }
     return dev;
 }
-#endif // CONFIG_BT_NIMBLE_HID_SERVICE
