@@ -30,7 +30,8 @@
 /* Bt controller Task */
 /* controller */
 #define ESP_TASK_BT_CONTROLLER_PRIO   (ESP_TASK_PRIO_MAX - 2)
-#ifdef CONFIG_LIBC_NEWLIB_NANO_FORMAT
+/* Full newlib printf needs about 512 bytes more stack than the nano variant or picolibc */
+#if CONFIG_LIBC_NEWLIB_NANO_FORMAT || CONFIG_LIBC_PICOLIBC
 #define TASK_EXTRA_STACK_SIZE      (0)
 #else
 #define TASK_EXTRA_STACK_SIZE      (512)
