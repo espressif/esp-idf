@@ -64,11 +64,13 @@ esp_err_t esp_wifi_remote_channel_set(wifi_interface_t ifx, void *h, esp_remote_
  */
 esp_netif_t* esp_wifi_remote_create_default_sta(void);
 
+#ifdef CONFIG_WIFI_RMT_SOFTAP_SUPPORT
 /**
  * @brief Create default AP interface
  * @return ESP_OK on success
  */
 esp_netif_t* esp_wifi_remote_create_default_ap(void);
+#endif
 
 #ifdef __cplusplus
 }
