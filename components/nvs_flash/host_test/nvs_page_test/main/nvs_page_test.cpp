@@ -100,6 +100,23 @@ void test_Page_load__initialized_corrupt_header()
     TEST_ASSERT_EQUAL(Page::PageState::CORRUPT, page.state());
 }
 
+void test_Page_load__unknown_state_with_known_low_byte()
+{
+    PartitionEmulationFixture fix;
+    Page page;
+
+    // Valid CRC (it does not cover the state) and state 0xfffffefe, whose low byte is ACTIVE's
+    uint8_t raw_header [32] = {0xfe, 0xfe, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+            0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xc2, 0x16, 0xdd, 0xdc};
+
+    fix.write_raw(0, raw_header, sizeof(raw_header));
+
+    // Page::load() should return ESP_OK, but state has to be corrupt
+    TEST_ASSERT_EQUAL(ESP_OK, page.load(&fix.part, 0));
+
+    TEST_ASSERT_EQUAL(Page::PageState::CORRUPT, page.state());
+}
+
 void test_Page_load__corrupt_entry_table()
 {
     PartitionEmulationFixture fix;
@@ -1162,6 +1179,7 @@ int main(int argc, char **argv)
     TEMPORARILY_DISABLED(RUN_TEST(test_Page_load_reading_data_fails);)
     RUN_TEST(test_Page_load__uninitialized_page_has_0xfe);
     RUN_TEST(test_Page_load__initialized_corrupt_header);
+    RUN_TEST(test_Page_load__unknown_state_with_known_low_byte);
     RUN_TEST(test_Page_load__corrupt_entry_table);
     RUN_TEST(test_Page_load_success);
     RUN_TEST(test_Page_load_full_page);

@@ -178,6 +178,7 @@ struct nvs_opaque_iterator_t
     uint8_t nsIndex;
     size_t entryIndex;
     nvs::Storage *storage;
-    intrusive_list<nvs::Page>::iterator page;
+    // The page is found again by its sequence number on each call: a write may have released it in between
+    uint32_t pageSeqNumber;
     nvs_entry_info_t entry_info;
 };
