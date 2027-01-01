@@ -68,7 +68,7 @@ Factory Reset
 
 Sometimes it is desirable to have a way for the device to fall back to a known-good state, in case of some problem with an update.
 
-To roll back to the original "factory" device configuration and clear any user settings, configure the config item :menuitem:`CONFIG_BOOTLOADER_FACTORY_RESET` in the bootloader.
+To roll back to the original "factory" device configuration and clear any user settings, enable one of the factory reset triggers described below in the bootloader.
 
 The factory reset mechanism allows the device to be factory reset in two ways:
 
@@ -82,14 +82,6 @@ The factory reset mechanism allows the device to be factory reset in two ways:
 
 Either or both of these configuration options can be enabled independently.
 
-In addition, the following configuration options control the reset condition:
-
-- :menuitem:`CONFIG_BOOTLOADER_NUM_PIN_FACTORY_RESET`- The input GPIO number used to trigger a factory reset. This GPIO must be pulled low or high (configurable) on reset to trigger this.
-
-- :menuitem:`CONFIG_BOOTLOADER_HOLD_TIME_GPIO`- this is hold time of GPIO for reset/test mode (by default 5 seconds). The GPIO must be held continuously for this period of time after reset before a factory reset or test partition boot (as applicable) is performed.
-
-- :menuitem:`CONFIG_BOOTLOADER_FACTORY_RESET_PIN_LEVEL` - configure whether a factory reset should trigger on a high or low level of the GPIO. If the GPIO has an internal pullup then this is enabled before the pin is sampled, consult the {IDF_TARGET_NAME} datasheet for details on pin internal pullups.
-
 .. only:: SOC_RTC_FAST_MEM_SUPPORTED
 
     If an application needs to know if the factory reset has occurred, users can call the function :cpp:func:`bootloader_common_get_rtc_retain_mem_factory_reset_state`.
@@ -102,6 +94,24 @@ In addition, the following configuration options control the reset condition:
 .. only:: not SOC_RTC_FAST_MEM_SUPPORTED
 
     Sometimes an application needs to know if the factory reset has occurred. The {IDF_TARGET_NAME} chip does not have RTC FAST memory, so there is no API to detect it. Instead, there is a workaround: you need an NVS partition that will be erased by the bootloader if factory reset occurs (add this partition to :menuitem:`CONFIG_BOOTLOADER_DATA_FACTORY_RESET`). In this NVS partition, create a "factory_reset_state" token that will be increased in the application. If the "factory_reset_state" is 0 then the factory reset has occurred.
+
+GPIO Triggered Factory Reset
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:menuitem:`CONFIG_BOOTLOADER_FACTORY_RESET_GPIO` performs a factory reset when a GPIO is held at a configured level on startup. The following configuration options control the reset condition:
+
+- :menuitem:`CONFIG_BOOTLOADER_NUM_PIN_FACTORY_RESET`- The input GPIO number used to trigger a factory reset. This GPIO must be pulled low or high (configurable) on reset to trigger this.
+
+- :menuitem:`CONFIG_BOOTLOADER_HOLD_TIME_GPIO`- this is hold time of GPIO for reset/test mode (by default 5 seconds). The GPIO must be held continuously for this period of time after reset before a factory reset or test partition boot (as applicable) is performed.
+
+- :menuitem:`CONFIG_BOOTLOADER_FACTORY_RESET_PIN_LEVEL` - configure whether a factory reset should trigger on a high or low level of the GPIO. If the GPIO has an internal pullup then this is enabled before the pin is sampled, consult the {IDF_TARGET_NAME} datasheet for details on pin internal pullups.
+
+.. only:: SOC_RTC_FAST_MEM_SUPPORTED
+
+    App Requested Factory Reset
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+    :menuitem:`CONFIG_BOOTLOADER_FACTORY_RESET_REQUEST_FROM_APP` lets the application request a factory reset on the next boot by calling :cpp:func:`bootloader_common_set_rtc_retain_mem_factory_reset_request`. The request is stored in RTC FAST memory, which does not survive a power cycle, so restart with :cpp:func:`esp_restart` after making it.
 
 .. _bootloader_boot_from_test_firmware:
 

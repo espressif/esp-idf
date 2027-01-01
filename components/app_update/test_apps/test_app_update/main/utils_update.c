@@ -253,7 +253,7 @@ void corrupt_ota_data(corrupt_ota_data_t err)
     write_ota_data(otadata_partition, &ota_data[1], 1);
 }
 
-#if defined(CONFIG_BOOTLOADER_FACTORY_RESET) || defined(CONFIG_BOOTLOADER_APP_TEST)
+#if defined(CONFIG_BOOTLOADER_FACTORY_RESET_GPIO) || defined(CONFIG_BOOTLOADER_APP_TEST)
 /* @brief Sets the pin number to output and sets output level as low. After reboot (deep sleep) this pin keep the same level.
  *
  * The output level of the pad will be force locked and can not be changed.
