@@ -47,4 +47,5 @@ entries:
         gdma_link: gdma_link_count_buffer_size_till_eof (noflash)
         gdma_link: gdma_link_get_head_addr (noflash)
         gdma_link: gdma_link_get_length (noflash)
+        gdma_link: gdma_link_get_owner (noflash)
         gdma_link: gdma_link_get_buffer (noflash)
