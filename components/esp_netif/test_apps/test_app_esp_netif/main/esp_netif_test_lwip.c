@@ -18,6 +18,7 @@
 #include "test_utils.h"
 #include "memory_checks.h"
 #include "lwip/netif.h"
+#include "lwip/ip.h"
 #include "lwip/esp_pbuf_ref.h"
 #include "esp_netif_test.h"
 #include "freertos/FreeRTOS.h"
@@ -268,6 +269,96 @@ TEST(esp_netif, unified_netif_status_event)
     s_netif_up_sem = s_netif_down_sem = NULL;
 
     esp_netif_destroy(netif);
+    TEST_ESP_OK(esp_event_loop_delete_default());
+}
+
+/*
+ * A plain lwIP netif (not created by esp-netif) whose netif->state points to the
+ * driver's own data. esp-netif's global lwIP ext callback must leave it alone:
+ * no crash, no writes into the driver data, no esp-netif events.
+ */
+#define FOREIGN_STATE_PATTERN 0xA5
+
+static uint8_t s_foreign_state[128];
+
+static err_t foreign_output(struct netif *netif, struct pbuf *p, const ip4_addr_t *ipaddr)
+{
+    (void)netif; (void)p; (void)ipaddr;
+    return ERR_OK;
+}
+
+#if LWIP_IPV6
+static err_t foreign_output_ip6(struct netif *netif, struct pbuf *p, const ip6_addr_t *ipaddr)
+{
+    (void)netif; (void)p; (void)ipaddr;
+    return ERR_OK;
+}
+#endif
+
+static err_t foreign_netif_init(struct netif *netif)
+{
+    netif->name[0] = 'f';
+    netif->name[1] = 'x';
+    netif->mtu = 1420;
+    netif->flags = 0;
+    netif->output = foreign_output;
+#if LWIP_IPV6
+    netif->output_ip6 = foreign_output_ip6;
+#endif
+    return ERR_OK;
+}
+
+static esp_err_t foreign_netif_cycle(void *ctx)
+{
+    struct netif *nif = ctx;
+    ip4_addr_t ip, mask, gw;
+    IP4_ADDR(&ip, 10, 99, 0, 2);
+    IP4_ADDR(&mask, 255, 255, 255, 0);
+    IP4_ADDR(&gw, 10, 99, 0, 1);
+    if (netif_add(nif, NULL, NULL, NULL, s_foreign_state, foreign_netif_init, ip_input) == NULL) {
+        return ESP_FAIL;
+    }
+    netif_set_addr(nif, &ip, &mask, &gw);
+    netif_set_up(nif);
+    netif_set_link_up(nif);
+    netif_set_link_down(nif);
+    netif_set_down(nif);
+    netif_remove(nif);
+    return ESP_OK;
+}
+
+TEST(esp_netif, foreign_lwip_netif_ignored)
+{
+    test_case_uses_tcpip();
+    TEST_ESP_OK(esp_event_loop_create_default());
+    s_netif_up_count = 0;
+    s_netif_down_count = 0;
+    TEST_ESP_OK(esp_event_handler_register(IP_EVENT, IP_EVENT_NETIF_UP, &netif_status_evt_handler, NULL));
+    TEST_ESP_OK(esp_event_handler_register(IP_EVENT, IP_EVENT_NETIF_DOWN, &netif_status_evt_handler, NULL));
+
+    // Creating an esp-netif registers the global lwIP ext callback
+    esp_netif_driver_ifconfig_t driver_config = { .handle = (void*)1, .transmit = dummy_transmit };
+    esp_netif_inherent_config_t base_netif_config = { .if_key = "if_foreign", .if_desc = "if_foreign" };
+    esp_netif_config_t cfg = { .base = &base_netif_config, .stack = ESP_NETIF_NETSTACK_DEFAULT_WIFI_STA, .driver = &driver_config };
+    esp_netif_t *esp_netif = esp_netif_new(&cfg);
+    TEST_ASSERT_NOT_NULL(esp_netif);
+
+    memset(s_foreign_state, FOREIGN_STATE_PATTERN, sizeof(s_foreign_state));
+    struct netif foreign = { 0 };
+    TEST_ESP_OK(esp_netif_tcpip_exec(foreign_netif_cycle, &foreign));
+    vTaskDelay(pdMS_TO_TICKS(50));
+
+    // The driver data behind netif->state must be untouched
+    for (size_t i = 0; i < sizeof(s_foreign_state); i++) {
+        TEST_ASSERT_EQUAL_HEX8(FOREIGN_STATE_PATTERN, s_foreign_state[i]);
+    }
+    // ...and no esp-netif status event may be posted for the foreign netif
+    TEST_ASSERT_EQUAL(0, s_netif_up_count);
+    TEST_ASSERT_EQUAL(0, s_netif_down_count);
+
+    TEST_ESP_OK(esp_event_handler_unregister(IP_EVENT, IP_EVENT_NETIF_UP, &netif_status_evt_handler));
+    TEST_ESP_OK(esp_event_handler_unregister(IP_EVENT, IP_EVENT_NETIF_DOWN, &netif_status_evt_handler));
+    esp_netif_destroy(esp_netif);
     TEST_ESP_OK(esp_event_loop_delete_default());
 }
 
@@ -831,6 +922,7 @@ TEST_GROUP_RUNNER(esp_netif)
     RUN_TEST_CASE(esp_netif, route_priority)
     RUN_TEST_CASE(esp_netif, set_get_dnsserver)
     RUN_TEST_CASE(esp_netif, unified_netif_status_event)
+    RUN_TEST_CASE(esp_netif, foreign_lwip_netif_ignored)
 }
 
 void app_main(void)
