@@ -43,6 +43,12 @@ esp_reset_reason_t esp_reset_reason_get_hw_reason(void)
     case RESET_REASON_CORE_USB_JTAG:
         return ESP_RST_USB;
 
+    case RESET_REASON_CORE_EFUSE_CRC:
+        return ESP_RST_EFUSE;
+
+    case RESET_REASON_CORE_PWR_GLITCH:
+        return ESP_RST_PWR_GLITCH;
+
     default:
         return ESP_RST_UNKNOWN;
     }
