@@ -1218,7 +1218,7 @@ static UINT8 btc_get_num_aa_frame(void)
         a2dp_source_local_param.last_frame_us = now_us;
 
         a2dp_source_local_param.btc_aa_src_cb.media_feeding_state.pcm.counter +=
-            a2dp_source_local_param.btc_aa_src_cb.media_feeding_state.pcm.bytes_per_tick *
+            (UINT64)a2dp_source_local_param.btc_aa_src_cb.media_feeding_state.pcm.bytes_per_tick *
             us_this_tick / (BTC_MEDIA_TIME_TICK_MS * 1000);
 
         /* calculate nbr of frames pending for this media tick */
