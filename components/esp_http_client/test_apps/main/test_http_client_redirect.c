@@ -9,6 +9,7 @@
  * @brief P0 Critical Tests: auto redirect, disabled redirect, max redirect count
  *
  * This file characterizes:
+ * - A 301 from HTTP to HTTPS switches transports even if the port stays the same.
  * - A 302 response is followed automatically within a single perform() call,
  *   and the second request lands on the Location target.
  * - disable_auto_redirect surfaces the 302 to the caller instead of following it.
@@ -28,12 +29,65 @@
 #include "test_http_client_mock_transport.h"
 #include "test_http_client_event_post.h"
 
-/*
- * Every case in this file drives the client through a mock transport injected
- * via esp_http_client_config_t::transport. Without custom transport support
- * the clients would fall back to a real transport aimed at test-server.local,
- * which does not exist, so the whole file compiles out.
- */
+#if CONFIG_ESP_HTTP_CLIENT_ENABLE_HTTPS
+/* Injecting cfg.transport bypasses scheme selection. Substitute the list only
+ * during perform() so the client still looks up each scheme itself. */
+static esp_transport_list_handle_t s_mock_list;
+
+esp_transport_handle_t __real_esp_transport_list_get_transport(esp_transport_list_handle_t list, const char *scheme);
+
+esp_transport_handle_t __wrap_esp_transport_list_get_transport(esp_transport_list_handle_t list, const char *scheme)
+{
+    return __real_esp_transport_list_get_transport(s_mock_list ? s_mock_list : list, scheme);
+}
+
+static void check_https_redirect(const char *url, const char *redirect)
+{
+    mock_http_transport_config_t mc = MOCK_HTTP_TRANSPORT_DEFAULT_CONFIG();
+    mc.response_data = redirect;
+    esp_transport_handle_t http = mock_http_transport_create(&mc);
+    TEST_ASSERT_NOT_NULL(http);
+    mc.response_data = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+    esp_transport_handle_t https = mock_http_transport_create(&mc);
+    TEST_ASSERT_NOT_NULL(https);
+    esp_transport_list_handle_t list = esp_transport_list_init();
+    TEST_ASSERT_NOT_NULL(list);
+    TEST_ASSERT_EQUAL(ESP_OK, esp_transport_list_add(list, http, "http"));
+    TEST_ASSERT_EQUAL(ESP_OK, esp_transport_list_add(list, https, "https"));
+
+    esp_http_client_config_t cfg = { .url = url, .max_redirection_count = 1 };
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    TEST_ASSERT_NOT_NULL(client);
+    s_mock_list = list;
+    esp_err_t err = esp_http_client_perform(client);
+    s_mock_list = NULL;
+    int status = esp_http_client_get_status_code(client);
+    mock_http_transport_stats_t http_stats, https_stats;
+    TEST_ASSERT_EQUAL(ESP_OK, mock_http_transport_get_stats(http, &http_stats));
+    TEST_ASSERT_EQUAL(ESP_OK, mock_http_transport_get_stats(https, &https_stats));
+    esp_http_client_cleanup(client);
+    esp_transport_list_destroy(list);
+
+    TEST_ASSERT_EQUAL(ESP_OK, err);
+    TEST_ASSERT_EQUAL(200, status);
+    TEST_ASSERT_EQUAL(1, http_stats.connect_calls);
+    TEST_ASSERT_EQUAL(1, https_stats.connect_calls);
+}
+
+TEST_CASE("HTTP to HTTPS redirect switches transport even on the same port", "[esp_http_client][redirect][p0]")
+{
+    check_https_redirect("http://test-server.local/old",
+                         "HTTP/1.1 301 Moved Permanently\r\n"
+                         "Location: https://test-server.local/new\r\n"
+                         "Content-Length: 0\r\n\r\n");
+    check_https_redirect("http://test-server.local:8080/old",
+                         "HTTP/1.1 301 Moved Permanently\r\n"
+                         "Location: https://test-server.local:8080/new\r\n"
+                         "Content-Length: 0\r\n\r\n");
+}
+#endif
+
+/* The remaining cases inject a mock via esp_http_client_config_t::transport. */
 #if CONFIG_ESP_HTTP_CLIENT_ENABLE_CUSTOM_TRANSPORT
 
 #if !CONFIG_ESP_HTTP_CLIENT_ENABLE_DIGEST_AUTH
