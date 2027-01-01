@@ -61,6 +61,13 @@ A lightweight host stack for Bluetooth LE.
 
 For additional details and API reference from the upstream documentation, refer to `Apache Mynewt NimBLE User Guide <https://mynewt.apache.org/latest/network/index.html>`_.
 
+**HID Component API**
+
+.. toctree::
+    :maxdepth: 1
+
+    esp_hid
+
 .. only:: SOC_BLE_MESH_SUPPORTED
 
     **ESP-BLE-MESH API**
