@@ -113,7 +113,7 @@ void app_main(void)
 void test_spiflash_raw(void)
 {
     esp_err_t ret = ESP_OK;
-    ESP_LOGI(TAG, "Mountig WL layer...");
+    ESP_LOGI(TAG, "Mounting WL layer...");
     const esp_partition_t *data_partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
                                                                      ESP_PARTITION_SUBTYPE_DATA_UNDEFINED, flash_partition_label);
     if (data_partition == NULL) {

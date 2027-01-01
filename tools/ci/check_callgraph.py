@@ -377,7 +377,7 @@ def main() -> None:
     action_sub = parser.add_subparsers(dest='action')
     find_refs_parser = action_sub.add_parser(
         'find-refs',
-        help='List the references coming from a given list of source sectionsto a given list of target sections.',
+        help='List the references coming from a given list of source sections to a given list of target sections.',
     )
     find_refs_parser.add_argument('--from-sections', help='comma-separated list of source sections')
     find_refs_parser.add_argument('--to-sections', help='comma-separated list of target sections')

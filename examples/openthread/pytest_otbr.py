@@ -431,7 +431,7 @@ def test_multicast_forwarding_B(Init_interface: bool, dut: tuple[IdfDut, IdfDut,
     assert b'hello' in myudp.udp_bytes
 
 
-# Case 5: discover dervice published by Thread device
+# Case 5: discover device published by Thread device
 @pytest.mark.openthread_br_service
 @pytest.mark.flaky(reruns=1, reruns_delay=5)
 @pytest.mark.parametrize(

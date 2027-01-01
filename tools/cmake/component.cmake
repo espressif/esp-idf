@@ -10,7 +10,7 @@ endfunction()
 
 #
 # Internal function for setting component properties on a component target. As with build properties,
-# set properties are also keeped track of.
+# set properties are also kept track of.
 #
 function(__component_set_property component_target property val)
     cmake_parse_arguments(_ "APPEND" "" "" ${ARGN})

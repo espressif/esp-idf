@@ -117,4 +117,4 @@ If ESPNOW data can not be received from another device, maybe the two devices ar
 on the same channel or the primary key and local key are different.
 
 In real application, if the receiving device is in station mode only and it connects to an AP,
-modem sleep should be disabled. Otherwise, it may fail to revceive ESPNOW data from other devices.
+modem sleep should be disabled. Otherwise, it may fail to receive ESPNOW data from other devices.
