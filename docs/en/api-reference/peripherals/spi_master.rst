@@ -482,7 +482,7 @@ GPIO Matrix and IO_MUX
 
 .. note::
 
-    Enabling :c:macro:`SPICOMMON_BUSFLAG_DATA_OUT_INV` forces all configured SPI bus signals through the GPIO Matrix, even when dedicated IO_MUX pins are selected. Since the GPIO Matrix and IO_MUX have target-specific timing and frequency differences, consider the limitations described below when selecting the SPI clock frequency.
+    Enabling :c:macro:`SPICOMMON_BUSFLAG_DATA_OUT_INV` or :c:macro:`SPICOMMON_BUSFLAG_MOSI_IDLE_HIZ` forces all configured SPI bus signals through the GPIO Matrix, even when dedicated IO_MUX pins are selected. Since the GPIO Matrix and IO_MUX have target-specific timing and frequency differences, consider the limitations described below when selecting the SPI clock frequency.
 
 .. only:: esp32
 

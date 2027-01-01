@@ -482,7 +482,7 @@ GPIO 矩阵与 IO_MUX 管脚
 
 .. note::
 
-    启用 :c:macro:`SPICOMMON_BUSFLAG_DATA_OUT_INV` 后，即使选择了专用 IO_MUX 管脚，驱动也会强制所有已配置的 SPI 总线信号通过 GPIO 矩阵。由于不同芯片的 GPIO 矩阵和 IO_MUX 存在不同的时序和频率限制，选择 SPI 时钟频率时应考虑下文所述限制。
+    启用 :c:macro:`SPICOMMON_BUSFLAG_DATA_OUT_INV` 或 :c:macro:`SPICOMMON_BUSFLAG_MOSI_IDLE_HIZ` 后，即使选择了专用 IO_MUX 管脚，驱动也会强制所有已配置的 SPI 总线信号通过 GPIO 矩阵。由于不同芯片的 GPIO 矩阵和 IO_MUX 存在不同的时序和频率限制，选择 SPI 时钟频率时应考虑下文所述限制。
 
 .. only:: esp32
 
