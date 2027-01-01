@@ -68,6 +68,9 @@ static const char *UART_TAG = "uart";
 #define UART_FULL_THRESH_DEFAULT        (120)
 #define LP_UART_FULL_THRESH_DEFAULT     (10)
 #define UART_TOUT_THRESH_DEFAULT        (10)
+// The RX FIFO of the ESP32-C5, C6, H2, P4 and S31 takes 4 bytes more than UART_HW_FIFO_LEN before it flags an overflow
+// (measured: 132 on an HP UART, 20 on the LP UART), so the stash that one ISR pass drains into is sized for that
+#define UART_RX_STASH_LEN(uart_num)     (UART_HW_FIFO_LEN(uart_num) + 4)
 #define UART_CLKDIV_FRAG_BIT_WIDTH      (3)
 #define UART_TX_IDLE_NUM_DEFAULT        (0)
 #define UART_PATTERN_DET_QLEN_DEFAULT   (10)
@@ -1439,6 +1442,10 @@ static void UART_ISR_ATTR uart_rx_intr_handler_default(void *param)
             }
             if (p_uart->rx_buffer_full_flg == false) {
                 rx_fifo_len = uart_hal_get_rxfifo_len(&(uart_context[uart_num].hal));
+                // Never read more than rx_data_buf holds; the rest stays in the FIFO for the next interrupt
+                if (rx_fifo_len > UART_RX_STASH_LEN(uart_num)) {
+                    rx_fifo_len = UART_RX_STASH_LEN(uart_num);
+                }
                 if ((p_uart_obj[uart_num]->rx_always_timeout_flg) && !(uart_intr_status & UART_INTR_RXFIFO_TOUT)) {
                     rx_fifo_len--; // leave one byte in the fifo in order to trigger uart_intr_rxfifo_tout
                 }
@@ -2062,7 +2069,7 @@ static uart_obj_t *uart_alloc_driver_obj(uart_port_t uart_num, int event_queue_s
     if (!uart_obj) {
         return NULL;
     }
-    uart_obj->rx_data_buf = heap_caps_calloc(UART_HW_FIFO_LEN(uart_num), sizeof(uint32_t), UART_MALLOC_CAPS);
+    uart_obj->rx_data_buf = heap_caps_calloc(UART_RX_STASH_LEN(uart_num), sizeof(*uart_obj->rx_data_buf), UART_MALLOC_CAPS);
     if (!uart_obj->rx_data_buf) {
         goto err;
     }
