@@ -364,7 +364,7 @@ uint32_t rtc_deep_sleep_start(uint32_t wakeup_opt, uint32_t reject_opt)
                    "r" (RTC_CNTL_SLEEP_EN), // %6
                    "r" (RTC_CNTL_INT_RAW_REG), // %7
                    "r" (RTC_CNTL_SLP_REJECT_INT_RAW | RTC_CNTL_SLP_WAKEUP_INT_RAW) // %8
-                 : "t0", "t1" // working registers
+                 : "t0", "t1", "memory" // working registers
                  );
 
     return rtc_sleep_finish(0);
