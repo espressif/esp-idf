@@ -34,7 +34,7 @@ typedef struct {
     float sda_duty_period;   /*!< Period between the SDA switch and the falling edge of SCL in micro seconds */
     float scl_start_period;  /*!< Waiting time after the START condition in micro seconds */
     float scl_stop_period;   /*!< Waiting time before the END condition in micro seconds */
-    float i2c_trans_timeout; /*!< I2C transaction timeout in micro seconds */
+    float i2c_trans_timeout; /*!< I2C transaction timeout in micro seconds. Must cover slave clock stretching */
 } ulp_riscv_i2c_timing_cfg_t;
 
 /**
@@ -65,7 +65,7 @@ typedef struct {
     __ulp_riscv_i2c_timing_cfg.sda_duty_period = 1; \
     __ulp_riscv_i2c_timing_cfg.scl_start_period = 2; \
     __ulp_riscv_i2c_timing_cfg.scl_stop_period = 1.3; \
-    __ulp_riscv_i2c_timing_cfg.i2c_trans_timeout = 20; \
+    __ulp_riscv_i2c_timing_cfg.i2c_trans_timeout = 2000; \
     __ulp_riscv_i2c_timing_cfg; \
 }))
 #elif CONFIG_IDF_TARGET_ESP32S2
@@ -77,7 +77,7 @@ typedef struct {
     __ulp_riscv_i2c_timing_cfg.sda_duty_period = 1.7; \
     __ulp_riscv_i2c_timing_cfg.scl_start_period = 2.4; \
     __ulp_riscv_i2c_timing_cfg.scl_stop_period = 1.3; \
-    __ulp_riscv_i2c_timing_cfg.i2c_trans_timeout = 20; \
+    __ulp_riscv_i2c_timing_cfg.i2c_trans_timeout = 2000; \
     __ulp_riscv_i2c_timing_cfg; \
 }))
 #endif
@@ -90,7 +90,7 @@ typedef struct {
     __ulp_riscv_i2c_timing_cfg.sda_duty_period = 2; \
     __ulp_riscv_i2c_timing_cfg.scl_start_period = 3; \
     __ulp_riscv_i2c_timing_cfg.scl_stop_period = 6; \
-    __ulp_riscv_i2c_timing_cfg.i2c_trans_timeout = 20; \
+    __ulp_riscv_i2c_timing_cfg.i2c_trans_timeout = 2000; \
     __ulp_riscv_i2c_timing_cfg; \
 }))
 
@@ -117,7 +117,7 @@ typedef struct {
         .i2c_timing_cfg.sda_duty_period = 1,    \
         .i2c_timing_cfg.scl_start_period = 2,   \
         .i2c_timing_cfg.scl_stop_period = 1.3,  \
-        .i2c_timing_cfg.i2c_trans_timeout = 20,
+        .i2c_timing_cfg.i2c_trans_timeout = 2000,
 #elif CONFIG_IDF_TARGET_ESP32S2
 /* Nominal I2C bus timing parameters for I2C fast mode. Max SCL freq on S2 is about 233 KHz due to timing constraints. */
 #define ULP_RISCV_I2C_FAST_MODE_CONFIG()        \
@@ -126,7 +126,7 @@ typedef struct {
         .i2c_timing_cfg.sda_duty_period = 1.7,  \
         .i2c_timing_cfg.scl_start_period = 2.4, \
         .i2c_timing_cfg.scl_stop_period = 1.3,  \
-        .i2c_timing_cfg.i2c_trans_timeout = 20,
+        .i2c_timing_cfg.i2c_trans_timeout = 2000,
 #endif
 
 /* Nominal I2C bus timing parameters for I2C standard mode. Max SCL freq of 100 KHz. */
@@ -136,7 +136,7 @@ typedef struct {
         .i2c_timing_cfg.sda_duty_period = 2,    \
         .i2c_timing_cfg.scl_start_period = 3,   \
         .i2c_timing_cfg.scl_stop_period = 6,    \
-        .i2c_timing_cfg.i2c_trans_timeout = 20, \
+        .i2c_timing_cfg.i2c_trans_timeout = 2000, \
 
 /* Default RTC I2C configuration settings. Uses I2C fast mode. */
 //TODO: Move to smaller units of time in the future like nano seconds to avoid floating point operations.
