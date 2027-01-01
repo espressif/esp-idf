@@ -45,6 +45,11 @@ static inline void unlock_devices(void)
  * its mutex before releasing the list lock. This avoids TOCTOU between
  * `esp_hidh_dev_exists()` and `esp_hidh_dev_lock()` for call sites that need
  * a stable pointer.
+ *
+ * The device mutex is only tried, never waited for, while the list lock is
+ * held: a task may hold the device mutex while it waits for a stack callback,
+ * and that callback needs the list lock to look the device up. If the mutex is
+ * busy, the list lock is released and the lookup is retried a tick later.
  */
 static bool lock_known_device(esp_hidh_dev_t *dev)
 {
@@ -52,20 +57,24 @@ static bool lock_known_device(esp_hidh_dev_t *dev)
         return false;
     }
 
-    bool found = false;
-    esp_hidh_dev_t *d = NULL;
-    lock_devices();
-    TAILQ_FOREACH(d, &s_esp_hidh_devices, devices) {
-        if (d == dev) {
-            found = true;
-            if (dev->mutex != NULL) {
-                xSemaphoreTake(dev->mutex, portMAX_DELAY);
+    while (true) {
+        bool found = false;
+        bool locked = false;
+        esp_hidh_dev_t *d = NULL;
+        lock_devices();
+        TAILQ_FOREACH(d, &s_esp_hidh_devices, devices) {
+            if (d == dev) {
+                found = true;
+                locked = (dev->mutex == NULL) || (xSemaphoreTake(dev->mutex, 0) == pdTRUE);
+                break;
             }
-            break;
         }
+        unlock_devices();
+        if (!found || locked) {
+            return found;
+        }
+        vTaskDelay(1);
     }
-    unlock_devices();
-    return found;
 }
 
 /*
@@ -764,12 +773,17 @@ esp_err_t esp_hidh_dev_free_inner(esp_hidh_dev_t *dev)
     TAILQ_FOREACH_SAFE(d, &s_esp_hidh_devices, devices, next) {
         if (d == dev) {
             TAILQ_REMOVE(&s_esp_hidh_devices, d, devices);
-            esp_hidh_dev_resources_free(d);
             ret = ESP_OK;
             break;
         }
     }
     unlock_devices();
+    /* Free outside the list lock: freeing waits for the device mutex, which an
+     * operation may hold while it waits for a stack callback that needs the
+     * list lock. Once unlinked, no lookup can return the device. */
+    if (ret == ESP_OK) {
+        esp_hidh_dev_resources_free(dev);
+    }
     if (ret != ESP_OK) {
         ESP_LOGW(TAG, "device not found");
     } else {
@@ -824,6 +838,37 @@ esp_hidh_dev_t *esp_hidh_dev_get_by_conn_id(uint16_t conn_id)
 #endif /* CONFIG_GATTC_ENABLE */
     return NULL;
 }
+#endif /* CONFIG_BLUEDROID_ENABLED */
+
+#if CONFIG_BT_NIMBLE_ENABLED
+esp_hidh_dev_t *esp_hidh_dev_get_by_bda(uint8_t *bda)
+{
+    esp_hidh_dev_t * d = NULL;
+    lock_devices();
+    TAILQ_FOREACH(d, &s_esp_hidh_devices, devices) {
+        if (memcmp(bda, d->addr.bda, sizeof(uint8_t) * 6) == 0) {
+            unlock_devices();
+            return d;
+        }
+    }
+    unlock_devices();
+    return NULL;
+}
+
+esp_hidh_dev_t *esp_hidh_dev_get_by_conn_id(uint16_t conn_id)
+{
+    esp_hidh_dev_t * d = NULL;
+    lock_devices();
+    TAILQ_FOREACH(d, &s_esp_hidh_devices, devices) {
+        if (d->ble.conn_id == conn_id) {
+            unlock_devices();
+            return d;
+        }
+    }
+    unlock_devices();
+    return NULL;
+}
+#endif /* CONFIG_BT_NIMBLE_ENABLED */
 
 /**
  * The deep copy data append the end of the esp_hidh_event_data_t, move the data pointer to the correct address. This is
@@ -878,83 +923,3 @@ void esp_hidh_postprocess_event_handler(void *event_handler_arg, esp_event_base_
         break;
     }
 }
-#endif /* CONFIG_BLUEDROID_ENABLED */
-
-#if CONFIG_BT_NIMBLE_ENABLED
-esp_hidh_dev_t *esp_hidh_dev_get_by_bda(uint8_t *bda)
-{
-    esp_hidh_dev_t * d = NULL;
-    lock_devices();
-    TAILQ_FOREACH(d, &s_esp_hidh_devices, devices) {
-        if (memcmp(bda, d->addr.bda, sizeof(uint8_t) * 6) == 0) {
-            unlock_devices();
-            return d;
-        }
-    }
-    unlock_devices();
-    return NULL;
-}
-
-esp_hidh_dev_t *esp_hidh_dev_get_by_conn_id(uint16_t conn_id)
-{
-    esp_hidh_dev_t * d = NULL;
-    lock_devices();
-    TAILQ_FOREACH(d, &s_esp_hidh_devices, devices) {
-        if (d->ble.conn_id == conn_id) {
-            unlock_devices();
-            return d;
-        }
-    }
-    unlock_devices();
-    return NULL;
-}
-
-/**
- * The deep copy data append the end of the esp_hidh_event_data_t, move the data pointer to the correct address. This is
- * a workaround way, it's better to use flexible array in the interface.
- */
-void esp_hidh_preprocess_event_handler(void *event_handler_arg, esp_event_base_t event_base, int32_t event_id,
-                                       void *event_data)
-{
-    esp_hidh_event_t event = (esp_hidh_event_t)event_id;
-    esp_hidh_event_data_t *param = (esp_hidh_event_data_t *)event_data;
-
-    switch (event) {
-    case ESP_HIDH_INPUT_EVENT:
-        if (param->input.length && param->input.data) {
-            param->input.data = (uint8_t *)param + sizeof(esp_hidh_event_data_t);
-        }
-        break;
-    case ESP_HIDH_FEATURE_EVENT:
-        if (param->feature.length && param->feature.data) {
-            param->feature.data = (uint8_t *)param + sizeof(esp_hidh_event_data_t);
-        }
-        break;
-    default:
-        break;
-    }
-}
-
-void esp_hidh_postprocess_event_handler(void *event_handler_arg, esp_event_base_t event_base, int32_t event_id,
-                                        void *event_data)
-{
-    esp_hidh_event_t event = (esp_hidh_event_t)event_id;
-    esp_hidh_event_data_t *param = (esp_hidh_event_data_t *)event_data;
-
-    switch (event) {
-    case ESP_HIDH_OPEN_EVENT:
-        if (param->open.status != ESP_OK) {
-            esp_hidh_dev_t *dev = param->open.dev;
-            if (dev) {
-                esp_hidh_dev_free_inner(dev);
-            }
-        }
-        break;
-    case ESP_HIDH_CLOSE_EVENT:
-        esp_hidh_dev_free_inner(param->close.dev);
-        break;
-    default:
-        break;
-    }
-}
-#endif /* CONFIG_BT_NIMBLE_ENABLED */
