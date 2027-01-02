@@ -643,17 +643,28 @@ static esp_err_t emac_w5500_transmit(esp_eth_mac_t *mac, uint8_t *buf, uint32_t 
     // issue SEND command
     ESP_GOTO_ON_ERROR(w5500_send_command(emac, W5500_SCR_SEND, 100), err, TAG, "issue SEND command failed");
 
-    // pooling the TX done event
+    // polling the TX done event
+    // Read the interrupt register before checking the timeout, and check it once more after the timeout expires:
+    // the read itself can be delayed (SPI bus or driver lock held by the RX task, task preemption), and the frame
+    // may already be sent by then.
     uint8_t status = 0;
-    uint64_t start = esp_timer_get_time();
-    uint64_t now = 0;
-    do {
-        now = esp_timer_get_time();
-        if (!is_w5500_sane_for_rxtx(emac) || (now - start) > emac->tx_tmo) {
+    const uint64_t start = esp_timer_get_time();
+    while (true) {
+        ESP_GOTO_ON_ERROR(w5500_read(emac, W5500_REG_SOCK_IR(0), &status, sizeof(status)), err, TAG, "read SOCK0 IR failed");
+        if (status & W5500_SIR_SEND) {
+            break;
+        }
+        if (!is_w5500_sane_for_rxtx(emac)) {
             return ESP_FAIL;
         }
-        ESP_GOTO_ON_ERROR(w5500_read(emac, W5500_REG_SOCK_IR(0), &status, sizeof(status)), err, TAG, "read SOCK0 IR failed");
-    } while (!(status & W5500_SIR_SEND));
+        if (esp_timer_get_time() - start > emac->tx_tmo) {
+            ESP_GOTO_ON_ERROR(w5500_read(emac, W5500_REG_SOCK_IR(0), &status, sizeof(status)), err, TAG, "read SOCK0 IR failed");
+            if (status & W5500_SIR_SEND) {
+                break;
+            }
+            return ESP_FAIL;
+        }
+    }
     // clear the event bit
     status  = W5500_SIR_SEND;
     ESP_GOTO_ON_ERROR(w5500_write(emac, W5500_REG_SOCK_IR(0), &status, sizeof(status)), err, TAG, "write SOCK0 IR failed");
