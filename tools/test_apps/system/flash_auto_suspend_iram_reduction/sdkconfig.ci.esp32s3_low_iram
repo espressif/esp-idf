@@ -1,0 +1,10 @@
+# Now the runners are massively using xmc-c chips, to be removed when xmc-d goes massive production.
+CONFIG_SPI_FLASH_FORCE_ENABLE_XMC_C_SUSPEND=y
+
+# Single-core mode shrinks ESP32-S3 IRAM below 16 KB so _iram_text_end stays
+# inside the ICACHE_1 region (< SOC_DIRAM_IRAM_LOW = 0x40378000), exercising
+# memprot default split-address handling at startup.
+CONFIG_FREERTOS_UNICORE=y
+CONFIG_ESP_WIFI_SLP_IRAM_OPT=n
+CONFIG_PM_SLEEP_FUNC_IN_IRAM=n
+CONFIG_RTC_CLK_FUNC_IN_IRAM=n

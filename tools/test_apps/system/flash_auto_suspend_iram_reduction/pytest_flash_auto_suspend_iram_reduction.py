@@ -15,9 +15,8 @@ from pytest_embedded_idf.utils import soc_filtered_targets
             target,
             (
                 pytest.mark.disable_test(
-                    targets=['esp32h2', 'esp32s3'],
-                    reason='esp32h2: flash clock lose in startup (IDF-15212); '
-                    'esp32s3: memprot split addr out of range (IRAM < 16KB) (IDF-16823)',
+                    targets=['esp32h2'],
+                    reason='flash clock lose in startup (IDF-15212)',
                 ),
             ),
         )
@@ -26,4 +25,12 @@ from pytest_embedded_idf.utils import soc_filtered_targets
     indirect=['target'],
 )
 def test_flash_auto_suspend_minimize_iram_usage(dut: Dut) -> None:
+    dut.expect_exact('Hello World!', timeout=30)
+
+
+@pytest.mark.flash_suspend
+@idf_parametrize('config', ['esp32s3_low_iram'], indirect=['config'])
+@idf_parametrize('target', ['esp32s3'], indirect=['target'])
+def test_flash_auto_suspend_esp32s3_low_iram_memprot(dut: Dut) -> None:
+    dut.expect_exact('ESP32-S3 low-IRAM memprot check passed', timeout=30)
     dut.expect_exact('Hello World!', timeout=30)
