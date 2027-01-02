@@ -1,0 +1,4 @@
+# Enable PSRAM by default so SDMMC IDMAC writes target external RAM,
+# and skip boot-time memtest so 10 restart cycles complete quickly.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MEMTEST=n

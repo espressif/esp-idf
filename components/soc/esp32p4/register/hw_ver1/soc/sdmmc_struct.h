@@ -702,7 +702,11 @@ typedef union {
          *  FIFO count, number of filled locations in FIFO.
          */
         uint32_t fifo_count:13;
-        uint32_t reserved_30:2;
+        uint32_t reserved_30:1;
+        /** dma_req : RO; bitpos: [31]; default: 0;
+         *  DMA request signal.
+         */
+        uint32_t dma_req:1;
     };
     uint32_t val;
 } sdhost_status_reg_t;
